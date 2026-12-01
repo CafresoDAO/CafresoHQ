@@ -84,8 +84,8 @@ function communityColor(c) {
 }
 
 // Clean, evenly-spaced seed ring (with a touch of deterministic jitter so FA2 can
-// break symmetry and bloom outward). The intro holds this circle briefly, then
-// ForceAtlas2 blooms it into formation.
+// break symmetry). It is only where the layout starts from: the map is laid out
+// before it is first drawn, so nobody sees the ring.
 function seedPositions(graph) {
   const n = graph.order;
   const R = 10 + Math.sqrt(n) * 1.5;
@@ -106,10 +106,15 @@ const FADE_OUT_MS = 120;
 const CAMERA_MS = 300;
 const ZOOM_MS = 250;
 const SETTLE_MS = 300;        // new dots settle in; the rest of the map stays put
-// The opening bloom (seed ring → ForceAtlas2) plays once per page load. Every later
-// mount (a refresh after a note is saved, switching back to the Library) keeps the
-// map where it was, or lays it out before the first paint.
-let bloomedThisSession = false;
+// The map never animates into place on opening. It used to hold a ring and then run
+// the force layout live for up to six seconds, while the renderer kept re-fitting
+// the moving map to the window: everything swam at once ("the graph goes crazy when
+// opening"). Now a first mount is laid out before the first paint, and every later
+// mount keeps the map where it was. Only "Re-run layout" moves the whole map.
+// Wheel zoom: one notch is a small step, not a jump.
+const WHEEL_ZOOM = 1.35;
+const KEY_PAN = 0.18;         // an arrow key moves the view by this share of its width
+const DRAG_SLOP = 4;          // px the pointer must travel before a dot is dragged
 
 function prefersReducedMotion() {
   try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
@@ -168,7 +173,6 @@ class GraphEngine {
     this.t = THEMES[this.dark ? 'dark' : 'light'];
     this.colorFor = opts.colorFor || null;       // (id, node) => hex  (tags/folder/type modes)
     this.edgeMode = opts.edgeMode || 'always';   // 'always' (calm/faint) | 'hover' (hidden until hover)
-    this._holdMs = opts.holdMs != null ? opts.holdMs : 700;  // hold the seed circle, then bloom
     this.hovered = null;
     this.selected = null;
     this._reduced = opts.reducedMotion != null ? !!opts.reducedMotion : prefersReducedMotion();
@@ -190,8 +194,8 @@ class GraphEngine {
     // Where to start: the previous map's positions (a refresh), else a seed ring.
     const kept = this._placeFrom(opts.positions);
     if (!kept) seedPositions(this.graph);
-    this._mode = kept ? 'settle' : (!bloomedThisSession && !this._reduced ? 'bloom' : 'static');
-    if (this._mode === 'static') this._layoutNow();
+    this._mode = kept ? 'settle' : 'static';
+    if (this._mode === 'static') { this._layoutNow(); this._gatherStrays(); }
 
     this.renderer = new Sigma(this.graph, container, {
       allowInvalidContainer: true,                 // tolerate transient 0-height; resize() repaints
@@ -208,7 +212,11 @@ class GraphEngine {
       defaultNodeColor: this.t.node,
       defaultEdgeColor: this.t.edge,
       minCameraRatio: 0.05,
-      maxCameraRatio: 14,
+      maxCameraRatio: 4,                   // can't zoom out until the map is a speck
+      zoomingRatio: WHEEL_ZOOM,
+      zoomDuration: this._reduced ? 0 : 140,
+      doubleClickZoomingRatio: 1,          // a double click opens a note; it must not also zoom
+      stagePadding: 40,
       zIndex: true,
       nodeReducer: (id, d) => this._nodeReducer(id, d),
       edgeReducer: (id, d) => this._edgeReducer(id, d),
@@ -300,8 +308,10 @@ class GraphEngine {
     const settings = forceAtlas2.inferSettings(this.graph);
     settings.barnesHutOptimize = this.graph.order > 800;
     settings.slowDown = 1 + Math.log(Math.max(2, this.graph.order));
-    settings.gravity = 0.8;
-    settings.scalingRatio = 8;
+    // Pulled together a little harder than before, so groups sit near each other
+    // instead of drifting to the edges of the map.
+    settings.gravity = 1.6;
+    settings.scalingRatio = 6;
     settings.adjustSizes = true;
     return settings;
   }
@@ -309,46 +319,90 @@ class GraphEngine {
   // Lay the map out before the first paint, so it appears already settled.
   _layoutNow(iterations) {
     const n = this.graph.order;
-    const it = iterations || (n <= 300 ? 300 : n <= 2000 ? 120 : 40);
-    try { forceAtlas2.assign(this.graph, { iterations: it, settings: this._fa2Settings() }); } catch (_) {}
+    const it = iterations || (n <= 600 ? 600 : n <= 2000 ? 200 : 60);
+    const settings = this._fa2Settings();
+    // Nobody watches this pass, so it can take bigger steps than the animated one
+    // and reach a settled map in a fraction of a second.
+    if (!iterations) settings.slowDown = Math.max(1, settings.slowDown / 3);
+    try { forceAtlas2.assign(this.graph, { iterations: it, settings }); } catch (_) {}
   }
+
+  /* Notes with no links have nothing to hold them, so the layout leaves them
+     strewn around the edge and the linked part of the map shrinks to make room.
+     Put them in a tidy band of rings just outside the linked notes instead: the
+     map stays compact and the unlinked notes are easy to find. */
+  _gatherStrays() {
+    const g = this.graph;
+    const strays = [];
+    let cx = 0, cy = 0, linked = 0;
+    g.forEachNode((id, a) => {
+      if (g.degree(id) === 0) strays.push(id);
+      else { cx += a.x; cy += a.y; linked++; }
+    });
+    if (!strays.length || !linked) return;
+    cx /= linked; cy /= linked;
+    // Radius that holds nearly all linked notes (the 95th percentile, so one far
+    // outlier doesn't push the band away)
+    const d = [];
+    g.forEachNode((id, a) => { if (g.degree(id) > 0) d.push(Math.hypot(a.x - cx, a.y - cy)); });
+    d.sort((p, q) => p - q);
+    const core = Math.max(4, d[Math.min(d.length - 1, Math.floor(d.length * 0.95))]);
+    const gap = Math.max(1.6, core * 0.07);
+    let ring = 0, placed = 0;
+    while (placed < strays.length) {
+      const R = core + gap * (2 + ring);
+      const fit = Math.max(6, Math.floor((2 * Math.PI * R) / gap));
+      const count = Math.min(fit, strays.length - placed);
+      for (let k = 0; k < count; k++) {
+        const a = (k / count) * Math.PI * 2 + ring * 0.5;
+        g.mergeNodeAttributes(strays[placed + k], { x: cx + Math.cos(a) * R, y: cy + Math.sin(a) * R });
+      }
+      placed += count; ring++;
+    }
+  }
+
+  /* While dots move (a drag, a re-run of the layout) the renderer would keep
+     re-fitting the whole map to the window, so everything shifts under the
+     pointer. Holding the frame it had keeps the rest of the map still. */
+  _holdFrame() { try { if (!this.renderer.getCustomBBox()) this.renderer.setCustomBBox(this.renderer.getBBox()); } catch (_) {} }
+  _releaseFrame() { try { this.renderer.setCustomBBox(null); this.renderer.refresh(); } catch (_) {} }
 
   _ensureFa2() {
     if (!this.fa2) this.fa2 = new FA2Layout(this.graph, { settings: this._fa2Settings() });
     return this.fa2;
   }
 
-  // Run ForceAtlas2 in its worker for `ms`, after `delay`, then freeze.
-  _runFa2(ms, delay = 0) {
+  // Run ForceAtlas2 in its worker for `ms`, then freeze. The frame is held while it
+  // runs, so the map rearranges in place instead of swimming; `then` runs after.
+  _runFa2(ms, then) {
     try {
       const f = this._ensureFa2();
-      clearTimeout(this._fa2StartTimer); clearTimeout(this._fa2Timer);
-      this._fa2StartTimer = setTimeout(() => {
-        try { f.start(); } catch (_) {}
-        this._fa2Timer = setTimeout(() => { try { f.stop(); } catch (_) {} }, ms);
-      }, delay);
+      clearTimeout(this._fa2Timer);
+      this._holdFrame();
+      try { f.start(); } catch (_) {}
+      this._fa2Timer = setTimeout(() => {
+        try { f.stop(); } catch (_) {}
+        if (then) { try { then(); } catch (_) {} }
+        this._releaseFrame();
+      }, ms);
     } catch (_) { /* layout is best-effort */ }
   }
 
-  _bloomMs() { return Math.min(6000, 1500 + this.graph.order * 2); }
+  _relayoutMs() { return Math.min(2500, 900 + this.graph.order * 2); }
 
   _startLayout() {
-    if (this._mode === 'bloom') {
-      // Hold the seed circle briefly, then bloom into the force layout, once per session.
-      bloomedThisSession = true;
-      this._runFa2(this._bloomMs(), this._holdMs);
-    } else if (this._mode === 'settle' && this._newCount) {
+    if (this._mode === 'settle' && this._newCount) {
       if (this._reduced) { this._layoutNow(30); this.renderer && this.renderer.refresh(); }
       else this._runFa2(SETTLE_MS);
     }
     // 'static' was laid out before the first paint: nothing moves.
   }
 
-  // The "Re-run layout" button: an animated relayout the boss asked for.
+  // The "Re-run layout" button: the one time the whole map moves, because it was asked to.
   refreshLayout() {
-    if (this._reduced) { this._layoutNow(); try { this.renderer.refresh(); } catch (_) {} return; }
+    if (this._reduced) { this._layoutNow(); this._gatherStrays(); try { this.renderer.refresh(); } catch (_) {} return; }
     try { if (this._ensureFa2().isRunning()) return; } catch (_) {}
-    this._runFa2(this._bloomMs());
+    this._runFa2(this._relayoutMs(), () => { this._gatherStrays(); this.fit(); });
   }
 
   // What the next mount needs to pick up where this one left off.
@@ -551,53 +605,75 @@ class GraphEngine {
     const r = this.renderer;
     r.on('enterNode', ({ node }) => { this.hovered = node; this._focusChanged(); this._emit('hover', node); });
     r.on('leaveNode', () => { this.hovered = null; this._focusChanged(); this._emit('hover', null); });
-    r.on('clickNode', ({ node }) => { this.selected = node; this._focusChanged(); this._emit('nodeClick', node); });
+    r.on('clickNode', ({ node }) => { if (this._justDragged) return; this.selected = node; this._focusChanged(); this._emit('nodeClick', node); });
     r.on('rightClickNode', (e) => { if (e.event && e.event.original) e.event.original.preventDefault(); this._emit('nodeRightClick', e.node, e.event); });
-    r.on('doubleClickNode', ({ node }) => this._emit('nodeDoubleClick', node));
+    r.on('doubleClickNode', (e) => { if (e.preventSigmaDefault) e.preventSigmaDefault(); this._emit('nodeDoubleClick', e.node); });
     r.on('clickStage', () => { this.selected = null; this._focusChanged(); this._emit('stageClick'); });
 
-    // Node Dragging Implementation
-    let draggedNode = null;
-    let isDragging = false;
-    
-    r.on('downNode', (e) => {
-      isDragging = true;
-      draggedNode = e.node;
-      r.getCamera().disable();
-    });
-    
-    r.getMouseCaptor().on('mousemovebody', (e) => {
-      if (!isDragging || !draggedNode) return;
-      const pos = r.viewportToGraph(e);
-      this.graph.setNodeAttribute(draggedNode, 'x', pos.x);
-      this.graph.setNodeAttribute(draggedNode, 'y', pos.y);
-      e.preventSigmaDefault();
-      if (e.original && e.original.preventDefault) e.original.preventDefault();
-      if (e.original && e.original.stopPropagation) e.original.stopPropagation();
-    });
-    // Mobile Touch Polish
-    r.getMouseCaptor().on('touchmovebody', (e) => {
-      if (!isDragging || !draggedNode) return;
-      const pos = r.viewportToGraph(e);
-      this.graph.setNodeAttribute(draggedNode, 'x', pos.x);
-      this.graph.setNodeAttribute(draggedNode, 'y', pos.y);
-      e.preventSigmaDefault();
-      if (e.original && e.original.preventDefault) e.original.preventDefault();
-      if (e.original && e.original.stopPropagation) e.original.stopPropagation();
-    });
-
-    
-    const handleUp = () => {
-      if (isDragging || draggedNode) {
-        isDragging = false;
-        draggedNode = null;
-        r.getCamera().enable();
+    /* Dragging a dot. It only starts once the pointer has really moved, so a
+       plain click never nudges a note; the rest of the map is held still while
+       one dot moves; and letting go after a drag is not a click (it must not
+       open the note you were only moving). */
+    let downNode = null, downAt = null, dragging = false;
+    const point = (e) => ({ x: e.x, y: e.y });
+    const move = (e) => {
+      if (!downNode) return;
+      if (!dragging) {
+        if (Math.hypot(e.x - downAt.x, e.y - downAt.y) < DRAG_SLOP) return;
+        dragging = true;
+        this._holdFrame();
+        r.getCamera().disable();
       }
+      const pos = r.viewportToGraph(point(e));
+      this.graph.mergeNodeAttributes(downNode, { x: pos.x, y: pos.y });
+      e.preventSigmaDefault();
+      if (e.original && e.original.preventDefault) e.original.preventDefault();
+      if (e.original && e.original.stopPropagation) e.original.stopPropagation();
     };
-    
-    r.getMouseCaptor().on('mouseup', handleUp);
-    r.getMouseCaptor().on('dragleave', handleUp);
-    r.getMouseCaptor().on('touchend', handleUp);
+    const up = () => {
+      if (dragging) {
+        this._justDragged = true;
+        setTimeout(() => { this._justDragged = false; }, 0);   // outlives the click that follows
+        r.getCamera().enable();
+        this._releaseFrame();
+      }
+      downNode = null; downAt = null; dragging = false;
+    };
+    r.on('downNode', (e) => { downNode = e.node; downAt = point(e.event); });
+    r.getMouseCaptor().on('mousemovebody', move);
+    r.getTouchCaptor().on('touchmovebody', (e) => { const t = e.touches && e.touches[0]; if (t) move({ ...e, x: t.x, y: t.y }); });
+    r.getMouseCaptor().on('mouseup', up);
+    r.getTouchCaptor().on('touchup', up);
+    this.container.addEventListener('mouseleave', up);
+    this._wireKeys();
+  }
+
+  /* Moving around without a mouse: arrows pan, + and - zoom, 0 or F fits the whole
+     map. The map takes the keys only while it has focus, which a click gives it. */
+  _wireKeys() {
+    const el = this.container;
+    try { if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0'); el.style.outline = 'none'; } catch (_) {}
+    this._onKey = (ev) => {
+      if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      const cam = this.renderer.getCamera();
+      const st = cam.getState();
+      const step = KEY_PAN * st.ratio;
+      const go = (to) => (this._reduced ? cam.setState(to) : cam.animate(to, { duration: 120, easing: 'cubicInOut' }));
+      switch (ev.key) {
+        case 'ArrowLeft': go({ x: st.x - step }); break;
+        case 'ArrowRight': go({ x: st.x + step }); break;
+        case 'ArrowUp': go({ y: st.y + step }); break;
+        case 'ArrowDown': go({ y: st.y - step }); break;
+        case '+': case '=': this.zoom(1); break;
+        case '-': case '_': this.zoom(-1); break;
+        case '0': case 'f': case 'F': this.fit(); break;
+        default: return;
+      }
+      ev.preventDefault();
+    };
+    el.addEventListener('keydown', this._onKey);
+    this._onPointerFocus = () => { try { el.focus({ preventScroll: true }); } catch (_) {} };
+    el.addEventListener('pointerdown', this._onPointerFocus);
   }
 
   on(ev, cb) { (this._listeners[ev] = this._listeners[ev] || []).push(cb); return this; }
@@ -712,14 +788,14 @@ class GraphEngine {
     try {
       const c = this.renderer.getCamera();
       const o = { duration: this._reduced ? 1 : ZOOM_MS, easing: 'cubicInOut' };
-      by > 0 ? c.animatedZoom(o) : c.animatedUnzoom(o);
+      by > 0 ? c.animatedZoom({ ...o, factor: 1.5 }) : c.animatedUnzoom({ ...o, factor: 1.5 });
     } catch (_) {}
   }
   fit() { try { this.renderer.getCamera().animatedReset({ duration: this._reduced ? 1 : ZOOM_MS, easing: 'cubicInOut' }); } catch (_) {} }
 
   destroy() {
     clearTimeout(this._fa2Timer);
-    clearTimeout(this._fa2StartTimer);
+    try { this.container.removeEventListener('keydown', this._onKey); this.container.removeEventListener('pointerdown', this._onPointerFocus); } catch (_) {}
     try { if (this._fx && this._fx.raf) cancelAnimationFrame(this._fx.raf); } catch (_) {}
     try { this.fa2 && this.fa2.kill(); } catch (_) {}
     try { this._worker && this._worker.terminate(); } catch (_) {}
