@@ -51,7 +51,29 @@ const GRAPH_PREFS_KEY = 'cafresohq:graph:prefs';
 const KEPT_LAYOUT = {};
 function rememberLayout(eng) {
   if (!eng || !eng.__source || typeof eng.positions !== 'function') return;
-  try { KEPT_LAYOUT[eng.__source] = { positions: eng.positions(), camera: eng.cameraState() }; } catch (_) {}
+  try {
+    /* The brain layout places notes by rule, so what is kept is always the LINKS
+       layout (keptPositions), and the camera only goes back to the layout it was
+       looking at. */
+    const before = KEPT_LAYOUT[eng.__source] || {};
+    const positions = (typeof eng.keptPositions === 'function' ? eng.keptPositions() : eng.positions()) || before.positions;
+    KEPT_LAYOUT[eng.__source] = { positions, camera: eng.cameraState(), layout: eng.layout || 'links' };
+  } catch (_) {}
+}
+/* What each note's last edit was on the previous load, per source: a note that is
+   new or newer on the next load is one the office just touched, and it pulses. */
+const SEEN_MTIME = {};
+function touchedSince(source, nodes) {
+  const before = SEEN_MTIME[source];
+  const now = {};
+  const touched = [];
+  for (const n of nodes || []) {
+    if (!n || n.id == null) continue;
+    now[n.id] = n.mtime || 0;
+    if (before && (before[n.id] === undefined || (n.mtime || 0) > before[n.id])) touched.push(n.id);
+  }
+  SEEN_MTIME[source] = now;
+  return touched;
 }
 
 function loadGraphPrefs() {
@@ -140,6 +162,10 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
   const scopeRef = React.useRef(scope); scopeRef.current = scope;
   const filterRef = React.useRef(filter); filterRef.current = filter;
   const colorModeRef = React.useRef(colorMode); colorModeRef.current = colorMode;
+  // 'links' is the map by what links to what; 'brain' puts each note in a lobe by its kind
+  const [layout, setLayout] = useSV(persisted.layout === 'brain' ? 'brain' : 'links');
+  const layoutRef = React.useRef(layout); layoutRef.current = layout;
+  const [replaying, setReplaying] = useSV(null);   // { shown, total, at } while the Library replays
   const localModeRef = React.useRef(localMode); localModeRef.current = localMode;
   const activePathRef = React.useRef(activePath); activePathRef.current = activePath;
   /* #414 — the canvas is ONE slot and `mountData` DESTROYS whatever engine is
@@ -192,6 +218,7 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
     eng.on('hover', () => { /* highlight handled inside the engine */ });
     eng.on('stageClick', () => setCtxMenu(null));
     eng.on('analytics', (a) => setAnalytics(a));
+    eng.on('replay', (r) => setReplaying(r && !r.done ? r : null));
     eng.on('nodeRightClick', (id, evt) => {
       const ox = (evt && evt.original) ? evt.original.clientX : (evt && evt.x) || 0;
       const oy = (evt && evt.original) ? evt.original.clientY : (evt && evt.y) || 0;
@@ -261,11 +288,18 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
     rememberLayout(engineRef.current);
     const kept = KEPT_LAYOUT[sourceRef.current] || null;
     try { engineRef.current && engineRef.current.destroy(); } catch (_) {}
-    const eng = window.CafresoGraphEngine.mount(containerRef.current, buildData(g), {
-      positions: kept && kept.positions, camera: kept && kept.camera,
+    const data = buildData(g);
+    const brain = sourceRef.current === 'links' && layoutRef.current === 'brain';
+    const eng = window.CafresoGraphEngine.mount(containerRef.current, data, {
+      positions: kept && kept.positions,
+      camera: kept && kept.layout === (brain ? 'brain' : 'links') ? kept.camera : null,
+      layout: brain ? 'brain' : 'links',
       dark: readDark(), colorMode: colorModeRef.current, colorFor, now: Date.now(),
       edgeMode: edgesHoverRef.current ? 'hover' : 'always',
     });
+    // Notes the office touched since the last load pulse once the map is up
+    const touched = touchedSince(sourceRef.current, data && data.nodes);
+    if (touched.length && touched.length <= 60 && typeof eng.pulse === 'function') setTimeout(() => { try { if (engineRef.current === eng) eng.pulse(touched); } catch (_) {} }, 250);
     eng.__source = sourceRef.current;
     engineRef.current = eng;
     wireEngine(eng);
@@ -387,6 +421,7 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
   // Control → engine wiring.
   React.useEffect(() => { const e = engineRef.current; if (e) { e.setColorMode(colorMode); e.setColorFor(colorFor); } }, [colorMode, colorFor]);
   React.useEffect(() => { const e = engineRef.current; if (e) e.setFilter(filterMatcher(filter)); }, [filter]);
+  React.useEffect(() => { const e = engineRef.current; if (e && e.setLayout) e.setLayout(source === 'links' && layout === 'brain' ? 'brain' : 'links'); }, [layout, source]);
   React.useEffect(() => { const e = engineRef.current; if (e) e.setEdgeMode(edgesHover ? 'hover' : 'always'); }, [edgesHover]);
   React.useEffect(() => {
     const e = engineRef.current; if (!e) return;
@@ -398,7 +433,7 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
 
   // Persist prefs.
   React.useEffect(() => {
-    saveGraphPrefs({ ...persisted, colorMode, localMode, drawerOpen: panelOpen, edgesHover, source, scope });
+    saveGraphPrefs({ ...persisted, colorMode, localMode, drawerOpen: panelOpen, edgesHover, source, scope, layout });
   }, [colorMode, localMode, panelOpen, edgesHover, source, scope]);
 
   // Keep sigma sized to its container.
@@ -493,6 +528,18 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
         style: { pointerEvents: 'auto' },
       }),
       React.createElement('div', { style: { flex: 1 } }),
+      replaying && React.createElement('span', { className: 'obs-graph-replay', role: 'status', style: { pointerEvents: 'auto', fontSize: 12, opacity: 0.85, marginRight: 6, fontVariantNumeric: 'tabular-nums' } },
+        (replaying.at ? new Date(replaying.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) + ' · ' : '') + replaying.shown + ' of ' + replaying.total + ' notes'),
+      source === 'links' && React.createElement('button', {
+        className: 'obs-graph-btn' + (layout === 'brain' ? ' on' : ''), style: { pointerEvents: 'auto', width: 'auto', padding: '0 10px' },
+        title: layout === 'brain' ? 'Show the map by links' : 'Show the Library as a brain: each note in a lobe by its kind',
+        'aria-pressed': layout === 'brain', onClick: () => setLayout((v) => (v === 'brain' ? 'links' : 'brain')),
+      }, 'Brain'),
+      source === 'links' && React.createElement('button', {
+        className: 'obs-graph-btn' + (replaying ? ' on' : ''), style: { pointerEvents: 'auto', width: 'auto', padding: '0 10px' },
+        title: replaying ? 'Stop the replay' : 'Replay: watch the Library fill in, oldest edit first',
+        onClick: () => { const e = engineRef.current; if (!e || !e.replay) return; if (replaying) e.stopReplay(); else e.replay(); },
+      }, replaying ? 'Stop' : 'Replay'),
       React.createElement('button', { className: 'obs-graph-btn', title: 'Zoom in', 'aria-label': 'Zoom in', style: { pointerEvents: 'auto' }, onClick: () => { const e = engineRef.current; if (e) e.zoom(1); } }, '+'),
       React.createElement('button', { className: 'obs-graph-btn', title: 'Zoom out', 'aria-label': 'Zoom out', style: { pointerEvents: 'auto' }, onClick: () => { const e = engineRef.current; if (e) e.zoom(-1); } }, '−'),
       React.createElement('button', { className: 'obs-graph-btn', title: 'Fit the whole graph', 'aria-label': 'Fit the whole graph', style: { pointerEvents: 'auto' }, onClick: () => { const e = engineRef.current; if (e) e.fit(); } }, '⤢'),

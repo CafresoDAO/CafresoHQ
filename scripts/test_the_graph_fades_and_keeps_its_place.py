@@ -85,7 +85,8 @@ console.log(JSON.stringify(out));
 
     # ── 1. a rebuild keeps the map ──────────────────────────────────────
     check('the view hands the last layout to the next mount',
-          'positions: kept && kept.positions, camera: kept && kept.camera' in VIEW)
+          'positions: kept && kept.positions,' in VIEW
+          and "camera: kept && kept.layout === (brain ? 'brain' : 'links') ? kept.camera : null" in VIEW)
     check('...remembered before the old engine is destroyed',
           VIEW.index('rememberLayout(engineRef.current);') < VIEW.index("engineRef.current && engineRef.current.destroy()"))
     check('...and per source, so a concept map never inherits link positions',
