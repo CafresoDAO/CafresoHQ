@@ -8,7 +8,7 @@
 2. The hover highlight fades (CSS `ease`, 150 ms in, 120 ms out) instead of
    snapping. The colour maths must land exactly on its end colours, so a
    finished fade looks the same as the old instant one.
-3. prefers-reduced-motion: no bloom, no fades, no camera flights.
+3. prefers-reduced-motion: no animated relayout, no fades, no camera flights.
 
 Lifts the REAL helpers out of graph-engine.js and runs them under node.
 
@@ -85,15 +85,29 @@ console.log(JSON.stringify(out));
 
     # ── 1. a rebuild keeps the map ──────────────────────────────────────
     check('the view hands the last layout to the next mount',
-          'positions: kept && kept.positions, camera: kept && kept.camera' in VIEW)
+          'positions: kept && kept.positions,' in VIEW
+          and "camera: kept && kept.layout === (brain ? 'brain' : 'links') ? kept.camera : null" in VIEW)
     check('...remembered before the old engine is destroyed',
           VIEW.index('rememberLayout(engineRef.current);') < VIEW.index("engineRef.current && engineRef.current.destroy()"))
     check('...and per source, so a concept map never inherits link positions',
           'KEPT_LAYOUT[sourceRef.current]' in VIEW and 'eng.__source = sourceRef.current' in VIEW)
     check('the engine places kept nodes and only settles newcomers',
           '_placeFrom(positions)' in ENGINE and "this._mode === 'settle' && this._newCount" in ENGINE)
-    check('the opening bloom plays once per page load',
-          'bloomedThisSession = true' in ENGINE and '!bloomedThisSession' in ENGINE)
+    check('the map never animates into place on opening: a first mount is laid out before the first paint',
+          "this._mode = kept ? 'settle' : 'static';" in ENGINE and 'bloomedThisSession' not in ENGINE
+          and "this._mode === 'bloom'" not in ENGINE)
+    check('...with unlinked notes gathered in a band instead of strewn around the edge',
+          "if (this._mode === 'static') { this._layoutNow(); this._gatherStrays(); }" in ENGINE)
+    check('while dots move, the rest of the map is held still',
+          'this.renderer.setCustomBBox(this.renderer.getBBox())' in ENGINE
+          and ENGINE.count('this._holdFrame();') >= 2 and ENGINE.count('this._releaseFrame();') >= 2)
+    check('a drag starts only after the pointer really moves, and is not a click',
+          'Math.hypot(e.x - downAt.x, e.y - downAt.y) < DRAG_SLOP' in ENGINE
+          and "if (this._justDragged) return;" in ENGINE)
+    check('a double click opens a note without also zooming',
+          'doubleClickZoomingRatio: 1' in ENGINE)
+    check('the map can be moved from the keyboard',
+          all(k in ENGINE for k in ("case 'ArrowLeft'", "case 'ArrowDown'", "case '+'", "case '0'")))
     check('the open note only moves the camera when it is out of view',
           "this._moveCamera(path, {}, false)" in ENGINE and 'framedGraphToViewport' in ENGINE)
 
@@ -106,7 +120,8 @@ console.log(JSON.stringify(out));
     # ── 3. reduced motion ───────────────────────────────────────────────
     check('reduced motion is read from the OS setting',
           "matchMedia('(prefers-reduced-motion: reduce)')" in ENGINE)
-    check('...and it skips the bloom', "!bloomedThisSession && !this._reduced ? 'bloom' : 'static'" in ENGINE)
+    check('...and "Re-run layout" jumps straight to the result',
+          'if (this._reduced) { this._layoutNow(); this._gatherStrays();' in ENGINE)
     check('...the fades', 'fx.dur = this._reduced ? 0 : ms' in ENGINE)
     check('...and the camera flights', 'if (this._reduced) cam.setState(to);' in ENGINE)
 
