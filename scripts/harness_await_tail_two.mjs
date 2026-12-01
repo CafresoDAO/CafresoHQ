@@ -278,6 +278,10 @@ function buildGraphRoom(w, opts = {}) {
     KEPT_LAYOUT: {},
     rememberLayout: () => {},
     readDark: () => false,
+    /* The brain layout and the activity pulses (2026-12-01): which layout is
+       drawn and which notes pulse do not change WHICH map lands either. */
+    layoutRef: { current: 'links' },
+    touchedSince: () => [],
   };
 
   const names = Object.keys(scope);
