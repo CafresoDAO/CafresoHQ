@@ -96,8 +96,16 @@ builder = json.loads((ROOT / 'electron' / 'package.json').read_text(encoding='ut
 for key in ('mac', 'win', 'linux'):
     check(f'electron-builder has a {key} target', key in builder)
 targets = {t['target'] for k in ('mac', 'win', 'linux') for t in builder[k]['target']}
-check('the three installers are a dmg, an NSIS exe and an AppImage',
-      targets == {'dmg', 'nsis', 'AppImage'}, str(targets))
+# The Mac .zip is not something members download: electron-updater on macOS
+# can only install an update from a zip, so it rides along for auto-update.
+check('the three installers are a dmg, an NSIS exe and an AppImage (plus the Mac update zip)',
+      targets == {'dmg', 'zip', 'nsis', 'AppImage'}, str(targets))
+check('the Mac update zip is only built for Mac',
+      {t['target'] for t in builder['mac']['target']} == {'dmg', 'zip'})
+check('the updater is packaged next to main.js', 'updater.js' in builder['files'])
+check('updates come from this repo\'s GitHub Releases, as drafts until published',
+      any(p.get('provider') == 'github' and p.get('repo') == 'CafresoHQ' and p.get('releaseType') == 'draft'
+          for p in builder.get('publish', [])))
 froms = {r['from'] for r in builder['extraResources']}
 check('the app carries the staged office and its own Python',
       froms == {'app-files', 'python-runtime'}, str(froms))

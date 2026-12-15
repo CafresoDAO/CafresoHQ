@@ -55,6 +55,8 @@ window.
 Installers are built by `.github/workflows/desktop-installers.yml`, one job per
 system, and attached to the run as artifacts. Run it from the Actions tab, or
 push a `desktop-v*` tag. It also runs on pull requests that touch `electron/`.
+A version tag (`v1.2.0`) also puts the installers on a draft GitHub Release;
+see [docs/RELEASING.md](../docs/RELEASING.md).
 
 On your own machine, for that machine's system:
 
@@ -76,11 +78,13 @@ machine.
 
 ## Not done yet
 
-- **Signing.** The Mac app is ad-hoc signed and the Windows installer is
-  unsigned, so the first open shows the system's unknown-developer step (Mac:
-  right-click the app and choose Open, or System Settings, Privacy & Security,
-  Open Anyway; Windows: More info, Run anyway). Signing needs an Apple
-  Developer ID and a Windows code-signing certificate, added as repository
-  secrets by the owner.
-- **Updates.** There is no auto-update; a new version is a new download.
+- **Signing.** Off until the owner adds the certificates as repository
+  secrets (list in [docs/RELEASING.md](../docs/RELEASING.md)); each system
+  starts signing by itself once its secrets exist. Until then the Mac app is
+  ad-hoc signed and the Windows installer is unsigned, so the first open
+  shows the system's unknown-developer step (Mac: right-click the app and
+  choose Open, or System Settings, Privacy & Security, Open Anyway; Windows:
+  More info, Run anyway).
+- **Updates on Mac** need a signed build; macOS refuses an update into an
+  unsigned app. Windows and Linux AppImage update without signing.
 - **Linux.** AppImages need FUSE 2 (`libfuse2` on Ubuntu 22.04 and later).

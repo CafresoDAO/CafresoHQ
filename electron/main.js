@@ -13,6 +13,7 @@
  *      Hermes gateway (or note why not). The office never waits on Hermes.
  *   4. Show a splash until /health answers, then open the office.
  *   5. Tray icon: office address, brain status, restart Hermes, logs, quit.
+ *   6. Check GitHub Releases for an update (packaged builds only, updater.js).
  *
  * Logs go to <userData>/logs (office.log, hermes-gateway.log), because an app
  * opened from the Dock or a menu has no terminal to print to.
@@ -28,6 +29,7 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const launcher = require('./launcher');
+const { startAutoUpdate } = require('./updater');
 
 // ─── State ────────────────────────────────────────────────────────────────────
 let mainWindow = null;
@@ -471,6 +473,8 @@ async function boot() {
   }
 
   createTray();
+  // Packaged builds only: looks for a newer published GitHub Release.
+  startAutoUpdate({ getWindow: () => mainWindow });
   if (startHidden) return;
   if (!welcomeDone()) showWelcome();
   else createMainWindow();
