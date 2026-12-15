@@ -1,0 +1,13 @@
+# Python packages installed into the Python that ships inside the desktop app.
+# serve.py itself is standard library only; these are what the office reaches
+# for on a member's own machine.
+#
+# Hermes is the default brain. It is unix-only (its gateway imports termios,
+# pty and fcntl), so the Windows installer leaves it out and the office runs on
+# the other brains it finds there. Same pin as docker/Dockerfile.
+hermes-agent==0.15.1; sys_platform != "win32"
+# The gateway's OpenAI-compatible API server needs aiohttp and the lean
+# hermes-agent wheel does not pull it (see docker/Dockerfile).
+aiohttp; sys_platform != "win32"
+# The Projects terminal on native Windows (pty_server.py).
+pywinpty; sys_platform == "win32"

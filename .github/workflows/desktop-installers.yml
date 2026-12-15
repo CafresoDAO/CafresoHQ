@@ -1,0 +1,94 @@
+name: desktop installers
+
+# Builds the CafresoHQ desktop app as one installer per system, each on its
+# own kind of machine, because the Python inside each installer is native code:
+#
+#   Mac (Apple silicon)  CafresoHQ-<version>-mac-arm64.dmg
+#   Mac (Intel)          CafresoHQ-<version>-mac-x64.dmg
+#   Windows              CafresoHQ-<version>-win-x64.exe
+#   Linux                CafresoHQ-<version>-linux-x86_64.AppImage
+#
+# The installers are uploaded as this run's artifacts. Nothing is published
+# and no signing secrets are used: the Mac app is ad-hoc signed and the
+# Windows installer is unsigned, so both show the system's "unknown
+# developer" step on first open until real certificates are added.
+
+on:
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - 'electron/**'
+      - '.github/workflows/desktop-installers.yml'
+  push:
+    tags:
+      - 'desktop-v*'
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            name: mac-arm64
+            builder: --mac --arm64 -c.mac.identity=-
+            arch: arm64
+          - os: macos-15-intel
+            name: mac-x64
+            builder: --mac --x64 -c.mac.identity=-
+            arch: x64
+          - os: windows-latest
+            name: win-x64
+            builder: --win --x64
+            arch: x64
+          - os: ubuntu-22.04
+            name: linux-x64
+            builder: --linux --x64
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            electron/package-lock.json
+
+      - name: Install the desktop app's build tools
+        working-directory: electron
+        run: npm ci --no-audit --no-fund
+
+      - name: Cache the bundled Python download
+        uses: actions/cache@v4
+        with:
+          path: electron/.cache
+          key: python-${{ matrix.name }}-${{ hashFiles('electron/scripts/prepare.mjs') }}
+
+      - name: Build the UI, stage the office, bundle Python and Hermes
+        working-directory: electron
+        run: node scripts/prepare.mjs --arch=${{ matrix.arch }}
+
+      - name: Check the bundled office starts and answers
+        working-directory: electron
+        shell: bash
+        run: node scripts/smoke-office.mjs
+
+      - name: Package
+        working-directory: electron
+        run: npx electron-builder ${{ matrix.builder }} --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CafresoHQ-${{ matrix.name }}
+          path: |
+            electron/dist/*.dmg
+            electron/dist/*.exe
+            electron/dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 14

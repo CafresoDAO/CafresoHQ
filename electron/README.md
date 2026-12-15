@@ -1,0 +1,86 @@
+# CafresoHQ desktop app
+
+One installer per system. Each one carries everything the office needs, so a
+member installs nothing else first: no Node, no Python, no `npm install`.
+
+| System | File | What is inside |
+|---|---|---|
+| Mac, Apple silicon | `CafresoHQ-<version>-mac-arm64.dmg` | the office, its own Python 3.12, the Hermes brain |
+| Mac, Intel | `CafresoHQ-<version>-mac-x64.dmg` | same |
+| Windows | `CafresoHQ-<version>-win-x64.exe` | the office, its own Python 3.12, the Windows terminal helper |
+| Linux | `CafresoHQ-<version>-linux-x86_64.AppImage` | the office, its own Python 3.12, the Hermes brain |
+
+## Installing
+
+- **Mac:** open the .dmg and drag CafresoHQ into Applications (the window
+  shows an arrow). If it is opened from somewhere else, the app offers once to
+  move itself there.
+- **Windows:** run the .exe. It installs for this user only (no admin
+  password), adds Start menu and desktop shortcuts, and opens CafresoHQ.
+- **Linux:** make the AppImage executable and open it. The welcome window
+  offers to add CafresoHQ to the apps menu.
+
+## What happens when a member opens it
+
+The first time, a short welcome window (`welcome/`) opens once the office is
+up: what is running and where, which brains are ready on this computer (the
+same rule the front desk hires on), how to reach the office from
+ai.cafreso.com, and an optional "open when I sign in" switch, off by default.
+Closing it at any step counts as done; **Welcome and setup…** in the tray
+menu brings it back. Opened at sign-in, the office starts in the tray with no
+window.
+
+1. It picks a port. An office that is already running (the start script, the
+   Mac login agent) is reused. A port some other program holds is skipped:
+   8787 first, then 8788, which ai.cafreso.com finds by itself, then 8789 and
+   up, which the member types once under **Local machine**. The tray menu
+   shows the address.
+2. It starts `serve.py` with its own Python, and starts the Hermes gateway
+   alongside it. The office never waits for Hermes.
+3. When Hermes cannot run, the office keeps going with the other brains it
+   finds (Claude Code, Codex, Gemini, Ollama, LM Studio), and the tray menu
+   says so in a sentence:
+   - Windows: Hermes is unix-only, so it is not included.
+   - Hermes stops: it is restarted up to three times, then reported as
+     stopped, with **Restart Hermes** in the tray menu.
+   - A gateway someone already started is used as it is.
+4. The office's records go in the app's own data folder
+   (`~/Library/Application Support/CafresoHQ`, `%APPDATA%\CafresoHQ`,
+   `~/.config/CafresoHQ`). Hermes keeps using `~/.hermes`, the same place the
+   start script uses. Logs are in the `logs` folder there; the tray menu
+   opens it.
+
+## Building
+
+Installers are built by `.github/workflows/desktop-installers.yml`, one job per
+system, and attached to the run as artifacts. Run it from the Actions tab, or
+push a `desktop-v*` tag. It also runs on pull requests that touch `electron/`.
+
+On your own machine, for that machine's system:
+
+```
+cd electron
+npm ci
+npm run dist:mac      # or dist:win, dist:linux
+```
+
+`scripts/prepare.mjs` does the work before packaging: builds the UI, copies
+the files listed in `app-files.json` into `app-files/`, downloads a
+[python-build-standalone](https://github.com/astral-sh/python-build-standalone)
+Python, checks it against that release's SHA256SUMS, and installs
+`requirements-desktop.txt` into it. `scripts/smoke-office.mjs` then starts the
+staged office with that Python and checks it answers.
+
+`npm start` runs the app from this checkout with the Python already on your
+machine.
+
+## Not done yet
+
+- **Signing.** The Mac app is ad-hoc signed and the Windows installer is
+  unsigned, so the first open shows the system's unknown-developer step (Mac:
+  right-click the app and choose Open, or System Settings, Privacy & Security,
+  Open Anyway; Windows: More info, Run anyway). Signing needs an Apple
+  Developer ID and a Windows code-signing certificate, added as repository
+  secrets by the owner.
+- **Updates.** There is no auto-update; a new version is a new download.
+- **Linux.** AppImages need FUSE 2 (`libfuse2` on Ubuntu 22.04 and later).

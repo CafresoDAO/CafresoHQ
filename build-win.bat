@@ -42,13 +42,10 @@ if %errorlevel% neq 0 (
 )
 echo        OK — node found
 
-REM ── 3. Generate icon ───────────────────────────────────────────────────────
-echo [3/5] Generating icon...
+REM ── 3. Into the desktop app folder ────────────────────────────────────────
+REM The icon now comes from assets\icon-512.png (electron\scripts\prepare.mjs).
+echo [3/5] Preparing...
 cd /d "%~dp0electron"
-%PYTHON% make-icon.py
-if %errorlevel% neq 0 (
-  echo  WARNING: Icon generation failed — build will use default icon.
-)
 
 REM ── 4. Install npm dependencies ────────────────────────────────────────────
 echo [4/5] Installing npm packages (electron + electron-builder)...
@@ -60,8 +57,8 @@ if %errorlevel% neq 0 (
 )
 
 REM ── 5. Build installer ─────────────────────────────────────────────────────
-echo [5/5] Building Windows installer (.exe)...
-npm run build
+echo [5/5] Building Windows installer (.exe) with its own Python...
+npm run dist:win
 if %errorlevel% neq 0 (
   echo  ERROR: electron-builder failed.
   pause
@@ -72,9 +69,9 @@ echo.
 echo  ==========================================
 echo    BUILD COMPLETE
 echo.
-echo    Installer: dist\CafresoHQ Setup.exe
+echo    Installer: electron\dist\CafresoHQ-*-win-x64.exe
 echo  ==========================================
 echo.
 cd /d "%~dp0"
-explorer dist
+explorer electron\dist
 pause
