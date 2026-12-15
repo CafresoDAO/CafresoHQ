@@ -130,9 +130,20 @@ jobs:
           else
             echo "::warning title=Unsigned Mac build::Add MAC_CERT_P12_BASE64 to sign (ad-hoc signed for now)"
             unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
-            SIGN=(-c.mac.identity=-)
+            # No certificate: scripts/adhoc-sign.cjs signs the app locally instead.
+            SIGN=(-c.mac.identity=null)
           fi
           npx electron-builder ${{ matrix.builder }} --publish never "${SIGN[@]}"
+
+      # A Mac app whose signature does not match its contents opens as "damaged".
+      - name: Check the Mac app inside the .dmg is validly signed
+        if: runner.os == 'macOS'
+        working-directory: electron
+        shell: bash
+        run: |
+          VOL=$(hdiutil attach -nobrowse -readonly dist/*.dmg | grep -o '/Volumes/.*')
+          codesign --verify --deep --strict --verbose=2 "$VOL/CafresoHQ.app"
+          hdiutil detach "$VOL"
 
       - name: Package (windows)
         if: runner.os == 'Windows'
