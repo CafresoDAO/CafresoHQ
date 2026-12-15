@@ -73,8 +73,11 @@ def main():
           and "this.renderer.on('afterRender', () => { this._drawLobes(); this._drawPulses(); });" in ENGINE)
 
     check('the view has a Brain switch and remembers it',
-          "persisted.layout === 'brain' ? 'brain' : 'links'" in VIEW and "source, scope, layout });" in VIEW
+          "persisted.layout === 'links' ? 'links' : 'brain'" in VIEW and "source, scope, layout });" in VIEW
           and "e.setLayout(source === 'links' && layout === 'brain' ? 'brain' : 'links')" in VIEW)
+    check('the Library opens as a brain, once for everyone, then keeps their choice',
+          "if (!persisted.brainFirst) { persisted.brainFirst = true; persisted.layout = 'brain'; }" in VIEW
+          and "...persisted, colorMode" in VIEW)
     check('...only for notes, never for the concept map',
           "const brain = sourceRef.current === 'links' && layoutRef.current === 'brain';" in VIEW)
     check('leaving the brain never hands the links map brain coordinates',
