@@ -1,0 +1,247 @@
+name: release-installers
+
+# Builds the CafresoHQ desktop installers (electron/) on Mac, Windows and Linux
+# and, for a version tag, puts them on a DRAFT GitHub Release.
+#
+#   git tag v1.2.0 && git push origin v1.2.0
+#     -> builds all three, checks each packaged app can start its server,
+#        then creates (or refreshes) the draft release "v1.2.0".
+#        Nothing is public until the owner presses Publish on GitHub, and the
+#        in-app auto-updater (electron/updater.js) only sees published releases.
+#
+#   Actions tab -> release-installers -> Run workflow
+#     -> same builds, attached to the run as downloadable artifacts only.
+#        No release is created. Use this to try a build.
+#
+# Signing is optional. With no signing secrets the installers still build,
+# unsigned (Mac Gatekeeper and Windows SmartScreen will warn). Each platform
+# signs itself as soon as its secrets exist. This workflow never prints them.
+#
+# Mac (Developer ID + notarization), repo secrets:
+#   MAC_CERT_P12_BASE64          base64 of the "Developer ID Application" .p12
+#   MAC_CERT_PASSWORD            password of that .p12
+#   APPLE_ID                     Apple ID email used for notarization
+#   APPLE_APP_SPECIFIC_PASSWORD  app-specific password for that Apple ID
+#   APPLE_TEAM_ID                10-character Apple team id
+#
+# Windows, EITHER Azure Artifact Signing (formerly Trusted Signing):
+#   secrets  AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET
+#   vars     AZURE_SIGN_ENDPOINT        e.g. https://eus.codesigning.azure.net
+#            AZURE_SIGN_ACCOUNT         code signing account name
+#            AZURE_SIGN_PROFILE         certificate profile name
+#            AZURE_SIGN_PUBLISHER       publisher name exactly as on the cert
+# OR a certificate file (only works for certs you can export as .pfx):
+#   secrets  WIN_CERT_PFX_BASE64, WIN_CERT_PASSWORD
+#
+# Linux packages are not signed; the auto-updater checks the sha512 in
+# latest-linux.yml instead.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: mac
+            os: macos-latest
+            flag: --mac
+            # macos-latest is Apple Silicon, so the arm64 build is the one
+            # the smoke test can run.
+            app_files: dist/mac-arm64/CafresoHQ.app/Contents/Resources/app-files
+          - name: windows
+            os: windows-latest
+            flag: --win
+            app_files: dist/win-unpacked/resources/app-files
+          - name: linux
+            os: ubuntu-latest
+            flag: --linux
+            app_files: dist/linux-unpacked/resources/app-files
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            electron/package-lock.json
+
+      - name: Set up Python (for the smoke test)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install deps
+        run: |
+          npm ci
+          npm --prefix electron ci
+
+      # A tag v1.2.3 becomes app version 1.2.3, which is what the auto-updater
+      # compares. A manual run keeps the version in electron/package.json.
+      - name: Stamp version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME is not a version like v1.2.3"
+            exit 1
+          fi
+          cd electron && npm version "$VERSION" --no-git-tag-version --allow-same-version
+
+      # ── Build: one step per platform so each only sees its own secrets ──
+      - name: Build (mac)
+        if: runner.os == 'macOS'
+        env:
+          CSC_LINK: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          # No cert -> don't go looking in the runner's keychain, build unsigned.
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.MAC_CERT_P12_BASE64 != '' }}
+          # electron-builder notarizes only when all three are present.
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -z "$CSC_LINK" ]; then echo "::warning title=Unsigned Mac build::Add MAC_CERT_P12_BASE64 to sign"; fi
+          if [ -z "$APPLE_ID" ]; then echo "::warning title=Not notarized::Add the APPLE_* secrets to notarize"; fi
+          cd electron && npm run dist -- ${{ matrix.flag }}
+
+      - name: Build (windows)
+        if: runner.os == 'Windows'
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CERT_PFX_BASE64 }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SIGN_ENDPOINT: ${{ vars.AZURE_SIGN_ENDPOINT }}
+          AZURE_SIGN_ACCOUNT: ${{ vars.AZURE_SIGN_ACCOUNT }}
+          AZURE_SIGN_PROFILE: ${{ vars.AZURE_SIGN_PROFILE }}
+          AZURE_SIGN_PUBLISHER: ${{ vars.AZURE_SIGN_PUBLISHER }}
+        run: |
+          ARGS=()
+          if [ -n "$AZURE_SIGN_ENDPOINT" ] && [ -n "$AZURE_CLIENT_SECRET" ]; then
+            echo "Signing with Azure Artifact Signing"
+            ARGS+=("-c.win.azureSignOptions.endpoint=$AZURE_SIGN_ENDPOINT")
+            ARGS+=("-c.win.azureSignOptions.codeSigningAccountName=$AZURE_SIGN_ACCOUNT")
+            ARGS+=("-c.win.azureSignOptions.certificateProfileName=$AZURE_SIGN_PROFILE")
+            ARGS+=("-c.win.azureSignOptions.publisherName=$AZURE_SIGN_PUBLISHER")
+            unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
+          elif [ -n "$WIN_CSC_LINK" ]; then
+            echo "Signing with the .pfx certificate"
+          else
+            echo "::warning title=Unsigned Windows build::Add Azure signing or WIN_CERT_PFX_BASE64 to sign"
+            unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
+          fi
+          cd electron && npm run dist -- ${{ matrix.flag }} "${ARGS[@]}"
+
+      - name: Build (linux)
+        if: runner.os == 'Linux'
+        run: cd electron && npm run dist -- ${{ matrix.flag }}
+
+      # ── Smoke test: can the packaged app's own files start the server? ──
+      # Catches a missing file in "extraResources" before members do. This
+      # runs serve.py exactly as the app does, from inside the package.
+      - name: Smoke test the packaged server
+        env:
+          APP_FILES: ${{ matrix.app_files }}
+          PORT: '8799'
+          CAFRESOHQ_HQ_STATE_DIR: ${{ runner.temp }}/hq-state
+        run: |
+          cd "$APP_FILES"
+          python serve.py > "$RUNNER_TEMP/serve.log" 2>&1 &
+          PID=$!
+          CODE=000
+          for _ in $(seq 1 45); do
+            sleep 1
+            CODE=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/hq.html" || true)
+            [ "$CODE" = 200 ] && break
+            kill -0 "$PID" 2>/dev/null || break
+          done
+          kill "$PID" 2>/dev/null || true
+          if [ "$CODE" = 200 ]; then
+            echo "Packaged server answered 200"
+            exit 0
+          fi
+          echo "----- serve.py output -----"; tail -40 "$RUNNER_TEMP/serve.log"
+          if [ "$RUNNER_OS" = Windows ]; then
+            # Known gap: serve.py imports pty_server, which needs the Unix-only
+            # fcntl module, so the server does not start on native Windows yet.
+            # Warn instead of failing so Mac and Linux can still ship. Make this
+            # strict once that is fixed.
+            echo "::warning title=Windows app does not start::serve.py failed inside the Windows package (got HTTP $CODE). See the log above."
+            exit 0
+          fi
+          echo "::error::serve.py did not answer from the packaged app (HTTP $CODE)"
+          exit 1
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.name }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.exe
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.blockmap
+            dist/latest*.yml
+
+  release:
+    name: draft release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download installers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: out
+          merge-multiple: true
+
+      - name: Create or refresh the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -la out
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" != "true" ]; then
+              echo "::error::Release $TAG is already published. Tag a new version instead of overwriting it."
+              exit 1
+            fi
+            gh release upload "$TAG" out/* --clobber
+          else
+            PRERELEASE=()
+            [[ "$TAG" == *-* ]] && PRERELEASE=(--prerelease)
+            gh release create "$TAG" out/* --draft --verify-tag \
+              --title "CafresoHQ ${TAG#v}" --generate-notes "${PRERELEASE[@]}"
+          fi

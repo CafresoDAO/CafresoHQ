@@ -1,6 +1,7 @@
 {
   "name": "cafresohq",
   "productName": "CafresoHQ",
+  "desktopName": "cafresohq.desktop",
   "version": "1.0.0",
   "description": "CafresoHQ — AI Agent Command Center",
   "main": "main.js",
@@ -8,21 +9,92 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "prebuild": "npm --prefix .. run build",
-    "build": "electron-builder --win",
-    "prebuild:dir": "npm --prefix .. run build",
-    "build:dir": "electron-builder --win --dir"
+    "icons": "node prepare-icons.js",
+    "predist": "npm --prefix .. run build && node prepare-icons.js",
+    "dist": "electron-builder --publish never",
+    "build": "npm run dist -- --win",
+    "build:mac": "npm run dist -- --mac",
+    "build:linux": "npm run dist -- --linux",
+    "build:dir": "npm run dist -- --dir"
   },
   "build": {
     "appId": "com.cafreso.ai",
     "productName": "CafresoHQ",
     "copyright": "Copyright © 2026 Cafreso",
+    "artifactName": "CafresoHQ-${version}-${os}-${arch}.${ext}",
     "directories": {
-      "output": "../dist"
+      "output": "../dist",
+      "buildResources": "build"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "CafresoDAO",
+        "repo": "CafresoHQ",
+        "releaseType": "draft"
+      }
+    ],
+    "files": [
+      "main.js",
+      "updater.js",
+      "build/icon.png"
+    ],
+    "extraResources": [
+      {
+        "from": "..",
+        "to": "app-files",
+        "filter": [
+          "serve.py",
+          "*.py",
+          "drivers/**",
+          "hq.html",
+          "styles.css",
+          "dist-ui/**",
+          "assets/**",
+          "sw.js",
+          "manifest.webmanifest",
+          "!**/__pycache__/**",
+          "!**/*.pyc"
+        ]
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "entitlements.mac.plist",
+      "entitlementsInherit": "entitlements.mac.plist"
+    },
+    "dmg": {
+      "artifactName": "CafresoHQ-${version}-mac-${arch}.${ext}"
     },
     "win": {
-      "target": [{ "target": "nsis", "arch": ["x64"] }],
-      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
       "requestedExecutionLevel": "asInvoker"
     },
     "nsis": {
@@ -32,29 +104,46 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "CafresoHQ",
-      "installerIcon": "build/icon.ico",
-      "uninstallerIcon": "build/icon.ico",
-      "license": null
+      "artifactName": "CafresoHQ-${version}-windows-setup.${ext}"
     },
-    "files": ["main.js", "build/icon.png"],
-    "extraResources": [
-      {
-        "from": "..",
-        "to": "app-files",
-        "filter": [
-          "serve.py",
-          "hq.html",
-          "styles.css",
-          "dist-ui/**",
-          "assets/**",
-          "sw.js",
-          "manifest.webmanifest"
-        ]
-      }
-    ]
+    "linux": {
+      "executableName": "cafresohq",
+      "syncDesktopName": true,
+      "icon": "build/icon.png",
+      "category": "Office",
+      "synopsis": "AI Agent Command Center",
+      "maintainer": "Cafreso",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "deb": {
+      "depends": [
+        "python3"
+      ]
+    }
   },
   "devDependencies": {
     "electron": "^35.0.0",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "homepage": "https://github.com/CafresoDAO/CafresoHQ",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/CafresoDAO/CafresoHQ.git"
   }
 }

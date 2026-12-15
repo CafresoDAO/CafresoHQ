@@ -9,6 +9,7 @@
  *   5. Show a branded loading splash while polling the HTTP server
  *   6. Navigate the main BrowserWindow to the app URL
  *   7. Install a system-tray icon so the app persists after window close
+ *   8. Check GitHub Releases for an update (packaged builds only, see updater.js)
  */
 
 const {
@@ -20,6 +21,7 @@ const path  = require('path');
 const net   = require('net');
 const http  = require('http');
 const fs    = require('fs');
+const { startAutoUpdate } = require('./updater');
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 const PORT    = 8787;
@@ -98,9 +100,8 @@ function getServeDir() {
 }
 
 function getIconPath() {
-  if (app.isPackaged) {
-    return path.join(process.resourcesPath, 'app-files', 'build', 'icon.png');
-  }
+  // build/icon.png ships inside the app bundle ("files" in package.json), so
+  // the same relative path works packaged and in a checkout.
   return path.join(__dirname, 'build', 'icon.png');
 }
 
@@ -343,6 +344,7 @@ if (!gotLock) {
 
     createMainWindow();
     createTray();
+    startAutoUpdate({ getWindow: () => mainWindow });
   });
 
   app.on('window-all-closed', e => {

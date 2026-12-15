@@ -43,11 +43,11 @@ if %errorlevel% neq 0 (
 echo        OK — node found
 
 REM ── 3. Generate icon ───────────────────────────────────────────────────────
-echo [3/5] Generating icon...
+echo [3/5] Preparing icon...
 cd /d "%~dp0electron"
-%PYTHON% make-icon.py
+node prepare-icons.js
 if %errorlevel% neq 0 (
-  echo  WARNING: Icon generation failed — build will use default icon.
+  echo  WARNING: Icon preparation failed — build will use default icon.
 )
 
 REM ── 4. Install npm dependencies ────────────────────────────────────────────
@@ -72,7 +72,7 @@ echo.
 echo  ==========================================
 echo    BUILD COMPLETE
 echo.
-echo    Installer: dist\CafresoHQ Setup.exe
+echo    Installer: dist\CafresoHQ-VERSION-windows-setup.exe
 echo  ==========================================
 echo.
 cd /d "%~dp0"
