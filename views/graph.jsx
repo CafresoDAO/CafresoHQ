@@ -123,6 +123,10 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
      its own colour and a legend, so the map reads at a glance. Applied once;
      a boss who then picks Plain keeps Plain. */
   if (persisted.look !== 'obsidian-groups') { persisted.look = 'obsidian-groups'; if (persisted.colorMode === 'plain' || !persisted.colorMode) persisted.colorMode = 'folder'; }
+  /* Brain first (2026-12-15): the Library opens as a brain, like Claude's office graph.
+     Every save since 2026-12-01 wrote layout 'links' whether or not anyone chose it,
+     so everyone starts on the brain once; a boss who then picks the links map keeps it. */
+  if (!persisted.brainFirst) { persisted.brainFirst = true; persisted.layout = 'brain'; }
 
   const [colorMode, setColorMode] = useSV(persisted.colorMode || 'community');
   const [localMode, setLocalMode] = useSV(persisted.localMode || 'global');
@@ -162,8 +166,10 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
   const scopeRef = React.useRef(scope); scopeRef.current = scope;
   const filterRef = React.useRef(filter); filterRef.current = filter;
   const colorModeRef = React.useRef(colorMode); colorModeRef.current = colorMode;
-  // 'links' is the map by what links to what; 'brain' puts each note in a lobe by its kind
-  const [layout, setLayout] = useSV(persisted.layout === 'brain' ? 'brain' : 'links');
+  // 'links' is the map by what links to what; 'brain' puts each note in a lobe by its kind.
+  // The brain is what the Library opens on, like Claude's office graph; the links map is
+  // kept only once someone has switched to it.
+  const [layout, setLayout] = useSV(persisted.layout === 'links' ? 'links' : 'brain');
   const layoutRef = React.useRef(layout); layoutRef.current = layout;
   const [replaying, setReplaying] = useSV(null);   // { shown, total, at } while the Library replays
   const localModeRef = React.useRef(localMode); localModeRef.current = localMode;
