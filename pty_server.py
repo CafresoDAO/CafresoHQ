@@ -8,7 +8,13 @@ resolvers) exactly as before. serve.py injects _client_path and _RUNTIME_ENV
 after import.
 """
 import base64
-import fcntl
+try:
+    # Unix-only. Its one module-level use (the resize on reconnect) is on the
+    # non-Windows branch; native Windows uses pywinpty. Importing it bare made
+    # serve.py die on Windows with ModuleNotFoundError before it served a byte.
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
 import hashlib
 import json
 import re

@@ -1,29 +1,26 @@
 {
   "name": "cafresohq",
   "productName": "CafresoHQ",
-  "desktopName": "cafresohq.desktop",
   "version": "1.0.0",
-  "description": "CafresoHQ — AI Agent Command Center",
+  "description": "CafresoHQ — your own office, on your own machine",
   "main": "main.js",
   "author": "Cafreso",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "icons": "node prepare-icons.js",
-    "predist": "npm --prefix .. run build && node prepare-icons.js",
-    "dist": "electron-builder --publish never",
-    "build": "npm run dist -- --win",
-    "build:mac": "npm run dist -- --mac",
-    "build:linux": "npm run dist -- --linux",
-    "build:dir": "npm run dist -- --dir"
+    "prepare-app": "node scripts/prepare.mjs",
+    "dist:mac": "node scripts/prepare.mjs && electron-builder --mac --publish never",
+    "dist:win": "node scripts/prepare.mjs && electron-builder --win --publish never",
+    "dist:linux": "node scripts/prepare.mjs && electron-builder --linux --publish never",
+    "dist:dir": "node scripts/prepare.mjs && electron-builder --dir --publish never"
   },
   "build": {
-    "appId": "com.cafreso.ai",
+    "appId": "com.cafreso.hq",
     "productName": "CafresoHQ",
     "copyright": "Copyright © 2026 Cafreso",
     "artifactName": "CafresoHQ-${version}-${os}-${arch}.${ext}",
     "directories": {
-      "output": "../dist",
+      "output": "dist",
       "buildResources": "build"
     },
     "publish": [
@@ -36,54 +33,62 @@
     ],
     "files": [
       "main.js",
+      "launcher.js",
       "updater.js",
+      "welcome/**",
       "build/icon.png"
     ],
     "extraResources": [
       {
-        "from": "..",
-        "to": "app-files",
+        "from": "app-files",
+        "to": "app-files"
+      },
+      {
+        "from": "python-runtime",
+        "to": "python",
         "filter": [
-          "serve.py",
-          "*.py",
-          "drivers/**",
-          "hq.html",
-          "styles.css",
-          "dist-ui/**",
-          "assets/**",
-          "sw.js",
-          "manifest.webmanifest",
-          "!**/__pycache__/**",
-          "!**/*.pyc"
+          "**/*",
+          "!**/__pycache__/*.opt-*.pyc"
         ]
       }
     ],
     "mac": {
-      "category": "public.app-category.productivity",
-      "icon": "build/icon.png",
       "target": [
         {
-          "target": "dmg",
-          "arch": [
-            "x64",
-            "arm64"
-          ]
+          "target": "dmg"
         },
         {
-          "target": "zip",
-          "arch": [
-            "x64",
-            "arm64"
-          ]
+          "target": "zip"
         }
       ],
-      "hardenedRuntime": true,
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.png",
+      "hardenedRuntime": false,
       "gatekeeperAssess": false,
       "entitlements": "entitlements.mac.plist",
       "entitlementsInherit": "entitlements.mac.plist"
     },
     "dmg": {
-      "artifactName": "CafresoHQ-${version}-mac-${arch}.${ext}"
+      "title": "CafresoHQ",
+      "background": "resources/dmg-background.png",
+      "window": {
+        "width": 540,
+        "height": 380
+      },
+      "iconSize": 96,
+      "contents": [
+        {
+          "x": 140,
+          "y": 190,
+          "type": "file"
+        },
+        {
+          "x": 400,
+          "y": 190,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
     },
     "win": {
       "target": [
@@ -98,45 +103,28 @@
       "requestedExecutionLevel": "asInvoker"
     },
     "nsis": {
-      "oneClick": false,
+      "oneClick": true,
       "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "CafresoHQ",
-      "artifactName": "CafresoHQ-${version}-windows-setup.${ext}"
+      "runAfterFinish": true
     },
     "linux": {
-      "executableName": "cafresohq",
-      "syncDesktopName": true,
-      "icon": "build/icon.png",
-      "category": "Office",
-      "synopsis": "AI Agent Command Center",
-      "maintainer": "Cafreso",
       "target": [
         {
-          "target": "AppImage",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "deb",
-          "arch": [
-            "x64"
-          ]
+          "target": "AppImage"
         }
-      ]
-    },
-    "deb": {
-      "depends": [
-        "python3"
-      ]
+      ],
+      "category": "Office",
+      "icon": "build/icon.png",
+      "executableName": "cafresohq",
+      "synopsis": "Your own CafresoHQ office"
     }
   },
   "devDependencies": {
     "electron": "^35.0.0",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^25.1.8"
   },
   "dependencies": {
     "electron-updater": "^6.8.11"

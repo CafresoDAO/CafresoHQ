@@ -61,3 +61,8 @@ worker.env
 
 worker-standalone.env
 frontend/
+
+# ── Desktop app build inputs (electron/scripts/prepare.mjs) ──
+electron/app-files/
+electron/python-runtime/
+electron/.cache/

@@ -1,0 +1,231 @@
+name: desktop installers
+
+# Builds the CafresoHQ desktop app as one installer per system, each on its
+# own kind of machine, because the Python inside each installer is native code:
+#
+#   Mac (Apple silicon)  CafresoHQ-<version>-mac-arm64.dmg
+#   Mac (Intel)          CafresoHQ-<version>-mac-x64.dmg
+#   Windows              CafresoHQ-<version>-win-x64.exe
+#   Linux                CafresoHQ-<version>-linux-x86_64.AppImage
+#
+# The installers are uploaded as this run's artifacts. A version tag (v1.2.3)
+# also puts them on a DRAFT GitHub Release: nothing is public until the owner
+# presses Publish, and the in-app updater (electron/updater.js) only sees
+# published releases. See docs/RELEASING.md.
+#
+# Signing switches on per system once its secrets exist (never printed):
+#   Mac      MAC_CERT_P12_BASE64, MAC_CERT_PASSWORD, and for notarization
+#            APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID
+#   Windows  Azure Artifact Signing: secrets AZURE_TENANT_ID, AZURE_CLIENT_ID,
+#            AZURE_CLIENT_SECRET + variables AZURE_SIGN_ENDPOINT,
+#            AZURE_SIGN_ACCOUNT, AZURE_SIGN_PROFILE, AZURE_SIGN_PUBLISHER
+#            or a .pfx: WIN_CERT_PFX_BASE64, WIN_CERT_PASSWORD
+# Without them the Mac app is ad-hoc signed and the Windows installer is
+# unsigned, so both show the system's "unknown developer" step on first open.
+
+on:
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - 'electron/**'
+      - '.github/workflows/desktop-installers.yml'
+  push:
+    tags:
+      - 'desktop-v*'   # build only
+      - 'v*'           # build + draft release
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-installers-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            name: mac-arm64
+            builder: --mac --arm64
+            arch: arm64
+          - os: macos-15-intel
+            name: mac-x64
+            builder: --mac --x64
+            arch: x64
+          - os: windows-latest
+            name: win-x64
+            builder: --win --x64
+            arch: x64
+          - os: ubuntu-22.04
+            name: linux-x64
+            builder: --linux --x64
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            electron/package-lock.json
+
+      - name: Install the desktop app's build tools
+        working-directory: electron
+        run: npm ci --no-audit --no-fund
+
+      - name: Cache the bundled Python download
+        uses: actions/cache@v4
+        with:
+          path: electron/.cache
+          key: python-${{ matrix.name }}-${{ hashFiles('electron/scripts/prepare.mjs') }}
+
+      - name: Build the UI, stage the office, bundle Python and Hermes
+        working-directory: electron
+        run: node scripts/prepare.mjs --arch=${{ matrix.arch }}
+
+      - name: Check the bundled office starts and answers
+        working-directory: electron
+        shell: bash
+        run: node scripts/smoke-office.mjs
+
+      # A tag v1.2.3 becomes app version 1.2.3, which the updater compares.
+      - name: Stamp version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: electron
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME is not a version like v1.2.3"
+            exit 1
+          fi
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+
+      # One step per system so each only sees its own signing secrets.
+      - name: Package (mac)
+        if: runner.os == 'macOS'
+        working-directory: electron
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          # electron-builder notarizes only when all three are present.
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          SIGN=()
+          if [ -n "$CSC_LINK" ]; then
+            echo "Signing with the Developer ID certificate"
+            SIGN=(-c.mac.hardenedRuntime=true)
+            [ -z "$APPLE_ID" ] && echo "::warning title=Not notarized::Add the APPLE_* secrets to notarize"
+          else
+            echo "::warning title=Unsigned Mac build::Add MAC_CERT_P12_BASE64 to sign (ad-hoc signed for now)"
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+            SIGN=(-c.mac.identity=-)
+          fi
+          npx electron-builder ${{ matrix.builder }} --publish never "${SIGN[@]}"
+
+      - name: Package (windows)
+        if: runner.os == 'Windows'
+        working-directory: electron
+        shell: bash
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CERT_PFX_BASE64 }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SIGN_ENDPOINT: ${{ vars.AZURE_SIGN_ENDPOINT }}
+          AZURE_SIGN_ACCOUNT: ${{ vars.AZURE_SIGN_ACCOUNT }}
+          AZURE_SIGN_PROFILE: ${{ vars.AZURE_SIGN_PROFILE }}
+          AZURE_SIGN_PUBLISHER: ${{ vars.AZURE_SIGN_PUBLISHER }}
+        run: |
+          SIGN=()
+          if [ -n "$AZURE_SIGN_ENDPOINT" ] && [ -n "$AZURE_CLIENT_SECRET" ]; then
+            echo "Signing with Azure Artifact Signing"
+            SIGN+=("-c.win.azureSignOptions.endpoint=$AZURE_SIGN_ENDPOINT")
+            SIGN+=("-c.win.azureSignOptions.codeSigningAccountName=$AZURE_SIGN_ACCOUNT")
+            SIGN+=("-c.win.azureSignOptions.certificateProfileName=$AZURE_SIGN_PROFILE")
+            SIGN+=("-c.win.azureSignOptions.publisherName=$AZURE_SIGN_PUBLISHER")
+            unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
+          elif [ -n "$WIN_CSC_LINK" ]; then
+            echo "Signing with the .pfx certificate"
+          else
+            echo "::warning title=Unsigned Windows build::Add Azure signing or WIN_CERT_PFX_BASE64 to sign"
+            unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
+          fi
+          npx electron-builder ${{ matrix.builder }} --publish never "${SIGN[@]}"
+
+      - name: Package (linux)
+        if: runner.os == 'Linux'
+        working-directory: electron
+        run: npx electron-builder ${{ matrix.builder }} --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CafresoHQ-${{ matrix.name }}
+          # The .zip, .blockmap and latest*.yml files feed the auto-updater.
+          # Each Mac job writes its own latest-mac.yml; the release job joins
+          # the two.
+          path: |
+            electron/dist/*.dmg
+            electron/dist/*.zip
+            electron/dist/*.exe
+            electron/dist/*.AppImage
+            electron/dist/*.blockmap
+            electron/dist/latest*.yml
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: draft release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download installers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: CafresoHQ-*
+          path: parts
+
+      # Both Mac jobs write a latest-mac.yml naming only their own arch. The
+      # updater picks its arch from one file, so join them into one.
+      - name: Collect files and join the Mac update feed
+        run: |
+          mkdir out
+          node .github/scripts/join-mac-feed.mjs parts/CafresoHQ-mac-arm64/latest-mac.yml parts/CafresoHQ-mac-x64/latest-mac.yml > out/latest-mac.yml
+          find parts -type f ! -name latest-mac.yml -exec cp {} out/ \;
+          ls -la out
+
+      - name: Create or refresh the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" != "true" ]; then
+              echo "::error::Release $TAG is already published. Tag a new version instead of overwriting it."
+              exit 1
+            fi
+            gh release upload "$TAG" out/* --clobber
+          else
+            PRERELEASE=()
+            [[ "$TAG" == *-* ]] && PRERELEASE=(--prerelease)
+            gh release create "$TAG" out/* --draft --verify-tag \
+              --title "CafresoHQ ${TAG#v}" --generate-notes "${PRERELEASE[@]}"
+          fi
