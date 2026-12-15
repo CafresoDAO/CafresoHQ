@@ -12,6 +12,11 @@
 ///   topUp(projectId, cycles)             from the budget
 ///   status(projectId)                    cycles, burn per day, module hash, snapshot age
 ///
+/// A project can hold more than one canister (a backend, a frontend, a helper…). Its first canister
+/// is role "main", and the calls above act on it. addCanister(projectId, role, cycles) adds another
+/// (same budget, same controllers), and installRole / rollbackRole / confirmRole / topUpRole /
+/// statusRole act on one canister by role; canistersOf(projectId) lists them all, main first.
+///
 /// - Only canisters this factory made, for that agent, can be touched. Cafreso's own core canisters
 ///   are never created here, so they are never factory-managed: their deploys stay human.
 /// - Money: an owner's balance is cycles they deposited; a budget is a cap on what one agent may
@@ -101,6 +106,31 @@ actor class CfFactory(init : {
     moduleHash : ?Blob;
     memorySize : Nat;
   };
+  /// One canister of a project. Role "main" is the project's own canister: its fields live on the
+  /// Project record itself (so projects made before roles existed are unchanged), and the others live
+  /// in `parts`.
+  public type Part = {
+    role : Text;
+    canisterId : Principal;
+    createdAt : Int;
+    installs : Nat;
+    lastInstallAt : ?Int;
+    snapshotId : ?Blob;
+    snapshotAt : ?Int;
+    unconfirmed : Bool;
+    cyclesSpent : Nat;
+  };
+  public type PartStatus = {
+    projectId : Nat;
+    part : Part;
+    running : Text;
+    cycles : Nat;
+    burnPerDay : Nat;
+    daysLeft : Nat;
+    moduleHash : ?Blob;
+    memorySize : Nat;
+  };
+  public type AddResult = { #ok : { projectId : Nat; role : Text; canisterId : Principal }; #err : Text };
   public type InstallMode = { #install; #upgrade; #upgradeKeepMemory };
   public type Result = { #ok : Nat; #err : Text };
   public type CreateResult = { #ok : { projectId : Nat; canisterId : Principal }; #err : Text };
@@ -110,6 +140,8 @@ actor class CfFactory(init : {
   let MAX_WASM : Nat = 1_900_000;
   let MAX_ARG : Nat = 100_000;
   let MAX_PROJECTS_PER_OWNER : Nat = 100;
+  let MAX_CANISTERS_PER_PROJECT : Nat = 8;   // main and up to 7 more
+  let MAIN : Text = "main";
 
   // ── State ────────────────────────────────────────────────────────────────
   let pMap = OrderedMap.Make<Principal>(Principal.compare);
@@ -127,6 +159,7 @@ actor class CfFactory(init : {
   stable var owed : Nat = 0;                                                          // sum of all owner balances
   stable var feesTaken : Nat = 0;                                                     // op fees: the factory's own running costs
   stable var pendingCreates : OrderedMap.Map<Principal, Nat> = pMap.empty();          // agent -> creates in flight
+  stable var parts : OrderedMap.Map<Nat, [Part]> = natMap.empty();                    // projectId -> its canisters other than main
 
   // ── Helpers ──────────────────────────────────────────────────────────────
   func now() : Int { Time.now() };
@@ -237,6 +270,45 @@ actor class CfFactory(init : {
   };
   func unlock(id : Nat) { busy := natMap.delete(busy, id) };
   func save(p : Project) { projects := natMap.put(projects, p.id, p) };
+
+  // ── A project's canisters, by role ───────────────────────────────────────
+  func roleName(t : Text) : Bool { t.size() <= 20 and plainName(t) };
+  func extrasOf(id : Nat) : [Part] { switch (natMap.get(parts, id)) { case (?xs) xs; case null [] } };
+  func mainPart(p : Project) : Part {
+    {
+      role = MAIN; canisterId = p.canisterId; createdAt = p.createdAt; installs = p.installs;
+      lastInstallAt = p.lastInstallAt; snapshotId = p.snapshotId; snapshotAt = p.snapshotAt;
+      unconfirmed = p.unconfirmed; cyclesSpent = p.cyclesSpent;
+    };
+  };
+  /// The project's canister with this role, as stored now.
+  func partOf(p : Project, role : Text) : ?Part {
+    if (role == MAIN) return ?mainPart(reread(p));
+    for (x in extrasOf(p.id).vals()) { if (x.role == role) return ?x };
+    null;
+  };
+  func rereadPart(p : Project, x : Part) : Part { switch (partOf(p, x.role)) { case (?cur) cur; case null x } };
+  /// Store a canister's record. For main that is the Project record's own fields, so a project
+  /// with one canister is stored exactly as before roles existed.
+  func savePart(p : Project, x : Part) {
+    if (x.role == MAIN) {
+      let cur = reread(p);
+      save({
+        cur with installs = x.installs; lastInstallAt = x.lastInstallAt; snapshotId = x.snapshotId;
+        snapshotAt = x.snapshotAt; unconfirmed = x.unconfirmed; cyclesSpent = x.cyclesSpent;
+      });
+    } else {
+      parts := natMap.put(parts, p.id, Array.map<Part, Part>(extrasOf(p.id), func(y : Part) : Part { if (y.role == x.role) x else y }));
+    };
+  };
+  /// The project and its canister with that role, if the caller is the project's agent or owner.
+  func minePart(caller : Principal, projectId : Nat, role : Text) : { #ok : (Project, Part); #err : Text } {
+    let p = switch (mine(caller, projectId)) { case (?p) p; case null return #err("not your project") };
+    switch (partOf(p, role)) {
+      case (?x) #ok((p, x));
+      case null #err("this project has no canister with role \"" # clip(role, 20) # "\"");
+    };
+  };
 
   // ── Owner ────────────────────────────────────────────────────────────────
   /// Attach cycles to this call (from a cycles wallet or a canister); they are credited to the caller.
@@ -362,59 +434,68 @@ actor class CfFactory(init : {
   /// #install on an empty canister; #upgrade (or #upgradeKeepMemory, for Motoko persistent actors)
   /// stops the canister, takes a snapshot, installs, and starts it again.
   public shared ({ caller }) func install(projectId : Nat, wasm : Blob, arg : Blob, mode : InstallMode) : async Result {
-    let p = switch (mine(caller, projectId)) { case (?p) p; case null return #err("not your project") };
+    await doInstall(caller, projectId, MAIN, wasm, arg, mode);
+  };
+
+  /// install() for one canister of the project, by role ("main" is the project's own canister).
+  public shared ({ caller }) func installRole(projectId : Nat, role : Text, wasm : Blob, arg : Blob, mode : InstallMode) : async Result {
+    await doInstall(caller, projectId, role, wasm, arg, mode);
+  };
+
+  func doInstall(caller : Principal, projectId : Nat, role : Text, wasm : Blob, arg : Blob, mode : InstallMode) : async Result {
+    let (p, u) = switch (minePart(caller, projectId, role)) { case (#ok(pu)) pu; case (#err(e)) return #err(e) };
     switch (agentGate(caller, p)) { case (?why) return #err(why); case null {} };
     if (wasm.size() == 0 or wasm.size() > MAX_WASM) return #err("wasm: 1 byte to 1.9 MB");
     if (arg.size() > MAX_ARG) return #err("arg too large");
     if (not lock(projectId)) return #err("another operation on this project is running");
     switch (opFee(caller, p.owner, p.agent)) { case (?why) { unlock(projectId); return #err(why) }; case null {} };
-    let result = await installLocked(p, wasm, arg, mode);
+    let result = await installLocked(p, u, wasm, arg, mode);
     unlock(projectId);
     result;
   };
 
-  func installLocked(p : Project, wasm : Blob, arg : Blob, mode : InstallMode) : async Result {
+  func installLocked(p : Project, u : Part, wasm : Blob, arg : Blob, mode : InstallMode) : async Result {
     switch (mode) {
       case (#install) {
-        if (p.installs > 0) return #err("already installed: use #upgrade");
-        try { await ic.install_code({ mode = #install; canister_id = p.canisterId; wasm_module = wasm; arg }) }
+        if (u.installs > 0) return #err("already installed: use #upgrade");
+        try { await ic.install_code({ mode = #install; canister_id = u.canisterId; wasm_module = wasm; arg }) }
         catch (e) { return #err("install failed: " # Error.message(e)) };
-        save({ reread(p) with installs = 1; lastInstallAt = ?now() });
+        savePart(p, { rereadPart(p, u) with installs = 1; lastInstallAt = ?now() });
         #ok(1);
       };
       case (#upgrade or #upgradeKeepMemory) {
-        if (p.installs == 0) return #err("nothing installed yet: use #install");
+        if (u.installs == 0) return #err("nothing installed yet: use #install");
         // The snapshot is the last CONFIRMED version. Replacing it with a snapshot of an unconfirmed
         // upgrade would leave rollback restoring the broken state, so confirm (or roll back) first.
-        if (p.unconfirmed) return #err("the last upgrade isn't confirmed: call confirm() if it works, or rollback()");
-        let st = try { await ic.canister_status({ canister_id = p.canisterId }) } catch (e) { return #err("status failed: " # Error.message(e)) };
+        if (u.unconfirmed) return #err("the last upgrade isn't confirmed: call confirm() if it works, or rollback()");
+        let st = try { await ic.canister_status({ canister_id = u.canisterId }) } catch (e) { return #err("status failed: " # Error.message(e)) };
         if (st.cycles < init.minUpgradeCycles) return #err("the canister has " # Nat.toText(st.cycles) # " cycles; top it up before upgrading");
-        try { await ic.stop_canister({ canister_id = p.canisterId }) } catch (e) {
-          let note = await restart(p.canisterId);
+        try { await ic.stop_canister({ canister_id = u.canisterId }) } catch (e) {
+          let note = await restart(u.canisterId);
           return #err("stop failed, nothing installed: " # Error.message(e) # "." # note);
         };
         let snap = try {
-          await ic.take_canister_snapshot({ canister_id = p.canisterId; replace_snapshot = p.snapshotId });
+          await ic.take_canister_snapshot({ canister_id = u.canisterId; replace_snapshot = u.snapshotId });
         } catch (e) {
-          let note = await restart(p.canisterId);
+          let note = await restart(u.canisterId);
           return #err("snapshot failed, nothing installed: " # Error.message(e) # "." # note);
         };
-        save({ reread(p) with snapshotId = ?snap.id; snapshotAt = ?now() });
+        savePart(p, { rereadPart(p, u) with snapshotId = ?snap.id; snapshotAt = ?now() });
         let m : Mode = switch (mode) { case (#upgradeKeepMemory) #upgrade(?{ wasm_memory_persistence = ?#keep }); case _ #upgrade(null) };
         // Keep the IC's own reason: without it an agent can only guess why mainnet refused (2026-11-25,
         // ckbat-boost ships 3-7 all said just "rejected").
         var rejected : ?Text = null;
         try {
-          await ic.install_code({ mode = m; canister_id = p.canisterId; wasm_module = wasm; arg });
+          await ic.install_code({ mode = m; canister_id = u.canisterId; wasm_module = wasm; arg });
         } catch (e) { rejected := ?clip(Error.message(e), REJECT_MAX) };
         // An upgrade that traps leaves the old code in place; start it again either way.
-        let note = await restart(p.canisterId);
+        let note = await restart(u.canisterId);
         switch (rejected) {
           case (?why) return #err("the upgrade was rejected; the old code is still running, and the snapshot is kept. The IC said: " # why # note);
           case null {};
         };
-        let cur = reread(p);
-        save({ cur with installs = cur.installs + 1; lastInstallAt = ?now(); unconfirmed = true });
+        let cur = rereadPart(p, u);
+        savePart(p, { cur with installs = cur.installs + 1; lastInstallAt = ?now(); unconfirmed = true });
         if (note != "") return #err("upgraded, but:" # note);
         #ok(cur.installs + 1);
       };
@@ -423,27 +504,45 @@ actor class CfFactory(init : {
 
   /// Restore the snapshot taken before the last upgrade: stop, load, start.
   public shared ({ caller }) func rollback(projectId : Nat) : async Result {
-    let p = switch (mine(caller, projectId)) { case (?p) p; case null return #err("not your project") };
+    await doRollback(caller, projectId, MAIN);
+  };
+
+  /// rollback() for one canister of the project, by role.
+  public shared ({ caller }) func rollbackRole(projectId : Nat, role : Text) : async Result {
+    await doRollback(caller, projectId, role);
+  };
+
+  func doRollback(caller : Principal, projectId : Nat, role : Text) : async Result {
+    let (p, u) = switch (minePart(caller, projectId, role)) { case (#ok(pu)) pu; case (#err(e)) return #err(e) };
     switch (agentGate(caller, p)) { case (?why) return #err(why); case null {} };
-    let snap = switch (p.snapshotId) { case (?s) s; case null return #err("no snapshot yet (one is taken before each upgrade)") };
+    let snap = switch (u.snapshotId) { case (?s) s; case null return #err("no snapshot yet (one is taken before each upgrade)") };
     if (not lock(projectId)) return #err("another operation on this project is running");
     switch (opFee(caller, p.owner, p.agent)) { case (?why) { unlock(projectId); return #err(why) }; case null {} };
     let r : Result = try {
-      await ic.stop_canister({ canister_id = p.canisterId });
-      await ic.load_canister_snapshot({ canister_id = p.canisterId; snapshot_id = snap });
-      save({ reread(p) with unconfirmed = false });
+      await ic.stop_canister({ canister_id = u.canisterId });
+      await ic.load_canister_snapshot({ canister_id = u.canisterId; snapshot_id = snap });
+      savePart(p, { rereadPart(p, u) with unconfirmed = false });
       #ok(p.id);
     } catch (e) { #err("rollback failed: " # Error.message(e)) };
-    let note = await restart(p.canisterId);
+    let note = await restart(u.canisterId);
     unlock(projectId);
     switch (r) { case (#ok(id)) { if (note != "") #err("rolled back, but:" # note) else #ok(id) }; case (#err(e)) #err(e # note) };
   };
 
   /// The agent (or owner) says the last upgrade works. The next upgrade may then snapshot it.
   public shared ({ caller }) func confirm(projectId : Nat) : async Result {
-    let p = switch (mine(caller, projectId)) { case (?p) p; case null return #err("not your project") };
-    if (not p.unconfirmed) return #err("nothing to confirm");
-    save({ p with unconfirmed = false });
+    doConfirm(caller, projectId, MAIN);
+  };
+
+  /// confirm() for one canister of the project, by role.
+  public shared ({ caller }) func confirmRole(projectId : Nat, role : Text) : async Result {
+    doConfirm(caller, projectId, role);
+  };
+
+  func doConfirm(caller : Principal, projectId : Nat, role : Text) : Result {
+    let (p, u) = switch (minePart(caller, projectId, role)) { case (#ok(pu)) pu; case (#err(e)) return #err(e) };
+    if (not u.unconfirmed) return #err("nothing to confirm");
+    savePart(p, { u with unconfirmed = false });
     #ok(projectId);
   };
 
@@ -456,15 +555,24 @@ actor class CfFactory(init : {
   };
 
   public shared ({ caller }) func topUp(projectId : Nat, cycles : Nat) : async Result {
-    let p = switch (mine(caller, projectId)) { case (?p) p; case null return #err("not your project") };
+    await doTopUp(caller, projectId, MAIN, cycles);
+  };
+
+  /// topUp() for one canister of the project, by role.
+  public shared ({ caller }) func topUpRole(projectId : Nat, role : Text, cycles : Nat) : async Result {
+    await doTopUp(caller, projectId, role, cycles);
+  };
+
+  func doTopUp(caller : Principal, projectId : Nat, role : Text, cycles : Nat) : async Result {
+    let (p, u) = switch (minePart(caller, projectId, role)) { case (#ok(pu)) pu; case (#err(e)) return #err(e) };
     if (cycles == 0) return #err("cycles must be above 0");
     switch (charge(p.owner, p.agent, cycles)) { case (?why) return #err(why); case null {} };
     try {
       Cycles.add<system>(cycles);
-      await ic.deposit_cycles({ canister_id = p.canisterId });
+      await ic.deposit_cycles({ canister_id = u.canisterId });
       let back = Cycles.refunded();
       creditBack(p.owner, p.agent, back);
-      switch (natMap.get(projects, p.id)) { case (?cur) save({ cur with cyclesSpent = cur.cyclesSpent + cycles - back }); case null {} };
+      switch (partOf(p, role)) { case (?cur) savePart(p, { cur with cyclesSpent = cur.cyclesSpent + cycles - back }); case null {} };
       #ok(cycles - back);
     } catch (e) {
       creditBack(p.owner, p.agent, Cycles.refunded());
@@ -486,6 +594,61 @@ actor class CfFactory(init : {
         moduleHash = s.module_hash; memorySize = s.memory_size;
       });
     } catch (e) { #err("status failed: " # Error.message(e)) };
+  };
+
+  /// status() for one canister of the project, by role.
+  public shared ({ caller }) func statusRole(projectId : Nat, role : Text) : async { #ok : PartStatus; #err : Text } {
+    let (p, u) = switch (minePart(caller, projectId, role)) { case (#ok(pu)) pu; case (#err(e)) return #err(e) };
+    switch (agentGate(caller, p)) { case (?why) return #err(why); case null {} };
+    switch (opFee(caller, p.owner, p.agent)) { case (?why) return #err(why); case null {} };
+    try {
+      let s = await ic.canister_status({ canister_id = u.canisterId });
+      let burn = s.idle_cycles_burned_per_day;
+      #ok({
+        projectId; part = rereadPart(p, u);
+        running = switch (s.status) { case (#running) "running"; case (#stopping) "stopping"; case (#stopped) "stopped" };
+        cycles = s.cycles; burnPerDay = burn; daysLeft = if (burn == 0) 0 else s.cycles / burn;
+        moduleHash = s.module_hash; memorySize = s.memory_size;
+      });
+    } catch (e) { #err("status failed: " # Error.message(e)) };
+  };
+
+  /// Another canister for an existing project (a frontend, a helper…), from the same budget as
+  /// createProject and with the same controllers: the project's owner and this factory.
+  public shared ({ caller }) func addCanister(projectId : Nat, role : Text, cycles : Nat) : async AddResult {
+    if (Principal.isAnonymous(caller)) return #err("sign in");
+    let p = switch (mine(caller, projectId)) { case (?p) p; case null return #err("not your project") };
+    switch (agentGate(caller, p)) { case (?why) return #err(why); case null {} };
+    if (role == MAIN) return #err("role \"main\" is the project's own canister");
+    if (not roleName(role)) return #err("role: 1 to 20 of a-z, 0-9, - and _");
+    switch (partOf(p, role)) { case (?_) return #err("this project already has a canister with role \"" # role # "\""); case null {} };
+    if (1 + extrasOf(projectId).size() >= MAX_CANISTERS_PER_PROJECT) return #err("a project holds at most " # Nat.toText(MAX_CANISTERS_PER_PROJECT) # " canisters");
+    if (cycles < init.minCreateCycles) return #err("at least " # Nat.toText(init.minCreateCycles) # " cycles to create a canister");
+    // The project lock makes two calls for the same role (or past the limit) wait their turn.
+    if (not lock(projectId)) return #err("another operation on this project is running");
+    switch (charge(p.owner, p.agent, cycles)) { case (?why) { unlock(projectId); return #err(why) }; case null {} };
+    let created = try {
+      Cycles.add<system>(cycles);
+      let r = await ic.create_canister({ settings = ?{ controllers = ?[p.owner, Principal.fromActor(self)]; freezing_threshold = ?FREEZE_SECS } });
+      creditBack(p.owner, p.agent, Cycles.refunded());
+      r.canister_id;
+    } catch (e) {
+      creditBack(p.owner, p.agent, Cycles.refunded());
+      unlock(projectId);
+      return #err("create_canister failed: " # Error.message(e));
+    };
+    parts := natMap.put(parts, projectId, Array.append(extrasOf(projectId), [{
+      role; canisterId = created; createdAt = now(); installs = 0; lastInstallAt = null;
+      snapshotId = null; snapshotAt = null; unconfirmed = false; cyclesSpent = cycles;
+    }]));
+    unlock(projectId);
+    #ok({ projectId; role; canisterId = created });
+  };
+
+  /// Every canister of a project, main first, for its agent or owner.
+  public shared query ({ caller }) func canistersOf(projectId : Nat) : async { #ok : [Part]; #err : Text } {
+    let p = switch (mine(caller, projectId)) { case (?p) p; case null return #err("not your project") };
+    #ok(Array.append([mainPart(p)], extrasOf(projectId)));
   };
 
   // ── Paying in ICP (docs/FACTORY_PAY_IN.md) ───────────────────────────────
@@ -949,6 +1112,9 @@ actor class CfFactory(init : {
     "topUp(projectId, cycles) and status(projectId) (cycles, burn per day, days left, module hash). One operation per\n" #
     "project at a time. Wasm up to 1.9 MB per call. After an upgrade, confirm(projectId) once it works: the next upgrade is\n" #
     "refused until then, so the snapshot always holds the last confirmed version. A small fee per call keeps the factory running.\n" #
+    "A project can hold up to 8 canisters: addCanister(projectId, role, cycles) adds one (a frontend, a helper) from the same\n" #
+    "budget, with the same controllers. installRole, rollbackRole, confirmRole, topUpRole and statusRole take (projectId, role, …)\n" #
+    "and act on that canister; the plain calls act on role \"main\". canistersOf(projectId) lists them, main first.\n" #
     "A budget limits what an agent can FUND; code the agent installs can still send its canister's cycles elsewhere.\n" #
     "Cafreso's own core canisters are never managed here.\n" #
     "Paying in ICP: depositAddressFor(owner) gives the owner's own deposit account here (and the older account id that\n" #
