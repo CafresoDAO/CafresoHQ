@@ -2399,7 +2399,7 @@ const TOOL_REGISTRY = {
     re: /\[\s*WALLET_BALANCE\s*(?::\s*([^\]\n]*))?\]/i,
     requires: () => icpWalletEnabled(),
     doc: '- [WALLET_BALANCE] — check your HQ wallet balances across all tokens. Optional filter: [WALLET_BALANCE: ICP].',
-    docShort: 'Check your HQ wallet balances (ICP, ckUSDT, ckUNI, sGLDT, $nanas).',
+    docShort: 'Check your HQ wallet balances (ICP, ckUSDT, ckUNI, sGLDT, ckBAT).',
     run: async () => '(WALLET_BALANCE is bound at agent-build time — see toolsForAgent)',
   },
   wallet_send: {
@@ -2409,7 +2409,7 @@ const TOOL_REGISTRY = {
     doc:
       '- [WALLET_SEND: <token> <amount> <to-principal> : <memo>] — send from your HQ wallet.\n' +
       '  Every send waits for the boss to approve it first, however small; nothing moves until they sign.\n' +
-      '  Tokens: ICP, ckUSDT, ckUNI, sGLDT, $nanas. Memo is optional.\n' +
+      '  Tokens: ICP, ckUSDT, ckUNI, sGLDT, ckBAT. Memo is optional.\n' +
       '  Example: [WALLET_SEND: ICP 0.05 aaaaa-bbbbb-ccccc-ddddd-cai : tip for the design review]',
     docShort: 'Send tokens from your HQ wallet (every send waits for the boss to approve it).',
     run: async () => '(WALLET_SEND is bound at agent-build time — see toolsForAgent)',
@@ -3288,7 +3288,7 @@ async function toolsForAgent(agent, { peers = [], askDepth = 0 } = {}) {
   // agent's id so spends hit its own subaccount + cap.
   if (claimed.has('wallet') && icpWalletEnabled()) {
     const walletAgentId = agent.id || String(agent.name || 'agent').replace(/[^A-Za-z0-9_-]+/g, '_');
-    const WALLET_TOKENS = ['ICP', 'ckUSDT', 'ckUNI', 'sGLDT', 'nanas'];
+    const WALLET_TOKENS = ['ICP', 'ckUSDT', 'ckUNI', 'sGLDT', 'ckBAT'];
     out.push({
       ...TOOL_REGISTRY.wallet_balance,
       run: async (arg) => {

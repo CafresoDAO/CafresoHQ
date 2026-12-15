@@ -255,7 +255,6 @@ actor CafresoHQMarket {
     "ilzky-ayaaa-aaaar-qahha-cai",     // ckUNI    (18 decimals)
     "j7x7x-syaaa-aaaar-qcbea-cai",     // ckBAT    (18 decimals, 0.1 ckBAT fee)
     "i2s4q-syaaa-aaaan-qz4sq-cai",     // sGLDT
-    "mwen2-oqaaa-aaaam-adaca-cai",     // $nanas
   ];
 
   // ── Limits ────────────────────────────────────────────────────────────────
