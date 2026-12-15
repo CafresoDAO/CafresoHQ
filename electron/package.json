@@ -26,14 +26,29 @@
     "files": [
       "main.js",
       "launcher.js",
+      "welcome/**",
       "build/icon.png"
     ],
     "extraResources": [
-      { "from": "app-files", "to": "app-files" },
-      { "from": "python-runtime", "to": "python", "filter": ["**/*", "!**/__pycache__/*.opt-*.pyc"] }
+      {
+        "from": "app-files",
+        "to": "app-files"
+      },
+      {
+        "from": "python-runtime",
+        "to": "python",
+        "filter": [
+          "**/*",
+          "!**/__pycache__/*.opt-*.pyc"
+        ]
+      }
     ],
     "mac": {
-      "target": [{ "target": "dmg" }],
+      "target": [
+        {
+          "target": "dmg"
+        }
+      ],
       "category": "public.app-category.productivity",
       "icon": "build/icon.png",
       "hardenedRuntime": false,
@@ -41,13 +56,35 @@
     },
     "dmg": {
       "title": "CafresoHQ",
+      "background": "resources/dmg-background.png",
+      "window": {
+        "width": 540,
+        "height": 380
+      },
+      "iconSize": 96,
       "contents": [
-        { "x": 140, "y": 190, "type": "file" },
-        { "x": 400, "y": 190, "type": "link", "path": "/Applications" }
+        {
+          "x": 140,
+          "y": 190,
+          "type": "file"
+        },
+        {
+          "x": 400,
+          "y": 190,
+          "type": "link",
+          "path": "/Applications"
+        }
       ]
     },
     "win": {
-      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "icon": "build/icon.png",
       "requestedExecutionLevel": "asInvoker"
     },
@@ -60,7 +97,11 @@
       "runAfterFinish": true
     },
     "linux": {
-      "target": [{ "target": "AppImage" }],
+      "target": [
+        {
+          "target": "AppImage"
+        }
+      ],
       "category": "Office",
       "icon": "build/icon.png",
       "executableName": "cafresohq",

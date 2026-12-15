@@ -10,7 +10,25 @@ member installs nothing else first: no Node, no Python, no `npm install`.
 | Windows | `CafresoHQ-<version>-win-x64.exe` | the office, its own Python 3.12, the Windows terminal helper |
 | Linux | `CafresoHQ-<version>-linux-x86_64.AppImage` | the office, its own Python 3.12, the Hermes brain |
 
+## Installing
+
+- **Mac:** open the .dmg and drag CafresoHQ into Applications (the window
+  shows an arrow). If it is opened from somewhere else, the app offers once to
+  move itself there.
+- **Windows:** run the .exe. It installs for this user only (no admin
+  password), adds Start menu and desktop shortcuts, and opens CafresoHQ.
+- **Linux:** make the AppImage executable and open it. The welcome window
+  offers to add CafresoHQ to the apps menu.
+
 ## What happens when a member opens it
+
+The first time, a short welcome window (`welcome/`) opens once the office is
+up: what is running and where, which brains are ready on this computer (the
+same rule the front desk hires on), how to reach the office from
+ai.cafreso.com, and an optional "open when I sign in" switch, off by default.
+Closing it at any step counts as done; **Welcome and setup…** in the tray
+menu brings it back. Opened at sign-in, the office starts in the tray with no
+window.
 
 1. It picks a port. An office that is already running (the start script, the
    Mac login agent) is reused. A port some other program holds is skipped:

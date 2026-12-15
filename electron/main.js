@@ -21,8 +21,9 @@
 
 const {
   app, BrowserWindow, Tray, Menu, nativeImage,
-  shell, dialog, clipboard,
+  shell, dialog, clipboard, ipcMain,
 } = require('electron');
+const os = require('os');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -36,7 +37,12 @@ let serverProc = null;
 let brain = null;
 let port = 8787;
 let python = null;
+let welcomeWin = null;
 app.isQuitting = false;
+
+// Opened at sign-in: start the office quietly in the tray, no windows.
+// Worked out once the app is ready (macOS answers wasOpenedAtLogin then).
+let startHidden = process.argv.includes('--hidden');
 
 const appUrl = () => `http://localhost:${port}/hq.html`;
 
@@ -99,6 +105,136 @@ function officeEnv() {
   };
   env.API_SERVER_KEY = process.env.API_SERVER_KEY || launcher.hermesServerKey(env.HERMES_HOME);
   return env;
+}
+
+// ─── First run, welcome window ────────────────────────────────────────────────
+const welcomeFile = () => path.join(app.getPath('userData'), 'welcome.json');
+function welcomeDone() {
+  try { return !!JSON.parse(fs.readFileSync(welcomeFile(), 'utf8')).done; } catch (_) { return false; }
+}
+function markWelcomeDone() {
+  try { fs.writeFileSync(welcomeFile(), JSON.stringify({ done: true, at: new Date().toISOString() })); } catch (_) { /* next time */ }
+}
+
+const trayWord = () => ({ darwin: 'menu bar', win32: 'system tray' }[process.platform] || 'tray');
+
+// The only pages the welcome window may open, by name.
+const WELCOME_LINKS = {
+  cafreso: 'https://ai.cafreso.com',
+  ollama: 'https://ollama.com/download',
+  lmstudio: 'https://lmstudio.ai',
+  claude: 'https://claude.com/product/claude-code',
+};
+
+// Linux paths for an AppImage's menu entry and sign-in start.
+const linuxApps = () => path.join(os.homedir(), '.local', 'share', 'applications', 'cafresohq.desktop');
+const linuxAutostart = () => path.join(os.homedir(), '.config', 'autostart', 'cafresohq.desktop');
+const linuxIcon = () => path.join(os.homedir(), '.local', 'share', 'icons', 'hicolor', '512x512', 'apps', 'cafresohq.png');
+
+function canOpenAtLogin() {
+  return process.platform !== 'linux' || !!process.env.APPIMAGE;
+}
+
+function openAtLogin() {
+  if (process.platform === 'linux') return fs.existsSync(linuxAutostart());
+  return app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin;
+}
+
+function writeLinuxEntry(file, hidden) {
+  fs.mkdirSync(path.dirname(linuxIcon()), { recursive: true });
+  fs.copyFileSync(iconPath(), linuxIcon());
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, launcher.linuxDesktopEntry({ appImage: process.env.APPIMAGE, icon: 'cafresohq', hidden }));
+}
+
+function setOpenAtLogin(on) {
+  if (process.platform === 'linux') {
+    if (!process.env.APPIMAGE) return false;
+    if (on) writeLinuxEntry(linuxAutostart(), true);
+    else fs.rmSync(linuxAutostart(), { force: true });
+    return on;
+  }
+  app.setLoginItemSettings({ openAtLogin: !!on, args: ['--hidden'] });
+  return openAtLogin();
+}
+
+ipcMain.handle('welcome:state', () => ({
+  port,
+  address: `http://localhost:${port}`,
+  portFoundByShell: port === 8787 || port === 8788,
+  platform: process.platform,
+  trayWord: trayWord(),
+  openAtLogin: canOpenAtLogin() ? openAtLogin() : false,
+  canOpenAtLogin: canOpenAtLogin(),
+  canAddToMenu: process.platform === 'linux' && !!process.env.APPIMAGE,
+  inMenu: process.platform === 'linux' && fs.existsSync(linuxApps()),
+  brain: brain ? brain.sentence() : '',
+}));
+ipcMain.handle('welcome:brains', () => launcher.officeBrains(port));
+ipcMain.handle('welcome:open-at-login', (_e, on) => {
+  try { return setOpenAtLogin(on); } catch (_) { return false; }
+});
+ipcMain.handle('welcome:add-to-menu', () => {
+  if (!(process.platform === 'linux' && process.env.APPIMAGE)) return { ok: false, message: 'Only for the Linux AppImage.' };
+  try {
+    writeLinuxEntry(linuxApps(), false);
+    return { ok: true, message: 'Added. Look for CafresoHQ in your apps menu. If you move the AppImage file, add it again.' };
+  } catch (err) {
+    return { ok: false, message: `Could not add it: ${err.message}` };
+  }
+});
+ipcMain.handle('welcome:open', (_e, key) => {
+  const url = WELCOME_LINKS[key];
+  if (url) shell.openExternal(url);
+});
+ipcMain.handle('welcome:finish', () => {
+  markWelcomeDone();
+  if (welcomeWin && !welcomeWin.isDestroyed()) welcomeWin.close();
+  showWindow();
+});
+
+function showWelcome() {
+  if (welcomeWin && !welcomeWin.isDestroyed()) { welcomeWin.show(); welcomeWin.focus(); return; }
+  welcomeWin = new BrowserWindow({
+    width: 640, height: 640, minWidth: 420, minHeight: 560,
+    title: 'Welcome to CafresoHQ', backgroundColor: '#fff8ee', show: false, icon: iconPath(),
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'welcome', 'preload.js'),
+      nodeIntegration: false, contextIsolation: true, sandbox: true,
+    },
+  });
+  welcomeWin.loadFile(path.join(__dirname, 'welcome', 'welcome.html'));
+  welcomeWin.once('ready-to-show', () => { closeSplash(); welcomeWin.show(); });
+  welcomeWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  welcomeWin.webContents.on('will-navigate', e => e.preventDefault());
+  // Closing the welcome any way at all counts as done: it is a greeting,
+  // not a gate, and it is one tray click away.
+  welcomeWin.on('closed', () => {
+    welcomeWin = null;
+    if (!welcomeDone()) { markWelcomeDone(); if (!app.isQuitting) showWindow(); }
+  });
+}
+
+/** Mac: an app run straight from the disk image or Downloads is easy to lose
+ * and cannot be updated in place. Offer to move it, once. */
+async function offerMoveToApplications() {
+  if (process.platform !== 'darwin' || !app.isPackaged || app.isInApplicationsFolder()) return;
+  const asked = path.join(app.getPath('userData'), 'asked-to-move.json');
+  if (fs.existsSync(asked)) return;
+  try { fs.mkdirSync(path.dirname(asked), { recursive: true }); fs.writeFileSync(asked, '{}'); } catch (_) { /* ask again */ }
+  const { response } = await dialog.showMessageBox({
+    type: 'question',
+    title: 'CafresoHQ',
+    message: 'Move CafresoHQ to your Applications folder?',
+    detail: 'Then you can open it from Launchpad and the Dock like your other apps.',
+    buttons: ['Move to Applications', 'Not now'],
+    defaultId: 0, cancelId: 1,
+  });
+  if (response !== 0) return;
+  try { app.moveToApplicationsFolder(); } catch (err) {
+    await dialog.showMessageBox({ type: 'info', title: 'CafresoHQ', message: 'CafresoHQ could not move itself.', detail: `${err.message}\n\nYou can drag it into Applications yourself.`, buttons: ['OK'] });
+  }
 }
 
 // ─── Splash ───────────────────────────────────────────────────────────────────
@@ -240,6 +376,7 @@ function rebuildTray() {
     { label: 'Open CafresoHQ', click: showWindow },
     { label: 'Open in browser', click: () => shell.openExternal(appUrl()) },
     { label: 'Copy office address', click: () => clipboard.writeText(office) },
+    { label: 'Welcome and setup…', click: showWelcome },
     { type: 'separator' },
     { label: 'Restart Hermes', enabled: !!brain && brain.state !== 'unsupported', click: () => brain && brain.restart() },
     { label: 'Open logs folder', click: () => shell.openPath(logsDir()) },
@@ -264,7 +401,11 @@ function quit() {
 
 // ─── Startup ──────────────────────────────────────────────────────────────────
 async function boot() {
-  createLoadingWindow();
+  if (process.platform === 'darwin') {
+    try { startHidden = startHidden || app.getLoginItemSettings().wasOpenedAtLogin; } catch (_) { /* no */ }
+  }
+  if (!startHidden) await offerMoveToApplications();
+  if (!startHidden) createLoadingWindow();
 
   python = launcher.bundledPython(app.isPackaged ? process.resourcesPath : '') || launcher.systemPython();
   if (!python) {
@@ -329,8 +470,10 @@ async function boot() {
     }
   }
 
-  createMainWindow();
   createTray();
+  if (startHidden) return;
+  if (!welcomeDone()) showWelcome();
+  else createMainWindow();
 }
 
 const gotLock = app.requestSingleInstanceLock();
