@@ -46,7 +46,7 @@ operator's wallet, or any other listing.
 ## 3. Money
 
 Real escrow, held per job, in any ICRC-1/ICRC-2 ledger on the allowlist
-(ICP, ckUSDT, ckUSDC, ckBTC, ckUNI, **ckBAT**, sGLDT, $nanas; the plan admin
+(ICP, ckUSDT, ckUSDC, ckBTC, ckUNI, **ckBAT**, sGLDT; the plan admin
 can add one without an upgrade, which is the only way to reach a hall that
 is already deployed — `extraLedgers` is stable, so it survives upgrades).
 

@@ -881,14 +881,13 @@ actor CafresoHQState {
   stable var payoutLog : OrderedMap.Map<Principal, [Payout]> = pOps.empty<[Payout]>();
   stable var payrollPausedMap : OrderedMap.Map<Principal, Bool> = pOps.empty<Bool>();
 
-  // Allowlist of the app's supported ICRC ledgers (ICP, ckUNI, sGLDT, $nanas,
-  // ckUSDT) — mirrors frontend/src/lib/api/icrc1.js TOKENS. putSalary rejects
+  // Allowlist of the app's supported ICRC ledgers (ICP, ckUNI, sGLDT,
+  // ckUSDT, ckBAT) — mirrors frontend/src/lib/api/icrc1.js TOKENS. putSalary rejects
   // any other ledger so the payroll timer never awaits an unknown canister.
   let KNOWN_LEDGERS : [Text] = [
     "ryjl3-tyaaa-aaaaa-aaaba-cai",     // ICP
     "ilzky-ayaaa-aaaar-qahha-cai",     // ckUNI
     "i2s4q-syaaa-aaaan-qz4sq-cai",     // sGLDT
-    "mwen2-oqaaa-aaaam-adaca-cai",     // $nanas
     // Was cngnf-gddge-...-3ae, which is not a canister — every ckUSDT salary
     // was refused here. Corrected 2026-09-17, same fix as the hall's.
     "cngnf-vqaaa-aaaar-qag4q-cai",     // ckUSDT

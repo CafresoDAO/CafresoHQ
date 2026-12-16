@@ -31,7 +31,6 @@ badges — **not** final art). Regenerate any with `python3 scripts/gen_placehol
 
 | File | Used by | Suggested final art | Px (placeholder) |
 |---|---|---|---|
-| `nanas-coin.png` | PricePill, CartDrawer, store (×12) | $nanas coin icon (transparent PNG) | 256² |
 | `banking-brave-logo.png` | BankingBravePost (×7) | Banking.Brave logo | 256² |
 | `icp.png` | Footer, OnChainBadge, BankingBravePost (×6) | Internet Computer logo | 256² |
 | `cafreso-roaster.png` | blog/products hero, design page | Roaster product photo | 512² |

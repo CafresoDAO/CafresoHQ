@@ -2039,12 +2039,12 @@ function AgentCards({ agents, onHire, onClick, onDismiss }) {
             <button className="agent-cancel-btn" title="Cancel Worker" onClick={(e) => { e.stopPropagation(); onDismiss && onDismiss(a.id); }}>✕</button>
           )}
           <div className={`sprite-box ${a.source === 'marketplace' ? 'marketplace-illuminated' : ''}`}
-               title={a.source === 'marketplace' ? `Hired from Hiring hall (Spent: ${a.nanasSpent || 0} $nanas)` : ''}>
+               title={a.source === 'marketplace' ? 'Hired from Hiring hall' : ''}>
             <Sprite data={a.color} scale={2} className="bob"/>
           </div>
           <div className="name">{a.name}</div>
           {a.source === 'marketplace' ? (
-            <div className="marketplace-hire-label" title={`Hired from Hiring hall · Spent: ${a.nanasSpent || 0} $nanas`}>
+            <div className="marketplace-hire-label" title="Hired from Hiring hall">
               hired from Hiring hall
             </div>
           ) : (

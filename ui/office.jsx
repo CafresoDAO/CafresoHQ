@@ -890,7 +890,7 @@ function OfficeView({ agents, officeEffort = null, backendDown = false, onHire, 
     window.addEventListener('cafresohq:moneyEvent', onMoney);
     return () => { dead = true; window.removeEventListener('cafresohq:moneyEvent', onMoney); };
   }, [walletServiceOn]);
-  const PL_DECIMALS = { ICP: 8, ckUSDT: 6, ckUNI: 18, sGLDT: 8, ckBAT: 18, nanas: 8, BANK: 8 };
+  const PL_DECIMALS = { ICP: 8, ckUSDT: 6, ckUNI: 18, sGLDT: 8, ckBAT: 18, BANK: 8 };
   const plFmt = (raw, token) => {
     try {
       const dec = PL_DECIMALS[token] != null ? PL_DECIMALS[token] : 8;
@@ -1538,7 +1538,7 @@ function OfficeView({ agents, officeEffort = null, backendDown = false, onHire, 
                             sees WHICH unit just became theirs. */}
                         {movedIn === a.id && <span className="px-leased">MOVED IN</span>}
                         {isMkt && (
-                          <span className="px-hall-badge" title={`Hired from Hiring hall · Spent: ${a.price || a.nanasSpent || 0} ${a.token || '$nanas'}`}>
+                          <span className="px-hall-badge" title={`Hired from Hiring hall${a.price && a.token ? ` · Spent: ${a.price} ${a.token}` : ''}`}>
                             HIRING HALL
                           </span>
                         )}
