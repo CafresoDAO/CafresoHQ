@@ -118,13 +118,13 @@ check('the Mac disk image has its drag-to-Applications picture',
       bool(bg) and (ROOT / 'electron' / bg).is_file()
       and (ROOT / 'electron' / bg.replace('.png', '@2x.png')).is_file(), bg)
 
-# The welcome page only reaches the app through the bridge, and opens no
-# address it was handed: links are looked up by name in main.js.
+# The welcome page only reaches the app through the bridge.
 wjs = (ROOT / 'electron' / 'welcome' / 'welcome.js').read_text(encoding='utf-8')
+pre = (ROOT / 'electron' / 'welcome' / 'preload.js').read_text(encoding='utf-8')
 main_js = (ROOT / 'electron' / 'main.js').read_text(encoding='utf-8')
 check('the welcome page has no Node and no raw IPC', 'require(' not in wjs and 'ipcRenderer' not in wjs)
-check('the welcome window opens links by name only',
-      'WELCOME_LINKS[key]' in main_js and 'openExternal(key' not in main_js)
+check('the welcome window cannot open addresses at all', 'open:' not in pre and 'welcome:open\'' not in main_js)
+check('the welcome window leaves choosing an AI to the office, which can test it', 'brains' not in wjs + pre)
 check('the welcome window runs sandboxed with a preload',
       "path.join(__dirname, 'welcome', 'preload.js')" in main_js and 'sandbox: true' in main_js)
 
@@ -163,27 +163,6 @@ const out = {};
   fs.writeFileSync(path.join(home, '.env'), 'API_SERVER_ENABLED=true\nAPI_SERVER_KEY=abc123\n');
   out.keyKept = L.hermesServerKey(home);
   out.keyMade = L.hermesServerKey(path.join(home, 'nope')).length;
-  // The welcome window's idea of "ready" must be the front desk's own.
-  const src = require('fs').readFileSync(process.argv[2], 'utf8');
-  const start = src.indexOf('const candidateReady = (d) => {');
-  const end = src.indexOf('\n};', start) + 3;
-  const FRONT_DESK = { openrouter: { cloud: true }, groq: { cloud: true }, 'gemini-api': { cloud: true },
-                       'claude-code': {}, codex: {}, gemini: {}, ollama: {}, lmstudio: {}, hermes: {} };
-  const candidateReady = new Function('FRONT_DESK', src.slice(start, end) + '\nreturn candidateReady;')(FRONT_DESK);
-  const cases = [];
-  const dets = [{}, { installed: true }, { installed: true, probeError: 'x' }, { installed: true, version: 'reachable' },
-                { installed: true, version: 'gateway up' }, { authenticated: true }, { installed: true, authenticated: true }];
-  for (const id of Object.keys(FRONT_DESK)) for (const detect of dets) {
-    const d = { id, detect };
-    if (!!candidateReady(d) !== L.driverReady(d)) cases.push(`${id} ${JSON.stringify(detect)}`);
-  }
-  out.disagree = cases;
-  out.brains = L.brainsFromDrivers({ drivers: [
-    { id: 'claude-code', detect: { installed: true } },
-    { id: 'ollama', detect: { installed: true, version: '' } },
-    { id: 'groq', detect: { installed: true, authenticated: false } },
-    { id: 'openrouter', detect: { installed: true, authenticated: true } } ] });
-  out.unknown = L.brainsFromDrivers(null);
   out.desktop = L.linuxDesktopEntry({ appImage: '/home/a b/Cafreso$HQ.AppImage', icon: 'cafresohq', hidden: true });
   console.log(JSON.stringify(out));
 })().catch(e => { console.error(e.stack); process.exit(1); });
@@ -193,8 +172,7 @@ node = shutil.which('node')
 if not node:
     check('node is available to run the launcher checks', False)
 else:
-    r = subprocess.run([node, '-e', NODE_CHECK, str(ROOT / 'electron' / 'launcher.js'),
-                        str(ROOT / 'modals' / 'hire.jsx')],
+    r = subprocess.run([node, '-e', NODE_CHECK, str(ROOT / 'electron' / 'launcher.js')],
                        capture_output=True, text=True, timeout=60)
     check('the launcher checks ran', r.returncode == 0, r.stderr[-400:])
     if r.returncode == 0:
@@ -213,15 +191,6 @@ else:
               o['theirs'] == ['running', 'already running'], str(o['theirs']))
         check('an existing gateway key is reused', o['keyKept'] == 'abc123')
         check('a missing gateway key is made fresh on this machine', o['keyMade'] == 48)
-        check('the welcome window calls a brain ready exactly when the front desk does',
-              o['disagree'] == [], '; '.join(o['disagree'][:5]))
-        names = {b['id']: b['ready'] for b in o['brains']}
-        check('a CLI the office found is ready, a daemon that is not answering is not',
-              names.get('claude-code') is True and names.get('ollama') is False, str(names))
-        check('a cloud key is only listed when one is already set; nobody is asked for one',
-              'groq' not in names and names.get('openrouter') is True, str(names))
-        check('when the office cannot be asked, nothing is claimed either way',
-              all(b['ready'] is None for b in o['unknown']) and o['unknown'], str(o['unknown'])[:200])
         check('the Linux menu entry quotes the AppImage path and starts hidden at sign-in',
               'Exec="/home/a b/Cafreso\\$HQ.AppImage" --hidden %U' in o['desktop'], o['desktop'])
 

@@ -6603,6 +6603,39 @@ body.night .post-card.frontdesk-card { background: #312842; }
 .welcome-crew-role { font-family: 'Inter'; font-size: 11px; font-weight: 600; color: var(--ink-3); text-transform: uppercase; letter-spacing: .06em; }
 .welcome-crew-pitch { margin-top: 6px; font-family: 'Inter'; font-size: 12px; line-height: 1.45; color: var(--ink-2); }
 body.night .welcome-crew-card { background: #312842; }
+.welcome-crew-ai { margin: 14px 0 0; font-family: 'Inter'; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
+.connect-dot { display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--accent-sun); }
+.connect-dot.ok { background: var(--accent-leaf); }
+.connect-change { padding: 4px 2px; border: 0; background: none; font: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+
+/* ── Connect an AI (ui/connect.jsx): the step before the starter crew ───── */
+.connect-opt { border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); margin-bottom: 10px; }
+.connect-opt.is-open { border-color: var(--ink); }
+body.night .connect-opt { background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.18); }
+body.night .connect-opt.is-open { border-color: var(--ink); }
+.connect-head {
+  display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; width: 100%; min-height: 44px;
+  padding: 12px 14px; border: 0; background: none; text-align: left; cursor: pointer; color: var(--ink); font-family: 'Inter';
+}
+.connect-title { font-size: 15px; font-weight: 600; }
+.connect-sub { grid-column: 1 / -1; font-size: 13px; line-height: 1.45; color: var(--ink-2); }
+.connect-tag { align-self: center; padding: 2px 8px; border-radius: 99px; background: var(--accent-sun); color: #2b1d0e; font-size: 11px; font-weight: 600; }
+.connect-body { padding: 2px 14px 14px; font-family: 'Inter'; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
+.connect-body a { color: var(--ink); font-weight: 600; text-underline-offset: 2px; }
+.connect-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 44px; padding: 8px 0; border-top: 1px solid var(--rule); }
+.connect-row > a { display: inline-flex; align-items: center; min-height: 44px; }
+.connect-row-main { flex: 1; min-width: 150px; }
+.connect-row-main strong { color: var(--ink); }
+.connect-row .frontdesk-signin { flex-basis: 100%; }
+.connect-steps { list-style: none; margin: 4px 0 12px; padding: 0; display: grid; gap: 8px; }
+.connect-steps li { display: flex; gap: 10px; align-items: baseline; }
+.connect-n { flex: 0 0 20px; height: 20px; border-radius: 50%; background: var(--paper-2); color: var(--ink); font-size: 12px; font-weight: 600; line-height: 20px; text-align: center; }
+.connect-key { display: flex; gap: 8px; }
+.connect-key input { flex: 1; min-width: 0; min-height: 40px; padding: 0 12px; border: 1px solid var(--ink-3); border-radius: 8px; background: var(--paper); color: var(--ink); font: 14px 'Inter', system-ui, sans-serif; }
+body.night .connect-key input { background: #241d33; }
+.connect-hint { margin: 10px 0 0; font-size: 12px; color: var(--ink-2); }
+.connect-status { min-height: 20px; margin-top: 4px; font-family: 'Inter'; font-size: 13px; line-height: 1.45; color: var(--ink-2); }
+.connect-error { color: var(--error); font-weight: 500; }
 
 /* ── Starter tasks (OFFICE_AS_INTERFACE §3.4) ─────────────────────────────
    Three real outcomes offered after the first hire, and again in an empty

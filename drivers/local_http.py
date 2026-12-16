@@ -108,6 +108,7 @@ class OpenAICompatDriver(Driver):
     def detect(self, probe_version=False):
         base = self.base_url()
         reachable = False
+        models = None   # None = not asked, or it would not say
         if base and probe_version:
             # /models is the cheapest universal liveness probe. Only on the
             # explicit probe — detect() runs on every /agent/drivers call and
@@ -115,15 +116,29 @@ class OpenAICompatDriver(Driver):
             try:
                 req = urllib.request.Request(base + '/models',
                                              headers=self._headers(json_body=False))
-                with urllib.request.urlopen(req, timeout=2):
+                with urllib.request.urlopen(req, timeout=2) as r:
                     reachable = True
+                    if self.MANIFEST.get('authMode') == 'local-daemon':
+                        models = self._model_ids(r)
             except Exception:
                 reachable = False
         key = self.api_key()
         needs_key = self.MANIFEST.get('authMode') == 'api-key'
         return {'installed': bool(base), 'authenticated': bool(key) if needs_key else True,
                 'auth': 'api-key' if key else ('' if needs_key else 'local-daemon'),
-                'version': 'reachable' if reachable else '', 'detail': base}
+                'version': 'reachable' if reachable else '', 'detail': base,
+                'models': models}
+
+    @staticmethod
+    def _model_ids(resp):
+        """Chat models a local daemon has, so nobody is hired onto a model
+        name this machine never downloaded. None when it would not say."""
+        try:
+            rows = json.loads(resp.read(1 << 20).decode('utf-8', 'replace')).get('data')
+            ids = [str(m.get('id')) for m in (rows or []) if isinstance(m, dict) and m.get('id')]
+            return [i for i in ids if 'embed' not in i.lower()][:50]
+        except Exception:
+            return None
 
     def configure(self, settings):
         # Base URLs and keys are env/operator-configured; nothing runtime-
@@ -321,6 +336,17 @@ class OpenAICompatDriver(Driver):
                 pass
 
 
+def _cloud_key(env_var):
+    """A cloud provider's key: this process's env, else the one the boss saved
+    (~/.hermes/.env). Without the second half a coworker on a saved key worked
+    until the office restarted and then had "no API key configured"."""
+    key = os.environ.get(env_var, '').strip()
+    if key:
+        return key
+    from . import hermes   # late: hermes.py imports this module
+    return hermes.saved_key(env_var)
+
+
 class LMStudioDriver(OpenAICompatDriver):
     MANIFEST = {
         'id': 'lmstudio',
@@ -383,13 +409,13 @@ class OpenRouterDriver(OpenAICompatDriver):
         'costHint': 'metered',
     }
     # night_runner's zero-config default — keep the two in step.
-    DEFAULT_MODEL = 'openai/gpt-oss-120b:free'
+    DEFAULT_MODEL = 'openrouter/free'
 
     def base_url(self):
         return self._base_override or 'https://openrouter.ai/api/v1'
 
     def api_key(self):
-        return self._key_override or os.environ.get('OPENROUTER_API_KEY', '').strip()
+        return self._key_override or _cloud_key('OPENROUTER_API_KEY')
 
 
 class GroqDriver(OpenAICompatDriver):
@@ -409,7 +435,7 @@ class GroqDriver(OpenAICompatDriver):
         return self._base_override or 'https://api.groq.com/openai/v1'
 
     def api_key(self):
-        return self._key_override or os.environ.get('GROQ_API_KEY', '').strip()
+        return self._key_override or _cloud_key('GROQ_API_KEY')
 
 
 class GeminiDriver(OpenAICompatDriver):
@@ -436,5 +462,5 @@ class GeminiDriver(OpenAICompatDriver):
 
     def api_key(self):
         return (self._key_override
-                or os.environ.get('GOOGLE_API_KEY', '').strip()
+                or _cloud_key('GOOGLE_API_KEY')
                 or os.environ.get('GEMINI_API_KEY', '').strip())

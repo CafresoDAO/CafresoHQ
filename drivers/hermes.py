@@ -33,7 +33,7 @@ HERMES_PORT = int(os.environ.get('HERMES_API_PORT', '8642') or '8642')
 # Curated OpenRouter free open-weights ids verified to accept Hermes' large
 # prompt. The UI offers these as one-click switches.
 MODEL_PRESETS = [
-    {'id': 'openai/gpt-oss-120b:free',                  'label': 'GPT-OSS 120B (default)'},
+    {'id': 'openrouter/free',                           'label': 'Best free model available (default)'},
     {'id': 'nvidia/nemotron-3-super-120b-a12b:free',    'label': 'Nemotron 3 Super 120B'},
     {'id': 'nousresearch/hermes-3-llama-3.1-405b:free', 'label': 'Hermes 3 405B (Nous)'},
     {'id': 'meta-llama/llama-3.3-70b-instruct:free',    'label': 'Llama 3.3 70B'},
@@ -47,7 +47,7 @@ MODEL_PRESETS = [
 # `provider: lmstudio` either way (there is no `ollama` provider in
 # hermes-agent; 'ollama' is a UI label, not a config value).
 PROVIDERS = {
-    'openrouter': {'env': 'OPENROUTER_API_KEY', 'model': 'openai/gpt-oss-120b:free',
+    'openrouter': {'env': 'OPENROUTER_API_KEY', 'model': 'openrouter/free',
                    're': r'^sk-or-[A-Za-z0-9_\-]{8,}$', 'label': 'OpenRouter'},
     'gemini':     {'env': 'GOOGLE_API_KEY',     'model': 'gemini-2.5-flash',
                    're': r'^AIza[A-Za-z0-9_\-]{30,}$', 'label': 'Google Gemini'},
@@ -510,6 +510,46 @@ def key_configured(env_var):
     except Exception:
         return False
 
+def saved_key(env_var):
+    """The provider key saved in ~/.hermes/.env, '' when there is none. The
+    process env only holds a key until the office restarts; the file is where
+    write_provider put it for good."""
+    try:
+        with open(os.path.join(home(), '.env'), 'r', encoding='utf-8') as f:
+            m = re.search(r'(?m)^%s[ \t]*=[ \t]*(\S+)' % re.escape(env_var), f.read())
+        return m.group(1).strip('"\'') if m else ''
+    except Exception:
+        return ''
+
+# Spellings of the cloud backends as they appear in config.yaml.
+_CONFIG_PROVIDER = {'google-openai': 'gemini', 'google': 'gemini'}
+
+def needs_brain():
+    """True when Hermes is certain to fail for want of an AI model: no config
+    at all, or a config naming a cloud provider this office writes with no key
+    for it anywhere. The gateway starts and answers its port either way, so
+    "gateway up" alone called a Hermes ready that answers every message with
+    "No LLM provider configured". A provider we do not know (set up with
+    `hermes model`) gets the benefit of the doubt."""
+    import night_runner as _nr
+    cfg = _nr.read_model_config(home())
+    raw = cfg['raw_provider']
+    if not raw and not cfg['base_url']:
+        raw = 'openrouter'
+    provider = _CONFIG_PROVIDER.get(raw, raw)
+    spec = PROVIDERS.get(provider)
+    if not spec:
+        return False
+    if spec.get('local'):
+        return not cfg['base_url']
+    if key_configured(spec['env']) or (provider == 'gemini' and key_configured('GEMINI_API_KEY')):
+        return False
+    try:   # Hermes's own credential store, written by `hermes login`
+        with open(os.path.join(home(), 'auth.json'), 'r', encoding='utf-8') as f:
+            return provider not in f.read()
+    except Exception:
+        return True
+
 def write_provider(provider, key, model, base_url):
     """Write the provider's key into ~/.hermes/.env (0600, replacing any prior
     line for THIS env var; skipped for local backends), REWRITE config.yaml's
@@ -674,7 +714,8 @@ class HermesDriver(OpenAICompatDriver):
         bin_ = self.resolve()
         authed, mech = self.detect_auth()
         d.update({'installed': bool(bin_), 'authenticated': authed,
-                  'auth': mech, 'detail': bin_ or d['detail']})
+                  'auth': mech, 'detail': bin_ or d['detail'],
+                  'needsBrain': bool(bin_) and needs_brain()})
         if probe_version:
             up = gateway_running()
             d['version'] = 'gateway up' if up else ''

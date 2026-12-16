@@ -273,8 +273,20 @@ def on_a_real_first_run():
         ws.call('Page.navigate', {'url': url})
         T.wait_for(ws, "!document.getElementById('cafreso-boot')", 45,
                    'the app to mount and the boot splash to clear')
+        # With no AI on the machine the first thing asked for is one. Skipping
+        # that and clicking an empty desk is how a boss reaches the book.
+        T.wait_for(ws, "!!document.querySelector('.connect-ai')", 30,
+                   'the connect step to open by itself on a first run')
+        check('a first run with no AI asks for one before offering anybody',
+              not T.evaluate(ws, "!!document.querySelector('.hire-board, .welcome-crew')"))
+        T.evaluate(ws, "(() => { [...document.querySelectorAll('button')]"
+                       ".find(b => /Skip for now/.test(b.textContent)).click(); return 1; })()")
+        T.wait_for(ws, "!document.querySelector('.connect-ai')", 10, 'the connect step to close')
+        T.evaluate(ws, "(() => { document.querySelector('.px-room.vacant').click(); return 1; })()")
         T.wait_for(ws, "!!document.querySelector('.hire-board')", 30,
-                   'the candidate book to open by itself on a first run')
+                   'the candidate book to open from an empty desk')
+        T.wait_for(ws, "[...document.querySelectorAll('.post-vendor')].some(v => /no brain yet/.test(v.textContent))", 30,
+                   'the shelf to finish looking for a brain')
 
         card = T.evaluate(ws, BOARD_JS)
         check('the first run puts a candidate in front of the boss',

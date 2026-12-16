@@ -5,6 +5,7 @@ import { brainName, candidateBrain, canDoPhrase, poweredBy, specialtyTag, statBa
 import { Modal, ModelPicker, loadTemplates, saveTemplates } from './base.jsx';
 import { visibleToolsCatalog } from './settings.jsx';
 import { AgentSignin, useAgentSignin } from '../ui/signin.jsx';
+import { ConnectAI, aiName, settingsForAI, tryAI } from '../ui/connect.jsx';
 const { useState: useStateM, useEffect: useEffectM, useRef: useRefM } = React;
 
 /* Every tile on the job-postings board was a bare <div onClick>: reachable
@@ -242,7 +243,7 @@ const FRONT_DESK = {
                    model: 'ollama:llama3.1', tools: ['web'], service: true,
                    poweredBy: 'Ollama', found: 'Already running on this machine — cheap and tireless.' },
   'openrouter':  { id: 'a_cloud_openrouter', name: 'OpenRouter', role: 'Generalist', color: 'rose',
-                   model: 'openrouter:openai/gpt-oss-120b:free', tools: ['web'], cloud: true,
+                   model: 'openrouter:openrouter/free', tools: ['web'], cloud: true,
                    poweredBy: 'OpenRouter', found: 'Your OpenRouter account is connected to this workspace.' },
   'groq':        { id: 'a_cloud_groq', name: 'Groq', role: 'Generalist', color: 'blush',
                    model: 'groq:llama-3.3-70b-versatile', tools: ['web'], cloud: true,
@@ -264,7 +265,10 @@ const FRONT_DESK = {
    the FIRST match. */
 const candidateReady = (d) => {
   const det = (d && d.detect) || {};
-  if (d.id === 'lmstudio' || d.id === 'ollama') return det.version === 'reachable';
+  if (d.id === 'lmstudio' || d.id === 'ollama') {
+    /* Running with nothing downloaded cannot answer anyone. */
+    return det.version === 'reachable' && !(Array.isArray(det.models) && !det.models.length);
+  }
   /* 'reachable' is the LOCAL-DAEMON word (drivers/local_http.py writes it
      from the /models probe). Hermes has never spoken it: drivers/hermes.py
      reports its liveness as `version = 'gateway up' if up else ''`, with
@@ -280,9 +284,23 @@ const candidateReady = (d) => {
      brain on this machine yet, so these N would sit at their desks unable
      to work." The office contradicting its own measurement, and the
      refusal landing on the boss who was actually ready to hire. */
-  if (d.id === 'hermes') return det.installed && det.version === 'gateway up';
+  if (d.id === 'hermes') return det.installed && det.version === 'gateway up' && !det.needsBrain;
   if (FRONT_DESK[d.id] && FRONT_DESK[d.id].cloud) return !!det.authenticated;
   return !!det.installed && !det.probeError;
+};
+/* The shelf's local entries name a model ("ollama:llama3.1") this machine may
+   never have downloaded. Use one it has; leave the shared Cafreso GPU and
+   anything unasked alone. */
+const realModel = (model, drivers) => {
+  const id = /^ollama:/.test(model || '') ? 'ollama' : /^lmstudio:/.test(model || '') ? 'lmstudio' : '';
+  if (!id) return model;
+  let shared = null;
+  try { shared = CafresoHQClient.managedBrain && CafresoHQClient.managedBrain(); } catch (_e) {}
+  if (id === 'lmstudio' && shared && shared.model) return model;
+  const have = (((drivers || []).find(d => d.id === id) || {}).detect || {}).models || [];
+  if (!have.length) return model;
+  const want = model.slice(id.length + 1);
+  return id + ':' + (have.find(m => m === want || m.split(':')[0] === want) || have[0]);
 };
 /* Loopback, in the shapes a base URL actually arrives in. A local daemon
    found HERE and one found across the LAN are the same card with a
@@ -486,9 +504,24 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
      the early return because it is a hook. */
   useEffectM(() => {
     if (!open || !welcome || !onLeaveWelcome) return;
-    const noBrain = !probing && !candidateBrain(readyIds);
-    if (showAll || noBrain) onLeaveWelcome();
-  }, [open, welcome, probing, showAll, readyIds.join(',')]);
+    if (showAll) onLeaveWelcome();
+  }, [open, welcome, showAll]);
+
+  /* The AI the first hires will use: the one the boss just connected, else
+     the one this machine was found to have. A found one is asked a question
+     while the boss reads the welcome; if it cannot answer, the connect step
+     comes up saying so, instead of two new hires who fail their first job. */
+  const foundAI = probing ? undefined : realModel(candidateBrain(readyIds), driverList);
+  const [chosenAI, setChosenAI] = useStateM('');
+  const [connecting, setConnecting] = useStateM(false);
+  const [aiCheck, setAiCheck] = useStateM({ model: '', state: '', reason: '' });
+  const welcoming = open && welcome && !showAll;
+  useEffectM(() => {
+    if (!welcoming || chosenAI || !foundAI || aiCheck.model === foundAI) return;
+    setAiCheck({ model: foundAI, state: 'asking', reason: '' });
+    tryAI(foundAI).then(r => setAiCheck(c => c.model !== foundAI ? c
+      : { model: foundAI, state: r.ok ? 'ok' : 'failed', reason: r.reason }));
+  }, [welcoming, chosenAI, foundAI]);
 
   /* <Modal> handles open=false → returns null. We still bail before running
      the heavier setup logic when closed. */
@@ -553,7 +586,7 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
      the early return — see candidateBrain in cast.jsx for what this is
      fixing, and candidateReady for why the rule is stricter than "has a
      desk card". */
-  const shelfBrain = probing ? undefined : candidateBrain(readyIds);
+  const shelfBrain = probing ? undefined : (chosenAI || realModel(candidateBrain(readyIds), driverList));
 
   const candidates = (HQ.OPENSWARM_ROSTER || [])
     .filter(t => !t.parked && !hiredNames.has(t.name.toLowerCase()))
@@ -691,17 +724,25 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
      (Vera for everyday drafting, Kip for sourced research), on the same
      brain the board would have given them. Kip is hired last, so the
      FIRST ASSIGNMENT sheet that follows a first-ever hire opens for him.
-     Only shown while the office is empty AND a brain is known: with no
-     brain there is nothing honest to promise, so the board (which explains
-     what is missing) is the right screen. */
+     With no AI connected yet — or one that was found and did not answer —
+     the same window asks for that first (ui/connect.jsx), because a crew
+     hired onto nothing fails its first job. */
   const crew = STARTER_CREW
     .map(n => (HQ.OPENSWARM_ROSTER || []).find(t => t.name === n))
     .filter(Boolean);
   const welcomeView = welcome && showBoard && !showAll
-    && (currentAgents || []).length === 0 && crew.length === STARTER_CREW.length
-    && (probing || !!shelfBrain);
+    && (currentAgents || []).length === 0 && crew.length === STARTER_CREW.length;
+  const foundFailed = !chosenAI && aiCheck.state === 'failed' && aiCheck.model === shelfBrain;
+  const connectView = welcomeView && !probing && (connecting || !shelfBrain || foundFailed);
   const hireCrew = () => {
     if (!shelfBrain) return;
+    /* The chief of staff thinks with it too, unless this office already has
+       a default that works (a shared one, or one the boss set up before). */
+    let shared = null;
+    try { shared = CafresoHQClient.managedBrain(); } catch (_e) {}
+    if (chosenAI || (!shared && !(CafresoHQClient.getSettings().openrouterKey))) {
+      CafresoHQClient.setSettings(settingsForAI(shelfBrain));
+    }
     for (const t of crew) {
       onHire({
         id: HQ.uid('a'), name: t.name, role: t.role, color: t.color,
@@ -714,6 +755,30 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
     }
     onClose();
   };
+  if (connectView) {
+    return (
+      <Modal
+        open={open}
+        onClose={onClose}
+        title="CONNECT YOUR AI"
+        subtitle="step 1 of 2 · about two minutes"
+        size="md"
+        footer={
+          <>
+            <button className="px-btn ghost" style={{fontSize: 'var(--text-10)', marginRight: 'auto'}}
+                    onClick={onClose}>Skip for now</button>
+            {connecting && shelfBrain && !foundFailed && (
+              <button className="px-btn secondary" onClick={() => setConnecting(false)}>Keep {aiName(shelfBrain)}</button>
+            )}
+          </>
+        }
+      >
+        <ConnectAI drivers={driverList} signinCtl={signinCtl} onLookAgain={() => loadDrivers(true)}
+                   notice={foundFailed ? aiCheck.reason : ''}
+                   onConnected={(m) => { setChosenAI(m); setConnecting(false); }} />
+      </Modal>
+    );
+  }
   if (welcomeView) {
     return (
       <Modal
@@ -746,6 +811,14 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
             </div>
           ))}
         </div>
+        <p className="welcome-crew-ai" role="status">
+          {probing || !shelfBrain ? 'Looking for an AI on this computer…' : <>
+            <span className={'connect-dot' + (chosenAI || aiCheck.state === 'ok' ? ' ok' : '')} aria-hidden="true"/>
+            {chosenAI || aiCheck.state === 'ok'
+              ? `${aiName(shelfBrain)} is connected.` : `Found ${aiName(shelfBrain)}. Checking it answers…`}{' '}
+            <button type="button" className="connect-change" onClick={() => setConnecting(true)}>Use a different AI</button>
+          </>}
+        </p>
       </Modal>
     );
   }

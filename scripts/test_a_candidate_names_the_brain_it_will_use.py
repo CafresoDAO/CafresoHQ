@@ -314,7 +314,7 @@ console.log(JSON.stringify(R));
               [line, '— hints render under !s.done, so this sentence was on '
                'screen only for offices that had no brain'])
         check('...while still pointing at the button that exists everywhere',
-              "cta: 'Brain settings'" in line, line)
+              "act: onAddKey, cta: 'Connect'" in line, line)
     check('...and the hint names no tab that only half the readers have',
           not re.search(r"hint: '[^']*Connections", onboard),
           'CONNECTIONS is filtered out of the nav on managed — naming it '

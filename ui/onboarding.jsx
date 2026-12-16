@@ -546,7 +546,7 @@ function GettingStarted({ hasKey, hired, chatted, assigned, built, sawWork, onAd
        OnboardingKeyStep's footer for why naming a half-existing
        destination is the §5 problem rather than the fix for it. The button
        below exists for every reader. */
-    { k: 'key',   done: !!hasKey,   n: 1, label: 'Your AI brain',            hint: 'Connect an AI brain (Gemini, Claude, OpenAI, or free OpenRouter) or run locally to power your crew.', act: onAddKey, cta: 'Brain settings' },
+    { k: 'key',   done: !!hasKey,   n: 1, label: 'Connect an AI',            hint: 'Use your Claude or ChatGPT plan, a free key, or a model on this computer.', act: onAddKey, cta: 'Connect' },
     { k: 'hire',  done: !!hired,    n: 2, label: 'Hire your first specialist', hint: 'Click an empty desk (or press H) — or seed a swarm.', act: onHire,  cta: 'Hire' },
     { k: 'chat',  done: !!chatted,  n: 3, label: 'Chat with your team',      hint: 'Say hi to your CEO — ask for anything.',            act: onChat,  cta: 'Open chat' },
     { k: 'task',  done: !!assigned, n: 4, label: 'Give them a task',          hint: 'Add a task, then drop it on a desk to delegate.',    act: onTasks, cta: 'Open tasks' },

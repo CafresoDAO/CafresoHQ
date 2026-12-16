@@ -73,19 +73,19 @@
       "title": "CafresoHQ",
       "background": "resources/dmg-background.png",
       "window": {
-        "width": 540,
-        "height": 380
+        "width": 640,
+        "height": 440
       },
-      "iconSize": 96,
+      "iconSize": 104,
       "contents": [
         {
-          "x": 140,
-          "y": 190,
+          "x": 170,
+          "y": 200,
           "type": "file"
         },
         {
-          "x": 400,
-          "y": 190,
+          "x": 470,
+          "y": 200,
           "type": "link",
           "path": "/Applications"
         }
