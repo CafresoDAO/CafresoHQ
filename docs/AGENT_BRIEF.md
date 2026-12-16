@@ -74,7 +74,6 @@ onto canisters so the container becomes stateless ("cattle, not pets"). Full pla
 | Banking.Brave / Minegold | `cqyto-tiaaa-aaaau-agppa-cai` | II derivationOrigin anchor; `/mine` dapp | ✅ live |
 | Blog/devlog content | `dff5y-yyaaa-aaaab-agpzq-cai` | authoritative blog content (per `lib/data/blog.js`) | ✅ live |
 | ICP ledger | `ryjl3-tyaaa-aaaaa-aaaba-cai` | ICRC-1 (mainnet ICP) | external |
-| $nanas ledger | `mwen2-oqaaa-aaaam-adaca-cai` | ICRC-1 $nanas | ⚠️ verify (see §6) |
 | sGLDT ledger | `i2s4q-syaaa-aaaan-qz4sq-cai` | ICRC-1 sGLDT | external |
 | ckUNI ledger | `ilzky-ayaaa-aaaar-qahha-cai` | ICRC-1 token | external |
 | OpenChat community | `cpkbm-lyaaa-aaaaf-bkcwa-cai` | external community link (oc.app) | external |
@@ -112,7 +111,6 @@ should *prepare* it (exact DNS records, verification steps) but a human runs the
 5. **Real governance / SNS** — `lib/data/governance.js` is "simulated votes"; the site positions as a DAO. At minimum fetch live proposals; ideally an on-chain governance canister.
 6. **Gate `/fleet/provision`** — largest open surface (`LAUNCH_TODO` #1): session token + rate-limit.
 7. **Kill the `search.cafreso.com` SPOF** — move semantic index into a canister/OCI; add a graceful fallback.
-8. **$nanas ledger health** — `mwen2-…` reportedly not answering ICRC-1 queries; verify it's live before relying on burn/leaderboard reads.
 
 ## 7. User-owned blockers (agents cannot complete these)
 

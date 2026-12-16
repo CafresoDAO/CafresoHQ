@@ -93,7 +93,6 @@ ASSETS = {
     "icp.png":               (256, 256, badge_svg(256, 256, "ICP", "Internet Computer")),
     "gold-dao.png":          (256, 256, badge_svg(256, 256, "GOLD", "DAO")),
     "banking-brave-logo.png":(256, 256, badge_svg(256, 256, "B.BRAVE", "Banking")),
-    "nanas-coin.png":        (256, 256, badge_svg(256, 256, "$N", "nanas", coin=True)),
     "open-chat.jpg":         (256, 256, badge_svg(256, 256, "CHAT", "OpenChat", accent=CREAM)),
     # Cafreso brand
     "cf-gold.png":           (256, 256, badge_svg(256, 256, "cf", accent=GOLD)),
