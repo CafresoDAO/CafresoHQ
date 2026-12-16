@@ -88,7 +88,7 @@ function loginShellPath() {
 
 function buildPath({ first = [], inherited = process.env.PATH || '', shellPath = '' } = {}) {
   const home = os.homedir();
-  const usual = IS_WIN ? [] : [
+  const usual = IS_WIN ? [path.join(home, '.local', 'bin')] : [
     path.join(home, '.local', 'bin'),
     '/opt/homebrew/bin',
     '/usr/local/bin',

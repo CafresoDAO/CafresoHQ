@@ -81,7 +81,7 @@ export function AgentInstall({ id, broken, ctl, onLookAgain, where = 'settings' 
         <>
           <button type="button" className="px-btn" onClick={() => ctl.start(id)}>{verb} {INSTALL_NAME[id]}</button>
           {copyBtn}
-          <div className="frontdesk-signin-line">Runs <code>{INSTALL_CMD[id]}</code> on this machine.</div>
+          <div className="frontdesk-signin-line">Runs <code>{INSTALL_CMD[id]}</code> on this machine{id === 'gemini' ? '' : ', or its maker\u2019s own installer if npm is not here'}.</div>
         </>
       )}
       {L.status === 'running' && (

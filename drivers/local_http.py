@@ -412,7 +412,8 @@ class OpenRouterDriver(OpenAICompatDriver):
     DEFAULT_MODEL = 'openrouter/free'
 
     def base_url(self):
-        return self._base_override or 'https://openrouter.ai/api/v1'
+        root = os.environ.get('CAFRESOHQ_OPENROUTER_URL', '').strip().rstrip('/')
+        return self._base_override or (root or 'https://openrouter.ai') + '/api/v1'
 
     def api_key(self):
         return self._key_override or _cloud_key('OPENROUTER_API_KEY')

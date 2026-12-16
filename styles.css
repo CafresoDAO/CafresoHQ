@@ -6633,6 +6633,12 @@ body.night .connect-opt.is-open { border-color: var(--ink); }
 .connect-key { display: flex; gap: 8px; }
 .connect-key input { flex: 1; min-width: 0; min-height: 40px; padding: 0 12px; border: 1px solid var(--ink-3); border-radius: 8px; background: var(--paper); color: var(--ink); font: 14px 'Inter', system-ui, sans-serif; }
 body.night .connect-key input { background: #241d33; }
+.connect-go { min-height: 44px; padding: 0 20px; }
+.connect-wait p { margin: 0 0 10px; }
+.connect-wide, .connect-signin { flex-basis: 100%; }
+.connect-bar { height: 8px; overflow: hidden; border-radius: 99px; background: var(--paper-2); }
+.connect-bar span { display: block; height: 100%; background: var(--accent-leaf); transform-origin: left; transition: transform 300ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .connect-bar span { transition: none; } }
 .connect-hint { margin: 10px 0 0; font-size: 12px; color: var(--ink-2); }
 .connect-status { min-height: 20px; margin-top: 4px; font-family: 'Inter'; font-size: 13px; line-height: 1.45; color: var(--ink-2); }
 .connect-error { color: var(--error); font-weight: 500; }
