@@ -546,12 +546,12 @@ function GettingStarted({ hasKey, hired, chatted, assigned, built, sawWork, onAd
        OnboardingKeyStep's footer for why naming a half-existing
        destination is the §5 problem rather than the fix for it. The button
        below exists for every reader. */
-    { k: 'key',   done: !!hasKey,   n: 1, label: 'Connect an AI',            hint: 'Use your Claude or ChatGPT plan, a free key, or a model on this computer.', act: onAddKey, cta: 'Connect' },
-    { k: 'hire',  done: !!hired,    n: 2, label: 'Hire your first specialist', hint: 'Click an empty desk (or press H) — or seed a swarm.', act: onHire,  cta: 'Hire' },
-    { k: 'chat',  done: !!chatted,  n: 3, label: 'Chat with your team',      hint: 'Say hi to your CEO — ask for anything.',            act: onChat,  cta: 'Open chat' },
-    { k: 'task',  done: !!assigned, n: 4, label: 'Give them a task',          hint: 'Add a task, then drop it on a desk to delegate.',    act: onTasks, cta: 'Open tasks' },
-    { k: 'build', done: !!built,    n: 5, label: 'Create your first Project',  hint: 'Your coworkers build docs, decks, code & sites here — preview them live.', act: onProjects, cta: 'New Project' },
-    { k: 'watch', done: !!sawWork,  n: 6, label: 'Watch them work',           hint: 'Desks light up; the Team inbox logs every action.', act: onWatch, cta: 'Open office' },
+    { k: 'key',   done: !!hasKey,   n: 1, label: 'Connect an AI',            hint: 'Your plan, a free account, or this computer.', act: onAddKey, cta: 'Connect' },
+    { k: 'hire',  done: !!hired,    n: 2, label: 'Hire a coworker', hint: 'Click an empty desk.', act: onHire,  cta: 'Hire' },
+    { k: 'chat',  done: !!chatted,  n: 3, label: 'Chat with your team',      hint: 'Say hi to your CEO.',            act: onChat,  cta: 'Open chat' },
+    { k: 'task',  done: !!assigned, n: 4, label: 'Give them a task',          hint: 'Add a task and drop it on a desk.',    act: onTasks, cta: 'Open tasks' },
+    { k: 'build', done: !!built,    n: 5, label: 'Start a Project',  hint: 'Docs, decks, code and sites.', act: onProjects, cta: 'New Project' },
+    { k: 'watch', done: !!sawWork,  n: 6, label: 'Watch them work',           hint: 'Desks light up as they work.', act: onWatch, cta: 'Open office' },
   ];
   const doneCount = steps.filter(s => s.done).length;
   const allDone = doneCount === steps.length;

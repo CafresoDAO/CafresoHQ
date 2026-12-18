@@ -761,12 +761,12 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
         open={open}
         onClose={onClose}
         title="CONNECT YOUR AI"
-        subtitle="step 1 of 2 · about two minutes"
+        subtitle="step 1 of 2"
         size="md"
         footer={
           <>
             <button className="px-btn ghost" style={{fontSize: 'var(--text-10)', marginRight: 'auto'}}
-                    onClick={onClose}>Skip for now</button>
+                    onClick={onClose}>Skip</button>
             {connecting && shelfBrain && !foundFailed && (
               <button className="px-btn secondary" onClick={() => setConnecting(false)}>Keep {aiName(shelfBrain)}</button>
             )}
@@ -784,22 +784,17 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
       <Modal
         open={open}
         onClose={onClose}
-        title="WELCOME TO YOUR HQ"
-        subtitle="your starter crew is at the door"
+        title="HIRE YOUR FIRST TWO"
+        subtitle="step 2 of 2"
         size="md"
         footer={
-          <>
-            <button className="px-btn ghost" style={{fontSize: 'var(--text-10)', marginRight: 'auto'}}
-                    onClick={() => setShowAll(true)}>See every candidate →</button>
-            <button className="px-btn primary" onClick={hireCrew} disabled={probing}>
-              {probing ? 'Getting their desks ready…' : `HIRE ${crew.map(t => t.name.toUpperCase()).join(' & ')} ✓`}
-            </button>
-          </>
+          <button className="px-btn primary" onClick={hireCrew} disabled={probing}>
+            {probing ? 'One moment…' : `HIRE ${crew.map(t => t.name.toUpperCase()).join(' & ')} ✓`}
+          </button>
         }
       >
         <p className="welcome-crew-lede">
-          Two coworkers to start with. Hire them, give one a first job, and watch
-          their desk light up — you can add more of the team any time.
+          You can add more any time.
         </p>
         <div className="welcome-crew">
           {crew.map(t => (
@@ -815,8 +810,8 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
           {probing || !shelfBrain ? 'Looking for an AI on this computer…' : <>
             <span className={'connect-dot' + (chosenAI || aiCheck.state === 'ok' ? ' ok' : '')} aria-hidden="true"/>
             {chosenAI || aiCheck.state === 'ok'
-              ? `${aiName(shelfBrain)} is connected.` : `Found ${aiName(shelfBrain)}. Checking it answers…`}{' '}
-            <button type="button" className="connect-change" onClick={() => setConnecting(true)}>Use a different AI</button>
+              ? `${aiName(shelfBrain)} is connected.` : `Checking ${aiName(shelfBrain)}…`}{' '}
+            <button type="button" className="connect-change" onClick={() => setConnecting(true)}>Change</button>
           </>}
         </p>
       </Modal>

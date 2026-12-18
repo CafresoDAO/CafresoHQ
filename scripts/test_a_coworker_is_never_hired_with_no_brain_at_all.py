@@ -280,7 +280,7 @@ def on_a_real_first_run():
         check('a first run with no AI asks for one before offering anybody',
               not T.evaluate(ws, "!!document.querySelector('.hire-board, .welcome-crew')"))
         T.evaluate(ws, "(() => { [...document.querySelectorAll('button')]"
-                       ".find(b => /Skip for now/.test(b.textContent)).click(); return 1; })()")
+                       ".find(b => /^Skip$/.test(b.textContent.trim())).click(); return 1; })()")
         T.wait_for(ws, "!document.querySelector('.connect-ai')", 10, 'the connect step to close')
         T.evaluate(ws, "(() => { document.querySelector('.px-room.vacant').click(); return 1; })()")
         T.wait_for(ws, "!!document.querySelector('.hire-board')", 30,

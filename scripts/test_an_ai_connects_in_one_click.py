@@ -266,8 +266,8 @@ def browser(fake):
         return
 
     def press(ws, text):
-        H.wait_for(ws, "[...document.querySelectorAll('.connect-ai button')].some(b => b.offsetParent && !b.disabled && b.textContent.includes(%s))" % json.dumps(text), 25, f'the "{text}" button')
-        H.evaluate(ws, "(() => { [...document.querySelectorAll('.connect-ai button')].find(b => b.offsetParent && !b.disabled && b.textContent.includes(%s)).click(); return 1; })()" % json.dumps(text))
+        H.wait_for(ws, "[...document.querySelectorAll('.connect-ai button')].some(b => b.offsetParent && !b.disabled && ((b.getAttribute('aria-label') || '') + ' ' + b.textContent).includes(%s))" % json.dumps(text), 25, f'the "{text}" button')
+        H.evaluate(ws, "(() => { [...document.querySelectorAll('.connect-ai button')].find(b => b.offsetParent && !b.disabled && ((b.getAttribute('aria-label') || '') + ' ' + b.textContent).includes(%s)).click(); return 1; })()" % json.dumps(text))
 
     def walk(name, steps, ollama, secs=70):
         Fake.models.clear()
@@ -297,7 +297,7 @@ def browser(fake):
             o.close()
 
     walk('Start free', ['Connect with OpenRouter'], False)
-    walk('Claude plan', ['I pay for Claude', 'Set up Claude Code'], False)
+    walk('Claude plan', ['Use my Claude', 'Set up Claude Code'], False)
     walk('This computer', ['Download'], True)
 
 

@@ -260,12 +260,14 @@ export function ConnectAI({ drivers, signinCtl, onLookAgain, onConnected, notice
       <div className="connect-row" key={id}>
         <div className="connect-row-main"><strong>{label}</strong> <span>{plan}</span></div>
         {inst.status === 'running'
-          ? <span className="connect-hint">Installing. About a minute…</span>
+          ? <span className="connect-hint">Installing…</span>
           : !d.installed
             ? <button type="button" className="px-btn primary" disabled={!!busy || installing}
-                      onClick={() => { setError(''); setSetup(id); installCtl.start(id); }}>Set up {label}</button>
+                      aria-label={`Set up ${label}`}
+                      onClick={() => { setError(''); setSetup(id); installCtl.start(id); }}>Set up</button>
             : (d.authenticated || !mine) && <button type="button" className={'px-btn ' + (d.authenticated ? 'primary' : 'ghost')} disabled={!!busy}
-                      onClick={() => attempt(CLI_MODEL[id])}>{busy === CLI_MODEL[id] ? 'Checking…' : `Use ${label}`}</button>}
+                      aria-label={`Connect ${label}`}
+                      onClick={() => attempt(CLI_MODEL[id])}>{busy === CLI_MODEL[id] ? 'Checking…' : 'Connect'}</button>}
         {d.installed && !d.authenticated && (
           <div className="connect-signin" onClickCapture={() => setSetup(id)}>
             <AgentSignin id={id} expired={d.auth === 'expired'} ctl={signinCtl} onLookAgain={onLookAgain} where="connect" />
@@ -287,11 +289,11 @@ export function ConnectAI({ drivers, signinCtl, onLookAgain, onConnected, notice
     return (
       <div className="connect-row" key={id}>
         <div className="connect-row-main"><strong>{label}</strong>{' '}
-          <span>{list.length ? `found, with ${list[0]}` : up ? 'found. It needs a model.' : 'not running here'}</span>
+          <span>{list.length ? list[0] : up ? 'needs a model' : 'not found'}</span>
         </div>
         {list.length
           ? <button type="button" className="px-btn primary" disabled={!!busy} onClick={() => attempt(`${id}:${list[0]}`)}>
-              {busy === `${id}:${list[0]}` ? 'Checking…' : `Use ${label}`}
+              {busy === `${id}:${list[0]}` ? 'Checking…' : 'Connect'}
             </button>
           : canPull
             ? (pulling
@@ -303,13 +305,11 @@ export function ConnectAI({ drivers, signinCtl, onLookAgain, onConnected, notice
           <div className="connect-wide">
             <div className="connect-bar" role="progressbar" aria-label={`Downloading ${local.pick.label}`}
                  aria-valuemin="0" aria-valuemax="100" aria-valuenow={local.job.percent}><span style={{ transform: `scaleX(${local.job.percent / 100})` }} /></div>
-            <p className="connect-hint">{local.job.percent}% downloaded. You can skip this step and come back; it keeps going.</p>
+            <p className="connect-hint">{local.job.percent}%. It keeps going if you skip.</p>
           </div>
         )}
-        {canPull && !pulling && (
-          <p className="connect-hint connect-wide">{!local.enoughDisk
-            ? `It needs ${gb(local.pick.bytes)} and this computer does not have the space free.`
-            : local.memGB ? `Picked for this computer's ${local.memGB} GB of memory.` : 'A good all-round model.'}</p>
+        {canPull && !pulling && !local.enoughDisk && (
+          <p className="connect-hint connect-wide">Not enough free space for {gb(local.pick.bytes)}.</p>
         )}
       </div>
     );
@@ -317,12 +317,11 @@ export function ConnectAI({ drivers, signinCtl, onLookAgain, onConnected, notice
 
   return (
     <div className="connect-ai">
-      <p className="welcome-crew-lede">Your coworkers need an AI to think with. Pick the one that suits you. You can change it later in Settings.</p>
-      {option('free', 'Start free', 'A free OpenRouter account. Nothing to install.', 'Quickest', <>
+      <p className="welcome-crew-lede">Pick an AI for your coworkers. You can change it later.</p>
+      {option('free', 'Start free', 'With a free OpenRouter account.', 'Quickest', <>
         {router.here && !paste && (router.waiting ? (
           <div className="connect-wait">
-            <p>Finish signing in on the page that just opened. This window carries on by itself.</p>
-            <p><Ext href={router.url}>If nothing opened, use this link</Ext></p>
+            <p>Sign in on the page that opened. <Ext href={router.url}>Open it again</Ext></p>
             <button type="button" className="px-btn ghost" onClick={stopRouter}>Cancel</button>
           </div>
         ) : (
@@ -333,9 +332,8 @@ export function ConnectAI({ drivers, signinCtl, onLookAgain, onConnected, notice
         {(!router.here || paste) && (
           <form onSubmit={connectKey}>
             <ol className="connect-steps">
-              <Step n="1"><Ext href="https://openrouter.ai/settings/keys">Open OpenRouter</Ext> and sign up.</Step>
-              <Step n="2">Press <strong>Create key</strong> and copy it.</Step>
-              <Step n="3">Paste it here. Your office keeps it.</Step>
+              <Step n="1"><Ext href="https://openrouter.ai/settings/keys">Open OpenRouter</Ext> and create a key.</Step>
+              <Step n="2">Paste it here.</Step>
             </ol>
             <div className="connect-key">
               <input type="password" autoComplete="off" spellCheck="false" value={key} disabled={!!busy}
@@ -344,23 +342,20 @@ export function ConnectAI({ drivers, signinCtl, onLookAgain, onConnected, notice
             </div>
           </form>
         )}
-        <p className="connect-hint">Free use has a daily limit. Free models may keep what you send them, so leave private things out.{' '}
-          {router.here && !router.waiting && !busy && (
-            <button type="button" className="connect-change" onClick={() => setPaste(!paste)}>{paste ? 'Sign in instead' : 'I already have a key'}</button>
-          )}</p>
+        <p className="connect-hint">Daily limit. Free models may keep what you send.</p>
       </>)}
-      {option('plan', 'I pay for Claude or ChatGPT', 'Use the plan you already have. Nothing extra to pay.', '', <>
-        {cli('claude-code', 'for Claude plans', claude)}
-        {cli('codex', 'for ChatGPT plans', codex)}
-        {!(claude.installed && codex.installed) && <p className="connect-hint">Set up installs the maker's own app, then opens its sign-in page. Your password stays with them.</p>}
+      {option('plan', 'Use my Claude or ChatGPT plan', 'No extra cost.', '', <>
+        {cli('claude-code', 'Claude plans', claude)}
+        {cli('codex', 'ChatGPT plans', codex)}
+        {!(claude.installed && codex.installed) && <p className="connect-hint">Installs it, then opens its sign-in page.</p>}
       </>)}
-      {option('local', 'Keep everything on this computer', 'Free and private. Needs a fairly strong computer and a large download.', '', <>
+      {option('local', 'Run on this computer', 'Free and private. Large download.', '', <>
         {daemon('ollama', ollama, 'https://ollama.com/download')}
-        {daemon('lmstudio', lmstudio, 'https://lmstudio.ai')}
-        {!ollama.version && !lmstudio.version && <p className="connect-hint">Install Ollama and open it. This page notices, then offers a model that suits your computer.</p>}
+        {lmstudio.version === 'reachable' && daemon('lmstudio', lmstudio, 'https://lmstudio.ai')}
+        {!ollama.version && !lmstudio.version && <p className="connect-hint">Install Ollama and open it. A download button appears here.</p>}
       </>)}
       <div className="connect-status" role="status" aria-live="polite">
-        {busy ? `Asking ${aiName(busy)} a quick question…` : error ? <span className="connect-error">{error}</span> : null}
+        {busy ? `Checking ${aiName(busy)}…` : error ? <span className="connect-error">{error}</span> : null}
       </div>
     </div>
   );
