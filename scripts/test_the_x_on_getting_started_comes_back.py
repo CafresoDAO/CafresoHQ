@@ -331,9 +331,9 @@ def main():
             # first, and holds the checklist back while it is up (app.jsx
             # firstRunQuiet). Closing it without hiring is stepping out of
             # the guided path, which is exactly when the checklist returns.
-            wait_for(ws, "!!document.querySelector('.gs-coach, .welcome-crew')", 30,
+            wait_for(ws, "!!document.querySelector('.gs-coach, .welcome-crew, .connect-ai')", 30,
                      'the Getting Started checklist or the welcome to appear')
-            evaluate(ws, "(() => { if (!document.querySelector('.welcome-crew')) return 0;"
+            evaluate(ws, "(() => { if (!document.querySelector('.welcome-crew, .connect-ai')) return 0;"
                          " const b = [...document.querySelectorAll('button')]"
                          ".find(x => /CLOSE/i.test(x.textContent || ''));"
                          " if (b) b.click(); return 1; })()")

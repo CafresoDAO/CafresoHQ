@@ -1,51 +1,22 @@
 #!/usr/bin/env python3
-"""The CEO's first line was a lie on any machine with a CLI agent installed.
+"""The guided welcome opens for every new office, and only for a new one.
 
-On a fresh office (empty hq-state/), the onboarding effect in app.jsx has an
-800ms timer that decides "genuinely new office" vs "returning user" by
-reading the hired-roster ref. If it reads zero, the CEO posts a scripted
-welcome message into chat — "it's just me and a floor of empty desks:
-nothing here is pre-staged" — and 1.6s later auto-opens the JOB POSTINGS
-hire deck for "your first hire".
+History. The welcome used to race a boot effect that hired any AI program it
+found on the machine, so the CEO said "it's just me and a floor of empty
+desks" moments before three coworkers appeared. The fix made the gate ask
+GET /agents: any installed program meant "already staffed", no welcome.
 
-Reproduced live on a wiped office (127.0.0.1:8901, hq-state/ deleted,
-localStorage cleared) that has Hermes, Claude Code and Codex CLIs on PATH —
-a normal condition for this app's actual target user, a developer running it
-on their own machine. A separate effect auto-detects those CLIs and stages
-them into the roster (`hq-state/memory/agents.json` held all three, each
-`"hiredAt"`-stamped, moments after boot), but that effect fires on
-`setTimeout(sync, 2500)` — it spawns `--version`/auth subprocesses over
-`GET /agents` server-side. 2500 > 800, always, on every machine, every load:
-the welcome decision cannot help but run first. Verified live: the JOB
-POSTINGS dialog auto-opened ("PICK A SAVED ROLE · OR START FROM SCRATCH ·
-NEW HIRE →") while `read_page` still showed it, and — a few seconds later,
-same session — the Getting Started checklist flipped to "1/6" with "Hire
-your first specialist" already checked and "3 HIRED" in the topbar, having
-never gone through the deck the CEO had just opened for that exact step. On
-a machine where local CLIs are common, this is not a rare race: it is what
-happens on every fresh boot.
+Then hiring became consensual — that effect now only refreshes people already
+hired — and nobody told the gate. It went on hiding the welcome from anyone
+with an AI program installed. The desktop app carries Hermes, so on
+2026-12-16 a clean install of 1.0.0 showed every new boss an empty office, an
+empty chat and no way in.
 
-The fix pulls the decision into `decideFirstRunWelcome()`, a standalone
-function the timer now awaits before touching chat or the hire modal: if the
-roster is still empty it asks the SAME detector (`GET /agents` via
-`window.CafresoHQClient.agentsStatus`) the CLI-sync effect itself uses,
-directly, instead of racing a timer against it. Re-verified live: on the
-same wiped office with the same CLIs on PATH, the chat panel read "No
-messages yet — type below to message CafresoHQ." (the fabricated welcome
-never landed), both immediately after boot and after the roster caught up
-to "3 HIRED" a few seconds later, and no JOB POSTINGS dialog ever appeared
-unprompted.
+So the question is the one it always meant to be: is anybody hired? In memory,
+or in the roster file useFileStored may still be fetching.
 
-`decideFirstRunWelcome` is lifted out of app.jsx by name and run under Node
-across ten scenarios, including the measured case (roster empty, an
-installed-but-unauthenticated CLI — Codex never logged in — still counts,
-and the roster-hydrated case never even calls the detector). Static checks
-pin the call site: the effect actually awaits the function and gates the
-welcome on its result, re-checks the roster ref after the await (state can
-hydrate mid-await), still honors cancellation on unmount, and the
-"installed" field the fix keys off is the same field name the CLI-sync
-effect uses to decide who gets auto-staffed — so the two cannot quietly
-diverge.
+`decideFirstRunWelcome` is lifted out of app.jsx by name and run under Node;
+static checks pin the call site and that the boot effect still hires nobody.
 
 Run: python3 scripts/test_the_ceo_stops_lying_about_a_pre_staffed_office.py
 """
@@ -116,15 +87,6 @@ def onboarding_effect(src):
     return src[i:end + len('}, []);')]
 
 
-def cli_sync_installed_filter(src):
-    """The CLI-sync effect's own `installed` predicate, so §2 can confirm
-    the fix keys off the identical field."""
-    m = re.search(r'const installed = detected\.filter\(d =>\n\s*(.+?)\);', src)
-    if not m:
-        raise SystemExit('CLI-sync installed filter not found in app.jsx')
-    return m.group(1)
-
-
 HARNESS_TEMPLATE = r"""
 %(fn)s
 
@@ -133,42 +95,26 @@ const record = (label, outcome, expected, extra) => {
   results.push([label, outcome, expected, extra === undefined ? null : extra]);
 };
 
-// Roster already hydrated: must resolve false WITHOUT ever calling the
-// detector. A spy (not a throw — a throw would just be swallowed by the
-// function's own try/catch and prove nothing) records whether it was asked.
+// Roster already hydrated: false WITHOUT asking the file.
 {
   let called = false;
-  const spy = async () => { called = true; return { agents: [] }; };
-  const outcome = await decideFirstRunWelcome({ agentsCount: 3, agentsStatus: spy });
-  record('hydrated roster (returning user) — resolves false', outcome, false);
-  record('...and never even asks the detector', called, false);
+  const spy = async () => { called = true; return []; };
+  const outcome = await decideFirstRunWelcome({ agentsCount: 3, readRoster: spy });
+  record('hydrated roster (returning user) — no welcome', outcome, false);
+  record('...and never even reads the file', called, false);
 }
 
 const CASES = [
-  ['no CafresoHQClient on window yet — fails open to genuinely-new',
-    0, undefined, true],
-  ['detector reachable, nothing installed — genuinely new office',
-    0, async () => ({ agents: [] }), true],
-  ['detector reports agents, none installed — genuinely new office',
-    0, async () => ({ agents: [ { id: 'hermes', installed: false },
-                                 { id: 'codex', installed: false } ] }), true],
-  ['the measured case: Hermes + Claude Code installed and authed — pre-staffed, no welcome',
-    0, async () => ({ agents: [ { id: 'hermes', installed: true, authenticated: true },
-                                 { id: 'claude-code', installed: true, authenticated: true } ] }), false],
-  ['installed but never logged in (Codex) still counts as staffed',
-    0, async () => ({ agents: [ { id: 'codex', installed: true, authenticated: false } ] }), false],
-  ["detector throws (backend hiccup) — fails open to genuinely-new",
-    0, async () => { throw new Error('network down'); }, true],
-  ['malformed response with no agents key — fails open',
-    0, async () => ({}), true],
-  ['agents: null — fails open, does not crash on .some',
-    0, async () => ({ agents: null }), true],
-  ['a null entry in the agents array does not crash the scan',
-    0, async () => ({ agents: [ null, { id: 'hermes', installed: true } ] }), false],
+  ['nobody hired, no roster file yet — welcome', async () => null, true],
+  ['nobody hired, an empty roster file — welcome', async () => [], true],
+  ['hired before, not hydrated yet — no welcome', async () => [{ id: 'a1', name: 'Vera' }], false],
+  ['no reader given — welcome', undefined, true],
+  ['the file cannot be read — welcome', async () => { throw new Error('network down'); }, true],
+  ['a malformed file — welcome, no crash', async () => ({ agents: null }), true],
+  ['a roster of nulls is nobody', async () => [null], true],
 ];
-for (const [label, agentsCount, agentsStatus, expected] of CASES) {
-  const outcome = await decideFirstRunWelcome({ agentsCount, agentsStatus });
-  record(label, outcome, expected);
+for (const [label, readRoster, expected] of CASES) {
+  record(label, await decideFirstRunWelcome({ agentsCount: 0, readRoster }), expected);
 }
 
 console.log(JSON.stringify(results));
@@ -195,14 +141,13 @@ def main():
     for label, outcome, expected, _extra in got:
         check(label, outcome == expected, 'got %r, expected %r' % (outcome, expected))
 
-    # --- §2: the fix's criterion cannot quietly diverge from the CLI-sync
-    # effect's own criterion for "who gets auto-staffed" ------------------
-    cli_filter = cli_sync_installed_filter(src)
-    check('the CLI-sync effect keys auto-staffing off `d.installed`',
-          'd.installed' in cli_filter, cli_filter)
-    check('decideFirstRunWelcome checks the SAME field, not `.authenticated` '
-          'or anything else',
-          'd.installed' in fn and 'd.authenticated' not in fn, fn)
+    # --- §2: an AI program on the machine is not staff --------------------
+    check('the gate does not ask which programs are installed',
+          'agentsStatus' not in fn and 'installed' not in fn, fn)
+    i = src.index('const DEFS = {')
+    sync = src[i:src.index('}, []);', i)]
+    check('...because the boot effect still only refreshes people already hired',
+          re.search(r'if \(i === -1\) \{\s*continue;', sync) is not None, sync[:300])
 
     # --- §3: the call site actually awaits and gates on the result -------
     effect = onboarding_effect(src)
@@ -212,8 +157,8 @@ def main():
           re.search(r'await decideFirstRunWelcome\(', effect) is not None, effect[:400])
     check('...passing the live roster count',
           'agentsCount: firstRunAgentsRef.current.length' in effect, effect[:400])
-    check('...and the real detector off window.CafresoHQClient, not a stub',
-          re.search(r'agentsStatus:\s*oc\s*&&\s*oc\.agentsStatus', effect) is not None,
+    check('...and the saved roster itself',
+          '/hq/memory/agents' in effect,
           effect[:400])
     check('the welcome sequence is gated on the result (a falsy answer must '
           'skip setChat/setHireOpen)',

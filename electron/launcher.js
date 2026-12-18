@@ -88,7 +88,7 @@ function loginShellPath() {
 
 function buildPath({ first = [], inherited = process.env.PATH || '', shellPath = '' } = {}) {
   const home = os.homedir();
-  const usual = IS_WIN ? [] : [
+  const usual = IS_WIN ? [path.join(home, '.local', 'bin')] : [
     path.join(home, '.local', 'bin'),
     '/opt/homebrew/bin',
     '/usr/local/bin',
@@ -307,48 +307,6 @@ class HermesBrain extends EventEmitter {
 }
 
 
-// ─── Brains, for the welcome window ───────────────────────────────────────────
-// Plain names, in the order a new member is most likely to have them. The
-// readiness rule is the office's own (modals/hire.jsx candidateReady), so the
-// welcome window and the front desk never disagree about what is ready.
-const BRAINS = [
-  { id: 'hermes', name: 'Hermes', what: 'Cafreso’s default brain' },
-  { id: 'claude-code', name: 'Claude Code', what: 'uses your Claude subscription' },
-  { id: 'codex', name: 'Codex', what: 'uses your ChatGPT subscription' },
-  { id: 'gemini', name: 'Gemini CLI', what: 'uses your Google account' },
-  { id: 'ollama', name: 'Ollama', what: 'free, runs on this computer' },
-  { id: 'lmstudio', name: 'LM Studio', what: 'free, runs on this computer' },
-  { id: 'openrouter', name: 'OpenRouter', what: 'your OpenRouter key', cloud: true },
-  { id: 'groq', name: 'Groq', what: 'your Groq key', cloud: true },
-  { id: 'gemini-api', name: 'Google AI', what: 'your Google AI key', cloud: true },
-];
-
-function driverReady(d) {
-  const det = (d && d.detect) || {};
-  if (d.id === 'lmstudio' || d.id === 'ollama') return det.version === 'reachable';
-  if (d.id === 'hermes') return !!det.installed && det.version === 'gateway up';
-  const b = BRAINS.find(x => x.id === d.id);
-  if (b && b.cloud) return !!det.authenticated;
-  return !!det.installed && !det.probeError;
-}
-
-/** /agent/drivers?probe=1 → the welcome window's list. Cloud keys are only
- * listed when one is already set: a new member is never asked for a key here.
- * `ready: null` means the office could not be asked. */
-function brainsFromDrivers(json) {
-  const drivers = (json && Array.isArray(json.drivers)) ? json.drivers : null;
-  return BRAINS.map(b => {
-    const d = drivers && drivers.find(x => x.id === b.id);
-    const ready = drivers ? !!(d && driverReady(d)) : null;
-    return { id: b.id, name: b.name, what: b.what, ready, cloud: !!b.cloud };
-  }).filter(b => !b.cloud || b.ready);
-}
-
-async function officeBrains(port) {
-  const r = await getJson(`http://127.0.0.1:${port}/agent/drivers?probe=1`, 15000);
-  return brainsFromDrivers(r && r.status === 200 ? r.json : null);
-}
-
 // ─── Linux menu entry and sign-in start ───────────────────────────────────────
 /** A freedesktop .desktop file for an AppImage. `hidden` adds --hidden, for
  * the autostart copy, so signing in starts the office in the tray only. */
@@ -384,9 +342,5 @@ module.exports = {
   resolveOnPath,
   canConnect,
   HermesBrain,
-  BRAINS,
-  driverReady,
-  brainsFromDrivers,
-  officeBrains,
   linuxDesktopEntry,
 };

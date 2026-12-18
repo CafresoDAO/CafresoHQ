@@ -170,13 +170,14 @@ def _model_block():
     # call 413s. OpenRouter's free tier has NO per-request size cap (only req/min
     # + req/day frequency limits), so Hermes' full prompt fits.
     #
-    # Model: openai/gpt-oss-120b:free (131k ctx) — chosen because the :free
-    # endpoint responds reliably AND accepts the 18k payload (verified). Override
+    # Model: openrouter/free, OpenRouter's own router over whichever models are
+    # free today (200k ctx, tools). A pinned `…:free` id goes stale: the old
+    # default, openai/gpt-oss-120b:free, left the free list in 2026. Override
     # with OPENROUTER_MODEL, e.g. nousresearch/hermes-3-llama-3.1-405b:free when
     # that provider isn't upstream-throttled.
     openrouter = os.environ.get('OPENROUTER_API_KEY', '').strip()
     if openrouter:
-        mdl = os.environ.get('OPENROUTER_MODEL', '').strip() or 'openai/gpt-oss-120b:free'
+        mdl = os.environ.get('OPENROUTER_MODEL', '').strip() or 'openrouter/free'
         _log(f'backend: OpenRouter (default open-weights, model={mdl})')
         return (
             'model:\n'
@@ -228,7 +229,7 @@ def _model_block():
     _log('WARN no backend key found — defaulting to OpenRouter config; set OPENROUTER_API_KEY to enable')
     return (
         'model:\n'
-        '  default: openai/gpt-oss-120b:free\n'
+        '  default: openrouter/free\n'
         '  provider: openrouter\n'
         '  base_url: https://openrouter.ai/api/v1\n'
     )

@@ -96,7 +96,7 @@ WORKDIR /app
 COPY serve.py                 ./serve.py
 # serve.py imports these at module load (serve.py:458-460, :2300); an image
 # without them starts, prints ModuleNotFoundError, and exits.
-COPY exporters.py fs_routes.py pty_server.py kg_builder.py ./
+COPY connect_routes.py exporters.py fs_routes.py pty_server.py kg_builder.py ./
 COPY drivers/                 ./drivers/
 COPY night_runner.py          ./night_runner.py
 # The hiring hall's side of the container (#427): the coworker's own IC

@@ -2,6 +2,7 @@
   "_comment": "Everything the desktop app copies next to serve.py. serve.py imports the .py files at start (or lazily on a route), serves the html/css/js/assets, and reads dist-ui/ for the built UI. scripts/test_the_desktop_app_carries_everything_serve_py_needs.py checks this list against serve.py's own imports, so a new module cannot be left out of the installers in silence.",
   "files": [
     "serve.py",
+    "connect_routes.py",
     "exporters.py",
     "fs_routes.py",
     "pty_server.py",

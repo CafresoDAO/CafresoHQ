@@ -405,7 +405,8 @@ function hasUsableKey(s) {
     case 'hermes':                                  // default — Cafreso's managed Gemma 4
                                                     // makes hermes usable with zero keys;
                                                     // an OpenRouter key stays an upgrade.
-    default:           return !!s.openrouterKey || !!_managedBrain;
+    // hermesVerified: it answered a real question when the boss connected it.
+    default:           return !!s.openrouterKey || !!s.hermesVerified || !!_managedBrain;
   }
 }
 
@@ -1173,6 +1174,20 @@ async function agentLogout(agent) {
   return await r.json().catch(() => ({ ok: false }));
 }
 
+/* Connect an AI in one click (connect_routes.py). `kind` is 'openrouter' or
+   'model'. No key ever comes back through here. */
+async function connectStatus(kind) {
+  const r = await fetch(_API_BASE + '/agents/connect/' + kind, { cache: 'no-store' });
+  if (!r.ok) throw new Error('connect ' + r.status);
+  return await r.json();
+}
+async function connectStart(kind, body) {
+  const r = await fetch(_API_BASE + '/agents/connect/' + kind, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ('connect ' + r.status));
+  return j;
+}
+
 async function agentsInstall(agent) {
   const r = await fetch(_API_BASE + '/agents/install', {
     method: 'POST',
@@ -1883,7 +1898,7 @@ async function localModelOptions() {
       return d && d.detect;
     };
     const CLOUD_DRIVER_DEFAULTS = {
-      openrouter:   { label: 'OpenRouter',    model: 'openai/gpt-oss-120b:free' },
+      openrouter:   { label: 'OpenRouter',    model: 'openrouter/free' },
       groq:         { label: 'Groq',          model: 'llama-3.3-70b-versatile' },
       'gemini-api': { label: 'Google Gemini', model: 'gemini-2.5-flash' },
     };
@@ -3289,7 +3304,7 @@ const CafresoHQClient = {
   hermesSetOpenRouterKey, hermesSetProvider, hermesGetProvider, hermesEnsureProvider,
   hermesLocalModels, hermesWhySilent,
   hermesExportConfig, hermesImportConfig,
-  agentsStatus, agentsInstall, agentDrivers, streamAgentContract,
+  connectStatus, connectStart, agentsStatus, agentsInstall, agentDrivers, streamAgentContract,
   agentLogin, agentLoginStatus, agentLoginInput, agentLoginCancel, agentLogout,
   cafresohqStatus, codexStatus, toolExec, cloneRepo, fsUpload, fsMkdir, fsRename, fsDelete, fsReadText, fsStat, fsCollect, publishSite, publishFile, fileSharePage, sharePage,
   ANTHROPIC_MODELS, CLAUDECODE_MODELS, CAFRESOHQ_MODELS, CODEX_MODELS, GEMINI_MODELS, HERMES_MODELS,
