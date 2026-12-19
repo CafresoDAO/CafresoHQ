@@ -284,7 +284,19 @@ def browser(fake):
             H.wait_for(ws, "!!document.querySelector('.connect-ai')", 30, 'the connect step')
             for s in steps:
                 press(ws, s)
-            H.wait_for(ws, "!document.querySelector('.connect-ai') && !!document.querySelector('.welcome-crew')", secs, 'the crew at the door')
+            door = "!document.querySelector('.connect-ai') && !!document.querySelector('.welcome-crew')"
+            again = "(([...document.querySelectorAll('.connect-ai a')].find(a => a.textContent.includes('Open it again')) || {}).href) || ''"
+            if name == 'Start free':
+                # A headless browser may refuse the new window, since this press is not a person's.
+                # The page keeps a link to the same sign-in for exactly that case: follow it.
+                try:
+                    H.wait_for(ws, door, 10, 'the crew at the door')
+                except Exception:  # noqa: BLE001
+                    link = H.evaluate(ws, again)
+                    if link:
+                        print('  note  the new window did not open; followed "Open it again"')
+                        urllib.request.urlopen(link, timeout=20).read()
+            H.wait_for(ws, door, secs, 'the crew at the door')
             check(f'{name}: ends with the crew at the door', True)
             kept = H.evaluate(ws, 'JSON.stringify(localStorage)')
             check(f'{name}: no key in the browser', KEY not in kept)
