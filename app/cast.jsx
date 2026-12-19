@@ -97,7 +97,7 @@ const CANDIDATE_BRAINS = [
   { id: 'codex',       model: 'codex:gpt-4.1' },
   { id: 'gemini',      model: 'gemini:gemini-2.5-pro' },
   { id: 'hermes',      model: 'hermes:hermes-agent' },
-  { id: 'openrouter',  model: 'openrouter:openai/gpt-oss-120b:free' },
+  { id: 'openrouter',  model: 'openrouter:openrouter/free' },
   { id: 'groq',        model: 'groq:llama-3.3-70b-versatile' },
   { id: 'gemini-api',  model: 'gemini-api:gemini-2.5-flash' },
 ];

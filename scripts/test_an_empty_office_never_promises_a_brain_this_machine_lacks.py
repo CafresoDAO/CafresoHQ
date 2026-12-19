@@ -303,9 +303,9 @@ def measure(label, drivers, expect, forbid):
         # Beat 2: the office opens the hire sheet itself, which is what
         # runs the probe the chip now reads. Wait for it, then let the
         # measurement land. With a brain found it opens as the starter-crew
-        # welcome (modals/hire.jsx STARTER_CREW); with none, as the full
-        # board — both run the same front-desk probe.
-        T.wait_for(ws, "!!document.querySelector('.hire-board, .welcome-crew')", 30,
+        # welcome (modals/hire.jsx STARTER_CREW); with none, as the
+        # connect step (ui/connect.jsx) — both run the same front-desk probe.
+        T.wait_for(ws, "!!document.querySelector('.hire-board, .welcome-crew, .connect-ai')", 30,
                    'the hire sheet to open by itself on a first run')
         time.sleep(1.2)
         chip = T.evaluate(ws, CHIP_JS)

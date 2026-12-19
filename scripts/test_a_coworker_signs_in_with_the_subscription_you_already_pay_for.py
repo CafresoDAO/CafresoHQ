@@ -285,6 +285,8 @@ def open_office(base):
     ws.call('Page.navigate', {'url': base + '/hq.html'})
     H.wait_for(ws, "!!document.querySelector('button[title^=\"Office\"]')", 45, 'the rail')
     H.wait_for(ws, "!document.getElementById('cafreso-boot')", 20, 'the boot splash to clear')
+    # A fresh office opens the guided welcome by itself; step out of it.
+    H.wait_for(ws, "!!document.querySelector('.welcome-crew, .connect-ai')", 20, 'the guided welcome')
     for _ in range(8):
         if not H.evaluate(ws, "document.querySelectorAll('.backdrop').length"):
             break

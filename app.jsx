@@ -71,23 +71,20 @@ const classifyStreamFailure = (s) => {
 };
 
 /* First-run gate for the CEO-led welcome (chat message + auto-opened hire
-   deck). "Genuinely new office" means no hired roster AND no local CLI
-   (hermes/claude/codex/gemini) the auto-sync effect would staff in on its
-   own — that sync runs on a 2.5s delay (it spawns `--version`/auth
-   subprocesses server-side), well past the point a mount-time roster check
-   alone can trust, so this asks the same `agentsStatus` detector directly
-   instead of racing it. `agentsStatus` is injected so this can run outside
-   React (and be swapped for a mock) — it must be awaited, not just called. */
-async function decideFirstRunWelcome({ agentsCount, agentsStatus }) {
+   deck). "Genuinely new office" means nobody is hired: not in memory, and not
+   in the roster file either, which useFileStored may still be fetching when
+   this runs. An AI program found on the machine used to count as staff too,
+   because a boot effect hired it unasked; that effect has only refreshed
+   people already hired since the front desk landed, and the desktop app
+   carries Hermes itself — so the check hid the welcome from exactly the new
+   bosses it was written for. `readRoster` is injected so this runs outside
+   React; a roster that cannot be read is treated as empty. */
+async function decideFirstRunWelcome({ agentsCount, readRoster }) {
   if (agentsCount > 0) return false;              // hydrated roster → returning user
-  if (typeof agentsStatus === 'function') {
-    let detected = [];
-    try { detected = (await agentsStatus()).agents || []; } catch (_e) { detected = []; }
-    // `probeError` means the CLI was RUN and failed. A machine whose only
-    // backend is a crashing shim is not pre-staffed — suppressing the
-    // welcome there leaves a brand-new boss on an empty floor with no
-    // opening move and no explanation.
-    if (detected.some(d => d && d.installed && !d.probeError)) return false;   // pre-staffed via local CLI
+  if (typeof readRoster === 'function') {
+    let saved = null;
+    try { saved = await readRoster(); } catch (_e) { saved = null; }
+    if (Array.isArray(saved) && saved.some(Boolean)) return false;   // hired, not hydrated yet
   }
   return true;
 }
@@ -718,13 +715,12 @@ function App() {
     if (tourSeen) return;
     let cancelled = false;
     const t = setTimeout(async () => {
-      const oc = CafresoHQClient;
       const isNewOffice = await decideFirstRunWelcome({
         agentsCount: firstRunAgentsRef.current.length,
-        agentsStatus: oc && oc.agentsStatus,
+        readRoster: () => fetch(`${window._API_BASE || ''}/hq/memory/agents`).then(r => (r.ok ? r.json() : null)),
       });
       // Re-check the ref (not just the count decideFirstRunWelcome was given) —
-      // the roster fetch can hydrate while we were awaiting agentsStatus().
+      // the roster fetch can hydrate while we were awaiting readRoster().
       if (cancelled || !isNewOffice || firstRunAgentsRef.current.length > 0) return;
       /* CEO-led first win: no passive slideshow tour up front. The CEO
          greets, then the candidates deck opens — the new user's first two
@@ -774,7 +770,12 @@ function App() {
       /* Beat 2: the candidates deck opens itself a moment after the CEO's
          line lands — the user's first decision is a real hire. */
       setFirstRunQuiet(true);
-      setTimeout(() => { try { setHireWelcome(true); setHireOpen(true); } catch (_e) {} }, 1600);
+      setTimeout(() => {
+        /* Faster than us: the boss already opened the hire sheet from an
+           empty desk. Leave the board they asked for alone. */
+        if (cancelled || hireOpenRef.current || firstRunAgentsRef.current.length > 0) { setFirstRunQuiet(false); return; }
+        setHireWelcome(true); setHireOpen(true);
+      }, 1600);
     }, 800);
     return () => { cancelled = true; clearTimeout(t); };
   }, []);
@@ -867,6 +868,7 @@ function App() {
     return () => ch.close();
   }, []);
   const [hireOpen, setHireOpen] = useStateA(false);
+  const hireOpenRef = useRefA(false); hireOpenRef.current = hireOpen;
   /* The coworker being offered a first assignment (null = sheet closed).
      Set by onHire on a genuinely first hire — see OFFICE_AS_INTERFACE §3.4. */
   const [starterFor, setStarterFor] = useStateA(null);
@@ -8442,6 +8444,8 @@ ${d.text}` : d.text,
              comes back (the reply lands there), the checklist waits until
              the first delivery — see the 'watching' effect below. */
           setFirstRunQuiet('watching');
+          /* …and comes back as its pill: the floor is the thing to look at. */
+          gsCollapsedStore(true); setGsCollapsed(true);
           /* They are already watching — "Work is in flight · Open office"
              would cover the floor it points at. */
           dismissCoach('watch');
@@ -8548,7 +8552,11 @@ ${d.text}` : d.text,
           assigned={taskDelegated}
           built={(projects || []).length > 0}
           sawWork={activity.some(e => e.action === 'done')}
-          onAddKey={() => openSettings('keys')}
+          onAddKey={() => {
+            if (agents.length) { openSettings('keys'); return; }
+            /* Skipped it the first time: the same guided step, not Settings. */
+            setHireWelcome(true); setHireOpen(true);
+          }}
           onHire={() => setHireOpen(true)}
           /* navTo, never setActiveView — in windowed mode setActiveView is a
              silent no-op, so these four buttons moved the breadcrumb and

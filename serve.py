@@ -608,6 +608,7 @@ def _detect_runtime():
     return 'local'
 
 _RUNTIME_ENV = _detect_runtime()
+import connect_routes
 import exporters
 import fs_routes
 import pty_server
@@ -3056,6 +3057,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._cafresohq_status()
         if self.path == '/codex/status':
             return self._codex_status()
+        if self.path == '/agents/connect/openrouter':
+            return self._send_json(200, {**connect_routes.openrouter_status(),
+                                         'here': connect_routes.is_this_computer(self.headers.get('Host'))})
+        if self.path == '/agents/connect/model':
+            return self._send_json(200, connect_routes.model_status())
+        if self.path.split('?')[0] == connect_routes.CALLBACK_PATH:
+            return self._openrouter_callback()
         if self.path.split('?')[0] == '/agents/login/status':
             return self._agents_login_status()
         if self.path.startswith('/agents/install/status'):
@@ -3410,6 +3418,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._vault('POST')
         if self.path == '/graph/publish':
             return self._graph_publish()
+        if self.path.startswith('/agents/connect/'):
+            return self._agents_connect()
         if self.path == '/agents/login':
             return self._agents_login()
         if self.path == '/agents/login/input':
@@ -4649,6 +4659,53 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         authed, mech = drv.detect_auth_live() if hasattr(drv, 'detect_auth_live') else drv.detect_auth()
         return self._send_json(200, {'ok': ok, 'agent': agent, 'authenticated': bool(authed), 'auth': mech})
 
+    def _agents_connect(self):
+        """POST /agents/connect/{openrouter|model}[/cancel] — connect_routes.py."""
+        length = int(self.headers.get('content-length', 0) or 0)
+        try:
+            body = json.loads(self.rfile.read(length) or b'{}')
+        except Exception:
+            return self._send_json(400, {'error': 'bad json'})
+        if self.path == '/agents/connect/openrouter':
+            if not connect_routes.is_this_computer(self.headers.get('Host')):
+                return self._send_json(409, {'error': 'open the office on its own computer to sign in'})
+            return self._send_json(200, {'url': connect_routes.openrouter_start(self.server.server_address[1])})
+        if self.path == '/agents/connect/openrouter/cancel':
+            connect_routes.openrouter_cancel()
+            return self._send_json(200, {'ok': True})
+        if self.path == '/agents/connect/model':
+            return self._send_json(*connect_routes.model_pull(
+                str((body if isinstance(body, dict) else {}).get('model', '')), _drivers.get('ollama').base_url()))
+        if self.path == '/agents/connect/model/cancel':
+            connect_routes.model_cancel()
+            return self._send_json(200, {'ok': True})
+        return self._send_json(404, {'error': 'not found'})
+
+    def _openrouter_callback(self):
+        """GET /connect/openrouter/callback — where OpenRouter sends the browser.
+        Outside the key-protected prefixes because a browser arriving from
+        another site cannot carry the office key; `state` is the gate."""
+        if not self._host_gate_ok():
+            return self._send_json(403, {'error': 'host not allowed'})
+
+        def save(key):
+            spec = _drivers.hermes.PROVIDERS['openrouter']
+            if not re.match(spec['re'], key):
+                raise ValueError('unexpected key shape')
+            _drivers.get('hermes').configure({'provider': 'openrouter', 'key': key,
+                                              'model': spec['model'], 'baseUrl': spec.get('default_url')})
+            _trial_deactivate()
+        status, title, line = connect_routes.openrouter_finish(
+            urllib.parse.urlparse(self.path).query, save)
+        out = connect_routes.page(title, line)
+        self.send_response(status)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Length', str(len(out)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Referrer-Policy', 'no-referrer')
+        self.end_headers()
+        self.wfile.write(out)
+
     def _agents_install(self):
         """POST /agents/install { agent: 'claude-code'|'codex'|'gemini'|'hermes' }
         — install an agent CLI onto the serve.py host. Node CLIs go through npm;
@@ -4674,9 +4731,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         if agent in AGENT_NPM:
             npm = shutil.which('npm')
-            if not npm:
+            # Most people have no Node. Claude Code and Codex each publish an
+            # installer that does not need it.
+            native = connect_routes.native_install_cmd(agent)
+            if not npm and not native:
                 return self._send_json(503, {'error': 'npm not available on this host'})
-            cmd = [npm, 'install', '-g', AGENT_NPM[agent]]
+            cmd = [npm, 'install', '-g', AGENT_NPM[agent]] if npm else native
         elif agent in AGENT_PIP:
             if sys.platform == 'win32':
                 return self._send_json(400, {'error':
@@ -4697,6 +4757,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         install_env = dict(os.environ)
         install_env.setdefault('HOME', '/root' if sys.platform != 'win32'
                                else install_env.get('USERPROFILE', ''))
+        install_env['CODEX_NON_INTERACTIVE'] = '1'
 
         # Run the install in a BACKGROUND thread and 202 immediately — the old
         # synchronous path parked a request thread for up to 600s, starving the
@@ -4724,6 +4785,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 proc = subprocess.run(cmd, capture_output=True, text=True,
                                       timeout=600, env=install_env)
+                if (proc.returncode != 0 and agent in AGENT_NPM and cmd[0] == npm and native
+                        and re.search('eacces|permission denied', (proc.stderr or '').lower())):
+                    # npm's global folder belongs to the system here. The
+                    # maker's installer writes to the member's own folder.
+                    proc = subprocess.run(native, capture_output=True, text=True,
+                                          timeout=600, env=install_env)
                 if proc.returncode != 0:
                     full = ((proc.stderr or '') + '\n' + (proc.stdout or '')).strip()
                     # Persist the FULL log — truncating to 600 chars hid the real cause.
@@ -4748,6 +4815,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                         hint = full[-600:] or 'install failed'
                     result = {'status': 'error', 'error': hint}
                 else:
+                    connect_routes.local_bin_on_path()
                     bin_ = resolve()
                     version, problem, pdetail = probe_of(bin_)
                     # npm exiting 0 does not mean the thing it wrote can run.

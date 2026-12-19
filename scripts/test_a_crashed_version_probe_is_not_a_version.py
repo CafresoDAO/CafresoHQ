@@ -222,9 +222,10 @@ def main():
     # ── 4. the three callers that read this door ────────────────────────
     app = (ROOT / 'app.jsx').read_text(encoding='utf-8')
     client = (ROOT / 'claude-client.jsx').read_text(encoding='utf-8')
-    gate = app[app.find('async function decideFirstRunWelcome'):][:900]
+    # It no longer asks about CLIs at all: only a hired coworker is staff.
+    gate = app[app.find('async function decideFirstRunWelcome'):][:600]
     check('the first-run gate does not count a crashing CLI as staffing',
-          'probeError' in gate,
+          'installed' not in gate,
           'a brand-new boss whose only backend is broken gets no welcome, '
           'no hire deck, and no explanation')
     sync = app[app.find('const DEFS = {'):][:2400]

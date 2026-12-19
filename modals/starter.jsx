@@ -268,20 +268,17 @@ function StarterTasksModal({ open, agent, onClose, onStart }) {
       open={open}
       onClose={onClose}
       title="FIRST ASSIGNMENT"
-      subtitle={`${who} is at a desk · pick something real to start on`}
+      subtitle={`pick a first job for ${who}`}
       size="md"
       footer={
         <button className="px-btn ghost" style={{ fontSize: 'var(--text-10)' }} onClick={onClose}>
-          Skip — I'll ask in my own words
+          Skip
         </button>
       }
     >
       <div className="starter-head">
         <Sprite data={agent.color} scale={3} />
-        <div className="starter-head-note">
-          <strong>{who}</strong> is ready. Pick one and watch it happen on the
-          floor — you can always ask for something else in chat.
-        </div>
+        <div className="starter-head-note"><strong>{who}</strong> is ready.</div>
       </div>
       <StarterCards who={who} canSearch={canSearchFor(agent)} onPick={(starter, subject) => {
         const task = buildStarterTask(starter, subject, agent);

@@ -120,14 +120,6 @@ function markWelcomeDone() {
 
 const trayWord = () => ({ darwin: 'menu bar', win32: 'system tray' }[process.platform] || 'tray');
 
-// The only pages the welcome window may open, by name.
-const WELCOME_LINKS = {
-  cafreso: 'https://ai.cafreso.com',
-  ollama: 'https://ollama.com/download',
-  lmstudio: 'https://lmstudio.ai',
-  claude: 'https://claude.com/product/claude-code',
-};
-
 // Linux paths for an AppImage's menu entry and sign-in start.
 const linuxApps = () => path.join(os.homedir(), '.local', 'share', 'applications', 'cafresohq.desktop');
 const linuxAutostart = () => path.join(os.homedir(), '.config', 'autostart', 'cafresohq.desktop');
@@ -161,18 +153,12 @@ function setOpenAtLogin(on) {
 }
 
 ipcMain.handle('welcome:state', () => ({
-  port,
-  address: `http://localhost:${port}`,
-  portFoundByShell: port === 8787 || port === 8788,
-  platform: process.platform,
   trayWord: trayWord(),
   openAtLogin: canOpenAtLogin() ? openAtLogin() : false,
   canOpenAtLogin: canOpenAtLogin(),
   canAddToMenu: process.platform === 'linux' && !!process.env.APPIMAGE,
   inMenu: process.platform === 'linux' && fs.existsSync(linuxApps()),
-  brain: brain ? brain.sentence() : '',
 }));
-ipcMain.handle('welcome:brains', () => launcher.officeBrains(port));
 ipcMain.handle('welcome:open-at-login', (_e, on) => {
   try { return setOpenAtLogin(on); } catch (_) { return false; }
 });
@@ -185,10 +171,6 @@ ipcMain.handle('welcome:add-to-menu', () => {
     return { ok: false, message: `Could not add it: ${err.message}` };
   }
 });
-ipcMain.handle('welcome:open', (_e, key) => {
-  const url = WELCOME_LINKS[key];
-  if (url) shell.openExternal(url);
-});
 ipcMain.handle('welcome:finish', () => {
   markWelcomeDone();
   if (welcomeWin && !welcomeWin.isDestroyed()) welcomeWin.close();
@@ -198,7 +180,7 @@ ipcMain.handle('welcome:finish', () => {
 function showWelcome() {
   if (welcomeWin && !welcomeWin.isDestroyed()) { welcomeWin.show(); welcomeWin.focus(); return; }
   welcomeWin = new BrowserWindow({
-    width: 640, height: 640, minWidth: 420, minHeight: 560,
+    width: 560, height: 580, minWidth: 420, minHeight: 540,
     title: 'Welcome to CafresoHQ', backgroundColor: '#fff8ee', show: false, icon: iconPath(),
     autoHideMenuBar: true,
     webPreferences: {
@@ -250,12 +232,13 @@ const LOADING_HTML = `<!DOCTYPE html><html><head>
     height: 100vh; user-select: none; -webkit-app-region: drag; color: #3b2e2a;
   }
   img { width: 72px; height: 72px; border-radius: 16px; }
-  h1 { margin-top: 14px; font-size: 15px; letter-spacing: .14em; font-weight: 800; text-transform: uppercase; }
+  h1 { margin-top: 14px; font-size: 18px; font-weight: 700; }
   p  { margin-top: 8px; font-size: 12px; color: #7a6358; min-height: 1.4em; text-align: center; padding: 0 20px; }
   .bar { margin-top: 22px; width: 160px; height: 4px; background: #e8d8c0; border-radius: 2px; overflow: hidden; }
-  .fill { height: 100%; width: 0; background: #daa520; border-radius: 2px; animation: grow 2s ease-in-out infinite; }
-  @keyframes grow { 0%{width:0} 60%{width:100%} 100%{width:100%} }
-  @media (prefers-reduced-motion: reduce) { .fill { animation: none; width: 60%; } }
+  .fill { height: 100%; width: 40%; background: #daa520; border-radius: 2px; animation: slide 1.4s ease-in-out infinite; }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+  @media (prefers-reduced-motion: reduce) { .fill { animation: none; width: 100%; opacity: .6; } }
+  @media (prefers-color-scheme: dark) { body { background: #1f1916; color: #f4e9da; } p { color: #c4b2a2; } .bar { background: #4a3c34; } }
 </style></head><body>
   <img src="__ICON__" alt=""/>
   <h1>CafresoHQ</h1>
@@ -378,7 +361,7 @@ function rebuildTray() {
     { label: 'Open CafresoHQ', click: showWindow },
     { label: 'Open in browser', click: () => shell.openExternal(appUrl()) },
     { label: 'Copy office address', click: () => clipboard.writeText(office) },
-    { label: 'Welcome and setup…', click: showWelcome },
+    { label: 'Welcome window…', click: showWelcome },
     { type: 'separator' },
     { label: 'Restart Hermes', enabled: !!brain && brain.state !== 'unsupported', click: () => brain && brain.restart() },
     { label: 'Open logs folder', click: () => shell.openPath(logsDir()) },
@@ -422,8 +405,7 @@ async function boot() {
     return quit();
   }
 
-  splash('Finding a free port…');
-  const pick = await launcher.findOfficePort();
+    const pick = await launcher.findOfficePort();
   if (!pick) {
     closeSplash();
     await dialog.showMessageBox({
