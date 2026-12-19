@@ -8,6 +8,7 @@
     "pty_server.py",
     "kg_builder.py",
     "night_runner.py",
+    "runs.py",
     "ic_agent.py",
     "market_worker.py",
     "claude_approval_hook.py",

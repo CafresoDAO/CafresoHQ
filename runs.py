@@ -1,0 +1,336 @@
+"""Server-owned agent runs.
+
+A job given to a coworker used to live in the browser tab that started it: close
+the tab and the run was gone, with nothing to come back to. A run started here
+lives in the office's own server. Every step is appended to a file as it
+happens, so any screen (the office page, a phone) can open the run later, read
+what happened from any point, stop it, or continue it with a follow-up.
+
+    <state>/runs/<id>.jsonl      one JSON object per line, in order
+
+Event types, each with `n` (0, 1, 2 ...) and `at` (ms):
+
+    started       agentId, agentName, prompt, maxTurns, maxTokens, continues
+    reply         turn, text, tokens
+    tool          turn, name, arg
+    tool_result   turn, name, text, ok
+    finished      status, summary, error, turns, tokens, writes, warning
+
+`status` is one of done, error, cancelled, out_of_turns, interrupted. A run with
+no `finished` line is still running, or the server died under it; `reconcile()`
+at start-up closes those as interrupted so nothing claims to be running forever.
+
+The engine does not know how to reach a model or run a tool. It is handed four
+functions (see `Engine`), which serve.py fills in with the night runner's own:
+the same brain, the same tool grammar, the same vault permission checks. So a
+run here can read, search, fetch and file notes; it has no shell, no publishing
+and no money, exactly like the night shift.
+"""
+import json
+import os
+import re
+import threading
+import time
+import uuid
+
+MAX_TURNS_DEFAULT = 24
+MAX_TURNS_CAP = 60
+MAX_TOKENS_DEFAULT = 2048
+MAX_TOKENS_CAP = 8192
+MAX_RUNNING = 4
+PROMPT_MAX = 20000
+RESULT_MAX = 6000          # what of a tool's answer is kept in the log and sent back
+LIST_MAX = 200
+_ID_RE = re.compile(r'^run_[0-9a-f]{16}$')
+FINAL = ('done', 'error', 'cancelled', 'out_of_turns', 'interrupted')
+
+
+def _now():
+    return int(time.time() * 1000)
+
+
+def _clamp(v, default, lo, hi):
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, n))
+
+
+class Store(object):
+    """The run files. One lock; appends are short."""
+
+    def __init__(self, root):
+        self.root = str(root)
+        self._lock = threading.Lock()
+        self._count = {}          # id -> events written so far
+
+    def _path(self, rid):
+        if not _ID_RE.match(rid or ''):
+            raise KeyError(rid)
+        return os.path.join(self.root, rid + '.jsonl')
+
+    def create(self):
+        os.makedirs(self.root, exist_ok=True)
+        rid = 'run_' + uuid.uuid4().hex[:16]
+        with self._lock:
+            open(self._path(rid), 'a', encoding='utf-8').close()
+            self._count[rid] = 0
+        return rid
+
+    def append(self, rid, kind, **data):
+        with self._lock:
+            n = self._count.get(rid)
+            if n is None:
+                n = len(self._read(rid))
+            ev = dict(data, n=n, at=_now(), type=kind)
+            path = self._path(rid)
+            # A crash can leave the last line cut short with no line ending.
+            # Start on a fresh line, or this event is glued to that one and
+            # both are lost.
+            lead = ''
+            try:
+                with open(path, 'rb') as f:
+                    f.seek(0, os.SEEK_END)
+                    if f.tell() > 0:
+                        f.seek(-1, os.SEEK_END)
+                        if f.read(1) != b'\n':
+                            lead = '\n'
+            except OSError:
+                pass
+            with open(path, 'a', encoding='utf-8') as f:
+                f.write(lead + json.dumps(ev, ensure_ascii=False) + '\n')
+                f.flush()
+            self._count[rid] = n + 1
+        return ev
+
+    def _read(self, rid):
+        out = []
+        try:
+            with open(self._path(rid), 'r', encoding='utf-8') as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        out.append(json.loads(line))
+                    except ValueError:
+                        continue   # a line cut short by a crash is skipped
+        except FileNotFoundError:
+            raise KeyError(rid)
+        return out
+
+    def events(self, rid, after=-1):
+        with self._lock:
+            evs = self._read(rid)
+        return [e for e in evs if e.get('n', -1) > after]
+
+    def ids(self):
+        try:
+            names = os.listdir(self.root)
+        except FileNotFoundError:
+            return []
+        return [n[:-6] for n in names if n.endswith('.jsonl') and _ID_RE.match(n[:-6])]
+
+    def summary(self, rid):
+        evs = self.events(rid)
+        return summarize(rid, evs)
+
+
+def summarize(rid, evs):
+    """What a list or a header needs, from the events alone."""
+    first = evs[0] if evs and evs[0].get('type') == 'started' else {}
+    last = evs[-1] if evs and evs[-1].get('type') == 'finished' else None
+    turns = sum(1 for e in evs if e.get('type') == 'reply')
+    tokens = sum(int(e.get('tokens') or 0) for e in evs if e.get('type') == 'reply')
+    return {
+        'id': rid,
+        'agentId': first.get('agentId', ''),
+        'agentName': first.get('agentName', ''),
+        'prompt': (first.get('prompt') or '')[:300],
+        'continues': first.get('continues') or '',
+        'startedAt': first.get('at') or (evs[0].get('at') if evs else 0),
+        'finishedAt': last.get('at') if last else None,
+        'status': last.get('status') if last else 'running',
+        'summary': (last or {}).get('summary', ''),
+        'error': (last or {}).get('error', ''),
+        'warning': (last or {}).get('warning', ''),
+        'writes': (last or {}).get('writes', []),
+        'turns': turns,
+        'tokens': tokens,
+        'events': len(evs),
+    }
+
+
+def messages_from(evs):
+    """The conversation a finished run had, rebuilt from its log, so a follow-up
+    continues it instead of starting from the brief again."""
+    msgs = []
+    pending = None
+    for e in evs:
+        t = e.get('type')
+        if t == 'started':
+            msgs.append({'role': 'user', 'content': e.get('prompt') or ''})
+        elif t == 'reply':
+            msgs.append({'role': 'assistant', 'content': e.get('text') or ''})
+        elif t == 'tool':
+            pending = e.get('name')
+        elif t == 'tool_result':
+            msgs.append({'role': 'user', 'content': tool_turn(e.get('name') or pending or 'TOOL', e.get('text') or '')})
+            pending = None
+    return msgs
+
+
+def tool_turn(name, result):
+    return ('TOOL RESULT [%s]:\n%s\n\nContinue. Use one more tool if you need it, '
+            'or finish with your answer.' % (name, result))
+
+
+class Engine(object):
+    """Starts runs and owns their threads.
+
+    system_for(agent_id, agent_name) -> the system prompt for this coworker
+    ask(agent_id, messages, max_tokens) -> (text, tokens), raising on a brain failure
+    find_tool(text) -> (name, arg, body) or None
+    run_tool(agent_id, name, arg, body) -> (result text, ok, wrote path or None)
+    check(replies, writes) -> a warning sentence or '' (claims the log does not back)
+    """
+
+    def __init__(self, store, system_for, ask, find_tool, run_tool, check=None, error_text=None):
+        self.store = store
+        self.system_for = system_for
+        self.ask = ask
+        self.find_tool = find_tool
+        self.run_tool = run_tool
+        self.check = check or (lambda replies, writes: '')
+        self.error_text = error_text or (lambda e: str(e)[:300])
+        self._lock = threading.Lock()
+        self._live = {}           # id -> threading.Event (set = stop asked)
+
+    def reconcile(self):
+        """Close every run the last server left open."""
+        closed = []
+        for rid in self.store.ids():
+            if rid in self._live:
+                continue
+            evs = self.store.events(rid)
+            if not evs:
+                continue
+            if evs[-1].get('type') != 'finished':
+                self.store.append(rid, 'finished', status='interrupted', summary='',
+                                  error='The office restarted while this was running.',
+                                  turns=sum(1 for e in evs if e.get('type') == 'reply'),
+                                  tokens=sum(int(e.get('tokens') or 0) for e in evs if e.get('type') == 'reply'),
+                                  writes=[], warning='')
+                closed.append(rid)
+        return closed
+
+    def running(self):
+        with self._lock:
+            return list(self._live.keys())
+
+    def start(self, req):
+        """Returns (status code, body). 202 with the run's id when it started."""
+        prompt = str(req.get('prompt') or '').strip()
+        if not prompt:
+            return 400, {'error': 'Say what the job is.'}
+        if len(prompt) > PROMPT_MAX:
+            return 400, {'error': 'That job is too long. Keep it under %d characters.' % PROMPT_MAX}
+        agent_id = str(req.get('agentId') or '').strip()[:80]
+        agent_name = str(req.get('agentName') or '').strip()[:80]
+        max_turns = _clamp(req.get('maxTurns'), MAX_TURNS_DEFAULT, 1, MAX_TURNS_CAP)
+        max_tokens = _clamp(req.get('maxTokens'), MAX_TOKENS_DEFAULT, 256, MAX_TOKENS_CAP)
+        prior = []
+        continues = str(req.get('continueFrom') or '').strip()
+        if continues:
+            try:
+                old = self.store.events(continues)
+            except KeyError:
+                return 404, {'error': 'There is no run with that id to continue.'}
+            if not old or old[-1].get('type') != 'finished':
+                return 409, {'error': 'That run is still going. Stop it or wait for it first.'}
+            prior = messages_from(old)
+            agent_id = agent_id or old[0].get('agentId', '')
+            agent_name = agent_name or old[0].get('agentName', '')
+        with self._lock:
+            if len(self._live) >= MAX_RUNNING:
+                return 429, {'error': 'The office is already running %d jobs. Wait for one to finish.' % MAX_RUNNING}
+            rid = self.store.create()
+            stop = threading.Event()
+            self._live[rid] = stop
+        self.store.append(rid, 'started', agentId=agent_id, agentName=agent_name, prompt=prompt,
+                          maxTurns=max_turns, maxTokens=max_tokens, continues=continues)
+        t = threading.Thread(target=self._run, name='run-' + rid, daemon=True,
+                             args=(rid, stop, agent_id, agent_name, prompt, prior, max_turns, max_tokens))
+        t.start()
+        return 202, {'id': rid}
+
+    def cancel(self, rid):
+        with self._lock:
+            stop = self._live.get(rid)
+        if stop is None:
+            return False
+        stop.set()
+        return True
+
+    def _run(self, rid, stop, agent_id, agent_name, prompt, prior, max_turns, max_tokens):
+        turns, tokens, writes, replies = 0, 0, [], []
+        status, error, summary = 'out_of_turns', '', ''
+        try:
+            messages = [{'role': 'system', 'content': self.system_for(agent_id, agent_name)}]
+            messages += prior
+            messages.append({'role': 'user', 'content': prompt})
+            while turns < max_turns:
+                if stop.is_set():
+                    status = 'cancelled'
+                    break
+                text, used = self.ask(agent_id, messages, max_tokens)
+                turns += 1
+                tokens += int(used or 0)
+                replies.append(text or '')
+                self.store.append(rid, 'reply', turn=turns, text=text or '', tokens=int(used or 0))
+                hit = self.find_tool(text or '')
+                if not hit:
+                    status, summary = 'done', (text or '').strip()[-600:]
+                    break
+                if stop.is_set():
+                    status = 'cancelled'
+                    break
+                name, arg, body = hit[0], hit[1], hit[2]
+                self.store.append(rid, 'tool', turn=turns, name=name, arg=(arg or '').strip()[:500])
+                result, ok, wrote = self.run_tool(agent_id, name, arg, body)
+                result = str(result or '')[:RESULT_MAX]
+                if wrote:
+                    writes.append({'name': name, 'path': wrote, 'at': _now()})
+                self.store.append(rid, 'tool_result', turn=turns, name=name, text=result, ok=bool(ok))
+                messages.append({'role': 'assistant', 'content': text or ''})
+                messages.append({'role': 'user', 'content': tool_turn(name, result)})
+            if status == 'out_of_turns':
+                error = 'Stopped after %d steps without finishing. Continue it to give it more.' % max_turns
+        except Exception as e:                                      # noqa: BLE001
+            status, error = 'error', self.error_text(e)
+        warning = ''
+        try:
+            warning = self.check(replies, writes) or ''
+        except Exception:                                           # noqa: BLE001
+            warning = ''
+        try:
+            self.store.append(rid, 'finished', status=status, summary=summary, error=error,
+                              turns=turns, tokens=tokens, writes=writes, warning=warning)
+        finally:
+            with self._lock:
+                self._live.pop(rid, None)
+
+    def list(self, limit=50):
+        out = []
+        for rid in self.store.ids():
+            try:
+                out.append(self.store.summary(rid))
+            except KeyError:
+                continue
+        out.sort(key=lambda r: r.get('startedAt') or 0, reverse=True)
+        return out[:max(1, min(LIST_MAX, int(limit or 50)))]
+
+    def get(self, rid, after=-1):
+        evs = self.store.events(rid)
+        return {'run': summarize(rid, evs), 'events': [e for e in evs if e.get('n', -1) > after]}

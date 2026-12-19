@@ -638,6 +638,9 @@ _KEY_PROTECTED_PREFIXES = (
     '/vault', '/hermes', '/terminal', '/cafresohq', '/codex', '/claudecode',
     '/agents', '/hq/', '/hq-state', '/spawn', '/graph/publish', '/approvals',
     '/browser', '/missions',
+    # /runs starts a coworker on a job with the office's own brain and reads
+    # back everything it did.
+    '/runs',
     # /marketplace/worker/* switches the network coworker on and off and
     # points it at a canister — a stranger who can reach it can put this
     # office to work for other people's jobs (and stop it working for you).
@@ -1400,6 +1403,104 @@ except Exception as _e:      # a bad run log must never stop the server booting
     print('[night] reconcile error:', _e)
 
 threading.Thread(target=_night_loop, daemon=True, name='night-shift').start()
+
+
+# ── Server-owned runs (runs.py) ──────────────────────────────────────────────
+# A job that lives here instead of in the tab that started it. The engine is
+# handed the night runner's own brain, tool grammar and vault permission
+# checks, so a run can read, search, fetch and file notes, and nothing else:
+# no shell, no publishing, no money. Same rules as the night shift, by the
+# same code.
+_RUN_TOOLS_TEXT = '\n'.join([
+    'You can act by writing ONE of these on its own line, then stopping to wait for the result:',
+    '  [VAULT_SEARCH: <query>]   search the Library',
+    '  [VAULT_READ: <path>]      read a note',
+    '  [VAULT_NEW: <folder>/<name>.md]\n<the note>\n[/VAULT_NEW]      file a new note',
+    '  [VAULT_APPEND: <path>]\n<text>\n[/VAULT_APPEND]      add to a note',
+    '  [FILE_READ: <path>]       read a project file',
+    '  [DIR_LIST: <path>]        list a folder',
+    '  [BROWSER_FETCH: <url>]    read a web page',
+    '%s',
+    'One action per reply. When the job is done, answer in plain words with no action.',
+    'Filing a note is an action, not a sentence: only say a note is saved after its result comes back.',
+    'You cannot run commands, publish, or move money here. If the job needs that, say so plainly.',
+])
+
+
+def _runs_ctx(agent_id):
+    return _night_ctx(_night_agent_tools(agent_id) if agent_id else None, agent_id=agent_id)
+
+
+def _runs_system(agent_id, agent_name):
+    import night_runner as _nr
+    ctx = _runs_ctx(agent_id)
+    persona = ('You are %s, a coworker in a CafresoHQ office. You work in small, checked steps '
+               'and say plainly what you did and what you could not do.') % (agent_name or 'a coworker')
+    search = '  [SEARCH: <query>]         search the web' if ctx.brave_key else ''
+    parts = [persona, _RUN_TOOLS_TEXT % search]
+    try:
+        mem = _nr.memory_summary(ctx)
+    except Exception:
+        mem = ''
+    if mem:
+        parts.append(mem)
+    return '\n\n'.join(p for p in parts if p)
+
+
+def _runs_busy():
+    # A job with no screen attached is still the office working. Without
+    # this the fleet's idle check (GET /idle) sees a quiet office and stops
+    # the container in the middle of the job.
+    _LAST_ACTIVITY[0] = time.time()
+
+
+def _runs_ask(agent_id, messages, max_tokens):
+    import night_runner as _nr
+    _runs_busy()
+    return _nr.llm_call(_runs_ctx(agent_id), messages, max_tokens=max_tokens)
+
+
+def _runs_find_tool(text):
+    import night_runner as _nr
+    return _nr.find_first_tool(text)
+
+
+def _runs_run_tool(agent_id, name, arg, body):
+    import night_runner as _nr
+    _runs_busy()
+    result = _nr.run_tool(_runs_ctx(agent_id), name, arg, body)
+    if name in ('VAULT_NEW', 'VAULT_APPEND'):
+        ok = _nr.vault_write_status(result) is None
+        return result, ok, ((arg or '').strip() if ok else None)
+    return result, True, None
+
+
+def _runs_check(replies, writes):
+    """What the run said that its own log does not back."""
+    import night_runner as _nr
+    said = _nr.mask_reasoning('\n'.join(replies))
+    reached = _nr.find_unsupported_tool(said)
+    if reached:
+        return _nr.night_cannot_sentence(reached) or 'reached for something it cannot do here'
+    if _nr._CLAIMS_A_PUBLISH_RE.search(said):
+        return 'said it published, but nothing went live'
+    if not writes and _nr._CLAIMS_A_WRITE_RE.search(said):
+        return 'said it saved a note, nothing reached the vault'
+    return ''
+
+
+def _runs_error(e):
+    import night_runner as _nr
+    return _nr.brain_cause(e)
+
+
+import runs as _runs_mod
+_runs = _runs_mod.Engine(_runs_mod.Store(_hq_state_dir / 'runs'), _runs_system, _runs_ask,
+                         _runs_find_tool, _runs_run_tool, check=_runs_check, error_text=_runs_error)
+try:
+    _runs.reconcile()
+except Exception as _e:      # a bad run file must never stop the server booting
+    print('[runs] reconcile error:', _e)
 
 
 # ---- Ai Cafreso Search — network worker (EXTRACTED) -------------------------
@@ -3028,6 +3129,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._missions_scheduled_get()
         if self.path == '/missions/runs':
             return self._missions_runs()
+        if self.path == '/runs' or self.path.startswith('/runs?') or self.path.startswith('/runs/'):
+            return self._runs_route('GET')
         if self.path in ('/gap/status', '/news/status'):
             return self._cron_status_proxy()
         if self.path.startswith('/brave/'):
@@ -3455,6 +3558,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._projects_clone()
         if self.path == '/missions/schedule':
             return self._missions_schedule()
+        if self.path == '/runs' or self.path.startswith('/runs/'):
+            return self._runs_route('POST')
         if self.path == '/tools/exec':
             return self._tool_exec()
         # #318: the mutation half of the family. These four ARE in
@@ -4000,6 +4105,50 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         })
 
     # ---- Night Shift endpoints (Sprint 4 MVP-1) -----------------------------
+    def _runs_route(self, method):
+        """Server-owned runs (runs.py).
+
+          POST /runs                 { prompt, agentId?, agentName?, maxTurns?,
+                                       maxTokens?, continueFrom? } -> 202 { id }
+          GET  /runs[?limit=N]       { runs: [summary, newest first], running: [ids] }
+          GET  /runs/<id>[?after=N]  { run: summary, events: [those after N] }
+          POST /runs/<id>/cancel     { ok }
+        """
+        url = urllib.parse.urlparse(self.path)
+        qs = urllib.parse.parse_qs(url.query)
+        parts = [p for p in url.path.split('/') if p][1:]
+
+        def num(name, default):
+            try:
+                return int((qs.get(name) or [default])[0])
+            except (TypeError, ValueError):
+                return default
+
+        if method == 'GET' and not parts:
+            return self._send_json(200, {'runs': _runs.list(num('limit', 50)), 'running': _runs.running()})
+        if method == 'GET' and len(parts) == 1:
+            try:
+                return self._send_json(200, _runs.get(parts[0], num('after', -1)))
+            except KeyError:
+                return self._send_json(404, {'error': 'There is no run with that id.'})
+        if method == 'POST' and not parts:
+            length = int(self.headers.get('content-length', 0) or 0)
+            try:
+                req = json.loads(self.rfile.read(length).decode('utf-8')) if length else {}
+            except Exception:
+                return self._send_json(400, {'error': 'bad json'})
+            if not isinstance(req, dict):
+                return self._send_json(400, {'error': 'bad json'})
+            code, body = _runs.start(req)
+            return self._send_json(code, body)
+        if method == 'POST' and len(parts) == 2 and parts[1] == 'cancel':
+            try:
+                _runs.store.events(parts[0])
+            except KeyError:
+                return self._send_json(404, {'error': 'There is no run with that id.'})
+            return self._send_json(200, {'ok': _runs.cancel(parts[0])})
+        return self._send_json(404, {'error': 'not found'})
+
     def _missions_scheduled_get(self):
         return self._send_json(200, {
             'schedules': _night_load('scheduled-missions.json', []),
