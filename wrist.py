@@ -1,0 +1,107 @@
+"""The office, as a watch sees it: one small creature per coworker.
+
+A watch cannot poll three lists and work out who needs what. This turns the
+roster, the jobs and the waiting approvals into one short answer: for each
+coworker, a mood and one line saying why. Every mood comes from something that
+really happened; nothing here is invented to look lively.
+
+Moods, first match wins:
+  needs_you  something of theirs is waiting for the boss's yes or no
+  working    a job of theirs is running now
+  upset      their last job ended badly in the last day
+  happy      their last job finished well in the last hour
+  resting    they have worked in the last day
+  asleep     nothing in the last day, or never
+"""
+
+HOUR = 3600
+DAY = 24 * HOUR
+LINE_MAX = 90
+BAD = ('error', 'interrupted', 'out_of_turns')
+WHY_BAD = {
+    'error': 'Hit a snag',
+    'interrupted': 'Was cut off by a restart',
+    'out_of_turns': 'Ran out of turns',
+}
+
+
+def _line(text):
+    text = ' '.join(str(text or '').split())
+    return text if len(text) <= LINE_MAX else text[:LINE_MAX - 1].rstrip() + '…'
+
+
+def _same(a, b):
+    return bool(a) and str(a).strip().lower() == str(b).strip().lower()
+
+
+def creature(agent, runs, approvals, now):
+    aid = str(agent.get('id') or '')
+    name = str(agent.get('name') or 'Coworker')
+    mine = [r for r in runs if _same(r.get('agentId'), aid) or (not r.get('agentId') and not aid)]
+    mine.sort(key=lambda r: r.get('startedAt') or 0, reverse=True)
+    asks = [a for a in approvals if _same(a.get('agent'), name) or _same(a.get('agent'), aid)]
+    if not aid:
+        # The office itself answers for asks nobody on the roster owns.
+        asks = [a for a in approvals if a.get('_unowned')]
+    running = [r for r in mine if r.get('status') == 'running']
+    last = next((r for r in mine if r.get('status') != 'running'), None)
+    today = [r for r in mine if (r.get('startedAt') or 0) > now - DAY]
+    out = {
+        'id': aid,
+        'name': name,
+        'role': _line(agent.get('role') or agent.get('title') or ''),
+        'jobsToday': len(today),
+        'runId': '',
+        'asks': [{
+            'id': str(a.get('id') or ''),
+            'tool': str(a.get('tool') or ''),
+            'summary': _line(a.get('summary') or a.get('tool') or 'Wants to do something'),
+        } for a in asks][:5],
+    }
+    if asks:
+        out['mood'] = 'needs_you'
+        out['line'] = 'Needs your yes: ' + out['asks'][0]['summary']
+    elif running:
+        out['mood'] = 'working'
+        out['runId'] = running[0].get('id') or ''
+        out['line'] = 'Working on: ' + (running[0].get('prompt') or 'a job')
+    elif last and last.get('status') in BAD and (last.get('finishedAt') or 0) > now - DAY:
+        out['mood'] = 'upset'
+        out['runId'] = last.get('id') or ''
+        out['line'] = WHY_BAD[last['status']] + (': ' + last['error'] if last.get('error') else '')
+    elif last and last.get('status') == 'done' and (last.get('finishedAt') or 0) > now - HOUR:
+        out['mood'] = 'happy'
+        out['runId'] = last.get('id') or ''
+        out['line'] = 'Finished: ' + (last.get('summary') or last.get('prompt') or 'a job')
+    elif today:
+        out['mood'] = 'resting'
+        out['line'] = 'Resting after %d job%s today' % (len(today), '' if len(today) == 1 else 's')
+    else:
+        out['mood'] = 'asleep'
+        out['line'] = 'Asleep. Nothing asked today'
+    out['line'] = _line(out['line'])
+    return out
+
+
+def creatures(roster, runs, approvals, now):
+    """roster: the office's agents list. runs: run summaries (runs.summarize).
+    approvals: the pending external approvals. now: seconds."""
+    roster = [a for a in (roster or []) if isinstance(a, dict)]
+    runs = [r for r in (runs or []) if isinstance(r, dict)]
+    approvals = [dict(a) for a in (approvals or []) if isinstance(a, dict)]
+    for a in approvals:
+        a['_unowned'] = not any(_same(a.get('agent'), x.get('name')) or _same(a.get('agent'), x.get('id'))
+                                for x in roster)
+    out = [creature(a, runs, approvals, now) for a in roster]
+    unowned_runs = [r for r in runs if not r.get('agentId')]
+    if not roster or unowned_runs or any(a['_unowned'] for a in approvals):
+        out.append(creature({'id': '', 'name': 'The office', 'role': 'Jobs with no coworker named'},
+                            runs, approvals, now))
+    order = {'needs_you': 0, 'working': 1, 'upset': 2, 'happy': 3, 'resting': 4, 'asleep': 5}
+    out.sort(key=lambda c: order[c['mood']])
+    return {
+        'at': int(now),
+        'creatures': out,
+        'waiting': sum(len(c['asks']) for c in out),
+        'working': sum(1 for c in out if c['mood'] == 'working'),
+    }

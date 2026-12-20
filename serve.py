@@ -638,6 +638,9 @@ _KEY_PROTECTED_PREFIXES = (
     '/vault', '/hermes', '/terminal', '/cafresohq', '/codex', '/claudecode',
     '/agents', '/hq/', '/hq-state', '/spawn', '/graph/publish', '/approvals',
     '/browser', '/missions',
+    # /wrist is the whole office in one short answer for a watch: who is
+    # working, on what, and what is waiting for a yes.
+    '/wrist',
     # /runs starts a coworker on a job with the office's own brain and reads
     # back everything it did.
     '/runs',
@@ -3131,6 +3134,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._missions_runs()
         if self.path == '/runs' or self.path.startswith('/runs?') or self.path.startswith('/runs/'):
             return self._runs_route('GET')
+        if self.path.split('?', 1)[0] == '/wrist':
+            return self._wrist()
         if self.path in ('/gap/status', '/news/status'):
             return self._cron_status_proxy()
         if self.path.startswith('/brave/'):
@@ -4105,6 +4110,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         })
 
     # ---- Night Shift endpoints (Sprint 4 MVP-1) -----------------------------
+    def _wrist(self):
+        """GET /wrist: one creature per coworker, for a watch. See wrist.py."""
+        import wrist as _wrist_mod
+        try:
+            with open(str(_hq_memory_dir / 'agents.json'), 'r', encoding='utf-8') as f:
+                roster = json.load(f)
+        except Exception:
+            roster = []
+        _gc_approvals()
+        with _approvals_lock:
+            asks = [{'id': e['id'], 'tool': e['tool'], 'agent': e['agent'], 'summary': e['summary']}
+                    for e in _approvals_pending.values() if e['decision'] is None]
+        return self._send_json(200, _wrist_mod.creatures(
+            roster if isinstance(roster, list) else [], _runs.list(200), asks, time.time()))
+
     def _runs_route(self, method):
         """Server-owned runs (runs.py).
 

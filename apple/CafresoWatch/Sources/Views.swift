@@ -1,0 +1,224 @@
+import SwiftUI
+
+extension Mood {
+    var tint: Color {
+        switch self {
+        case .needsYou: return .orange
+        case .working: return .cyan
+        case .upset: return .red
+        case .happy: return .green
+        case .resting: return .gray
+        case .asleep: return .indigo
+        }
+    }
+}
+
+struct RootView: View {
+    @EnvironmentObject private var office: Office
+    @State private var settings = false
+    @State private var path: [String] = []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            Group {
+                if office.coworkers.isEmpty {
+                    EmptyOffice(settings: $settings)
+                } else {
+                    TabView {
+                        ForEach(office.coworkers, id: \.key) { who in
+                            NavigationLink(value: who.key) { CoworkerPage(who: who) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+                    .tabViewStyle(.verticalPage)
+                }
+            }
+            .navigationDestination(for: String.self) { key in CoworkerDetail(key: key) }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { settings = true } label: { Image(systemName: "gearshape") }
+                        .accessibilityLabel("Office settings")
+                }
+            }
+            .sheet(isPresented: $settings) { SettingsView() }
+        }
+        #if DEBUG
+        // For screenshots: `-debugOpen Vera` opens that coworker, `-debugSettings YES` the settings.
+        .onChange(of: office.coworkers.isEmpty) { _, empty in
+            if !empty, path.isEmpty, let name = UserDefaults.standard.string(forKey: "debugOpen"),
+               let who = office.coworkers.first(where: { $0.name == name }) { path = [who.key] }
+            if UserDefaults.standard.bool(forKey: "debugSettings") { settings = true }
+            // `-debugDo allow`, `-debugDo stop:Kip` or `-debugDo "ask:Kip:Check the links"` presses that button once.
+            if !empty, let todo = UserDefaults.standard.string(forKey: "debugDo") {
+                let parts = todo.split(separator: ":", maxSplits: 2).map(String.init)
+                Task {
+                    if parts[0] == "allow", let who = office.coworkers.first(where: { !$0.asks.isEmpty }) {
+                        await office.decide(who.asks[0], allow: true, for: who)
+                    } else if parts.count > 1, let who = office.coworkers.first(where: { $0.name == parts[1] }) {
+                        if parts[0] == "stop" { await office.stopJob(who) }
+                        if parts[0] == "ask", parts.count > 2 { _ = await office.ask(who, parts[2]) }
+                    }
+                }
+            }
+        }
+        #endif
+    }
+}
+
+private struct EmptyOffice: View {
+    @EnvironmentObject private var office: Office
+    @Binding var settings: Bool
+
+    var body: some View {
+        VStack(spacing: 8) {
+            switch office.link {
+            case .failed(let why):
+                Image(systemName: "wifi.slash").font(.title2).foregroundStyle(.orange)
+                Text(why).font(.footnote).multilineTextAlignment(.center)
+                Button("Office settings") { settings = true }
+            default:
+                ProgressView()
+                Text("Finding your office").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .padding()
+    }
+}
+
+/// One coworker fills the screen. Turn the crown for the next one.
+private struct CoworkerPage: View {
+    @EnvironmentObject private var office: Office
+    let who: Coworker
+
+    var body: some View {
+        VStack(spacing: 1) {
+            CreatureView(name: who.name, mood: who.mood)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            HStack(spacing: 5) {
+                Circle().fill(who.mood.tint).frame(width: 7, height: 7)
+                Text(who.name).font(.headline).lineLimit(1)
+                if office.link == .practice {
+                    Text("practice").font(.system(size: 10, weight: .semibold))
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(.white.opacity(0.18), in: Capsule())
+                }
+            }
+            Text(who.line).font(.caption2).multilineTextAlignment(.center).lineLimit(2)
+                .foregroundStyle(.secondary).padding(.horizontal, 8)
+        }
+        .padding(.bottom, 6)
+        .ignoresSafeArea(.container, edges: .bottom)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens \(who.name)")
+        .containerBackground(who.mood.tint.gradient.opacity(0.28), for: .tabView)
+    }
+}
+
+private struct CoworkerDetail: View {
+    @EnvironmentObject private var office: Office
+    let key: String
+    @State private var prompt = ""
+    @State private var trouble: String?
+    @State private var busy = false
+
+    private var who: Coworker? { office.coworkers.first { $0.key == key } }
+
+    var body: some View {
+        if let who {
+            List {
+                Section {
+                    HStack(spacing: 8) {
+                        CreatureView(name: who.name, mood: who.mood).frame(width: 46, height: 46)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(who.mood.word).font(.headline).foregroundStyle(who.mood.tint)
+                            if !who.role.isEmpty { Text(who.role).font(.caption2).foregroundStyle(.secondary) }
+                        }
+                    }
+                    Text(who.line).font(.footnote)
+                }
+                ForEach(who.asks) { ask in
+                    Section("Waiting for you") {
+                        Text(ask.summary).font(.footnote)
+                        Button { act { await office.decide(ask, allow: true, for: who) } } label: {
+                            Label("Yes, go ahead", systemImage: "checkmark")
+                        }
+                        .tint(.green)
+                        Button(role: .destructive) { act { await office.decide(ask, allow: false, for: who) } } label: {
+                            Label("No", systemImage: "xmark")
+                        }
+                    }
+                }
+                if who.mood == .working {
+                    Section {
+                        Button(role: .destructive) { act { await office.stopJob(who) } } label: {
+                            Label("Stop this job", systemImage: "stop.fill")
+                        }
+                    }
+                }
+                if !who.id.isEmpty {
+                    Section("Give \(who.name) a job") {
+                        TextField("Say or write it", text: $prompt)
+                            .onSubmit {
+                                let p = prompt
+                                prompt = ""
+                                act { trouble = await office.ask(who, p) }
+                            }
+                        if let trouble { Text(trouble).font(.caption2).foregroundStyle(.orange) }
+                    }
+                }
+                Section {
+                    Text(who.jobsToday == 1 ? "1 job today" : "\(who.jobsToday) jobs today")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            .disabled(busy)
+            .navigationTitle(who.name)
+        } else {
+            Text("This coworker is no longer in the office.").font(.footnote).padding()
+        }
+    }
+
+    private func act(_ work: @escaping () async -> Void) {
+        busy = true
+        Task { await work(); busy = false }
+    }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject private var office: Office
+    @Environment(\.dismiss) private var dismiss
+    @State private var address = ""
+    @State private var key = ""
+
+    var body: some View {
+        List {
+            Section("Your office") {
+                TextField("Address", text: $address)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                SecureField("Office key, if it has one", text: $key)
+            }
+            Section {
+                Button("Connect") {
+                    office.connect(address: address, key: key.isEmpty ? nil : key)
+                    dismiss()
+                }
+                .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
+                if !office.address.isEmpty {
+                    Button("Disconnect", role: .destructive) {
+                        office.connect(address: "", key: "")
+                        dismiss()
+                    }
+                }
+            } footer: {
+                switch office.link {
+                case .practice: Text("Practice: these coworkers are samples. Nothing is sent anywhere.")
+                case .connecting: Text("Connecting.")
+                case .live: Text("Connected to \(office.address).")
+                case .failed(let why): Text(why)
+                }
+            }
+        }
+        .onAppear { address = office.address }
+    }
+}
