@@ -140,6 +140,26 @@ def engine_suite():
     check('...and ran no tool after the stop', [e['type'] for e in r['events']].count('tool') == 0, r['events'])
     check('stopping a finished run says no', eng.cancel(rid) is False)
 
+    # The brain can be minutes into an answer. Stop must not wait for it.
+    gate = threading.Event()
+    eng, asked = make(tmp, ['An answer that arrives after the stop.'], gate=gate)
+    _, body = eng.start({'prompt': 'think for a long time'})
+    rid = body['id']
+    for _ in range(100):
+        if asked:
+            break
+        time.sleep(0.02)
+    check('stopping mid-answer is accepted', eng.cancel(rid) is True)
+    r = eng.get(rid)
+    check('and it is stopped at once, not when the brain gets round to it',
+          r['run']['status'] == 'cancelled' and eng.running() == [], r['run'])
+    gate.set()
+    time.sleep(0.4)
+    evs = eng.get(rid)['events']
+    check('the late answer is not added to a stopped run',
+          [e['type'] for e in evs].count('finished') == 1 and not any(e['type'] == 'reply' for e in evs), evs)
+    check('its place is free for the next job', eng.start({'prompt': 'next'})[0] == 202)
+
     # continue from the log
     eng, asked = make(tmp, ['[READ: a.md]', 'First answer.'])
     first = wait_done(eng.get, eng.start({'prompt': 'Read a.md', 'agentId': 'a1', 'agentName': 'Vera'})[1]['id'])

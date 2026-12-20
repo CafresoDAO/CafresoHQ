@@ -206,6 +206,7 @@ class Engine(object):
         self.error_text = error_text or (lambda e: str(e)[:300])
         self._lock = threading.Lock()
         self._live = {}           # id -> threading.Event (set = stop asked)
+        self._closed = set()      # ids whose 'finished' line is already written
 
     def reconcile(self):
         """Close every run the last server left open."""
@@ -266,11 +267,28 @@ class Engine(object):
         return 202, {'id': rid}
 
     def cancel(self, rid):
+        """Stop a run now. The brain may be minutes into an answer and cannot be
+        interrupted, so the run is closed here and the late answer is dropped
+        when it arrives, instead of the run saying "running" until then."""
         with self._lock:
             stop = self._live.get(rid)
         if stop is None:
             return False
         stop.set()
+        self._finish(rid, status='cancelled', summary='', error='', turns=0, tokens=0, writes=[], warning='')
+        return True
+
+    def _finish(self, rid, **fields):
+        """Write the one 'finished' line a run gets and free its place."""
+        with self._lock:
+            if rid in self._closed:
+                return False
+            self._closed.add(rid)
+        try:
+            self.store.append(rid, 'finished', **fields)
+        finally:
+            with self._lock:
+                self._live.pop(rid, None)
         return True
 
     def _run(self, rid, stop, agent_id, agent_name, prompt, prior, max_turns, max_tokens):
@@ -285,6 +303,11 @@ class Engine(object):
                     status = 'cancelled'
                     break
                 text, used = self.ask(agent_id, messages, max_tokens)
+                if stop.is_set():
+                    # Stopped while the brain was answering: the run is already
+                    # closed, and this answer is not part of it.
+                    status = 'cancelled'
+                    break
                 turns += 1
                 tokens += int(used or 0)
                 replies.append(text or '')
@@ -315,11 +338,12 @@ class Engine(object):
         except Exception:                                           # noqa: BLE001
             warning = ''
         try:
-            self.store.append(rid, 'finished', status=status, summary=summary, error=error,
-                              turns=turns, tokens=tokens, writes=writes, warning=warning)
+            self._finish(rid, status=status, summary=summary, error=error,
+                         turns=turns, tokens=tokens, writes=writes, warning=warning)
         finally:
             with self._lock:
                 self._live.pop(rid, None)
+                self._closed.discard(rid)
 
     def list(self, limit=50):
         out = []
