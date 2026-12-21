@@ -171,6 +171,10 @@ final class Office: ObservableObject {
         }
     }
 
+    func stopAll() async {
+        for who in coworkers where who.mood == .working { await stopJob(who) }
+    }
+
     func stopJob(_ who: Coworker) async {
         if link == .practice { Practice.stopped(who, in: &coworkers); return }
         guard !who.runId.isEmpty else { return }

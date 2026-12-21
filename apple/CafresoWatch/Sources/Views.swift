@@ -17,6 +17,7 @@ struct RootView: View {
     @EnvironmentObject private var office: Office
     @State private var settings = false
     @State private var path: [String] = []
+    @State private var gallery = UserDefaults.standard.bool(forKey: "debugGallery")
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -24,15 +25,10 @@ struct RootView: View {
                 if office.coworkers.isEmpty {
                     EmptyOffice(settings: $settings)
                 } else {
-                    TabView {
-                        ForEach(office.coworkers, id: \.key) { who in
-                            NavigationLink(value: who.key) { CoworkerPage(who: who) }
-                                .buttonStyle(.plain)
-                        }
-                    }
-                    .tabViewStyle(.verticalPage)
+                    HQFloor()
                 }
             }
+            .navigationTitle("HQ")
             .navigationDestination(for: String.self) { key in CoworkerDetail(key: key) }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -41,6 +37,9 @@ struct RootView: View {
                 }
             }
             .sheet(isPresented: $settings) { SettingsView() }
+            #if DEBUG
+            .sheet(isPresented: $gallery) { MoodGallery() }
+            #endif
         }
         #if DEBUG
         // For screenshots: `-debugOpen Vera` opens that coworker, `-debugSettings YES` the settings.
@@ -85,32 +84,105 @@ private struct EmptyOffice: View {
     }
 }
 
-/// One coworker fills the screen. Turn the crown for the next one.
-private struct CoworkerPage: View {
+/// The whole office on one screen: what needs you first, then everyone at once.
+private struct HQFloor: View {
     @EnvironmentObject private var office: Office
+    @State private var busy = false
+
+    private var waiting: [(Coworker, Ask)] { office.coworkers.flatMap { who in who.asks.map { (who, $0) } } }
+    private var working: [Coworker] { office.coworkers.filter { $0.mood == .working } }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    Text(summary).font(.caption2).foregroundStyle(.secondary)
+                    if office.link == .practice { PracticeTag() }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 4)
+
+                // Anything waiting on the boss is answered right here, without opening anyone.
+                ForEach(waiting, id: \.1.id) { who, ask in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            CreatureView(name: who.name, mood: who.mood).frame(width: 44, height: 48)
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text("\(who.name) asks").font(.caption2).foregroundStyle(.orange)
+                                Text(ask.summary).font(.footnote).lineLimit(3)
+                            }
+                        }
+                        HStack(spacing: 6) {
+                            Button { act { await office.decide(ask, allow: false, for: who) } } label: {
+                                Image(systemName: "xmark").frame(maxWidth: .infinity)
+                            }
+                            .tint(.red).accessibilityLabel("No")
+                            Button { act { await office.decide(ask, allow: true, for: who) } } label: {
+                                Image(systemName: "checkmark").frame(maxWidth: .infinity)
+                            }
+                            .tint(.green).accessibilityLabel("Yes, go ahead")
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .padding(8)
+                    .background(.orange.opacity(0.16), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                    ForEach(office.coworkers, id: \.key) { who in
+                        NavigationLink(value: who.key) { Desk(who: who) }.buttonStyle(.plain)
+                    }
+                }
+
+                if working.count > 1 {
+                    Button(role: .destructive) { act { await office.stopAll() } } label: {
+                        Label("Stop all jobs", systemImage: "stop.fill")
+                    }
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+        .disabled(busy)
+    }
+
+    private var summary: String {
+        var parts: [String] = []
+        if !waiting.isEmpty { parts.append("\(waiting.count) need\(waiting.count == 1 ? "s" : "") you") }
+        if !working.isEmpty { parts.append("\(working.count) working") }
+        return parts.isEmpty ? "All quiet" : parts.joined(separator: " · ")
+    }
+
+    private func act(_ work: @escaping () async -> Void) {
+        busy = true
+        Task { await work(); busy = false }
+    }
+}
+
+private struct PracticeTag: View {
+    var body: some View {
+        Text("practice").font(.system(size: 10, weight: .semibold))
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .background(.white.opacity(0.18), in: Capsule())
+    }
+}
+
+/// One coworker at their desk. Tap to give orders.
+private struct Desk: View {
     let who: Coworker
 
     var body: some View {
         VStack(spacing: 1) {
-            CreatureView(name: who.name, mood: who.mood)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            HStack(spacing: 5) {
-                Circle().fill(who.mood.tint).frame(width: 7, height: 7)
-                Text(who.name).font(.headline).lineLimit(1)
-                if office.link == .practice {
-                    Text("practice").font(.system(size: 10, weight: .semibold))
-                        .padding(.horizontal, 5).padding(.vertical, 1)
-                        .background(.white.opacity(0.18), in: Capsule())
-                }
-            }
-            Text(who.line).font(.caption2).multilineTextAlignment(.center).lineLimit(2)
-                .foregroundStyle(.secondary).padding(.horizontal, 8)
+            CreatureView(name: who.name, mood: who.mood).frame(height: 62)
+            Text(who.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+            Text(who.mood.word).font(.system(size: 11)).foregroundStyle(who.mood.tint)
         }
-        .padding(.bottom, 6)
-        .ignoresSafeArea(.container, edges: .bottom)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .background(who.mood.tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(who.mood == .needsYou ? Color.orange : .clear, lineWidth: 1.5))
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens \(who.name)")
-        .containerBackground(who.mood.tint.gradient.opacity(0.28), for: .tabView)
     }
 }
 
@@ -128,7 +200,7 @@ private struct CoworkerDetail: View {
             List {
                 Section {
                     HStack(spacing: 8) {
-                        CreatureView(name: who.name, mood: who.mood).frame(width: 46, height: 46)
+                        CreatureView(name: who.name, mood: who.mood).frame(width: 66, height: 72)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(who.mood.word).font(.headline).foregroundStyle(who.mood.tint)
                             if !who.role.isEmpty { Text(who.role).font(.caption2).foregroundStyle(.secondary) }
@@ -156,8 +228,13 @@ private struct CoworkerDetail: View {
                     }
                 }
                 if !who.id.isEmpty {
-                    Section("Give \(who.name) a job") {
-                        TextField("Say or write it", text: $prompt)
+                    Section("Orders") {
+                        ForEach(Order.quick, id: \.title) { order in
+                            Button { act { trouble = await office.ask(who, order.prompt) } } label: {
+                                Label(order.title, systemImage: order.icon)
+                            }
+                        }
+                        TextField("Say a new job", text: $prompt)
                             .onSubmit {
                                 let p = prompt
                                 prompt = ""
@@ -221,4 +298,34 @@ struct SettingsView: View {
         }
         .onAppear { address = office.address }
     }
+}
+
+#if DEBUG
+/// Every mood on one screen, for checking the drawings: launch with `-debugGallery YES`.
+private struct MoodGallery: View {
+    private let all: [(String, Mood)] = [("Vera", .needsYou), ("Kip", .working), ("Sage", .happy),
+                                         ("Otto", .upset), ("Mina", .resting), ("Jules", .asleep)]
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
+            ForEach(all, id: \.0) { who in
+                VStack(spacing: 0) {
+                    CreatureView(name: who.0, mood: who.1).frame(height: 78)
+                    Text(who.1.word).font(.system(size: 9))
+                }
+            }
+        }
+        .ignoresSafeArea(edges: .top)
+    }
+}
+#endif
+
+/// One-tap orders, so the common asks need no talking.
+struct Order {
+    let title: String, icon: String, prompt: String
+    static let quick = [
+        Order(title: "Report in", icon: "text.bubble",
+              prompt: "Give me a short report: what you finished today, what is in progress, and anything you need from me."),
+        Order(title: "Carry on", icon: "arrow.forward.circle",
+              prompt: "Carry on with the most useful next step of your current work, then tell me what you did."),
+    ]
 }

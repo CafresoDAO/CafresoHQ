@@ -1,7 +1,10 @@
 import SwiftUI
 
-/// One coworker, drawn as a small creature. Its colour comes from its name, so
-/// the same coworker always looks the same; how it moves comes from its mood.
+/// One coworker, drawn as a small pixel business person. This is an office,
+/// so they wear a suit. The suit, tie, hair and skin come from the name, so
+/// the same coworker always looks the same; what they are doing comes from
+/// their mood. Drawn on a coarse grid and stepped a few times a second, like
+/// an old handheld pet.
 struct CreatureView: View {
     let name: String
     let mood: Mood
@@ -11,161 +14,188 @@ struct CreatureView: View {
 
     var body: some View {
         let still = dimmed || reduceMotion
-        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: still)) { timeline in
-            Canvas { ctx, size in
-                draw(&ctx, size, t: still ? 0.9 : timeline.date.timeIntervalSinceReferenceDate)
+        TimelineView(.periodic(from: .now, by: 0.25)) { timeline in
+            Canvas(rendersAsynchronously: false) { ctx, size in
+                let frame = still ? 1 : Int(timeline.date.timeIntervalSinceReferenceDate * 4)
+                draw(&ctx, size, frame: frame)
             }
         }
         .accessibilityElement()
         .accessibilityLabel("\(name), \(mood.word.lowercased())")
     }
 
+    // MARK: who they are
+
     /// Steady across launches, unlike Swift's own hashing.
-    static func hue(for name: String) -> Double {
+    static func seed(_ name: String) -> Int {
         var h: UInt32 = 7
         for u in name.unicodeScalars { h = h &* 31 &+ u.value }
-        // Spread by the golden ratio, so names that hash close together still look different.
-        return (Double(h % 10_007) * 0.6180339887).truncatingRemainder(dividingBy: 1)
+        return Int(h % 1_000_003)
     }
 
-    private var body1: Color { Color(hue: Self.hue(for: name), saturation: mood == .upset ? 0.25 : 0.62, brightness: mood == .asleep ? 0.62 : 0.92) }
-    private var body2: Color { Color(hue: Self.hue(for: name), saturation: mood == .upset ? 0.30 : 0.75, brightness: mood == .asleep ? 0.42 : 0.66) }
+    private static let suits: [(Color, Color)] = [   // jacket, trousers
+        (Color(red: 0.16, green: 0.24, blue: 0.48), Color(red: 0.11, green: 0.16, blue: 0.33)),   // navy
+        (Color(red: 0.30, green: 0.31, blue: 0.36), Color(red: 0.20, green: 0.21, blue: 0.25)),   // charcoal
+        (Color(red: 0.45, green: 0.15, blue: 0.22), Color(red: 0.30, green: 0.10, blue: 0.15)),   // burgundy
+        (Color(red: 0.14, green: 0.38, blue: 0.30), Color(red: 0.09, green: 0.26, blue: 0.21)),   // forest
+        (Color(red: 0.46, green: 0.33, blue: 0.22), Color(red: 0.31, green: 0.22, blue: 0.15)),   // brown
+        (Color(red: 0.36, green: 0.22, blue: 0.50), Color(red: 0.24, green: 0.14, blue: 0.35)),   // plum
+        (Color(red: 0.12, green: 0.40, blue: 0.47), Color(red: 0.08, green: 0.27, blue: 0.32)),   // teal
+    ]
+    private static let ties: [Color] = [
+        Color(red: 0.90, green: 0.22, blue: 0.22), Color(red: 0.96, green: 0.76, blue: 0.20),
+        Color(red: 0.25, green: 0.78, blue: 0.86), Color(red: 0.93, green: 0.45, blue: 0.70),
+        Color(red: 0.45, green: 0.82, blue: 0.40),
+    ]
+    private static let skins: [Color] = [
+        Color(red: 1.00, green: 0.86, blue: 0.74), Color(red: 0.95, green: 0.76, blue: 0.60),
+        Color(red: 0.82, green: 0.62, blue: 0.45), Color(red: 0.62, green: 0.44, blue: 0.31),
+        Color(red: 0.42, green: 0.29, blue: 0.21),
+    ]
+    private static let hairs: [Color] = [
+        Color(red: 0.13, green: 0.10, blue: 0.09), Color(red: 0.36, green: 0.22, blue: 0.12),
+        Color(red: 0.72, green: 0.52, blue: 0.22), Color(red: 0.62, green: 0.20, blue: 0.12),
+        Color(red: 0.70, green: 0.70, blue: 0.74),
+    ]
 
-    private func draw(_ ctx: inout GraphicsContext, _ size: CGSize, t: Double) {
-        let u = min(size.width, size.height)
-        let cx = size.width / 2
-        let floor = size.height * 0.88
-
-        // How this mood moves: lift off the floor, squash, and a sideways shake.
-        var lift = 0.0, squash = 0.0, shake = 0.0
-        switch mood {
-        case .needsYou:
-            let j = abs(sin(t * 4.2)); lift = j * 0.13; squash = (1 - j) * 0.07
-        case .working:
-            lift = abs(sin(t * 7)) * 0.025; squash = sin(t * 7) * 0.012
-        case .happy:
-            let j = abs(sin(t * 3)); lift = j * 0.07; squash = (1 - j) * 0.04
-        case .upset:
-            shake = sin(t * 13) * 0.008; squash = 0.05 + sin(t * 1.2) * 0.01
-        case .resting:
-            squash = sin(t * 1.6) * 0.02
-        case .asleep:
-            squash = 0.06 + sin(t * 0.9) * 0.03
+    private func colour(_ c: Character) -> Color? {
+        let s = Self.seed(name)
+        switch c {
+        case "J": return Self.suits[s % Self.suits.count].0
+        case "P": return Self.suits[s % Self.suits.count].1
+        case "T": return Self.ties[(s / 7) % Self.ties.count]
+        case "S": return Self.skins[(s / 35) % Self.skins.count]
+        case "H": return Self.hairs[(s / 175) % Self.hairs.count]
+        case "W": return .white
+        case "E": return Color(red: 0.08, green: 0.08, blue: 0.10)                 // eye
+        case "M": return Color(red: 0.45, green: 0.12, blue: 0.14)                 // mouth
+        case "B": return Color(red: 0.10, green: 0.09, blue: 0.09)                 // shoes
+        case "L": return Color(red: 0.62, green: 0.64, blue: 0.68)                 // laptop lid
+        case "l": return Color(red: 0.86, green: 0.88, blue: 0.92)                 // laptop mark
+        case "C": return .white                                                    // cup
+        case "c": return Color(red: 0.45, green: 0.28, blue: 0.16)                 // coffee
+        case "s": return Color.white.opacity(0.55)                                 // steam
+        case "O": return .orange                                                   // needs you
+        case "Y": return .yellow                                                   // sparkle
+        case "D": return .cyan                                                     // sweat
+        case "Z": return Color.white.opacity(0.9)                                  // sleep
+        case "x": return Color.black.opacity(0.45)                                 // shadow
+        default: return nil
         }
+    }
 
-        let w = u * 0.64 * (1 + squash * 0.6)
-        let h = u * 0.56 * (1 - squash)
-        let x = cx + shake * u
-        let bottom = floor - lift * u
-        let rect = CGRect(x: x - w / 2, y: bottom - h, width: w, height: h)
+    // MARK: the drawing
 
-        // Shadow shrinks as the creature leaves the floor.
-        let sw = u * 0.5 * (1 - lift * 2.2)
-        ctx.fill(Path(ellipseIn: CGRect(x: cx - sw / 2, y: floor - u * 0.025, width: sw, height: u * 0.06)),
-                 with: .color(.black.opacity(0.45)))
+    /// The person standing still, 16 wide and 18 tall.
+    private static let person: [String] = [
+        ".....HHHHHH.....",
+        "....HHHHHHHH....",
+        "....HSSSSSSH....",
+        "....SSSSSSSS....",
+        "....SESSSSES....",
+        "....SSSSSSSS....",
+        "....SSSMMSSS....",
+        ".....SSSSSS.....",
+        "....JJWTTWJJ....",
+        "...JJJWTTWJJJ...",
+        "..JJJJJTTJJJJJ..",
+        "..JJ.JJTTJJ.JJ..",
+        "..SS.JJJJJJ.SS..",
+        ".....JJJJJJ.....",
+        ".....PPPPPP.....",
+        ".....PP..PP.....",
+        ".....PP..PP.....",
+        "....BBB..BBB....",
+    ]
+    private static let cols = 22, rows = 24, left = 3, top = 5
 
-        // Ears, feet, body.
-        for side in [-1.0, 1.0] {
-            let ear = CGRect(x: x + side * w * 0.30 - u * 0.07, y: rect.minY - u * 0.05, width: u * 0.14, height: u * 0.16)
-            ctx.fill(Path(ellipseIn: ear), with: .color(body2))
-            let foot = CGRect(x: x + side * w * 0.24 - u * 0.07, y: bottom - u * 0.045, width: u * 0.14, height: u * 0.07)
-            ctx.fill(Path(ellipseIn: foot), with: .color(body2))
+    private func draw(_ ctx: inout GraphicsContext, _ size: CGSize, frame f: Int) {
+        var grid = Array(repeating: Array(repeating: Character("."), count: Self.cols), count: Self.rows)
+        func put(_ r: Int, _ c: Int, _ ch: Character) {
+            if r >= 0, r < Self.rows, c >= 0, c < Self.cols { grid[r][c] = ch }
         }
-        let shape = Path(roundedRect: rect, cornerRadius: h * 0.47, style: .continuous)
-        ctx.fill(shape, with: .linearGradient(Gradient(colors: [body1, body2]),
-                                              startPoint: CGPoint(x: x, y: rect.minY), endPoint: CGPoint(x: x, y: rect.maxY)))
-        // Belly highlight.
-        ctx.fill(Path(ellipseIn: CGRect(x: x - w * 0.22, y: rect.minY + h * 0.52, width: w * 0.44, height: h * 0.36)),
-                 with: .color(.white.opacity(0.16)))
-
-        // Eyes. Everyone blinks now and then; some moods keep them shut or half shut.
-        let blink = t.truncatingRemainder(dividingBy: 3.7) < 0.14
-        var open = 1.0
-        if mood == .asleep { open = 0 } else if mood == .resting { open = 0.45 } else if blink { open = 0.08 }
-        let eyeY = rect.minY + h * 0.40
-        let eyeR = u * 0.055
-        let look = mood == .working ? u * 0.012 : 0
-        for side in [-1.0, 1.0] {
-            let ex = x + side * w * 0.20
-            if open < 0.1 {
-                var lid = Path()
-                lid.move(to: CGPoint(x: ex - eyeR, y: eyeY))
-                lid.addQuadCurve(to: CGPoint(x: ex + eyeR, y: eyeY), control: CGPoint(x: ex, y: eyeY + eyeR * 0.9))
-                ctx.stroke(lid, with: .color(.black.opacity(0.8)), style: StrokeStyle(lineWidth: u * 0.018, lineCap: .round))
-            } else {
-                let eh = eyeR * 2 * open
-                ctx.fill(Path(ellipseIn: CGRect(x: ex - eyeR, y: eyeY - eh / 2, width: eyeR * 2, height: eh)), with: .color(.white))
-                let pr = eyeR * 0.55
-                ctx.fill(Path(ellipseIn: CGRect(x: ex - pr, y: eyeY - min(pr, eh / 2) + look, width: pr * 2, height: min(pr * 2, eh))),
-                         with: .color(.black))
-                if mood == .upset {
-                    var brow = Path()
-                    brow.move(to: CGPoint(x: ex - side * eyeR * 1.2, y: eyeY - eyeR * 1.9))
-                    brow.addLine(to: CGPoint(x: ex + side * eyeR * 0.9, y: eyeY - eyeR * 1.3))
-                    ctx.stroke(brow, with: .color(.black.opacity(0.75)), style: StrokeStyle(lineWidth: u * 0.02, lineCap: .round))
-                }
+        func stamp(_ lines: [String], row: Int, col: Int) {
+            for (r, line) in lines.enumerated() {
+                for (c, ch) in line.enumerated() where ch != "." { put(row + r, col + c, ch) }
             }
         }
+
+        // The shadow stays on the floor while the person hops.
+        for c in 5...16 { put(Self.top + 18, c, "x") }
+
+        let hop = (mood == .needsYou || mood == .happy) && f % 2 == 0 ? 1 : 0
+        let oy = Self.top - hop, ox = Self.left
+        var body = Self.person.map { Array($0) }
+        func set(_ r: Int, _ c: Int, _ ch: Character) { body[r][c] = ch }
+
+        // Long hair for about half of them.
+        if Self.seed(name) % 2 == 1 { for r in 3...7 { set(r, 3, "H"); set(r, 12, "H") } }
+
+        // Eyes: everyone blinks; resting eyes are half shut, sleeping ones shut.
+        let blink = f % 14 == 0
+        if mood == .asleep || blink || (mood == .resting && f % 6 < 2) {
+            set(4, 5, "S"); set(4, 10, "S"); set(5, 5, "E"); set(5, 10, "E")
+        }
+        if mood == .upset { set(3, 5, "H"); set(3, 10, "H") }                // worried brows
 
         // Mouth.
-        let my = rect.minY + h * 0.66
-        let mw = w * 0.13
-        var mouth = Path()
         switch mood {
-        case .happy:
-            mouth.move(to: CGPoint(x: x - mw, y: my - u * 0.01))
-            mouth.addQuadCurve(to: CGPoint(x: x + mw, y: my - u * 0.01), control: CGPoint(x: x, y: my + u * 0.09))
-            ctx.fill(mouth, with: .color(.black.opacity(0.8)))
-        case .needsYou:
-            ctx.fill(Path(ellipseIn: CGRect(x: x - u * 0.035, y: my - u * 0.02, width: u * 0.07, height: u * 0.075)),
-                     with: .color(.black.opacity(0.8)))
-        case .upset:
-            mouth.move(to: CGPoint(x: x - mw, y: my + u * 0.03))
-            mouth.addQuadCurve(to: CGPoint(x: x + mw, y: my + u * 0.03), control: CGPoint(x: x, y: my - u * 0.03))
-            ctx.stroke(mouth, with: .color(.black.opacity(0.8)), style: StrokeStyle(lineWidth: u * 0.02, lineCap: .round))
-        case .working:
-            mouth.move(to: CGPoint(x: x - mw * 0.6, y: my + u * 0.01))
-            mouth.addLine(to: CGPoint(x: x + mw * 0.6, y: my + u * 0.01))
-            ctx.stroke(mouth, with: .color(.black.opacity(0.8)), style: StrokeStyle(lineWidth: u * 0.02, lineCap: .round))
-        case .resting, .asleep:
-            mouth.move(to: CGPoint(x: x - mw * 0.7, y: my))
-            mouth.addQuadCurve(to: CGPoint(x: x + mw * 0.7, y: my), control: CGPoint(x: x, y: my + u * 0.035))
-            ctx.stroke(mouth, with: .color(.black.opacity(0.8)), style: StrokeStyle(lineWidth: u * 0.018, lineCap: .round))
+        case .happy: set(5, 6, "M"); set(5, 9, "M")                          // smile
+        case .needsYou: set(7, 7, "M"); set(7, 8, "M")                       // calling out
+        case .upset: set(7, 6, "M"); set(7, 9, "M")                          // frown
+        case .asleep: set(6, 8, "S")
+        case .working, .resting: break
         }
 
-        // What floats above its head.
-        let top = CGPoint(x: x + w * 0.42, y: rect.minY - u * 0.02)
+        // Arms. Column 12-13 is the person's left arm, on our right.
+        func raise(right: Bool) {
+            let a = right ? [12, 13] : [2, 3], out = right ? 14 : 1
+            for r in 11...12 { for c in a { set(r, c, ".") } }
+            set(9, right ? 13 : 2, "J"); set(8, out, "J"); set(7, out, "J"); set(6, out, "S")
+        }
         switch mood {
+        case .needsYou: if f % 2 == 0 { raise(right: true) }                 // waving
+        case .happy: raise(right: f % 2 == 0); if f % 4 < 2 { raise(right: f % 2 != 0) }
+        default: break
+        }
+        stamp(body.map { String($0) }, row: oy, col: ox)
+
+        // What they are doing.
+        switch mood {
+        case .working:                                                       // typing on a laptop
+            stamp(["LLLLLLLL", "LLLllLLL", "LLLllLLL", "LLLLLLLL"], row: oy + 10, col: ox + 4)
+            put(oy + 12, ox + 2, f % 2 == 0 ? "S" : "J"); put(oy + 11, ox + 2, f % 2 == 0 ? "J" : "S")
+            put(oy + 12, ox + 13, f % 2 == 0 ? "J" : "S"); put(oy + 11, ox + 13, f % 2 == 0 ? "S" : "J")
+            for i in 0..<3 where (f + i) % 3 != 0 { put(oy - 2, ox + 12 + i * 2, "Z") }   // thinking dots
         case .needsYou:
-            let r = u * 0.10
-            ctx.fill(Path(ellipseIn: CGRect(x: top.x - r, y: top.y - r, width: r * 2, height: r * 2)), with: .color(.orange))
-            ctx.draw(Text("!").font(.system(size: u * 0.15, weight: .heavy, design: .rounded)).foregroundColor(.black), at: top)
-        case .working:
-            for i in 0..<3 {
-                let phase = (t * 2.2 - Double(i) * 0.33).truncatingRemainder(dividingBy: 1)
-                let r = u * 0.022
-                let p = CGPoint(x: top.x - u * 0.02 + Double(i) * u * 0.06, y: top.y - u * 0.07 - sin(max(0, phase) * .pi) * u * 0.035)
-                ctx.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)), with: .color(.white.opacity(0.9)))
-            }
+            if f % 4 != 3 { stamp(["OO", "OO", "OO", "OO", "..", "OO"], row: 1, col: 18) }
         case .happy:
-            let pulse = 0.85 + sin(t * 5) * 0.15
-            ctx.draw(Text("✦").font(.system(size: u * 0.17 * pulse)).foregroundColor(.yellow), at: top)
-            ctx.draw(Text("✦").font(.system(size: u * 0.10 * (1.85 - pulse))).foregroundColor(.yellow),
-                     at: CGPoint(x: x - w * 0.5, y: rect.minY + u * 0.06))
+            let plus = [".Y.", "YYY", ".Y."]
+            if f % 2 == 0 { stamp(plus, row: 3, col: 0) } else { stamp(plus, row: 1, col: 18) }
         case .upset:
-            let drip = (t * 0.7).truncatingRemainder(dividingBy: 1)
-            let p = CGPoint(x: x + w * 0.40, y: rect.minY + h * 0.18 + drip * u * 0.10)
-            ctx.fill(Path(ellipseIn: CGRect(x: p.x - u * 0.02, y: p.y - u * 0.03, width: u * 0.04, height: u * 0.06)),
-                     with: .color(.cyan.opacity(0.9 * (1 - drip))))
+            put(oy + 3 + f % 3, ox + 13, "D")
+        case .resting:                                                       // a cup of coffee
+            stamp(["CcC", "CCC"], row: oy + 11, col: ox + 12)
+            put(oy + 9 - f % 2, ox + 13, "s")
         case .asleep:
-            for i in 0..<2 {
-                let phase = (t * 0.35 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1)
-                let p = CGPoint(x: top.x - u * 0.04 + phase * u * 0.10, y: top.y + u * 0.04 - phase * u * 0.16)
-                ctx.draw(Text("z").font(.system(size: u * (0.09 + phase * 0.07), weight: .bold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.85 * (1 - phase))), at: p)
+            let z = ["ZZZ", ".Z.", "ZZZ"]
+            if f % 4 >= 1 { stamp(z, row: oy + 2, col: ox + 14) }
+            if f % 4 >= 2 { stamp(z, row: oy - 3, col: ox + 16) }
+        }
+
+        // Whole pixels only, so every square is crisp.
+        let px = floor(min(size.width / CGFloat(Self.cols), size.height / CGFloat(Self.rows)))
+        guard px >= 1 else { return }
+        let x0 = floor((size.width - px * CGFloat(Self.cols)) / 2)
+        let y0 = floor((size.height - px * CGFloat(Self.rows)) / 2)
+        let fade = mood == .asleep ? 0.6 : 1.0
+        for r in 0..<Self.rows {
+            for c in 0..<Self.cols {
+                guard let col = colour(grid[r][c]) else { continue }
+                let cell = CGRect(x: x0 + CGFloat(c) * px, y: y0 + CGFloat(r) * px, width: px, height: px)
+                let bodyPart = "JPTSHWEMB".contains(grid[r][c])
+                ctx.fill(Path(cell), with: .color(bodyPart ? col.opacity(fade) : col))
             }
-        case .resting:
-            break
         }
     }
 }

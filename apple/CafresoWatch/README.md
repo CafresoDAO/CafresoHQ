@@ -1,15 +1,16 @@
 # CafresoHQ for Apple Watch
 
-Your coworkers, as small creatures on your wrist. Each one's mood is the truth about its work: it bounces with a `!` when it needs your yes, taps away while a job runs, sparkles when it finishes, droops when it gets stuck, and sleeps when nothing was asked today.
+Your HQ on your wrist. Every coworker is a small pixel business person at their desk, and what they are doing is the truth about their work: waving with a `!` when they need your yes, typing on a laptop while a job runs, cheering when it finishes, sweating when they get stuck, holding a coffee between jobs, asleep when nothing was asked today.
 
-| Needs you | Working | A coworker's page |
-|---|---|---|
-| ![](docs/needs-you.png) | ![](docs/working.png) | ![](docs/detail.png) |
+| What needs you | The team | A coworker | Every mood |
+|---|---|---|---|
+| ![](docs/hq-asks.png) | ![](docs/hq-team.png) | ![](docs/detail.png) | ![](docs/moods.png) |
 
 ## What you can do
 
-- Turn the crown to go through your coworkers. Whoever needs you comes first.
-- Tap one to say **yes** or **no** to what it is waiting on, **stop** its job, or **give it a job** by voice or scribble.
+- **Answer from the first screen.** Anything waiting for your yes or no sits at the top of the HQ with both buttons.
+- **See the whole team at once**, then tap anyone to give orders: **Report in**, **Carry on**, a new job by voice, or **Stop**.
+- **Stop all jobs** in one tap when more than one is running.
 - The watch taps your wrist when someone newly needs you (while the app is open; alerts with the app closed come later).
 
 With no office set, the app shows three sample coworkers marked "practice". Nothing is sent anywhere.
