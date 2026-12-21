@@ -12,6 +12,9 @@ Moods, first match wins:
   happy      their last job finished well in the last hour
   resting    they have worked in the last day
   asleep     nothing in the last day, or never
+
+Each coworker also has a room number (`unit`) and a `place` in the building,
+and the answer says what the team filed in the Library today.
 """
 
 HOUR = 3600
@@ -30,6 +33,12 @@ def _line(text):
     return text if len(text) <= LINE_MAX else text[:LINE_MAX - 1].rstrip() + '…'
 
 
+def _secs(t):
+    """Run times are in milliseconds, approvals in seconds. Compare in seconds."""
+    t = float(t or 0)
+    return t / 1000.0 if t > 1e11 else t
+
+
 def _same(a, b):
     return bool(a) and str(a).strip().lower() == str(b).strip().lower()
 
@@ -38,14 +47,14 @@ def creature(agent, runs, approvals, now):
     aid = str(agent.get('id') or '')
     name = str(agent.get('name') or 'Coworker')
     mine = [r for r in runs if _same(r.get('agentId'), aid) or (not r.get('agentId') and not aid)]
-    mine.sort(key=lambda r: r.get('startedAt') or 0, reverse=True)
+    mine.sort(key=lambda r: _secs(r.get('startedAt')), reverse=True)
     asks = [a for a in approvals if _same(a.get('agent'), name) or _same(a.get('agent'), aid)]
     if not aid:
         # The office itself answers for asks nobody on the roster owns.
         asks = [a for a in approvals if a.get('_unowned')]
     running = [r for r in mine if r.get('status') == 'running']
     last = next((r for r in mine if r.get('status') != 'running'), None)
-    today = [r for r in mine if (r.get('startedAt') or 0) > now - DAY]
+    today = [r for r in mine if _secs(r.get('startedAt')) > now - DAY]
     out = {
         'id': aid,
         'name': name,
@@ -65,11 +74,11 @@ def creature(agent, runs, approvals, now):
         out['mood'] = 'working'
         out['runId'] = running[0].get('id') or ''
         out['line'] = 'Working on: ' + (running[0].get('prompt') or 'a job')
-    elif last and last.get('status') in BAD and (last.get('finishedAt') or 0) > now - DAY:
+    elif last and last.get('status') in BAD and _secs(last.get('finishedAt')) > now - DAY:
         out['mood'] = 'upset'
         out['runId'] = last.get('id') or ''
         out['line'] = WHY_BAD[last['status']] + (': ' + last['error'] if last.get('error') else '')
-    elif last and last.get('status') == 'done' and (last.get('finishedAt') or 0) > now - HOUR:
+    elif last and last.get('status') == 'done' and _secs(last.get('finishedAt')) > now - HOUR:
         out['mood'] = 'happy'
         out['runId'] = last.get('id') or ''
         out['line'] = 'Finished: ' + (last.get('summary') or last.get('prompt') or 'a job')
@@ -80,6 +89,10 @@ def creature(agent, runs, approvals, now):
         out['mood'] = 'asleep'
         out['line'] = 'Asleep. Nothing asked today'
     out['line'] = _line(out['line'])
+    # Where they are in the building, as on the desktop: someone waiting on the
+    # boss goes up to the penthouse, someone between jobs is at the water cooler
+    # in the lobby, everyone else is in their own room.
+    out['place'] = {'needs_you': 'penthouse', 'resting': 'lobby'}.get(out['mood'], 'room')
     return out
 
 
@@ -92,16 +105,27 @@ def creatures(roster, runs, approvals, now):
     for a in approvals:
         a['_unowned'] = not any(_same(a.get('agent'), x.get('name')) or _same(a.get('agent'), x.get('id'))
                                 for x in roster)
-    out = [creature(a, runs, approvals, now) for a in roster]
+    out = []
+    for unit, a in enumerate(roster):
+        c = creature(a, runs, approvals, now)
+        c['unit'] = unit + 1          # their room number: roster order, so it never moves
+        out.append(c)
     unowned_runs = [r for r in runs if not r.get('agentId')]
     if not roster or unowned_runs or any(a['_unowned'] for a in approvals):
-        out.append(creature({'id': '', 'name': 'The office', 'role': 'Jobs with no coworker named'},
-                            runs, approvals, now))
+        c = creature({'id': '', 'name': 'The office', 'role': 'Jobs with no coworker named'},
+                     runs, approvals, now)
+        c['unit'] = 0
+        out.append(c)
     order = {'needs_you': 0, 'working': 1, 'upset': 2, 'happy': 3, 'resting': 4, 'asleep': 5}
     out.sort(key=lambda c: order[c['mood']])
+    filed = [w for r in runs for w in (r.get('writes') or [])
+             if isinstance(w, dict) and _secs(w.get('at')) > now - DAY]
+    filed.sort(key=lambda w: _secs(w.get('at')))
     return {
         'at': int(now),
         'creatures': out,
+        # The Library floor: what the team filed today.
+        'library': {'filedToday': len(filed), 'last': _line(filed[-1].get('path') or '') if filed else ''},
         'waiting': sum(len(c['asks']) for c in out),
         'working': sum(1 for c in out if c['mood'] == 'working'),
     }

@@ -77,6 +77,28 @@ def moods_suite():
     long = mood([run('a1', 'running', 5, prompt='word ' * 200)])
     check('the line fits a watch', len(long['line']) <= wrist.LINE_MAX, len(long['line']))
 
+    ms = dict(run('a1', 'done', 0), startedAt=(NOW - 3 * 3600) * 1000, finishedAt=(NOW - 3 * 3600 + 60) * 1000)
+    c = mood([ms])
+    check('run times in milliseconds are read as times, not as the far future', c['mood'] == 'resting', c)
+    ms = dict(run('a1', 'done', 0), startedAt=(NOW - 30 * 3600) * 1000, finishedAt=(NOW - 30 * 3600 + 60) * 1000)
+    check('...so yesterday\'s job is yesterday\'s', mood([ms])['mood'] == 'asleep')
+
+    print('the building')
+    out = wrist.creatures(ROSTER, [run('a2', 'done', 3 * 3600, 3 * 3600 - 60)],
+                          [{'id': 'ce_1', 'agent': 'Vera', 'tool': 'Bash', 'summary': 'x'}], NOW)
+    by = {c['name']: c for c in out['creatures']}
+    check('rooms are numbered in roster order, whatever the mood', by['Vera']['unit'] == 1 and by['Kip']['unit'] == 2, by)
+    check('whoever needs the boss is up in the penthouse', by['Vera']['place'] == 'penthouse', by['Vera'])
+    check('whoever is between jobs is in the lobby', by['Kip']['place'] == 'lobby', by['Kip'])
+    check('everyone else is in their room', mood([run('a1', 'running', 5)])['place'] == 'room'
+          and mood([])['place'] == 'room')
+    wrote = dict(run('a1', 'done', 600, 500), writes=[{'name': 'VAULT_NEW', 'path': 'Notes/launch.md', 'at': (NOW - 550) * 1000}])
+    old = dict(run('a2', 'done', 40 * 3600, 40 * 3600 - 60), writes=[{'name': 'VAULT_NEW', 'path': 'Notes/old.md', 'at': (NOW - 40 * 3600) * 1000}])
+    out = wrist.creatures(ROSTER, [wrote, old], [], NOW)
+    check('the Library counts what was filed today, and only today',
+          out['library'] == {'filedToday': 1, 'last': 'Notes/launch.md'}, out['library'])
+    check('an empty Library says so', wrist.creatures(ROSTER, [], [], NOW)['library'] == {'filedToday': 0, 'last': ''})
+
     print('nobody is dropped')
     out = wrist.creatures(ROSTER, [run('', 'running', 10)], [{'id': 'ce_9', 'agent': 'claude-code', 'tool': 'Bash', 'summary': 'x'}], NOW)
     office = [c for c in out['creatures'] if c['name'] == 'The office']
@@ -124,6 +146,8 @@ def server_suite():
         check('and Kip is still asleep', kip.get('mood') == 'asleep', kip)
         T.wait_done(lambda rid: call(base, '/runs/' + rid)[1], started['id'])
         vera, body = who('Vera')
+        check('the real office gives rooms and places', vera.get('unit') == 1 and vera.get('place') == 'room'
+              and 'library' in body, body)
         check('when it finishes, Vera is happy and says what she found',
               vera.get('mood') == 'happy' and 'Friday' in vera.get('line', ''), vera)
         code, ask = call(base, '/approvals/external', {'tool': 'Bash', 'agent': 'Kip', 'summary': 'Run the tests'})

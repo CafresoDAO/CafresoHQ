@@ -33,13 +33,30 @@ struct Coworker: Codable, Identifiable, Hashable {
     let asks: [Ask]
     var mood: Mood
     var line: String
+    /// Room number in the building, 1 upward in roster order. 0 is the office itself.
+    var unit: Int? = nil
+    var place: String? = nil
+
+    /// Where they are right now. An older office does not say, so the same rule is applied here.
+    var spot: Spot {
+        if let place, let s = Spot(rawValue: place) { return s }
+        return mood == .needsYou ? .penthouse : mood == .resting ? .lobby : .room
+    }
 
     /// The office itself has no id, so the name stands in.
     var key: String { id.isEmpty ? name : id }
 }
 
+enum Spot: String { case penthouse, room, lobby }
+
+struct Shelf: Codable, Equatable {
+    let filedToday: Int
+    let last: String
+}
+
 struct Wrist: Codable {
     let creatures: [Coworker]
+    var library: Shelf? = nil
     let waiting: Int
     let working: Int
 }
@@ -79,6 +96,7 @@ enum KeyStore {
 final class Office: ObservableObject {
     @Published var coworkers: [Coworker] = []
     @Published var link: Link = .practice
+    @Published var library = Shelf(filedToday: 0, last: "")
     @Published var address: String = UserDefaults.standard.string(forKey: "officeURL") ?? ""
 
     private var loop: Task<Void, Never>?
@@ -133,13 +151,14 @@ final class Office: ObservableObject {
 
     func refresh() async {
         guard base != nil else {
-            if link != .practice || coworkers.isEmpty { coworkers = Practice.coworkers }
+            if link != .practice || coworkers.isEmpty { coworkers = Practice.coworkers; library = Practice.library }
             link = .practice
             return
         }
         do {
             let wrist = try JSONDecoder().decode(Wrist.self, from: try await send("/wrist"))
             coworkers = wrist.creatures
+            library = wrist.library ?? Shelf(filedToday: 0, last: "")
             link = .live
             if wrist.waiting > waitingBefore { WKInterfaceDevice.current().play(.notification) }
             waitingBefore = wrist.waiting
@@ -200,14 +219,20 @@ enum OfficeError: Error {
 
 /// Sample coworkers for trying the app with no office. Nothing here leaves the watch.
 enum Practice {
+    static let library = Shelf(filedToday: 3, last: "Notes/launch.md")
+
     static let coworkers: [Coworker] = [
         Coworker(id: "p1", name: "Vera", role: "Researcher", jobsToday: 2, runId: "",
                  asks: [Ask(id: "x1", tool: "Publish", summary: "Publish the launch notes")],
-                 mood: .needsYou, line: "Needs your yes: Publish the launch notes"),
+                 mood: .needsYou, line: "Needs your yes: Publish the launch notes", unit: 1),
         Coworker(id: "p2", name: "Kip", role: "Builder", jobsToday: 1, runId: "r2", asks: [],
-                 mood: .working, line: "Working on: the sign-in page"),
+                 mood: .working, line: "Working on: the sign-in page", unit: 2),
         Coworker(id: "p3", name: "Sage", role: "Editor", jobsToday: 0, runId: "", asks: [],
-                 mood: .asleep, line: "Asleep. Nothing asked today"),
+                 mood: .asleep, line: "Asleep. Nothing asked today", unit: 3),
+        Coworker(id: "p4", name: "Otto", role: "Analyst", jobsToday: 3, runId: "", asks: [],
+                 mood: .happy, line: "Finished: the weekly numbers", unit: 4),
+        Coworker(id: "p5", name: "Mina", role: "Designer", jobsToday: 1, runId: "", asks: [],
+                 mood: .resting, line: "Resting after 1 job today", unit: 5),
     ]
 
     private static func change(_ who: String, in list: inout [Coworker], _ f: (Coworker) -> Coworker) {
@@ -218,21 +243,21 @@ enum Practice {
         guard let owner = list.first(where: { $0.asks.contains(ask) }) else { return }
         change(owner.id, in: &list) {
             Coworker(id: $0.id, name: $0.name, role: $0.role, jobsToday: $0.jobsToday, runId: "", asks: [],
-                     mood: .happy, line: "Finished: \(ask.summary)")
+                     mood: .happy, line: "Finished: \(ask.summary)", unit: $0.unit)
         }
     }
 
     static func asked(_ who: Coworker, _ prompt: String, in list: inout [Coworker]) {
         change(who.id, in: &list) {
             Coworker(id: $0.id, name: $0.name, role: $0.role, jobsToday: $0.jobsToday + 1, runId: "practice",
-                     asks: $0.asks, mood: .working, line: "Working on: \(prompt)")
+                     asks: $0.asks, mood: .working, line: "Working on: \(prompt)", unit: $0.unit)
         }
     }
 
     static func stopped(_ who: Coworker, in list: inout [Coworker]) {
         change(who.id, in: &list) {
             Coworker(id: $0.id, name: $0.name, role: $0.role, jobsToday: $0.jobsToday, runId: "", asks: $0.asks,
-                     mood: .resting, line: "Resting after \($0.jobsToday) job\($0.jobsToday == 1 ? "" : "s") today")
+                     mood: .resting, line: "Resting after \($0.jobsToday) job\($0.jobsToday == 1 ? "" : "s") today", unit: $0.unit)
         }
     }
 }

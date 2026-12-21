@@ -25,10 +25,9 @@ struct RootView: View {
                 if office.coworkers.isEmpty {
                     EmptyOffice(settings: $settings)
                 } else {
-                    HQFloor()
+                    Tower()
                 }
             }
-            .navigationTitle("HQ")
             .navigationDestination(for: String.self) { key in CoworkerDetail(key: key) }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -81,108 +80,6 @@ private struct EmptyOffice: View {
             }
         }
         .padding()
-    }
-}
-
-/// The whole office on one screen: what needs you first, then everyone at once.
-private struct HQFloor: View {
-    @EnvironmentObject private var office: Office
-    @State private var busy = false
-
-    private var waiting: [(Coworker, Ask)] { office.coworkers.flatMap { who in who.asks.map { (who, $0) } } }
-    private var working: [Coworker] { office.coworkers.filter { $0.mood == .working } }
-
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 6) {
-                HStack(spacing: 4) {
-                    Text(summary).font(.caption2).foregroundStyle(.secondary)
-                    if office.link == .practice { PracticeTag() }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 4)
-
-                // Anything waiting on the boss is answered right here, without opening anyone.
-                ForEach(waiting, id: \.1.id) { who, ask in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            CreatureView(name: who.name, mood: who.mood).frame(width: 44, height: 48)
-                            VStack(alignment: .leading, spacing: 0) {
-                                Text("\(who.name) asks").font(.caption2).foregroundStyle(.orange)
-                                Text(ask.summary).font(.footnote).lineLimit(3)
-                            }
-                        }
-                        HStack(spacing: 6) {
-                            Button { act { await office.decide(ask, allow: false, for: who) } } label: {
-                                Image(systemName: "xmark").frame(maxWidth: .infinity)
-                            }
-                            .tint(.red).accessibilityLabel("No")
-                            Button { act { await office.decide(ask, allow: true, for: who) } } label: {
-                                Image(systemName: "checkmark").frame(maxWidth: .infinity)
-                            }
-                            .tint(.green).accessibilityLabel("Yes, go ahead")
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                    .padding(8)
-                    .background(.orange.opacity(0.16), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
-                    ForEach(office.coworkers, id: \.key) { who in
-                        NavigationLink(value: who.key) { Desk(who: who) }.buttonStyle(.plain)
-                    }
-                }
-
-                if working.count > 1 {
-                    Button(role: .destructive) { act { await office.stopAll() } } label: {
-                        Label("Stop all jobs", systemImage: "stop.fill")
-                    }
-                }
-            }
-            .padding(.horizontal, 2)
-        }
-        .disabled(busy)
-    }
-
-    private var summary: String {
-        var parts: [String] = []
-        if !waiting.isEmpty { parts.append("\(waiting.count) need\(waiting.count == 1 ? "s" : "") you") }
-        if !working.isEmpty { parts.append("\(working.count) working") }
-        return parts.isEmpty ? "All quiet" : parts.joined(separator: " · ")
-    }
-
-    private func act(_ work: @escaping () async -> Void) {
-        busy = true
-        Task { await work(); busy = false }
-    }
-}
-
-private struct PracticeTag: View {
-    var body: some View {
-        Text("practice").font(.system(size: 10, weight: .semibold))
-            .padding(.horizontal, 5).padding(.vertical, 1)
-            .background(.white.opacity(0.18), in: Capsule())
-    }
-}
-
-/// One coworker at their desk. Tap to give orders.
-private struct Desk: View {
-    let who: Coworker
-
-    var body: some View {
-        VStack(spacing: 1) {
-            CreatureView(name: who.name, mood: who.mood).frame(height: 62)
-            Text(who.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-            Text(who.mood.word).font(.system(size: 11)).foregroundStyle(who.mood.tint)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 6)
-        .background(who.mood.tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .strokeBorder(who.mood == .needsYou ? Color.orange : .clear, lineWidth: 1.5))
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens \(who.name)")
     }
 }
 
