@@ -97,7 +97,7 @@ private struct CoworkerDetail: View {
             List {
                 Section {
                     HStack(spacing: 8) {
-                        CreatureView(name: who.name, mood: who.mood).frame(width: 66, height: 72)
+                        Person(look: who.look, mood: who.mood == .working ? .resting : who.mood).padding(.top, 8)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(who.mood.word).font(.headline).foregroundStyle(who.mood.tint)
                             if !who.role.isEmpty { Text(who.role).font(.caption2).foregroundStyle(.secondary) }
@@ -200,18 +200,19 @@ struct SettingsView: View {
 #if DEBUG
 /// Every mood on one screen, for checking the drawings: launch with `-debugGallery YES`.
 private struct MoodGallery: View {
-    private let all: [(String, Mood)] = [("Vera", .needsYou), ("Kip", .working), ("Sage", .happy),
-                                         ("Otto", .upset), ("Mina", .resting), ("Jules", .asleep)]
+    private let all: [(String, Mood)] = [("rose", .needsYou), ("teal", .working), ("sun", .happy),
+                                         ("leaf", .upset), ("sky", .resting), ("mint", .asleep)]
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 6) {
             ForEach(all, id: \.0) { who in
-                VStack(spacing: 0) {
-                    CreatureView(name: who.0, mood: who.1).frame(height: 78)
+                VStack(spacing: 2) {
+                    Person(look: who.0, mood: who.1).padding(.top, 10)
                     Text(who.1.word).font(.system(size: 9))
                 }
             }
         }
-        .ignoresSafeArea(edges: .top)
+        .padding(.top, 8)
+        .background(Art.cream.opacity(0.25))
     }
 }
 #endif

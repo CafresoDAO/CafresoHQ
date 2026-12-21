@@ -20,6 +20,7 @@ and the answer says what the team filed in the Library today.
 HOUR = 3600
 DAY = 24 * HOUR
 LINE_MAX = 90
+LOOKS = ('cafresohq', 'rose', 'teal', 'sun', 'leaf', 'sky', 'mint', 'blush', 'lavender', 'marketplace')
 BAD = ('error', 'interrupted', 'out_of_turns')
 WHY_BAD = {
     'error': 'Hit a snag',
@@ -59,6 +60,8 @@ def creature(agent, runs, approvals, now):
         'id': aid,
         'name': name,
         'role': _line(agent.get('role') or agent.get('title') or ''),
+        # Which pixel character they are on the desktop, so they look the same everywhere.
+        'color': str(agent.get('color') or '') if str(agent.get('color') or '') in LOOKS else '',
         'jobsToday': len(today),
         'runId': '',
         'asks': [{

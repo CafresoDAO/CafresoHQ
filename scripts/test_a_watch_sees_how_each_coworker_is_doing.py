@@ -90,6 +90,9 @@ def moods_suite():
     check('rooms are numbered in roster order, whatever the mood', by['Vera']['unit'] == 1 and by['Kip']['unit'] == 2, by)
     check('whoever needs the boss is up in the penthouse', by['Vera']['place'] == 'penthouse', by['Vera'])
     check('whoever is between jobs is in the lobby', by['Kip']['place'] == 'lobby', by['Kip'])
+    look = wrist.creatures([{'id': 'a1', 'name': 'Vera', 'color': 'teal'}, {'id': 'a2', 'name': 'Kip', 'color': '../../etc'}], [], [], NOW)
+    check('they keep the character they have on the desktop, and only a real one',
+          [c['color'] for c in sorted(look['creatures'], key=lambda c: c['unit'])] == ['teal', ''], look)
     check('everyone else is in their room', mood([run('a1', 'running', 5)])['place'] == 'room'
           and mood([])['place'] == 'room')
     wrote = dict(run('a1', 'done', 600, 500), writes=[{'name': 'VAULT_NEW', 'path': 'Notes/launch.md', 'at': (NOW - 550) * 1000}])

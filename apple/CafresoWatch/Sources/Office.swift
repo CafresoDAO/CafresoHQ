@@ -36,6 +36,14 @@ struct Coworker: Codable, Identifiable, Hashable {
     /// Room number in the building, 1 upward in roster order. 0 is the office itself.
     var unit: Int? = nil
     var place: String? = nil
+    var color: String? = nil
+
+    /// Which pixel character they are: the one they have on the desktop, else one picked from their name.
+    var look: String {
+        if id.isEmpty { return "cafresohq" }
+        if let color, Art.looks.contains(color) { return color }
+        return Art.looks[Art.seed(name) % Art.looks.count]
+    }
 
     /// Where they are right now. An older office does not say, so the same rule is applied here.
     var spot: Spot {

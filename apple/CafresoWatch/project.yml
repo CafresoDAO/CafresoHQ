@@ -8,7 +8,12 @@ targets:
   CafresoWatch:
     type: application
     platform: watchOS
-    sources: [Sources]
+    sources:
+      - Sources
+      # The same pixel art the desktop office is drawn with. One copy, in assets/px.
+      - path: ../../assets/px
+        type: folder
+        buildPhase: resources
     info:
       path: Sources/Info.plist
       properties:
