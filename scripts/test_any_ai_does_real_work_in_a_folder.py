@@ -12,6 +12,8 @@ is what a person gets:
     yes to once is not asked about again;
   · nothing leaves the folder: ../ paths, links out of it, key files, .git;
   · a command never sees the office's keys and never outlives its job;
+  · where the machine can build a sandbox, a command cannot open what is outside
+    the folder; where it cannot, the person is told so before they say yes;
   · Stop works while the model is still silent;
   · a second job cannot change the same folder at the same time;
   · another AI can pick the job up, and is told what was done;
@@ -34,6 +36,9 @@ import urllib.error
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import os_sandbox   # noqa: E402
+
 FAILS = []
 
 
@@ -245,6 +250,30 @@ def main():
         r = wait(job([[('write_file', {'path': 'z', 'content': 'z'})], 'ok'], access='look'))
         check('look only cannot write', not (proj / 'z').exists(), results(r))
         check('a folder outside the office is refused', job([], cwd=str(home))[0] == 400)
+
+        print('a command that wanders')
+        peek = 'cat ../../outside.txt; echo x > ../../dropped.txt; echo in > in.txt; cat in.txt'
+        rid = job([[('run_command', {'command': peek})], 'ok'])
+        ap, code = answer(rid, 'allow')
+        r = wait(rid)
+        res = json.dumps(results(r))
+        check('it works in the folder', (proj / 'in.txt').is_file(), res)
+        if os_sandbox.problem():
+            print('  note  no sandbox here: ' + os_sandbox.problem())
+            check('the person is told it has their own access', 'your own access' in ap['reach'], ap)
+        else:
+            check('the person is told it is held to the folder', 'cannot open your other files' in ap['reach'], ap)
+            check('it cannot read outside', 'private' not in res, res)
+            check('or write there', not (outside.parent / 'dropped.txt').exists())
+            rid = job([[('run_command', {'command': 'sleep 1.5; echo x > kept-going.txt'})], 'ok'])
+            answer(rid, 'allow')
+            time.sleep(0.4)
+            t = time.time()
+            http_('/runs/%s/cancel' % rid, {})
+            wait(rid)
+            check('Stop reaches into the sandbox', time.time() - t < 1.5)
+            time.sleep(1.5)
+            check('and nothing carries on', not (proj / 'kept-going.txt').exists())
 
         print('stopping, sharing, stumbling')
         rid = job(['HANG'])

@@ -47,6 +47,7 @@ import tempfile
 import threading
 import time
 
+import os_sandbox
 import runs
 from drivers.base import DriverError
 from drivers.local_http import ToolsUnsupported, hang_up
@@ -381,8 +382,9 @@ def _arg_of(name, args):
 class Toolbox(object):
     """Runs one job's tools. `ask(name, arg, detail)` → True, or raises Refused."""
 
-    def __init__(self, folder, access, checkpoint, ask, stop):
+    def __init__(self, folder, access, checkpoint, ask, stop, own_home):
         self.folder, self.access, self.checkpoint, self.ask, self.stop = folder, access, checkpoint, ask, stop
+        self.own_home = own_home
         self.allowed_commands = set()
 
     def run(self, name, args):
@@ -510,14 +512,85 @@ class Toolbox(object):
         if cmd not in self.allowed_commands:
             self.ask('run_command', cmd, cmd)
             self.allowed_commands.add(cmd)
-        return run_shell(cmd, str(self.folder.root), secs, self.stop)
+        return run_shell(cmd, str(self.folder.root), secs, self.stop, self.own_home)
 
 
-def run_shell(cmd, cwd, secs, stop):
-    """Run it, wait, and take the whole process group down afterwards, so a job
-    leaves nothing running behind it. The office's keys are not passed on."""
+# Where people keep language tools in their home folder. A sandboxed command
+# may read these, and nothing else there.
+_HOME_TOOLS = ('.nvm', '.pyenv', '.rbenv', '.rustup', '.asdf', '.volta', '.bun', '.deno', '.cargo/bin',
+               '.local/bin', '.local/lib', '.local/share/fnm', '.local/share/mise', '.local/share/uv',
+               '.npm-global', '.gitconfig', '.config/git')
+
+
+def command_reach():
+    """What a command could touch on this machine, for whoever is asked to allow it."""
+    if os_sandbox.problem():
+        return 'It runs with your own access, so it can open or change anything you can.'
+    return ('It runs in a sandbox: it can change this job\'s folder, and cannot open your other files. '
+            + ('It can reach public websites.' if os_sandbox.can_go_online() else 'It has no internet.'))
+
+
+def run_shell(cmd, cwd, secs, stop, own_home):
+    """Run it, wait, and end everything it started, so a job leaves nothing
+    running behind it. The office's keys are not passed on. In os_sandbox.py's
+    cage where this machine can build one, which is Linux only."""
     env = {k: v for k, v in os.environ.items() if not _SECRET_ENV.search(k)}
     env.update(CI='1', TERM='dumb', GIT_TERMINAL_PROMPT='0')
+    if os_sandbox.problem():
+        note, rc, text, size = _run_open(cmd, cwd, secs, stop, env)
+    else:
+        note, rc, text, size = _run_caged(cmd, cwd, secs, stop, env, own_home)
+    text = re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', text)
+    if len(text) > OUTPUT_MAX or size > OUTPUT_MAX * 4:
+        text = '… earlier output left out\n' + text[-OUTPUT_MAX:]
+    head = note or ('exit code %s' % rc)
+    result = '[%s]\n%s' % (head, text.strip() or '(no output)')
+    if note or rc:
+        raise Refused(result)
+    return result
+
+
+def _run_caged(cmd, cwd, secs, stop, env, own_home):
+    """→ (why it was ended, exit code, output, bytes of output)"""
+    home = pathlib.Path.home()
+    reads = [home / d for d in _HOME_TOOLS]
+    for d in map(pathlib.Path, env.get('PATH', '').split(os.pathsep)):
+        # A tool folder somewhere unusual, and the lib beside it. Never the
+        # home folder itself, and never what is above it.
+        if d.is_absolute() and d != home and d not in home.parents:
+            reads += [d] + ([d.parent / 'lib'] if d.name == 'bin' and d.parent != home else [])
+    own_home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if (home / '.gitconfig').is_file():
+        env.setdefault('GIT_CONFIG_GLOBAL', str(home / '.gitconfig'))
+    if (home / '.rustup').is_dir():
+        env.setdefault('RUSTUP_HOME', str(home / '.rustup'))
+    env['HOME'] = str(own_home)
+    argv, limit = ['/bin/sh', '-c', cmd], OUTPUT_MAX * 4
+    kw = dict(ro=reads, rw=[cwd, own_home], env=env, timeout=secs, limit=limit, stop=stop)
+    refused = set()
+    try:
+        if os_sandbox.can_go_online():
+            with os_sandbox.EgressProxy() as proxy:
+                for k in ('http_proxy', 'https_proxy', 'all_proxy'):
+                    env[k] = env[k.upper()] = 'http://127.0.0.1:%d' % proxy.port
+                env['NODE_USE_ENV_PROXY'] = '1'
+                r = os_sandbox.run(argv, cwd, port=proxy.port, **kw)
+                refused = proxy.refused
+        else:
+            r = os_sandbox.run(argv, cwd, **kw)
+    except os_sandbox.SandboxError as e:
+        if stop.is_set():
+            return 'stopped', None, '', 0
+        raise Refused('The sandbox could not start, so the command was not run: %s.' % e)
+    text = r['out']
+    if refused:
+        text += '\n(not allowed to reach: %s)' % ', '.join(sorted(refused)[:10])
+    note = '' if not r['timedOut'] else 'stopped' if stop.is_set() else 'stopped after %d seconds without finishing' % secs
+    return note, r['rc'], text, len(text)
+
+
+def _run_open(cmd, cwd, secs, stop, env):
+    """The same, with nothing between the command and the computer."""
     extra = {'start_new_session': True} if os.name != 'nt' else {
         'creationflags': getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)}
     with tempfile.TemporaryFile() as out:
@@ -541,14 +614,7 @@ def run_shell(cmd, cwd, secs, stop):
         size = out.seek(0, os.SEEK_END)
         out.seek(max(0, size - OUTPUT_MAX * 4))
         text = out.read().decode('utf-8', 'replace')
-    text = re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', text)
-    if len(text) > OUTPUT_MAX or size > OUTPUT_MAX * 4:
-        text = '… earlier output left out\n' + text[-OUTPUT_MAX:]
-    head = note or ('exit code %s' % p.returncode)
-    result = '[%s]\n%s' % (head, text.strip() or '(no output)')
-    if note or p.returncode:
-        raise Refused(result)
-    return result
+    return note, p.returncode, text, size
 
 
 def _end_group(p):
@@ -867,9 +933,10 @@ class Bench(object):
 
     def _asker(self, rid, job, name):
         def ask(tool, arg, detail):
+            reach = {'reach': command_reach()} if tool == 'run_command' else {}
             entry = self.new_approval({'tool': tool, 'summary': arg[:300], 'cwd': job['cwd'], 'agent': name,
-                                       'sessionId': rid, 'input': {'command' if tool == 'run_command' else 'change': detail[:20000]}})
-            self.store.append(rid, 'approval', id=entry['id'], name=tool, arg=arg[:500], detail=detail[:20000])
+                                       'sessionId': rid, 'input': {'command' if tool == 'run_command' else 'change': detail[:20000], **reach}})
+            self.store.append(rid, 'approval', id=entry['id'], name=tool, arg=arg[:500], detail=detail[:20000], **reach)
             until, decision = time.time() + APPROVAL_WAIT_S, ''
             while not entry['event'].wait(0.25):
                 if job['stop'].is_set() or time.time() > until:
@@ -928,7 +995,8 @@ class Bench(object):
         return box['ok']
 
     def _own_loop(self, rid, job, drv, model, system, messages, folder, checkpoint, end):
-        box = Toolbox(folder, job['access'], checkpoint, self._asker(rid, job, drv.MANIFEST['displayName']), job['stop'])
+        box = Toolbox(folder, job['access'], checkpoint, self._asker(rid, job, drv.MANIFEST['displayName']), job['stop'],
+                      pathlib.Path(self.store.root).parent / 'os-home')     # the coworkers' own, os_tools.py
         tools = tools_for(job['access'])
         native = True
         msgs = [{'role': 'system', 'content': system}] + messages

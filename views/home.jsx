@@ -343,7 +343,7 @@ function Ask({ ev, onAnswer }) {
     <div className="hm-ask" role="group" aria-label="Needs your yes">
       <b>{cmd ? 'Run this command?' : `${/^@@ -0,0 /.test(ev.detail) ? 'Create' : 'Change'} ${ev.arg}?`}</b>
       {cmd ? <pre className="hm-cmd">{ev.detail}</pre> : <DiffText text={ev.detail} />}
-      {cmd && <p className="hm-dim">It runs on your computer, in the job’s folder. A yes also covers this exact command again in this job.</p>}
+      {cmd && <p className="hm-dim">{ev.reach} A yes also covers this exact command again in this job.</p>}
       <div className="hm-row">
         <button type="button" className="hm-btn primary" disabled={busy} onClick={() => say('allow')}>Yes, do it</button>
         <button type="button" className="hm-btn" disabled={busy} onClick={() => say('deny')}>No</button>

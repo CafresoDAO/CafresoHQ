@@ -294,6 +294,8 @@ def _cage(spec_fd, status_fd):
     def report(**kw):
         os.write(status_fd, json.dumps(kw).encode())
 
+    stopped = []        # asked to end early: the same tidy end as running out of time
+    signal.signal(signal.SIGTERM, lambda *_: stopped.append(1))
     try:
         _prctl(_PR_SET_PDEATHSIG, signal.SIGKILL)
         _prctl(_PR_SET_CHILD_SUBREAPER, 1)
@@ -347,7 +349,7 @@ def _cage(spec_fd, status_fd):
         done, st = os.waitpid(pid, os.WNOHANG)
         if done:
             rc = os.waitstatus_to_exitcode(st)
-        elif time.monotonic() > deadline:
+        elif stopped or time.monotonic() > deadline:
             timed_out = True
             os.kill(pid, signal.SIGKILL)
             rc = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
@@ -500,9 +502,10 @@ def _python_paths():
 
 
 def run(argv, cwd, ro=(), rw=(), env=None, timeout=60, port=None, stdin=b'',
-        limit=20000):
+        limit=20000, stop=None):
     """Run argv in a cage. Returns {rc, out, timedOut, cut}. stdout and stderr
-    come back together, the middle cut out past `limit` bytes. Raises
+    come back together, the middle cut out past `limit` bytes. Setting
+    `stop`, a threading.Event, ends it early, as if its time were up. Raises
     SandboxError, with nothing run, when the cage cannot be built."""
     why = problem()
     if why:
@@ -539,6 +542,13 @@ def run(argv, cwd, ro=(), rw=(), env=None, timeout=60, port=None, stdin=b'',
         # The cage keeps its own clock. This one is for a cage that hangs.
         guard = threading.Timer(timeout + 15, proc.kill)
         guard.start()
+        if stop is not None:
+            def watch():
+                while proc.poll() is None:
+                    if stop.wait(0.1):
+                        proc.terminate()
+                        return
+            threading.Thread(target=watch, daemon=True).start()
         head, tail, total = b'', b'', 0
         while True:
             chunk = proc.stdout.read1(65536)

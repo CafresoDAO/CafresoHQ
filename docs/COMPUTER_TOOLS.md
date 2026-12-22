@@ -25,6 +25,11 @@ courtesy pattern and easy to dodge; the cage is the real limit.
 
 The working folder is the project the coworker was given, or `~/Workspace`.
 
+A command in a Home job (`workbench.py`) runs in the same cage, after its yes,
+and may reach public websites. On Mac, Windows, an older Linux kernel or an
+office running as root there is no cage, and the question says the command has
+the person's own access.
+
 ## Switching it on
 
 On by default where `/etc/cafreso-release` exists. `CAFRESOHQ_OS_TOOLS=1` or `0`
