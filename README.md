@@ -18,6 +18,7 @@ State that *must* be trustless lives on Internet Computer canisters (identity, v
 | **Backend / proxy** | `serve.py` | Stdlib HTTP server: LLM proxy, vault, PTY/terminal, approvals. Listens on `PORT` (default **8787**). |
 | **Canisters** | `src/` + `dfx.json` | `cafresohq_keys` (vetKeys, Motoko); Phase-2 `cafresohq_state` (on-chain per-user state) on a feature branch. |
 | **Desktop** | `electron/` | The desktop app: one installer per system (Mac .dmg, Windows .exe, Linux AppImage) carrying its own Python, the built UI and, on Mac and Linux, the Hermes brain. See [`electron/README.md`](electron/README.md). |
+| **Linux package** | `packaging/linux/` | A `.deb` for Cafreso Linux, Ubuntu and Debian: each person's office starts with the computer. See [`docs/LINUX_PACKAGE.md`](docs/LINUX_PACKAGE.md). |
 | **Container image** | `docker/` | The serve.py container image (Dockerfile, entrypoint, Hermes bootstrap) used by `docker-compose.local.yml` and the fleet. |
 
 > Fleet provisioning, the Caddy gateway, Stripe oracle, and WebRTC streaming live in the separate **cafreso-fleet** repo.

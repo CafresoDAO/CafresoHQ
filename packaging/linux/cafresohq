@@ -1,0 +1,320 @@
+#!/bin/bash
+# cafresohq: runs and looks after one person's CafresoHQ office on Linux.
+# Installed as /usr/bin/cafresohq by the .deb (packaging/linux). See docs/LINUX_PACKAGE.md.
+set -uo pipefail
+
+APP="${CAFRESOHQ_APP:-/usr/lib/cafresohq}"
+UNIT=cafresohq.service
+STATE="$HOME/.cafresohq"
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/cafresohq/office.env"
+FIRST_PORT=8787   # ai.cafreso.com looks at 8787 and 8788 by itself
+LAST_PORT=8806
+
+usage() {
+  cat <<'U'
+cafresohq: your CafresoHQ office on this computer
+
+  cafresohq open              open the office in your browser (starts it if needed)
+  cafresohq status            is the office answering, and where
+  cafresohq start | stop | restart
+  cafresohq logs              follow the office's log
+  cafresohq port              print the port the office is on
+  cafresohq enable            start the office when this computer starts
+  cafresohq disable           stop doing that (your office's files stay)
+  sudo cafresohq enable NAME  the same, for another account
+
+  cafresohq run               run the office in this terminal (what the service runs)
+  cafresohq session           run it for this desktop session, where there is no systemd
+
+Settings: /etc/cafresohq/office.env for everyone, then ~/.config/cafresohq/office.env.
+The office's own files are in ~/.cafresohq.
+U
+}
+say() { printf '%s\n' "$*"; }
+die() { printf 'cafresohq: %s\n' "$*" >&2; exit 1; }
+
+not_root() {
+  [ "$(id -u)" -ne 0 ] || die "the office runs as you, not as root. Run this without sudo."
+}
+
+has_user_systemd() {
+  [ -d /run/systemd/system ] || return 1
+  export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+  [ -S "$XDG_RUNTIME_DIR/systemd/private" ] || [ -S "$XDG_RUNTIME_DIR/bus" ]
+}
+
+load_settings() {
+  local f
+  set -a
+  # shellcheck disable=SC1090
+  for f in /etc/cafresohq/office.env "$CONF"; do [ -r "$f" ] && . "$f"; done
+  set +a
+}
+
+# health PORT: true when an office answers there. 127.0.0.1 on purpose (docs/LOCAL_HQ.md).
+health() {
+  python3 - "$1" <<'PY'
+import json, ssl, sys, urllib.request
+ctx = ssl._create_unverified_context()  # loopback only; the office may hold a local certificate
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx))
+for scheme in ('http', 'https'):
+    try:
+        with opener.open('%s://127.0.0.1:%s/health' % (scheme, sys.argv[1]), timeout=3) as r:
+            d = json.load(r)
+        if d.get('status') == 'ok' and 'apiVersion' in d:
+            print(scheme)
+            sys.exit(0)
+    except Exception:
+        pass
+sys.exit(1)
+PY
+}
+
+# The port this person's office is on: a fixed one from settings, or the one it last picked.
+current_port() {
+  if [ -n "${CAFRESOHQ_PORT:-}" ]; then say "$CAFRESOHQ_PORT"
+  elif [ -s "$STATE/port" ]; then cat "$STATE/port"
+  else say "$FIRST_PORT"; fi
+}
+
+# The last port used if it is free, else the first free one. Another account's office, or any
+# other program, may hold 8787.
+pick_port() {
+  python3 - "$FIRST_PORT" "$LAST_PORT" "$(cat "$STATE/port" 2>/dev/null)" <<'PY'
+import socket, sys
+first, last, prev = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3].strip()
+ports = list(range(first, last + 1))
+if prev.isdigit() and int(prev) in ports:
+    ports.insert(0, int(prev))
+for p in ports:
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as the office itself does
+    try:
+        s.bind(('127.0.0.1', p))
+    except OSError:
+        continue
+    finally:
+        s.close()
+    print(p)
+    sys.exit(0)
+sys.exit(1)
+PY
+}
+
+prepare() {
+  mkdir -p "$STATE/hq-state" || die "cannot write to $STATE"
+  chmod 700 "$STATE"
+  load_settings
+
+  # The Library. On Cafreso Linux ~/Storage is the member's own Storage, and its Library folder is
+  # the one the hosted office and Obsidian use too. Notes from the earlier place are copied across
+  # once; nothing there is deleted or overwritten.
+  if [ -z "${CAFRESOHQ_VAULT:-}" ]; then
+    if [ -d "$HOME/Storage" ] && [ -w "$HOME/Storage" ]; then
+      CAFRESOHQ_VAULT="$HOME/Storage/Library"
+      mkdir -p "$CAFRESOHQ_VAULT"
+      if [ -d "$HOME/Documents/CafresoHQ" ] && [ ! -e "$STATE/library-moved" ]; then
+        cp -Rn "$HOME/Documents/CafresoHQ/." "$CAFRESOHQ_VAULT/" 2>/dev/null || true
+        touch "$STATE/library-moved"
+      fi
+    else
+      CAFRESOHQ_VAULT="$HOME/Documents/CafresoHQ"
+    fi
+  fi
+  mkdir -p "$CAFRESOHQ_VAULT" "$HOME/Documents"
+  export CAFRESOHQ_VAULT CAFRESOHQ_VAULT_BACKEND="${CAFRESOHQ_VAULT_BACKEND:-fs}"
+  export CAFRESOHQ_BIND="${CAFRESOHQ_BIND:-127.0.0.1}" CAFRESOHQ_FLEET_MODE=local
+  export CAFRESOHQ_HQ_STATE_DIR="${CAFRESOHQ_HQ_STATE_DIR:-$STATE/hq-state}"
+  export PYTHONUNBUFFERED=1
+  # Answer this account only, not the others on this computer (serve.py, _SAME_USER_ONLY). Under
+  # WSL the browser is on the Windows side and arrives as root, so it can't be told apart there.
+  if [ -z "${CAFRESOHQ_SAME_USER_ONLY:-}" ] && ! grep -qi microsoft /proc/version; then
+    export CAFRESOHQ_SAME_USER_ONLY=1
+  fi
+
+  # Cafreso Linux gives each desktop the address of the Cafreso brain. In its containers the
+  # address may only be in the container's own environment folder.
+  local v f
+  for v in CAFRESO_BRAIN_URL CAFRESO_BRAIN_MODEL; do
+    f="/run/s6/container_environment/$v"
+    [ -z "${!v:-}" ] && [ -r "$f" ] && export "$v=$(cat "$f")"
+  done
+  if [ -n "${CAFRESO_BRAIN_URL:-}" ]; then
+    export LMSTUDIO_BASE_URL="${LMSTUDIO_BASE_URL:-$CAFRESO_BRAIN_URL}"
+    export LMSTUDIO_MODEL="${LMSTUDIO_MODEL:-${CAFRESO_BRAIN_MODEL:-google/gemma-4-e4b}}"
+  fi
+
+  # A service gets a bare PATH, so claude, codex and node would read "not installed". Ask the
+  # login shell for the real one.
+  local shell_path
+  shell_path="$(timeout 5 "${SHELL:-/bin/bash}" -lc 'printf "__P__%s" "$PATH"' 2>/dev/null </dev/null)"
+  shell_path="${shell_path##*__P__}"
+  export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:${shell_path:+$shell_path:}$PATH"
+}
+
+child=
+# Runs the office once, in the foreground. The caller holds the lock on fd 9; the office must not
+# inherit it, or a program an agent left behind would keep the office from starting again.
+office_once() {
+  local port="${CAFRESOHQ_PORT:-}"
+  if [ -z "$port" ]; then
+    port="$(pick_port)" || { say "no free port between $FIRST_PORT and $LAST_PORT" >&2; return 1; }
+  fi
+  say "$port" > "$STATE/port"
+  cd "$APP" || return 1
+  PORT="$port" python3 serve.py 9>&- &
+  child=$!
+  wait "$child"
+}
+
+stop_child() { [ -n "$child" ] && kill "$child" 2>/dev/null && wait "$child" 2>/dev/null; exit 0; }
+
+cmd_run() {
+  not_root
+  prepare
+  exec 9>"$STATE/office.lock"
+  if ! flock -n 9; then
+    say "Your office is already running somewhere else. Waiting for it to stop."
+    flock 9
+  fi
+  trap stop_child TERM INT HUP
+  office_once
+}
+
+# For a desktop without systemd, such as a Cafreso Linux container: keeps the office running.
+cmd_session() {
+  not_root
+  has_user_systemd && exit 0   # the service does this
+  prepare
+  exec 9>"$STATE/office.lock"
+  flock -n 9 || exit 0
+  say $$ > "$STATE/office.pid"
+  trap stop_child TERM INT HUP
+  local log="$STATE/office.log"
+  while true; do
+    office_once >> "$log" 2>&1
+    sleep 3 9>&-
+    # Keep the log from growing without end.
+    [ "$(stat -c %s "$log" 2>/dev/null || echo 0)" -gt 5000000 ] && : > "$log"
+  done
+}
+
+wait_up() {
+  local i
+  for i in $(seq 1 60); do
+    health "$(current_port)" >/dev/null && return 0
+    sleep 0.5
+  done
+  return 1
+}
+
+cmd_status() {
+  load_settings
+  local port scheme
+  port="$(current_port)"
+  if scheme="$(health "$port")"; then
+    say "Your office is running at $scheme://localhost:$port/hq.html"
+  else
+    say "Your office is not answering on port $port. Start it with: cafresohq start"
+    say "To see why it stopped: cafresohq logs"
+    return 1
+  fi
+}
+
+cmd_start() {
+  not_root
+  load_settings
+  if ! health "$(current_port)" >/dev/null; then
+    if has_user_systemd; then systemctl --user start "$UNIT" || return 1
+    else setsid "$0" session >/dev/null 2>&1 </dev/null & fi
+    wait_up || { cmd_status; return 1; }
+  fi
+  cmd_status
+}
+
+cmd_stop() {
+  not_root
+  if has_user_systemd; then systemctl --user stop "$UNIT"; return; fi
+  local pid
+  pid="$(cat "$STATE/office.pid" 2>/dev/null || true)"
+  if [ -n "$pid" ] && tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q 'cafresohq session'; then
+    kill "$pid"
+    for _ in $(seq 1 40); do [ -d "/proc/$pid" ] || break; sleep 0.25; done
+    rm -f "$STATE/office.pid"
+    say "Your office is stopped."
+  elif load_settings; health "$(current_port)" >/dev/null; then
+    die "this office was started outside this desktop, so it can't be stopped from here."
+  else
+    say "Your office is not running."
+  fi
+}
+
+cmd_logs() {
+  if has_user_systemd; then exec journalctl --user -u "$UNIT" -n 80 -f; fi
+  [ -f "$STATE/office.log" ] || die "no log yet"
+  exec tail -n 80 -f "$STATE/office.log"
+}
+
+cmd_open() {
+  cmd_start >/dev/null || { cmd_status; return 1; }
+  local port scheme url
+  port="$(current_port)"
+  scheme="$(health "$port")" || scheme=http
+  url="$scheme://localhost:$port/hq.html"
+  command -v xdg-open >/dev/null && exec xdg-open "$url"
+  say "Open $url in your browser."
+}
+
+autostart_file() { say "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/cafresohq-office.desktop"; }
+
+cmd_enable() {
+  if [ -n "${1:-}" ]; then
+    [ "$(id -u)" -eq 0 ] || die "to set this for $1, run: sudo cafresohq enable $1"
+    id "$1" >/dev/null 2>&1 || die "there is no account called $1"
+    [ -d /run/systemd/system ] || die "this system does not use systemd"
+    loginctl enable-linger "$1" || exit 1
+    systemctl --user -M "$1@" unmask "$UNIT" >/dev/null 2>&1
+    systemctl --user -M "$1@" enable --quiet --now "$UNIT" || exit 1
+  else
+    not_root
+    if ! has_user_systemd; then
+      rm -f "$(autostart_file)"
+      say "Your office will start when you sign in."
+      return
+    fi
+    systemctl --user unmask "$UNIT" >/dev/null 2>&1
+    systemctl --user enable --quiet --now "$UNIT" || exit 1
+    [ -e "/var/lib/systemd/linger/$(id -un)" ] || loginctl enable-linger 2>/dev/null \
+      || die "your office starts when you sign in. To start it with the computer: sudo cafresohq enable $(id -un)"
+  fi
+  say "The office will start when this computer starts."
+}
+
+cmd_disable() {
+  not_root
+  if has_user_systemd; then
+    # The package turns the service on for everyone, so one person turns it off by masking it.
+    systemctl --user mask --quiet --now "$UNIT" || exit 1
+  else
+    mkdir -p "$(dirname "$(autostart_file)")"
+    printf '[Desktop Entry]\nType=Application\nName=CafresoHQ office\nHidden=true\n' > "$(autostart_file)"
+    cmd_stop
+  fi
+  say "Your office will not start by itself. Turn it back on with: cafresohq enable"
+}
+
+case "${1:-}" in
+  run) cmd_run ;;
+  session) cmd_session ;;
+  start) cmd_start ;;
+  stop) cmd_stop ;;
+  restart) cmd_stop; cmd_start ;;
+  status) cmd_status ;;
+  logs) cmd_logs ;;
+  open) cmd_open ;;
+  port) load_settings; current_port ;;
+  enable) cmd_enable "${2:-}" ;;
+  disable) cmd_disable ;;
+  -h|--help|help|"") usage ;;
+  *) usage >&2; die "there is no command called $1" ;;
+esac

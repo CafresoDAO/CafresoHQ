@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+# People's offices (~/.cafresohq and their Library) are theirs, and stay.
+if [ "$1" = purge ]; then
+  deb-systemd-helper --user purge cafresohq.service >/dev/null 2>&1 || true
+  rm -rf /etc/cafresohq
+fi
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+  deb-systemd-invoke --user daemon-reload >/dev/null 2>&1 || true
+fi

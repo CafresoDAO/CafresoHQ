@@ -1,0 +1,31 @@
+#!/bin/sh
+set -e
+[ "$1" = configure ] || exit 0
+unit=cafresohq.service
+
+command -v py3compile >/dev/null && py3compile -p cafresohq /usr/lib/cafresohq || true
+
+# On for every person's account, unless the administrator turned it off earlier.
+deb-systemd-helper --user unmask "$unit" >/dev/null || true
+if deb-systemd-helper --quiet --user was-enabled "$unit"; then
+  deb-systemd-helper --user enable "$unit" >/dev/null || true
+else
+  deb-systemd-helper --user update-state "$unit" >/dev/null || true
+fi
+
+[ -d /run/systemd/system ] || exit 0
+
+# First install: the person installing it gets an office that starts with the computer. Other
+# accounts get theirs when they sign in, or with "sudo cafresohq enable NAME".
+if [ -z "${2:-}" ]; then
+  person="${SUDO_USER:-}"
+  [ -n "$person" ] || { [ -n "${PKEXEC_UID:-}" ] && person="$(id -nu "$PKEXEC_UID" 2>/dev/null)"; } || true
+  if [ -n "$person" ] && [ "$person" != root ]; then
+    loginctl enable-linger "$person" || true
+  fi
+fi
+
+# Every signed-in (or lingering) person's service manager: see the new unit and run the new office.
+# Someone who turned theirs off has it masked, so it stays off.
+deb-systemd-invoke --user daemon-reload >/dev/null || true
+deb-systemd-invoke --user restart "$unit" >/dev/null 2>&1 || true

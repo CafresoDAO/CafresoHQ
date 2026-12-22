@@ -7640,7 +7640,41 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         sys.stderr.write(f'{self.address_string()} - {line}\n')
 
 
+def _loopback_peer_uid(peer, table='/proc/net/tcp'):
+    """The account that owns the other end of a loopback connection, or None.
+
+    `peer` is the (address, port) accept() returned. The kernel lists every
+    TCP socket with its owner; the caller's row is the one whose LOCAL end is
+    our peer. A socket its owner has already closed is listed as uid 0, so 0
+    never means "root is calling" here and must not be trusted as such."""
+    want = '%08X:%04X' % (struct.unpack('=I', socket.inet_aton(peer[0]))[0], peer[1])
+    try:
+        with open(table, encoding='ascii') as f:
+            next(f, None)
+            for line in f:
+                col = line.split()
+                if col[1] == want:
+                    return int(col[7])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+# On a computer with several accounts, 127.0.0.1 is not "me": every account can
+# connect to it, and the loopback rule in _api_key_ok would hand them this
+# person's files and terminal. The Linux package (packaging/linux), which gives
+# each account its own always-on office, sets this so an office only answers
+# the account it runs as.
+_SAME_USER_ONLY = (sys.platform.startswith('linux') and
+                   os.environ.get('CAFRESOHQ_SAME_USER_ONLY', '').strip() == '1')
+
+
 class ThreadedServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    def verify_request(self, request, client_address):
+        if _SAME_USER_ONLY and client_address[0].startswith('127.'):
+            return _loopback_peer_uid(client_address) == os.getuid()
+        return True
+
     allow_reuse_address = True
     daemon_threads = True
     # #419: TCPServer's stdlib default is a 5-connection accept backlog — fine

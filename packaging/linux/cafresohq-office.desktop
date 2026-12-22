@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=CafresoHQ office
+Comment=Starts your office at sign-in on desktops without systemd
+Exec=/usr/bin/cafresohq session
+Icon=cafresohq
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

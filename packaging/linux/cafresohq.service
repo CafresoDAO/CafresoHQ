@@ -1,0 +1,23 @@
+[Unit]
+Description=CafresoHQ office
+Documentation=https://github.com/CafresoDAO/CafresoHQ/blob/master/docs/LINUX_PACKAGE.md
+# People only: never root, never a service account such as the sign-in screen's.
+ConditionUser=!@system
+# Keep trying. A port taken for a minute must not leave the office off until the next restart.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/cafresohq run
+Restart=always
+RestartSec=3
+RestartSteps=5
+RestartMaxDelaySec=60
+TimeoutStopSec=20
+# An agent's program that runs out of memory must not take the whole office down with it.
+OOMPolicy=continue
+# No NoNewPrivileges here: agents run as this person, and that setting would also stop
+# anything this person has allowed through sudo or polkit.
+
+[Install]
+WantedBy=default.target

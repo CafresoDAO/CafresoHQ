@@ -7,6 +7,7 @@ name: desktop installers
 #   Mac (Intel)          CafresoHQ-<version>-mac-x64.dmg
 #   Windows              CafresoHQ-<version>-win-x64.exe
 #   Linux                CafresoHQ-<version>-linux-x86_64.AppImage
+#   Cafreso Linux        cafresohq_<version>_all.deb (docs/LINUX_PACKAGE.md)
 #
 # The installers are uploaded as this run's artifacts. A version tag (v1.2.3)
 # also puts them on a DRAFT GitHub Release: nothing is public until the owner
@@ -28,6 +29,7 @@ on:
   pull_request:
     paths:
       - 'electron/**'
+      - 'packaging/linux/**'
       - '.github/workflows/desktop-installers.yml'
   push:
     tags:
@@ -197,9 +199,44 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  linux-package:
+    name: linux .deb
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Build the package
+        run: |
+          VERSION=()
+          [[ "$GITHUB_REF" == refs/tags/v* ]] && VERSION=(--version "${GITHUB_REF_NAME#v}")
+          npm ci --no-audit --no-fund
+          python3 packaging/linux/build_deb.py "${VERSION[@]}"
+
+      # As root, so the check that a second account is refused runs too.
+      - name: Check the package and the office it starts
+        run: sudo python3 scripts/test_the_linux_package_starts_an_office_for_its_own_account_only.py
+
+      - name: Install it
+        run: |
+          sudo apt-get install -y --no-install-recommends ./dist/cafresohq_*_all.deb
+          cafresohq help
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CafresoHQ-linux-deb
+          path: dist/cafresohq_*_all.deb
+          if-no-files-found: error
+          retention-days: 14
+
   release:
     name: draft release
-    needs: build
+    needs: [build, linux-package]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
