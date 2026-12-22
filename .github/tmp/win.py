@@ -27,9 +27,13 @@ def tryall(label, fs):
         except Exception as e: print('  ', c, 'EXC', str(e)[:200])
     print('   in', (job/'in.txt').exists(), 'out', (H/'out.txt').exists())
 base = {':root': 'read', ':tmpdir': 'write'}
-tryall('A deny home', {**base, str(H): 'deny'})
-tryall('B deny home, reopen tool', {**base, str(H): 'deny', str(tool): 'read'})
-S = siblings([job, tool])
-print(len(S), 'siblings', [str(s) for s in S][:60])
-tryall('C deny siblings', {**base, **{str(s): 'deny' for s in S}})
-print(sh('icacls', str(H/'.ssh'/'id')), sh('icacls', str(H)))
+import time
+def own(label):
+    t=time.time(); print('own codex', label, sh(B,'sandbox','-c',"sandbox_mode='workspace-write'",'-c',"windows.sandbox='elevated'",'--','cmd','/c','type',str(other/'b.txt'),cwd=str(job)), round(time.time()-t,1),'s')
+print('bin', B)
+own('before')
+t=time.time(); tryall('A deny home', {**base, str(H): 'deny'}); print(round(time.time()-t,1),'s')
+own('after')
+own('after again')
+job = H/'Documents'/'job two'; job.mkdir(exist_ok=True); (job/'a.txt').write_text('THE-JOB')
+tryall('A deny home, folder with a space', {**base, str(H): 'deny'})
