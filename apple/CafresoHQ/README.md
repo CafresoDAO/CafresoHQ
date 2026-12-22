@@ -23,9 +23,24 @@ Pick an iPhone simulator and run. To point the simulator at an office on this Ma
 xcrun simctl launch booted com.cafreso.hq -officeURL http://127.0.0.1:8787
 ```
 
-To put it on a real phone, set your team under Signing & Capabilities. A phone on your Wi-Fi reaches an office only if the office was started with a key (`CAFRESOHQ_API_KEY`).
+To put it on a real phone, set your team under Signing & Capabilities. Then choose **Connect your office** and scan the code from the office's Settings, Account, Phones. An address and office key (`CAFRESOHQ_API_KEY`) work too.
 
 In debug builds `-debugTab chat`, `-debugOpen Vera` and `-appearance night` open a given screen, for screenshots.
+
+## Tests
+
+```
+cd apple/CafresoKit && swift test
+cd ../CafresoHQ && xcodebuild test -scheme CafresoHQ -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
+```
+
+The screen tests use the practice office. To run them against a real server as well, start `python3 apple/sample-office.py` (a throwaway office with a stand-in brain, nothing of yours in it) and pass the link it prints:
+
+```
+TEST_RUNNER_OFFICE_LINK='cafresohq://pair?...' xcodebuild test ...
+```
+
+Each link works once, so start the sample office again for another run.
 
 ## How it is put together
 

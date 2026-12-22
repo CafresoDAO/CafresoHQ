@@ -71,6 +71,7 @@ struct ConnectScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
     @State private var key = ""
+    @State private var scanning = false
     @State private var busy = false
     @State private var trouble: String?
 
@@ -78,10 +79,18 @@ struct ConnectScreen: View {
         NavigationStack {
             Form {
                 Section {
+                    Button { scanning = true } label: { Label("Scan the code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity) }
+                        .buttonStyle(PixelButton())
+                        .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                } footer: {
+                    Text("On your computer, open CafresoHQ, then Settings, Account, Phones, and choose Show code.")
+                }
+                .disabled(busy)
+                Section {
                     TextField("Address", text: $address, prompt: Text("192.168.1.20:8787"))
                         .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                     SecureField("Office key", text: $key)
-                } footer: {
+                } header: { Text("Or type the address") } footer: {
                     Text("Use the address of the computer your office runs on, on the same Wi-Fi. The key is the one your office was started with.")
                 }
                 .listRowBackground(Theme.paper)
@@ -103,16 +112,26 @@ struct ConnectScreen: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
         .interactiveDismissDisabled(busy)
+        .sheet(isPresented: $scanning) {
+            ScanScreen { url in
+                scanning = false
+                run { try await office.pair(PairingLink(url)) }
+            }
+        }
     }
 
     private func connect() {
+        let secret = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        run { try await office.connect(OfficeConnection(address: address, pass: secret.isEmpty ? .none : .officeKey(secret))) }
+    }
+
+    private func run(_ work: @escaping () async throws -> Void) {
         busy = true
         trouble = nil
         Task {
             defer { busy = false }
             do {
-                let secret = key.trimmingCharacters(in: .whitespacesAndNewlines)
-                try await office.connect(OfficeConnection(address: address, pass: secret.isEmpty ? .none : .officeKey(secret)))
+                try await work()
                 dismiss()
             } catch { trouble = OfficeError.words(error) }
         }

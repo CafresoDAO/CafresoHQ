@@ -33,6 +33,10 @@ struct RootView: View {
     @Environment(OfficeStore.self) private var office
     @AppStorage("appearance") private var appearance = Appearance.system
     @State private var tab = Tab(rawValue: UserDefaults.standard.string(forKey: "debugTab") ?? "") ?? .office
+    @State private var invite: PairingLink?
+    @State private var trouble: String?
+
+    private var name: String { (invite?.name).flatMap { $0.isEmpty ? nil : $0 } ?? "this office" }
 
     var body: some View {
         TabView(selection: $tab) {
@@ -51,6 +55,27 @@ struct RootView: View {
                 .tag(Tab.settings)
         }
         .tint(Theme.accent)
+        #if DEBUG
+        // For tests: `-debugPair <link>` pairs without the question below.
+        .task {
+            guard let text = UserDefaults.standard.string(forKey: "debugPair"), let url = URL(string: text) else { return }
+            do { try await office.pair(PairingLink(url)) } catch { trouble = OfficeError.words(error) }
+        }
+        #endif
+        // Any web page can open one of these links, so nothing happens without a yes.
+        .onOpenURL { url in
+            do { invite = try PairingLink(url) } catch { trouble = OfficeError.words(error) }
+        }
+        .alert("Connect to \(name)?", isPresented: .init(get: { invite != nil }, set: { if !$0 { invite = nil } }), presenting: invite) { link in
+            Button("Connect") { Task { do { try await office.pair(link) } catch { trouble = OfficeError.words(error) } } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text(office.address.isEmpty ? "Only say yes if you are showing this code on your own computer."
+                 : "This replaces the office you are connected to now. Only say yes if you are showing this code on your own computer.")
+        }
+        .alert("Not connected", isPresented: .init(get: { trouble != nil }, set: { if !$0 { trouble = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(trouble ?? "") }
         .preferredColorScheme(appearance.scheme)
         .sensoryFeedback(.warning, trigger: office.waiting) { before, now in now > before }
     }

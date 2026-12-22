@@ -1,6 +1,7 @@
 import CafresoKit
 import Foundation
 import Observation
+import UIKit
 
 enum Link: Equatable {
     case practice          // no office set: sample coworkers, nothing is sent anywhere
@@ -64,16 +65,29 @@ final class OfficeStore {
     /// Moves in to a real office, once it has answered. Throws, and changes
     /// nothing, when it does not.
     func connect(_ connection: OfficeConnection) async throws {
-        let office = LiveOffice(connection)
+        try await enter(LiveOffice(connection))
+    }
+
+    /// Pairs with the computer whose code was scanned, then moves in.
+    func pair(_ link: PairingLink) async throws {
+        let office = try await Pairing.connect(link, phoneName: UIDevice.current.model)
+        // The code is spent now, so the key it bought is kept before anything else can fail.
+        remembered = ConnectionStore.save(office.connection)
+        try await enter(office)
+    }
+
+    private func enter(_ office: LiveOffice) async throws {
         let answer = try await office.floor()
-        remembered = ConnectionStore.save(connection)
-        move(to: office, address: connection.address.absoluteString, floor: answer, link: .live)
+        remembered = ConnectionStore.save(office.connection)
+        move(to: office, address: office.connection.address.absoluteString, floor: answer, link: .live)
     }
 
     /// False when this phone could not keep the connection for next time.
     private(set) var remembered = true
 
     func disconnect() {
+        // The office forgets this phone too, if it can be reached.
+        if let office = api as? LiveOffice { Task { try? await office.signOut() } }
         ConnectionStore.clear()
         remembered = true
         move(to: PracticeOffice(), address: "", floor: Floor(creatures: []), link: .practice)

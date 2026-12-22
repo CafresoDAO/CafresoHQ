@@ -14,6 +14,8 @@ targets:
     sources:
       - Sources
       - Resources
+      - path: PrivacyInfo.xcprivacy
+        buildPhase: resources
       # Shared with the watch: how a pixel sprite is loaded, posed and drawn.
       - path: ../CafresoWatch/Sources/Art.swift
         group: Shared
@@ -64,3 +66,21 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: ""
+  CafresoHQUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: CafresoHQ
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cafreso.hq.uitests
+        SWIFT_VERSION: "5.9"
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  CafresoHQ:
+    build:
+      targets:
+        CafresoHQ: all
+    test:
+      targets: [CafresoHQUITests]

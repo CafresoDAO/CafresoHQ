@@ -7,6 +7,9 @@ struct ChatScreen: View {
     @State private var chat: Conversation?
     @State private var draft = ""
     @State private var decided = false
+    /// The office whose brain notice was agreed to. Another office asks again.
+    @AppStorage("agreedOffice") private var agreed = ""
+    @State private var held: String?
     @FocusState private var typing: Bool
 
     private var who: Coworker? { office.coworker(id) }
@@ -23,6 +26,12 @@ struct ChatScreen: View {
         .navigationTitle(who?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Theme.paper, for: .navigationBar)
+        .alert("Where your messages go", isPresented: .init(get: { held != nil }, set: { if !$0 { held = nil } }), presenting: held) { text in
+            Button("Agree") { agreed = office.address; ask(text) }
+            Button("Not now", role: .cancel) {}
+        } message: { _ in
+            Text("What you type goes to your office. Your office then sends it to the AI company behind the coworker's brain, unless that brain runs on your own computer. You choose the brain in your office's settings.")
+        }
         .onAppear { if chat == nil, let who { chat = Conversation(who: who, api: office.api) } }
         .task(id: chat.map { $0.running?.id ?? "" }) { await chat?.follow() }
     }
@@ -68,7 +77,7 @@ struct ChatScreen: View {
             if draft.isEmpty, chat.running == nil {
                 HStack(spacing: 8) {
                     ForEach(Order.quick, id: \.title) { order in
-                        Button { Task { _ = await chat.send(order.prompt) } } label: {
+                        Button { ask(order.prompt) } label: {
                             Label(order.title, systemImage: order.icon).font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink)
                                 .padding(.horizontal, 12).frame(minHeight: 36).card(fill: Theme.paper2)
                         }
@@ -101,8 +110,13 @@ struct ChatScreen: View {
     }
 
     private func send() {
+        ask(draft)
+    }
+
+    /// Before the first message to a real office, say where messages go.
+    private func ask(_ text: String) {
         guard let chat else { return }
-        let text = draft
+        if office.link != .practice, agreed != office.address { held = text; return }
         Task { if await chat.send(text), draft == text { draft = "" } }
     }
 }
