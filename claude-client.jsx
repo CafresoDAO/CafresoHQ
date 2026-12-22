@@ -3044,8 +3044,27 @@ async function computerCall(tool, args, { agent, cwd, signal, meta } = {}) {
     j = await read(await fetch(_API_BASE + '/os/result?id=' + encodeURIComponent(j.pending),
                                { cache: 'no-store', signal }));
   }
-  if (meta) meta.failed = !!j.failed;
+  if (meta) { meta.failed = !!j.failed; meta.view = j.view || ''; }
   return j.result;
+}
+
+/* The Computer page (views/computer.jsx): what coworkers did on the machine,
+   and the person's own two switches. */
+async function _computerAsk(path, body) {
+  const r = await fetch(_API_BASE + '/os/' + path, body
+    ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
+    : { cache: 'no-store' });
+  const j = await r.json().catch(() => ({}));
+  if (!j.ok) throw new Error(j.error || 'the office did not answer');
+  return j;
+}
+const computerDesk = () => _computerAsk('desk');
+const computerView = async (id) => (await _computerAsk('view?id=' + encodeURIComponent(id))).view;
+const computerTakeBack = (agent) => _computerAsk('take-back', { agent });
+const computerStop = (id) => _computerAsk('stop', { id });
+async function computerPicture(id) {
+  const r = await fetch(_API_BASE + '/os/view/picture?id=' + encodeURIComponent(id), { cache: 'no-store' });
+  return r.ok ? r.blob() : null;
 }
 
 /* Clone a GitHub repo into the first allowed dir.
@@ -3344,7 +3363,7 @@ const CafresoHQClient = {
   hermesExportConfig, hermesImportConfig,
   connectStatus, connectStart, agentsStatus, agentsInstall, agentDrivers, streamAgentContract,
   agentLogin, agentLoginStatus, agentLoginInput, agentLoginCancel, agentLogout,
-  cafresohqStatus, codexStatus, toolExec, computerTools, computerCall, cloneRepo, fsUpload, fsMkdir, fsRename, fsDelete, fsReadText, fsStat, fsCollect, publishSite, publishFile, fileSharePage, sharePage,
+  cafresohqStatus, codexStatus, toolExec, computerTools, computerCall, computerDesk, computerView, computerTakeBack, computerStop, computerPicture, cloneRepo, fsUpload, fsMkdir, fsRename, fsDelete, fsReadText, fsStat, fsCollect, publishSite, publishFile, fileSharePage, sharePage,
   ANTHROPIC_MODELS, CLAUDECODE_MODELS, CAFRESOHQ_MODELS, CODEX_MODELS, GEMINI_MODELS, HERMES_MODELS,
 };
 

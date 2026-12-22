@@ -287,6 +287,8 @@ function toVisit(ev) {
        reading "Couldn't send" over a send still waiting for a stamp. */
     outcome: ev.outcome ? String(ev.outcome) : '',
     name: ev.name, arg: ev.arg === undefined || ev.arg === null ? '' : String(ev.arg).trim(),
+    /* The computer tools keep a record the boss can open (views/computer.jsx). */
+    ...(ev.view ? { view: String(ev.view) } : {}),
   };
 }
 

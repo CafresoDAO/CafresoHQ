@@ -136,6 +136,7 @@ const VIEW_LABELS = {
   projects:  'WORKSPACE',
   terminal:  'TERMINAL',
   canisters: 'CANISTERS',
+  computer:  'COMPUTER',
 };
 
 /* ---------------- Tasks (full board with filter + search) ---------------- */

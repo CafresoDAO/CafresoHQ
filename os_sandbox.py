@@ -191,6 +191,18 @@ def _bpf(online):
         out.append(ins(JEQ, 0, len(body), n))
         out.extend(body)
 
+    if online == 'root':
+        # os_root.py: everything but the two ways round Landlock's port rules.
+        out = out[:4] + (out[4:6] if platform.machine() == 'x86_64' else [])
+        when(nr['socket'], [ins(LD, 0, 0, arg(2)), ins(JEQ, 0, 1, 262),
+                            ins(RET, 0, 0, DENY), ins(RET, 0, 0, ALLOW)])
+        for name, flags in (('sendto', 3), ('sendmsg', 2), ('sendmmsg', 3)):
+            when(nr[name], [ins(LD, 0, 0, arg(flags)),
+                            ins(JSET, 0, 1, _MSG_FASTOPEN), ins(RET, 0, 0, DENY),
+                            ins(RET, 0, 0, ALLOW)])
+        out.append(ins(RET, 0, 0, ALLOW))
+        return b''.join(out), len(out)
+
     # A datagram pair can still be aimed at a named socket, so: streams only.
     when(nr['socketpair'], [ins(LD, 0, 0, arg(1)), ins(AND, 0, 0, 0xF),
                             ins(JEQ, 0, 1, 2), ins(RET, 0, 0, DENY),

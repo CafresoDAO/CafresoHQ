@@ -1,4 +1,5 @@
 import { CanistersView } from './views/canisters.jsx';
+import { ComputerView } from './views/computer.jsx';
 /* views.jsx — barrel for the main-area views (split into views/).
    Keeps the top-level module name so the build entry and app.jsx imports
    stay unchanged; the actual components live in views/<area>.jsx. */
@@ -21,6 +22,7 @@ const CafresoHQViews = {
   TerminalView,
   MarketView,
   CanistersView,
+  ComputerView,
   VIEW_LABELS,
 };
 

@@ -273,10 +273,11 @@ P'''
     check('everything is written down', all(w in log for w in ('"automatic"', '"approved"', '"declined"', '"refused"', '"Mika"')))
 
     print('a real office, over HTTP and MCP')
+    offered = len(os_tools.TOOLS) - len(os_tools._NEEDS_DESKTOP)     # no desktop helper here
     with socket.create_server(('127.0.0.1', 0)) as s:
         oport = s.getsockname()[1]
     env = {**os.environ, 'PORT': str(oport), 'CAFRESOHQ_OS_TOOLS': '1', 'CAFRESOHQ_ALLOWED_DIRS': str(home),
-           'CAFRESOHQ_HQ_STATE_DIR': str(state / 'hq-state'), 'CAFRESOHQ_BIND': '127.0.0.1',
+           'CAFRESOHQ_HQ_STATE_DIR': str(state / 'hq-state'), 'CAFRESOHQ_BIND': '127.0.0.1', 'CAFRESOHQ_ROOT_SOCKET': str(base / 'none.sock'),
            'CAFRESOHQ_AUTO_TLS': '0', 'GAP_CRON': '0', 'NEWS_CRON': '0', 'TOPICS_CRON': '0'}
     logf = open(base / 'office.log', 'w')
     office = subprocess.Popen([sys.executable, '-B', str(ROOT / 'serve.py')], cwd=base, env=env, stdout=logf, stderr=logf)
@@ -297,7 +298,7 @@ P'''
                 break
             except OSError:
                 time.sleep(0.1)
-        check('lists the tools', len(http_('/os/tools')[1]['tools']) == len(os_tools.TOOLS), http_('/os/tools'))
+        check('lists the tools', len(http_('/os/tools')[1]['tools']) == offered, http_('/os/tools'))
         code, r = http_('/os/call', {'tool': 'run_command', 'args': {'command': 'echo over http'}})
         check('runs one', 'over http' in r.get('result', ''), r)
         check('a web page elsewhere cannot call it',
@@ -318,7 +319,7 @@ P'''
         check('MCP says hello', json.loads(mcp.stdout.readline())['result']['serverInfo']['name'] == 'cafreso-computer')
         tell(method='notifications/initialized')
         tell(id=2, method='tools/list')
-        check('MCP lists the same tools', len(json.loads(mcp.stdout.readline())['result']['tools']) == len(os_tools.TOOLS))
+        check('MCP lists the same tools', len(json.loads(mcp.stdout.readline())['result']['tools']) == offered)
         tell(id=3, method='tools/call', params={'name': 'write_file', 'arguments': {'path': '~/Documents/from-mcp.txt', 'content': 'hello'}})
         pend = []
         for _ in range(50):
@@ -360,7 +361,7 @@ export const CafresoHQClient = {
   parseModelId: (id) => ({ provider: String(id || '').split(':')[0], model: String(id || '') }),
   localModelOptions: () => [], toolExec: nope, braveSearch: nope,
   computerTools: async () => globalThis.__tools,
-  computerCall: async (tool, args, ctx) => { globalThis.__done.push({ tool, args, agent: ctx.agent, cwd: ctx.cwd }); return 'RESULT-42'; },
+  computerCall: async (tool, args, ctx) => { globalThis.__done.push({ tool, args, agent: ctx.agent, cwd: ctx.cwd }); ctx.meta.view = '0123456789abc001'; return 'RESULT-42'; },
   stream: async (req) => globalThis.__brain(req),
 };`;
 await esbuild.build({ entryPoints: [path.join(ROOT, 'hq-runtime.jsx')], bundle: true, format: 'esm', platform: 'node',
@@ -375,7 +376,7 @@ const { HQ } = await import(pathToFileURL(out).href);
 const TOOL = [{ name: 'run_command', description: 'Run it.', inputSchema: { properties: { command: {}, online: {} }, required: ['command'] } }];
 async function go(elevated, tools) {
   globalThis.__tools = tools; globalThis.__done = [];
-  const seen = [];
+  const seen = [], visits = [];
   globalThis.__brain = async (req) => {
     seen.push(req);
     const t = seen.length === 1 ? '[COMPUTER: run_command]\n{"command": "ls [a]"}\n[/COMPUTER]' : 'All done.';
@@ -383,8 +384,8 @@ async function go(elevated, tools) {
     return t;
   };
   await HQ.agentStream({ id: 'a', name: 'Mika', role: 'Coder', tools: [], model: 'ollama:t', color: '#c33', elevated },
-                       'do it', () => {}, { chat: [], cwd: '/p' });
-  return { system: String(seen[0].system), done: globalThis.__done, second: JSON.stringify((seen[1] || {}).messages || '') };
+                       'do it', () => {}, { chat: [], cwd: '/p', onTool: (e) => { if (e.phase === 'done') visits.push(e.view); } });
+  return { system: String(seen[0].system), done: globalThis.__done, visits, second: JSON.stringify((seen[1] || {}).messages || '') };
 }
 const on = await go(true, TOOL), off = await go(true, []), junior = await go(false, TOOL);
 console.log(JSON.stringify({ on, off, junior }));
@@ -410,6 +411,7 @@ def office_side():
     check('its marker runs the tool, in its own name', on['done'] == [
         {'tool': 'run_command', 'args': {'command': 'ls [a]'}, 'agent': 'Mika', 'cwd': '/p'}], on['done'])
     check('and the result comes back to it', 'RESULT-42' in on['second'], on['second'][-400:])
+    check('with a link to what it did', on['visits'] == ['0123456789abc001'], on['visits'])
     check('the older shell is not offered beside it', '[BASH:' not in on['system'])
     check('where the tools are off, the older ones remain', '[BASH:' in r['off']['system'] and not r['off']['done'])
     check('a coworker without computer access gets neither',

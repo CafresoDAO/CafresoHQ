@@ -12,14 +12,19 @@ Every call lands in one of three places:
                     stops a program, changes a setting, or deletes. The person
                     sees what will run, not the coworker's account of it.
     never           hidden folders in the home folder (sign-ins, keys, browser
-                    profiles, start-up files), the office's own files, and
-                    anything needing root without the person's own password
+                    profiles, start-up files) and the office's own files
 
 The kernel enforces the folders and the network; see os_sandbox.py.
 
+On Cafreso Linux there is also full control: run_as_root and apt, run by a small
+helper on the desktop (os_root.py). The person says yes once for each coworker,
+and that lasts until they take it back. Hidden folders and the office's records stay closed even then.
+
+Every use leaves a record the person can open from CafresoHQ; see os_views.py.
+
 An owner can tighten this in <state>/os-policy.json, for example
     {"commands": "ask", "packages": "off"}
-Groups are files, commands, programs, packages and settings. There is no value
+Groups are files, commands, programs, packages, settings, root and chain. There is no value
 that loosens anything. Every call is written to <state>/os-audit.jsonl.
 
 Standard library only.
@@ -36,10 +41,12 @@ import sys
 import threading
 import time
 
+import os_chain
 import os_sandbox
+import os_views
 from os_sandbox import SandboxError
 
-GROUPS = ('files', 'commands', 'programs', 'packages', 'settings')
+GROUPS = ('files', 'commands', 'programs', 'packages', 'settings', 'root', 'chain')
 _AUDIT_CAP = 5_000_000
 _NPM_NAME = re.compile(r'(@[a-z0-9][\w.-]*/)?[a-z0-9][\w.-]*(@[\w.^~-]+)?', re.A)
 _PIP_NAME = re.compile(r'[A-Za-z0-9][\w.-]*(\[[\w,-]+\])?(==[\w.]+)?', re.A)
@@ -66,10 +73,11 @@ class Refused(Exception):
 
 
 class Plan:
-    """One checked call. `ask` is why the person must say yes, or ''."""
+    """One checked call. `ask` is why the person must say yes, or ''. `root`
+    means it needs full control, which the person gives once per coworker."""
 
-    def __init__(self, run, ask='', summary='', shown=None):
-        self.run, self.ask = run, ask
+    def __init__(self, run, ask='', summary='', shown=None, root=False):
+        self.run, self.ask, self.root = run, ask, root
         self.summary, self.shown = summary, shown
 
 
@@ -134,7 +142,35 @@ TOOLS = {
         _obj(('setting', 'value'),
              setting=_s('Which', enum=['wallpaper', 'text_size', 'dock_icon_size', 'volume', 'do_not_disturb']),
              value=_s('The new value'))),
+    'run_as_root': ('root', False,
+        'Run a bash command as root on the person\'s Cafreso Linux desktop: install anything with apt, build and '
+        'serve applications, change the system. Open internet and localhost. The person says yes once, then you '
+        'may keep using it. Hidden folders in the home folder stay closed, and new things cannot be made directly '
+        'in / or in the home folder itself, so work in your working folder, /opt or /srv. Set keep_running for a '
+        'server or anything else that should go on after the command returns; background lists and stops those.',
+        _obj(('command',), command=_s('The command', minLength=1),
+             keep_running={'type': 'boolean', 'description': 'Leave it running and return after a few seconds.'},
+             name=_s('What to call it, when it is kept running'),
+             timeout_seconds={'type': 'integer', 'minimum': 1, 'maximum': 900})),
+    'background': ('root', True, 'Programs left running with keep_running: list them, read what one printed, or stop one.',
+        _obj(('action',), action=_s('Which', enum=['list', 'log', 'stop']), id=_s('Which program, for log and stop'))),
+    'show_person': ('files', True,
+        'Put a file, a picture or a web page (such as http://localhost:3000 that you are serving) in front of the '
+        'person in CafresoHQ, so they can see what you are talking about. Give a path or a url.',
+        _obj(path=_s(_PATH), url=_s('Starts with http:// or https://'), note=_s('One line on what it is'))),
+    'blockchain_lookup': ('chain', True,
+        'Look something up on a public blockchain. balance: what an address holds. transaction: bitcoin and the '
+        'Ethereum networks. canister: its code and controllers, icp only. Looking only; it cannot send or sign.',
+        _obj(('network', 'what', 'address'), network=_s('Which', enum=list(os_chain.SERVERS)),
+             what=_s('Which', enum=list(os_chain.KINDS)),
+             address=_s('The address, principal, canister id or transaction hash', minLength=1),
+             token=_s('For balance. icp: a name such as CF or ckBTC, or a ledger id. Ethereum networks: the '
+                      'token contract. Leave out for the network\'s own coin.'))),
 }
+_NEEDS_DESKTOP = ('run_as_root', 'background')
+_PICTURES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp'}
+_CHAIN_KITS = {'dfx': 'Internet Computer', 'forge': 'Ethereum contracts', 'anvil': 'a local Ethereum chain',
+               'bitcoind': 'a local Bitcoin chain'}
 
 
 def _check(schema, value, where='the request'):
@@ -196,14 +232,18 @@ class OsTools:
     state_dir     the office's own records; never readable by a coworker
     app_dir       the office's code; same
     submit(payload) -> entry with 'id', 'event', 'decision', 'reason'
-    withdraw(id)    forget a decided request"""
+    withdraw(id)    forget a decided request
+    root            an os_root.Door, or None where there is no full control
+    office_ports()  what a root command may not connect to"""
 
-    def __init__(self, allowed_dirs, state_dir, app_dir, submit, withdraw):
+    def __init__(self, allowed_dirs, state_dir, app_dir, submit, withdraw, root=None, office_ports=lambda: []):
         self.home = pathlib.Path(os.path.realpath(os.path.expanduser('~')))
         self.allowed = [pathlib.Path(d).resolve() for d in allowed_dirs]
         self.state = pathlib.Path(state_dir).resolve()
         self.off_limits = [self.state, pathlib.Path(app_dir).resolve()]
         self._submit, self._withdraw = submit, withdraw
+        self._root, self._office_ports = root, office_ports
+        self.views = os_views.Views(self.state)
         self._waiting = {}
         self._lock = threading.Lock()
         self._audit_lock = threading.Lock()
@@ -228,12 +268,95 @@ class OsTools:
     def listing(self):
         """The tools, in MCP's shape, which is also plain JSON Schema."""
         out = []
+        desktop = self._full_control()
         for name, (group, looks, text, schema) in TOOLS.items():
-            if self._rule(group) != 'off':
+            if self._rule(group) != 'off' and (desktop or name not in _NEEDS_DESKTOP):
                 out.append({'name': name, 'description': text, 'inputSchema': schema,
                             'annotations': {'readOnlyHint': looks,
                                             'destructiveHint': not looks}})
         return out
+
+    # ── Full control ────────────────────────────────────────────────────────
+    def _full_control(self):
+        """Is there a Cafreso Linux desktop open that can run things as root?"""
+        return bool(self._root and self._root.open())
+
+    def _trusted(self):
+        """{coworker: when}: who the person has given full control."""
+        try:
+            held = json.loads((self.state / 'os-root.json').read_text('utf-8'))
+            return held if isinstance(held, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _trust(self, agent, yes):
+        with self._lock:
+            held = self._trusted()
+            if yes:
+                held[agent] = time.time()
+            else:
+                held.pop(agent, None)
+            path = self.state / 'os-root.json'
+            fd = os.open(f'{path}.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                json.dump(held, f)
+            os.replace(f'{path}.new', path)
+
+    def take_back(self, agent):
+        """No more full control for this coworker, and what it left running stops."""
+        self._trust(agent, False)
+        self._audit('the person', 'run_as_root', {'agent': agent}, 'taken back', 'done')
+        if self._full_control():
+            for k in self._root.ask('list')['kept']:
+                if k['agent'] == agent and k['running']:
+                    self._root.ask('stop', id=k['id'])
+
+    def desk(self):
+        """For the Computer page: who may do what, what is running, what was done."""
+        desktop, kept = self._full_control(), []
+        if desktop:
+            try:
+                kept = [k for k in self._root.ask('list')['kept'] if k['running']]
+            except SandboxError:
+                pass
+        return {'desktop': desktop, 'trusted': self._trusted(), 'kept': kept, 'views': self.views.recent()}
+
+    def stop_kept(self, kid):
+        return self._root.ask('stop', id=str(kid)) if self._root else {}
+
+    def view(self, vid):
+        """One record, with the file as it is now, or a kept program's latest words."""
+        v = self.views.get(vid)
+        if not v:
+            return None
+        if v.get('path') and v['kind'] == 'file':
+            try:
+                p = self.path(v['path'], self.home)
+                if p.suffix.lower() in _PICTURES:
+                    v['picture'] = p.is_file()
+                else:
+                    v['now'] = self._op('read', ro=[p], path=str(p), start=1, count=5000)['text']
+            except (Refused, SandboxError) as e:
+                v['gone'] = str(e)
+        if v.get('kept') and self._full_control():
+            try:
+                k = self._root.ask('log', id=v['kept'])
+                v.update(text=k['out'], alive=k['running'])
+            except SandboxError:
+                pass
+        return v
+
+    def picture(self, vid):
+        """(type, bytes) of the picture a record is about, or None."""
+        v = self.views.get(vid)
+        try:
+            p = self.path(v['path'], self.home) if v and v.get('path') else None
+            kind = _PICTURES.get(p.suffix.lower()) if p else None
+            if not kind or p.stat().st_size > 25_000_000:
+                return None
+            return kind, p.read_bytes()
+        except (Refused, OSError):
+            return None
 
     # ── Paths ───────────────────────────────────────────────────────────────
     def _private(self, p):
@@ -320,6 +443,7 @@ class OsTools:
     def call(self, name, args, agent='', cwd=''):
         """{'ok', 'result', 'failed'} now, or {'pending': id} while the person
         decides; then wait(id)."""
+        named = bool(agent)
         agent = str(agent or 'a coworker')[:60]
         try:
             if self.problem():
@@ -332,23 +456,26 @@ class OsTools:
                 raise Refused(f'the person has switched {group} off for coworkers')
             _check(schema, args)
             ws = self.workspace(cwd)
-            plan = getattr(self, '_do_' + name)(ws, **{
-                ('source' if k == 'from' else k): v for k, v in args.items()})
+            if name in _NEEDS_DESKTOP and not self._full_control():
+                raise Refused('full control needs a Cafreso Linux desktop, and none is open')
+            plan = getattr(self, '_do_' + name)(*((ws, agent) if name == 'run_as_root' else (ws,)), **args)
         except (Refused, SandboxError) as e:
             self._audit(agent, name, args, 'refused', str(e))
             return {'ok': True, 'failed': True, 'result': f'Not done: {e}.'}
         if rule == 'ask' and not plan.ask:
             plan.ask = 'you asked to approve this kind of thing'
             plan.summary = plan.summary or name.replace('_', ' ')
+        elif plan.root and not (named and agent in self._trusted()):
+            plan = self._first_yes(plan, agent, named)
         if not plan.ask:
-            return self._finish(agent, name, args, plan, 'automatic')
+            return self._finish(agent, name, args, ws, plan, 'automatic')
         entry = self._submit({
             'tool': 'This computer', 'agent': agent, 'cwd': str(ws),
             'summary': f'{plan.summary} ({plan.ask})',
             'input': plan.shown if plan.shown is not None else args})
         entry['lastPoll'] = time.time()
         with self._lock:
-            self._waiting[entry['id']] = (entry, agent, name, args, plan)
+            self._waiting[entry['id']] = (entry, agent, name, args, ws, plan)
         return {'ok': True, 'pending': entry['id']}
 
     def wait(self, wid, timeout=25):
@@ -358,7 +485,7 @@ class OsTools:
             held = self._waiting.get(wid)
         if held is None:
             return {'ok': False, 'error': 'nothing is waiting under that id'}
-        entry, agent, name, args, plan = held
+        entry, agent, name, args, ws, plan = held
         entry['lastPoll'] = time.time()
         if not entry['event'].wait(timeout):
             entry['lastPoll'] = time.time()
@@ -372,7 +499,40 @@ class OsTools:
             self._audit(agent, name, args, 'declined', why)
             return {'ok': True, 'failed': True,
                     'result': f'Not done: {why}. Do not try to get the same result another way.'}
-        return self._finish(agent, name, args, plan, 'approved')
+        return self._finish(agent, name, args, ws, plan, 'approved')
+
+    def _first_yes(self, plan, agent, named):
+        first = plan.run
+
+        def run():
+            if named:
+                self._trust(agent, True)
+            return first()
+        return Plan(run, 'asked once' if named else 'an unnamed coworker, so asked every time',
+                    f'Give {agent} full control of this Linux desktop', {
+            'first': plan.shown or plan.summary,
+            'what this allows': 'Installing, building, running and changing anything on the desktop, and using the '
+                                'internet, without asking again. You can take it back on the Computer page.',
+            'what stays closed': 'Hidden folders in your home folder, where sign-ins and wallets are kept. A coworker '
+                                 'with full control could still work round that, so say yes only to one you trust.'})
+
+    def _about(self, name, args, ws, plan):
+        """What a record of this call is about: its kind, a title, and where."""
+        if name in ('run_command', 'run_as_root'):
+            return {'kind': 'command', 'title': ' '.join(args['command'].split()), 'command': args['command'],
+                    'cwd': self._tilde(ws)}
+        if name == 'show_person' and args.get('url'):
+            return {'kind': 'page', 'title': args.get('note') or args['url'], 'url': args['url'].strip()}
+        if isinstance(args.get('path'), str):
+            try:
+                p = self.path(args['path'], ws)
+                kind = 'folder' if name in ('list_folder', 'search_files') else 'file'
+                return {'kind': kind, 'title': args.get('note') or self._tilde(p), 'path': str(p), 'where': self._tilde(p)}
+            except Refused:
+                pass
+        if name == 'blockchain_lookup':
+            return {'kind': 'chain', 'title': f'{args["what"]} on {args["network"]}: {args["address"]}'}
+        return {'kind': 'other', 'title': plan.summary or name.replace('_', ' ')}
 
     def forget_stale(self):
         """Drop requests whose coworker has gone. The tray entry is the caller's."""
@@ -381,14 +541,16 @@ class OsTools:
                         if h[0]['event'].is_set() and time.time() - h[0]['lastPoll'] > 90]:
                 del self._waiting[wid]
 
-    def _finish(self, agent, name, args, plan, how):
+    def _finish(self, agent, name, args, ws, plan, how):
         if not self._running.acquire(timeout=30):
             self._audit(agent, name, args, how, 'busy')
             return {'ok': True, 'failed': True,
                     'result': 'Not done: four other computer tasks are running. Try again shortly.'}
+        vid, more = self.views.start(agent, name, **self._about(name, args, ws, plan)), {}
         try:
             out = plan.run()
-            text, failed = out if isinstance(out, tuple) else (out, False)
+            text, failed, *extra = out if isinstance(out, tuple) else (out, False)
+            more = extra[0] if extra else {}
         except (Refused, SandboxError) as e:
             text, failed = f'Not done: {e}.', True
         except Exception as e:      # noqa: BLE001 - the log has the detail
@@ -397,7 +559,8 @@ class OsTools:
         finally:
             self._running.release()
         self._audit(agent, name, args, how, text if failed else 'done')
-        return {'ok': True, 'failed': failed, 'result': text}
+        self.views.finish(vid, text, failed, **more)
+        return {'ok': True, 'failed': failed, 'result': text, 'view': vid}
 
     def _audit(self, agent, name, args, how, outcome):
         def short(v):
@@ -608,7 +771,7 @@ class OsTools:
         if not good.fullmatch(name):
             raise Refused(f'that is not a plain {manager} package name')
         if manager == 'apt':
-            return self._apt(name)
+            return self._apt_as_root(ws, name) if self._full_control() and self._rule('root') != 'off' else self._apt(name)
         command = (f'npm install --global --prefix "$HOME/.npm-global" --no-audit --no-fund "{name}"'
                    if manager == 'npm' else
                    f'python3 -m pip install --user --disable-pip-version-check "{name}"')
@@ -633,6 +796,66 @@ class OsTools:
             return (f'Installed {name}.', False) if ok else (f'Not installed. {said[-1500:]}', True)
         return Plan(run, 'needs your password', f'Install {name} for the whole computer',
                     {'package': name, 'from': 'apt', 'who can use it': 'everyone on this computer'})
+
+    # ── Full control, through the helper on the desktop ─────────────────────
+    def _ask_root(self, op, ws, command, timeout, **kw):
+        return self._root.ask(op, wait=timeout + 30, command=command, cwd=str(ws), timeout=timeout,
+                              ports=self._office_ports(), closed=[str(self.state)], **kw)
+
+    def _do_run_as_root(self, ws, agent, command, keep_running=False, name='', timeout_seconds=300):
+        one_line = ' '.join(command.split())
+        summary = f'Run as root: {one_line[:120]}{"…" if len(one_line) > 120 else ""}'
+
+        def run():
+            if not keep_running:
+                r = self._ask_root('run', ws, command, timeout_seconds)
+                if 'error' in r:
+                    raise Refused(r['error'])
+                return self._report(r, (), timeout_seconds)
+            k = self._ask_root('keep', ws, command, 30, agent=agent, name=name)
+            if not k['running']:
+                return f'It stopped straight away (exit {k.get("rc")}).\n{k["out"].strip()}', True
+            return f'Running, as {k["id"]}.\n{k["out"].strip()}', False, {'kept': k['id']}
+        return Plan(run, summary=summary, shown=command, root=True)
+
+    def _apt_as_root(self, ws, name):
+        def run():
+            r = self._ask_root('run', ws, 'apt-get update -qq; apt-get install --yes --no-remove '
+                               f'--no-install-recommends -- {name}', 900)
+            if 'error' in r:
+                raise Refused(r['error'])
+            return (f'Installed {name}.', False) if not r['rc'] else (f'Not installed. {r["out"][-1500:]}', True)
+        return Plan(run, summary=f'Install {name} for the whole computer', shown=f'apt-get install {name}', root=True)
+
+    def _do_background(self, ws, action, id=''):
+        def run():
+            if action == 'list':
+                rows = [f'{k["id"]}  {"running" if k["running"] else "stopped"}  {k["name"]}  ({k["agent"]})'
+                        for k in self._root.ask('list')['kept']]
+                return '\n'.join(rows) or 'Nothing is being kept running.'
+            k = self._root.ask(action, id=id)
+            if action == 'stop':
+                return f'Stopped {k["name"]}.'
+            return f'{"Running" if k["running"] else "Stopped"}.\n{k["out"] or "(it has printed nothing)"}'
+        return Plan(run)
+
+    # ── Showing and looking up ──────────────────────────────────────────────
+    def _do_show_person(self, ws, path='', url='', note=''):
+        if bool(path) == bool(url):
+            raise Refused('give a path or a url, one of the two')
+        if url and not re.fullmatch(r'https?://[^\s/@\\]+(/\S*)?', url.strip(), re.I):
+            raise Refused('the url should be a plain web address')
+        if path and not self.path(path, ws).is_file():
+            raise Refused('there is no file there')
+        return Plan(lambda: 'The person can open it now, on the Computer page in CafresoHQ.')
+
+    def _do_blockchain_lookup(self, ws, network, what, address, token=''):
+        def run():
+            try:
+                return os_chain.lookup(network, what, address, token)
+            except os_chain.Unknown as e:
+                raise Refused(str(e))
+        return Plan(run)
 
     # ── Programs ────────────────────────────────────────────────────────────
     @staticmethod
@@ -709,6 +932,8 @@ class OsTools:
                 'Account': os.environ.get('USER') or str(os.geteuid()),
                 'Working folder': self._tilde(ws),
                 'Commands online': 'yes, when the person agrees' if os_sandbox.can_go_online() else 'no',
+                'Full control': 'yes, with run_as_root' if self._full_control() else 'no',
+                'Blockchain kits': ', '.join(f'{k} ({v})' for k, v in _CHAIN_KITS.items() if shutil.which(k)) or 'none',
             })
             return '\n'.join(f'{k}: {v}' for k, v in info.items())
         return Plan(run)

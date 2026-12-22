@@ -3519,6 +3519,7 @@ function computerToolFor(agent, list) {
     ...base,
     doc: base.doc + ' The tools are:\n' + lines + '\n'
       + '  A ? marks an argument you can leave out. move_files takes "moves": [{"from": "…", "to": "…"}].\n'
+      + (list.some(t => t.name === 'show_person') ? '  When you talk about a file, or something you built, use show_person so the boss can see it.\n' : '')
       + '  Tools that need the boss\'s yes ask for it themselves. If the answer is no, do not look for another way.\n'
       + '  Example:\n  [COMPUTER: run_command]\n  {"command": "ls -la"}\n  [/COMPUTER]',
     docShort: base.docShort + ' Put the tool in "arg" and its arguments, as a JSON object in a string, in "body". The tools are:\n' + lines,
@@ -5075,7 +5076,8 @@ FILE-DELIVERY RULE: There is no Library wired up this session, so there is nowhe
       /* `outcome` — see the note on the sibling emission above. */
       onTool({ phase: 'done', name: call.tool.name, arg: (meta.filedAs || call.arg), result,
                failed: !!meta.failed, outcome: meta.outcome || '', cwd,
-               echo: `\n\n${toolEchoHead(call.tool.name, call.arg)}\n${result}\n\n` });
+               echo: `\n\n${toolEchoHead(call.tool.name, call.arg)}\n${result}\n\n`,
+               view: meta.view || '' });
     }
 
     messages.push({ role: 'assistant', content: upToToolCall(buf, call.raw) });

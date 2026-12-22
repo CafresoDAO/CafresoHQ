@@ -611,6 +611,7 @@ _RUNTIME_ENV = _detect_runtime()
 import connect_routes
 import exporters
 import fs_routes
+import os_root
 import os_tools
 import pty_server
 pty_server._client_path = _client_path
@@ -1609,7 +1610,7 @@ def _withdraw_approval(aid):
 
 _os_tools = os_tools.OsTools(
     _cafresohq_allowed_dirs, _hq_state_dir, os.path.dirname(os.path.abspath(__file__)),
-    _new_approval, _withdraw_approval) if os_tools.switched_on() else None
+    _new_approval, _withdraw_approval, os_root.Door(), lambda: [PORT]) if os_tools.switched_on() else None
 
 def _os_tools_live():
     """The computer tools when they are on AND this machine can hold them."""
@@ -3275,6 +3276,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._os_list()
         if self.path.startswith('/os/result'):
             return self._os_result()
+        if self.path == '/os/desk' or self.path.startswith('/os/view'):
+            return self._os_look()
         if self.path.startswith('/bundle/'):
             return self._serve_bundle()
         _p0 = self.path.split('?', 1)[0]
@@ -3406,6 +3409,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             with open(os.path.join(os.getcwd(), 'hq.html'), encoding='utf-8') as fh:
                 html = fh.read()
             html = html.replace('<!--HQ_SCRIPTS-->', self._hq_manifest_tags())
+            if _os_tools_live():        # puts Computer on the rail (ui/primitives.jsx)
+                html = html.replace('</head>', '<meta name="cafreso-computer" content="1">\n</head>', 1)
             # A stale bundle is invisible from the browser and looks exactly
             # like a fix that did not work — the corrected .jsx is even
             # served correctly over HTTP, because nothing loads it. Said
@@ -3607,6 +3612,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._tool_exec()
         if self.path == '/os/call':
             return self._os_call()
+        if self.path in ('/os/take-back', '/os/stop'):
+            return self._os_person()
         # #318: the mutation half of the family. These four ARE in
         # _KEY_PROTECTED_PREFIXES, but with no CAFRESOHQ_API_KEY configured
         # that gate degrades to "loopback peers only" — which a rebound page
@@ -4402,6 +4409,48 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         _gc_approvals()
         _os_tools.forget_stale()
         return self._send_json(200, _os_tools.wait(qs.get('id', [''])[0]))
+
+    def _os_look(self):
+        """The Computer page. GET /os/desk is the overview, /os/view?id= one
+        record in full, and /os/view/picture?id= the picture it is about."""
+        url = urllib.parse.urlparse(self.path)
+        if not _os_tools_live():
+            return self._send_json(200, {'ok': False, 'error': _os_tools.problem() if _os_tools
+                                         else 'computer tools are switched off'})
+        if url.path == '/os/desk':
+            return self._send_json(200, {'ok': True, **_os_tools.desk()})
+        vid = urllib.parse.parse_qs(url.query).get('id', [''])[0]
+        if url.path == '/os/view/picture':
+            found = _os_tools.picture(vid)
+            if not found:
+                return self._send_json(404, {'ok': False, 'error': 'there is no picture there'})
+            self.send_response(200)
+            self.send_header('Content-Type', found[0])
+            self.send_header('Content-Length', str(len(found[1])))
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            return self.wfile.write(found[1])
+        view = _os_tools.view(vid) if url.path == '/os/view' else None
+        return self._send_json(200 if view else 404, {'ok': True, 'view': view} if view else
+                               {'ok': False, 'error': 'that record is no longer kept'})
+
+    def _os_person(self):
+        """The person's own two switches: {agent} loses full control, or {id}
+        stops. Both only ever take something away from a coworker."""
+        try:
+            body = json.loads(self.rfile.read(min(int(self.headers.get('content-length', 0) or 0), 10000)) or b'{}')
+            if not _os_tools_live():
+                raise os_tools.Refused('computer tools are switched off')
+            if self.path == '/os/take-back':
+                _os_tools.take_back(str(body.get('agent') or ''))
+            else:
+                _os_tools.stop_kept(body.get('id'))
+        except (ValueError, AttributeError):
+            return self._send_json(400, {'ok': False, 'error': 'bad json'})
+        except (os_tools.Refused, os_tools.SandboxError, OSError) as e:
+            return self._send_json(200, {'ok': False, 'error': str(e)})
+        return self._send_json(200, {'ok': True})
 
     def _tool_exec(self):
         """Execute a bracket-format tool call dispatched by the frontend.
