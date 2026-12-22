@@ -19,7 +19,7 @@ struct OfficeScreen: View {
                     if office.floor.creatures.isEmpty, office.link != .live {
                         waitingForOffice
                     } else {
-                        Building(floor: office.floor, night: night, open: { path = [$0.id] }, openLibrary: openLibrary) { ask, yes in
+                        Building(floor: office.floor, practice: office.link == .practice, night: night, open: { path = [$0.id] }, openLibrary: openLibrary) { ask, yes in
                             act { await office.decide(ask, allow: yes) }
                         }
                         .disabled(busy)

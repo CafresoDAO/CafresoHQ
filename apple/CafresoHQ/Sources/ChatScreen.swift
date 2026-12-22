@@ -52,7 +52,7 @@ struct ChatScreen: View {
             }
             .padding(16)
         }
-        .defaultScrollAnchor(.bottom)
+        .modifier(StartAtNewest())
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) { composer(who, chat) }
         .toolbar {
@@ -104,6 +104,18 @@ struct ChatScreen: View {
         guard let chat else { return }
         let text = draft
         Task { if await chat.send(text), draft == text { draft = "" } }
+    }
+}
+
+/// Opens at the newest message and stays there as replies grow, while a short
+/// conversation still starts at the top.
+private struct StartAtNewest: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.defaultScrollAnchor(.bottom).defaultScrollAnchor(.top, for: .alignment)
+        } else {
+            content.defaultScrollAnchor(.bottom)
+        }
     }
 }
 
@@ -208,7 +220,7 @@ private struct AskCard: View {
             Text(ask.summary).font(.body).foregroundStyle(Theme.ink)
             HStack(spacing: 10) {
                 Button { answer(false) } label: { Text("No").frame(maxWidth: .infinity) }
-                    .buttonStyle(PixelButton(fill: Theme.paper2, text: Theme.ink))
+                    .buttonStyle(PixelButton(fill: Art.alert, text: .white))
                 Button { answer(true) } label: { Text("Yes, go ahead").frame(maxWidth: .infinity) }
                     .buttonStyle(PixelButton(fill: Art.live, text: Art.ink))
             }

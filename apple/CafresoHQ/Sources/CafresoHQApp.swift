@@ -9,6 +9,12 @@ struct CafresoHQApp: App {
     @State private var office = OfficeStore()
     @Environment(\.scenePhase) private var phase
 
+    init() {
+        let ink = [NSAttributedString.Key.foregroundColor: UIColor(Theme.ink)]
+        UINavigationBar.appearance().largeTitleTextAttributes = ink
+        UINavigationBar.appearance().titleTextAttributes = ink
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()

@@ -21,11 +21,11 @@ public actor PracticeOffice: OfficeAPI {
         self.pace = pace
         staff = [
             Coworker(id: "p1", name: "Vera", role: "Researcher", mood: .needsYou, line: "Needs your yes: Publish the launch notes",
-                     jobsToday: 2, asks: [Ask(id: "x1", tool: "Publish", summary: "Publish the launch notes")], unit: 1),
+                     jobsToday: 1, asks: [Ask(id: "x1", tool: "Publish", summary: "Publish the launch notes")], unit: 1),
             Coworker(id: "p2", name: "Kip", role: "Builder", mood: .working, line: "Working on: the sign-in page",
                      jobsToday: 1, runId: "practice-0", unit: 2),
             Coworker(id: "p3", name: "Sage", role: "Editor", mood: .asleep, line: "Asleep. Nothing asked today", unit: 3),
-            Coworker(id: "p4", name: "Otto", role: "Analyst", mood: .happy, line: "Finished: the weekly numbers", jobsToday: 3, unit: 4),
+            Coworker(id: "p4", name: "Otto", role: "Analyst", mood: .happy, line: "Finished: the weekly numbers", jobsToday: 1, unit: 4),
             Coworker(id: "p5", name: "Mina", role: "Designer", mood: .resting, line: "Resting after 1 job today", jobsToday: 1, unit: 5),
         ]
         let ago = Date(timeIntervalSinceNow: -3600)
@@ -40,8 +40,16 @@ public actor PracticeOffice: OfficeAPI {
                               RunEvent(n: 2, kind: .toolResult, at: ago, name: "VAULT_NEW"),
                               RunEvent(n: 3, kind: .reply, at: ago, text: "The numbers are in **Notes/weekly numbers.md**. Tuesday was the best day."),
                               RunEvent(n: 4, kind: .finished, at: ago, status: .done)])
-        order = ["practice-1", "practice-0"]
-        next = 2
+        for (id, who, name, asked, said) in [
+            ("practice-2", "p1", "Vera", "Write the launch notes", "The launch notes are ready in **Notes/launch.md**. Shall I publish them?"),
+            ("practice-3", "p5", "Mina", "Pick colours for the welcome page", "I'd go with cream, coffee and one bright yellow for buttons."),
+        ] {
+            log[id] = (RunSummary(id: id, agentId: who, agentName: name, prompt: asked, status: .done, startedAt: ago, finishedAt: ago),
+                       [RunEvent(n: 0, kind: .started, at: ago, prompt: asked), RunEvent(n: 1, kind: .reply, at: ago, text: said),
+                        RunEvent(n: 2, kind: .finished, at: ago, status: .done)])
+        }
+        order = ["practice-3", "practice-2", "practice-1", "practice-0"]
+        next = 4
     }
 
     public func floor() -> Floor { Floor(creatures: staff, library: .init(filedToday: 2, last: "Notes/launch.md")) }

@@ -6,6 +6,7 @@ import SwiftUI
 /// the Library, the lobby and the street. People are where they really are.
 struct Building: View {
     let floor: Floor
+    var practice = false
     let night: Bool
     let open: (Coworker) -> Void
     let openLibrary: () -> Void
@@ -22,7 +23,7 @@ struct Building: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Rooftop(live: !floor.working.isEmpty, night: night)
+            Rooftop(live: !practice && !floor.working.isEmpty, night: night)
             VStack(spacing: 3) {
                 CEOFloor(asking: floor.asking, night: night, open: open, answer: answer)
                 ForEach(Array(storeys.enumerated()), id: \.offset) { row, pair in
@@ -39,7 +40,9 @@ struct Building: View {
                 Button(action: openLibrary) { LibraryFloor(shelf: floor.library, night: night) }.buttonStyle(.plain)
             }
             .padding(.horizontal, 10).padding(.vertical, 3)
-            .background { Tiles(name: "facade", scale: Self.px) }
+            .background {
+                Tiles(name: "facade", scale: Self.px).overlay { if night { Art.night.opacity(0.45) } }
+            }
             .overlay { Rectangle().strokeBorder(Art.ink, lineWidth: 2).allowsHitTesting(false) }
             Lobby(people: between, night: night, open: open)
         }
@@ -86,7 +89,7 @@ private struct Plate: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(text).font(Theme.pixel(8)).foregroundStyle(Art.cream.opacity(dim ? 0.55 : 1))
+            Text(text).font(Theme.pixel(9)).foregroundStyle(Art.cream.opacity(dim ? 0.55 : 1))
                 .lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
             TimelineView(.periodic(from: .now, by: 0.5)) { t in
@@ -128,7 +131,7 @@ private struct WallNote: View {
     let text: String
 
     var body: some View {
-        Text(text).font(.system(size: 10, weight: .semibold, design: .monospaced)).foregroundStyle(Art.ink.opacity(0.8))
+        Text(text).font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(Art.ink.opacity(0.8))
             .lineLimit(2)
             .padding(.horizontal, 5).padding(.vertical, 3)
             .background(Art.paper).border(Color(red: 0.72, green: 0.72, blue: 0.76), width: 1)
@@ -174,14 +177,14 @@ private struct Rooftop: View {
                 .shadow(color: night ? Art.gold.opacity(0.7) : .clear, radius: 8)
             Rectangle().fill(Color(red: 0.35, green: 0.43, blue: 0.55)).frame(height: 12).border(Art.ink, width: 2)
         }
+        .frame(height: 104, alignment: .bottom)
         .overlay(alignment: .topTrailing) {
             // Lit only while someone is really working.
             if live {
-                Text("● LIVE").font(Theme.pixel(8)).foregroundStyle(Art.gold)
+                Text("● LIVE").font(Theme.pixel(9)).foregroundStyle(Art.gold)
                     .padding(6).background(Art.ink.opacity(0.9)).border(Art.gold, width: 1.5).padding(.trailing, 14)
             }
         }
-        .frame(height: 104)
         .accessibilityElement()
         .accessibilityLabel(live ? "CafresoHQ. Someone is working right now." : "CafresoHQ. Nobody is working right now.")
     }
@@ -242,7 +245,7 @@ private struct AskPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("\(who.name.uppercased()) ASKS").font(Theme.pixel(8)).foregroundStyle(Art.gold)
+            Text("\(who.name.uppercased()) ASKS").font(Theme.pixel(9)).foregroundStyle(Art.gold)
             Text(ask.summary).font(.callout).foregroundStyle(Art.cream)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
@@ -272,6 +275,7 @@ private struct Room: View {
             case .working: return "working"
             case .happy: return "done!"
             case .upset: return "stuck"
+            case .asleep: return "asleep"
             default: return "standing by"
             }
         }
@@ -283,16 +287,16 @@ private struct Room: View {
                   lamp: who.mood == .working ? Art.live : who.mood == .needsYou ? Art.alert : who.mood == .upset ? .orange : idleLamp,
                   blink: who.mood == .working || who.mood == .needsYou)
             Interior(lightsOff: !here || who.mood == .asleep, night: night) {
-                HStack(alignment: .top, spacing: 4) {
-                    Sprite(name: night ? "window_night" : "window_day", scale: Building.px)
-                    Spacer(minLength: 0)
-                    WallNote(text: note)
-                }
-                .padding(.horizontal, 7).padding(.top, 9)
-                .frame(maxHeight: .infinity, alignment: .top)
+                Sprite(name: night ? "window_night" : "window_day", scale: Building.px)
+                    .padding(.leading, 7).padding(.top, 9)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 Sprite(name: "plant", scale: Building.px).padding(.leading, 5).padding(.bottom, 9)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 DeskSet(look: here ? who.look : nil, mood: who.mood).padding(.bottom, 7).padding(.leading, 20)
+            }
+            // Over the dark, so it can be read when the lights are down.
+            .overlay(alignment: .topTrailing) {
+                WallNote(text: note).padding(.leading, 64).padding(.trailing, 6).padding(.top, 6)
             }
         }
         .contentShape(Rectangle())
@@ -378,7 +382,7 @@ private struct Lobby: View {
             .padding(.horizontal, 14)
             .frame(height: 96, alignment: .bottom)
             .background { Tiles(name: "facade", scale: Building.px) }
-            .overlay { if night { Art.night.opacity(0.25).allowsHitTesting(false) } }
+            .overlay { if night { Art.night.opacity(0.4).allowsHitTesting(false) } }
             .overlay { Rectangle().strokeBorder(Art.ink, lineWidth: 2).allowsHitTesting(false) }
             Tiles(name: "sidewalk", down: false).frame(height: 32)
         }
