@@ -89,19 +89,21 @@ export function settingsForAI(model) {
 function Step({ n, children }) {
   return <li><span className="connect-n" aria-hidden="true">{n}</span><span>{children}</span></li>;
 }
+/* Which of the three choices holds an AI that was picked before the office opened. */
+const PANE_OF = { openrouter: 'free', 'claude-code': 'plan', codex: 'plan', ollama: 'local', lmstudio: 'local' };
 const CLI_HOME = { 'claude-code': 'https://claude.com/product/claude-code', codex: 'https://openai.com/codex/' };
 const Ext = ({ href, children }) => (
   <a href={href} target="_blank" rel="noopener noreferrer">{children} ↗</a>
 );
 
-export function ConnectAI({ drivers, signinCtl, onLookAgain, onConnected, notice = '' }) {
+export function ConnectAI({ drivers, signinCtl, onLookAgain, onConnected, notice = '', prefer = '' }) {
   const det = (id) => ((drivers || []).find(d => d.id === id) || {}).detect || {};
   const claude = det('claude-code'), codex = det('codex');
   const ollama = det('ollama'), lmstudio = det('lmstudio');
   const models = (d) => (d.version === 'reachable' && Array.isArray(d.models)) ? d.models : [];
 
-  const [pick, setPick] = useState(claude.installed || codex.installed ? 'plan'
-    : (ollama.version === 'reachable' || lmstudio.version === 'reachable') ? 'local' : 'free');
+  const [pick, setPick] = useState(PANE_OF[prefer] || (claude.installed || codex.installed ? 'plan'
+    : (ollama.version === 'reachable' || lmstudio.version === 'reachable') ? 'local' : 'free'));
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState('');      // the model being tried
   const [error, setError] = useState(notice);
