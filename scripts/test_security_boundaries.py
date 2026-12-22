@@ -60,6 +60,7 @@ def main() -> int:
         obj.client_address = (peer, 12345)
         obj.path = path
         obj.connection = None
+        obj._from_gateway = H._from_gateway.__get__(obj)      # the real rule, which _api_key_ok asks
         return obj
 
     print('=== DNS rebinding cannot authorise itself via the Host header ===')
