@@ -22,6 +22,7 @@ final class Wire: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let fingerprint: String?
     private let lock = NSLock()
     private var listeners: [Int: Listener] = [:]
+    private var refused: Set<Int> = []
     private var made: URLSession?
 
     init(fingerprint: String? = nil) { self.fingerprint = fingerprint.map(Self.plain) }
@@ -90,7 +91,9 @@ final class Wire: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        listener(task, remove: true)?.chunks.finish(throwing: error)
+        // Turning a certificate away only reads as "cancelled" here.
+        let stranger = lock.withLock { refused.remove(task.taskIdentifier) != nil }
+        listener(task, remove: true)?.chunks.finish(throwing: stranger ? ConnectionProblem.wrongComputer : error)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -99,7 +102,9 @@ final class Wire: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     }
 
     #if canImport(Security) && canImport(CryptoKit)
-    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+    // The task's own version of this call, so that the request it stops can say
+    // why. The session's version must stay out: it would be asked instead.
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         guard let fingerprint, challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust else {
             return completionHandler(.performDefaultHandling, nil)
@@ -112,6 +117,7 @@ final class Wire: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         if seen == fingerprint {
             completionHandler(.useCredential, URLCredential(trust: trust))
         } else {
+            lock.withLock { _ = refused.insert(task.taskIdentifier) }
             completionHandler(.cancelAuthenticationChallenge, nil)
         }
     }

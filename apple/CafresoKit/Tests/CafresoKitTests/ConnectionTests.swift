@@ -102,4 +102,13 @@ final class StreamTests: XCTestCase {
         for try await update in office.followRun(id, after: -1) { if case .event(let e) = update { last = e } }
         XCTAssertEqual(last?.kind, .finished)
     }
+
+    func testAnotherComputerAtTheAddressEndsTheWait() async {
+        var asked = 0
+        do {
+            for try await _ in RunFollower.follow(after: -1, stream: nil, poll: { _ in asked += 1; throw ConnectionProblem.wrongComputer }) {}
+            XCTFail("it kept talking to a stranger")
+        } catch { XCTAssertEqual(error as? ConnectionProblem, .wrongComputer) }
+        XCTAssertEqual(asked, 1)
+    }
 }

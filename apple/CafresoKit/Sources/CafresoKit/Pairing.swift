@@ -52,6 +52,7 @@ public enum Pairing {
         struct Answer: Decodable { let key: String }
         let wire = Wire(fingerprint: link.fingerprint)
         defer { wire.close() }
+        var stranger = false
         for address in link.addresses {
             var request = URLRequest(url: address.appendingPathComponent("devices/claim"), timeoutInterval: 8)
             request.httpMethod = "POST"
@@ -60,6 +61,8 @@ public enum Pairing {
             let answer: (status: Int, body: Data)
             do { answer = try await wire.send(request) } catch {
                 if Task.isCancelled { throw CancellationError() }
+                // Another computer may hold one of the addresses. Try them all.
+                if error as? ConnectionProblem == .wrongComputer { stranger = true }
                 continue
             }
             if answer.status == 403 { throw ConnectionProblem.codeRefused }
@@ -68,6 +71,7 @@ public enum Pairing {
             return LiveOffice(try OfficeConnection(address: address.absoluteString, name: link.name,
                                                    pass: .paired(key: key, fingerprint: link.fingerprint)))
         }
+        if stranger { throw ConnectionProblem.wrongComputer }
         throw ConnectionProblem.failed("Can't reach your computer. Check that this phone is on the same Wi-Fi.")
     }
 }
