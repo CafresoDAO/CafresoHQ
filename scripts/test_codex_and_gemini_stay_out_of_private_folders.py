@@ -50,11 +50,13 @@ def make_home(root):
     return home
 
 
-def fake(root, name, version):
-    """A command line that answers --version and writes down how it was run."""
+def fake(root, name, version, sandbox=0):
+    """A command line that answers --version, says whether its sandbox works
+    here, and writes down how it was run."""
     f = root / name
     f.write_text(f'#!/bin/sh\n[ "$1" = --version ] && echo "{name} {version}" && exit 0\n'
-                 f'printf "%s\\n" "$@" > "{f}.args"\ncat >/dev/null\necho done\n')
+                 f'[ "$1" = sandbox ] && exit {sandbox}\n'
+                 f'printf "%s\\n" "$@" > "{f}.args"\ncat >"{f}.asked"\necho done\n')
     f.chmod(0o755)
     return f
 
@@ -92,6 +94,13 @@ def how_they_start(root, home):
     sent = (root / 'codex.args').read_text()
     check('the driver starts Codex with it', 'permissions.cafresohq' in sent and 'workspace-write' not in sent)
 
+    drv.binary_override = str(fake(root, 'codex-bare', '0.179.0', sandbox=1))
+    run(drv, {'cwd': str(job), 'prompt': 'hi'})
+    sent, asked = (root / 'codex-bare.args').read_text(), (root / 'codex-bare.asked').read_text()
+    check('where its sandbox cannot start it gets no shell and no files',
+          'features.shell_tool=false' in sent and 'read-only' in sent and 'permissions.' not in sent, sent)
+    check('and is told, so it can say so', 'cannot run commands' in asked and asked.endswith('hi'), asked)
+
     drv.binary_override = str(fake(root, 'codex-old', '0.121.0'))
     try:
         drv.start_task({'cwd': str(job), 'prompt': 'hi'})
@@ -102,6 +111,22 @@ def how_they_start(root, home):
     check('and one that refuses the profile is explained',
           'too old' in base.explain_failure('Codex', 'Error loading config.toml: data did not match any variant '
                                             'of untagged enum FilesystemPermissionToml\nin `permissions`', 1))
+
+    # What Windows' own icacls says, as seen on Windows Server 2025.
+    for says, open_, what in (
+            (r'C:\Users\a\Documents PC\CodexSandboxUsers:(OI)(CI)(RX)', True, "after the person's own Codex has run"),
+            (r'C:\Users\a\job PC\CodexSandboxUsers:(OI)(CI)(M)', False, 'after a job of ours'),
+            (r'C:\Users\a\.ssh PC\CodexSandboxUsers:(I)(DENY)(R)', False, 'where it is refused'),
+            ('', True, 'when icacls says nothing')):
+        (root / 'says').write_text(says)
+        fake_ = root / 'bin-icacls' / 'icacls'
+        fake_.parent.mkdir(exist_ok=True)
+        fake_.write_text(f'#!/bin/sh\ncase "$1" in *"*") cat {root}/says;; *) echo PC;; esac\n')
+        fake_.chmod(0o755)
+        was, os.environ['PATH'] = os.environ['PATH'], f"{fake_.parent}{os.pathsep}{os.environ['PATH']}"
+        check(f"Windows, {what}: {'no hands' if open_ else 'it may work'}", codex._windows_left_open(job) is open_)
+        os.environ['PATH'] = was
+    check('Windows, a job on the whole home folder: no hands', codex._windows_left_open(home) is True)
 
     print('Gemini')
     drv = gemini_cli.GeminiCliDriver()
@@ -201,7 +226,7 @@ def the_real_one(bin_, home):
 
 def main():
     if sys.platform == 'win32':
-        print('  skip: Windows keeps the older sandbox (drivers/codex.py)')
+        print('  skip: these are Linux and Mac rules')
         return 0
     real = os.environ.get('CAFRESOHQ_TEST_CODEX') or shutil.which('codex')
     with tempfile.TemporaryDirectory(prefix='cafresohq-hold-', dir=os.path.expanduser('~')) as d:

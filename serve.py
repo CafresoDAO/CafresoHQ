@@ -1553,7 +1553,8 @@ def _work_drop_approval(aid):
 import workbench as _workbench
 _bench = _workbench.Bench(_runs.store, _drivers.get, _within_allowed_dirs, _work_home,
                           lambda payload: _new_approval(payload), _work_drop_approval,
-                          lambda: list(_cafresohq_allowed_tools), _runs_busy)
+                          lambda: list(_cafresohq_allowed_tools), _runs_busy,
+                          lambda agent, cwd: _computer_for_cli(agent, cwd))
 
 
 # ---- Ai Cafreso Search — network worker (EXTRACTED) -------------------------

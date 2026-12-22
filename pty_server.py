@@ -993,6 +993,8 @@ def _terminal_stream(self):
             held = codex.sandbox_args(bin_, str(cwd_path))
         except DriverError as e:
             return self._send_json(e.status, {'error': str(e)})
+        if held == codex.NO_HANDS:
+            prompt = codex.NO_HANDS_NOTE + '\n\n' + prompt
 
         if byok_codex and not agent_env.get('OPENAI_API_KEY', '').strip():
             agent_env['OPENAI_API_KEY'] = byok_codex

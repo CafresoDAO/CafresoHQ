@@ -97,14 +97,14 @@ Foundry and Bitcoin Core, and `run_as_root` can run local chains with them.
 ## How a brain reaches it
 
 - **Any brain:** the `[COMPUTER: tool]` marker, for coworkers with computer access.
-- **Claude Code:** the office passes `os_mcp.py` and turns Claude's own file and shell tools off.
+- **Claude Code and Codex:** the office passes `os_mcp.py` and turns their own file and shell tools off.
 - **Anything else with MCP:** run `python3 os_mcp.py` with `CAFRESOHQ_HQ_URL`, and `CAFRESOHQ_API_KEY` if there is one.
 - **HTTP:** `POST /os/call {tool, args, agent, cwd}`, then `GET /os/result?id=` while it says `pending`.
 
 ## Limits worth knowing
 
-- **Codex and Gemini still use their own tools.** Codex has its own sandbox, which can read the
-  whole home folder. Gemini runs with no sandbox. Neither goes through these rules yet.
+- **Gemini still uses its own tools.** It edits files in its folder, has no shell, and does not go
+  through these rules yet.
 - A command can see that a path exists, change the mode or date of a file its account owns, and
   use processor, memory and disk until its time is up.
 - Where the kernel refuses new namespaces and is older than 6.12, a command can stop other programs

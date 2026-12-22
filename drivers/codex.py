@@ -60,6 +60,21 @@ def _program_folder(bin_):
     return next((d for d in real.parents if d.name == '@openai'), real.parent)
 
 
+# For a machine where Codex cannot build its sandbox: a locked-down container,
+# or Windows before its one-time setup. It can still talk; it has no shell and
+# cannot change or open a file.
+NO_HANDS = ['--sandbox', 'read-only', '-c', 'features.shell_tool=false',
+            '-c', 'features.unified_exec=false', '-c', 'features.view_image=false']
+NO_HANDS_NOTE = 'You cannot run commands or open or change files on this machine: Codex could not ' \
+    'start its sandbox here. If the job needs that, say so plainly.'
+if sys.platform == 'win32':
+    NO_HANDS_NOTE += (' The usual reasons, to pass on: its one-time setup may not have been run: '
+                      '`codex sandbox setup --elevated --current-user`, in a terminal opened as administrator; '
+                      'or the job\'s folder is their whole home folder, and a smaller one would work; '
+                      'or their own Codex has already given its commands everything in the home folder, and '
+                      'this office does not run commands that way, so another AI can do the job.')
+
+
 def sandbox_args(bin_, cwd, add_dirs=(), read_only=False):
     """The arguments that hold one `codex exec` to its job's folder.
 
@@ -67,21 +82,63 @@ def sandbox_args(bin_, cwd, add_dirs=(), read_only=False):
     whole disk, sign-ins and keys included. This is a permission profile of our
     own instead: nothing can be read except the job's folders and the programs
     a command needs. With read_only it can look at those folders and change
-    nothing but the temp folder.
+    nothing but the temp folder. Where Codex cannot hold a command to that,
+    NO_HANDS.
 
-    Raises DriverError when this codex is too old to hold to it. On Windows it
-    is still workspace-write: Codex documents that its Windows sandbox cannot
-    always enforce reads, and we have not tried it there.
+    Raises DriverError when this codex is too old for either.
     """
-    if sys.platform == 'win32':
-        args = ['--sandbox', 'read-only' if read_only else 'workspace-write']
-        for d in add_dirs:
-            args += ['--add-dir', str(d)]
-        return args
     version = _version(bin_)
     if version and version < MIN_VERSION:
         raise DriverError(TOO_OLD, status=503)
+    args = _profile(bin_, cwd, add_dirs, read_only)
+    # Asking is the only sure way to know: the kernel, a container's rules and
+    # Windows' setup all have a say. It takes under a tenth of a second.
+    nothing = ['cmd', '/c', 'exit'] if sys.platform == 'win32' else ['true']
+    try:
+        ok = not (sys.platform == 'win32' and _windows_left_open(cwd, *add_dirs)) and \
+            subprocess.run([bin_, 'sandbox', *args, '--', *nothing], cwd=cwd, timeout=30,
+                           stdin=subprocess.DEVNULL, capture_output=True).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        ok = False
+    return args if ok else list(NO_HANDS)
 
+
+def computer_args(computer):
+    """The office's computer tools (os_mcp.py) in place of Codex's own hands:
+    the same machine, in the office's sandbox and behind the office's questions."""
+    q = json.dumps
+    table = ', '.join([f'command = {q(computer["command"])}',
+                       'args = [%s]' % ', '.join(map(q, computer['args'])),
+                       'env = {%s}' % ', '.join(f'{k} = {q(v)}' for k, v in computer['env'].items()),
+                       # Named, not written out: a command line can be read by others.
+                       'env_vars = ["CAFRESOHQ_API_KEY"]',
+                       'required = true', 'startup_timeout_sec = 30',
+                       'tool_timeout_sec = 2400',       # a person may take half an hour to answer
+                       'default_tools_approval_mode = "approve"'])
+    return [*NO_HANDS, '-c', 'mcp_servers.cafreso-computer = {%s}' % table]
+
+
+def _windows_left_open(*folders):
+    """Whether Windows would let Codex's commands read the person's folders
+    whatever we ask. Codex's own way in is a standing permission on the folder
+    itself, which Windows puts before a refusal further up. The person's own
+    Codex takes one for each folder in the home folder the first time it runs a
+    command in this sandbox; a job on the whole home folder would take it too."""
+    home = pathlib.Path.home()
+    if any(f == home or f in home.parents for f in (pathlib.Path(d).resolve() for d in folders)):
+        return True
+    for where, given in ((home, 'RX|R|M|F'), (home / '*', 'RX|R|F')):
+        try:
+            out = subprocess.run(['icacls', str(where), '/C'], timeout=30, stdin=subprocess.DEVNULL,
+                                 capture_output=True, text=True, errors='replace').stdout
+        except (OSError, subprocess.SubprocessError):
+            return True
+        if not out or re.search(r'CodexSandboxUsers:(?:\(OI\)|\(CI\))*\((?:%s)\)' % given, out):
+            return True
+    return False
+
+
+def _profile(bin_, cwd, add_dirs, read_only):
     home = pathlib.Path.home()
     folders = [pathlib.Path(d).resolve() for d in (cwd, *add_dirs)]
     fs = {':root': 'deny', ':minimal': 'read', ':tmpdir': 'write', ':slash_tmp': 'write'}
@@ -96,6 +153,11 @@ def sandbox_args(bin_, cwd, add_dirs=(), read_only=False):
     for d in reads:
         if d.exists() and d != home and d not in home.parents:
             fs[str(d)] = 'read'
+    if sys.platform == 'win32':
+        # Windows' sandbox cannot refuse the whole disk and hand parts of it
+        # back, so there the home folder is what is shut. Tools kept inside it
+        # do not run, and files outside it (another drive, say) can be read.
+        fs = {':root': 'read', ':tmpdir': 'write', str(home): 'deny'}
     # A job given the whole home folder still does not get what is hidden in
     # it: sign-ins, keys and browser profiles.
     if any(f == home.resolve() or f in home.resolve().parents for f in folders):
@@ -105,11 +167,17 @@ def sandbox_args(bin_, cwd, add_dirs=(), read_only=False):
     work = 'read' if read_only else 'write'
     for f in folders[1:]:
         fs[str(f)] = work
-    q = json.dumps      # a JSON string is a TOML string
+
+    def q(text):
+        # A JSON string is a TOML string. On Windows codex is a .cmd file, and
+        # cmd.exe mangles double quotes, so there TOML's other quote is used.
+        return f"'{text}'" if sys.platform == 'win32' and "'" not in text else json.dumps(text)
     rules = ', '.join([f'{q(k)} = {q(v)}' for k, v in fs.items()]
-                      + ['":workspace_roots" = {"." = %s}' % q(work)])
+                      + ['%s = {%s = %s}' % (q(':workspace_roots'), q('.'), q(work))])
+    # Of Windows' own kinds of sandbox, only this one can refuse a read.
+    windows = ['-c', "windows.sandbox = 'elevated'"] if sys.platform == 'win32' else []
     return ['-c', 'permissions.cafresohq = {filesystem = {%s}}' % rules,
-            '-c', 'default_permissions = "cafresohq"']
+            '-c', 'default_permissions = %s' % q('cafresohq'), *windows]
 
 
 def _content_text(value):
@@ -281,16 +349,20 @@ class CodexDriver(Driver):
         # codex exec has no --append-system-prompt; the system text rides in
         # front of the prompt.
         system = (task.get('system') or '').strip()
+        computer = task.get('computer')
+        # addDirs are passed verbatim — the host sends the extra dirs beyond
+        # the cwd's own root (matching the old /codex/stream behavior).
+        held = (computer_args(computer) if computer else
+                sandbox_args(bin_, cwd, task.get('addDirs') or [], bool(task.get('readOnly'))))
+        if held == NO_HANDS:
+            system = (system + '\n\n' + NO_HANDS_NOTE).strip()
         if system:
             prompt = system + '\n\n' + prompt
 
         cmd = [bin_, 'exec',
                '--json',
                '--skip-git-repo-check',
-               '-C', cwd]
-        # addDirs are passed verbatim — the host sends the extra dirs beyond
-        # the cwd's own root (matching the old /codex/stream behavior).
-        cmd += sandbox_args(bin_, cwd, task.get('addDirs') or [], bool(task.get('readOnly')))
+               '-C', cwd, *held]
         # Codex talks directly to OpenAI (default provider).
         cmd += ['-c', 'model_provider="openai"']
         cmd += ['--model', (task.get('model') or '').strip() or self.DEFAULT_MODEL]
@@ -403,7 +475,13 @@ class CodexDriver(Driver):
                 elif t in ('item.updated', 'item.completed'):
                     item = ev.get('item') or {}
                     item_type = item.get('type', '')
-                    if item_type == 'error':
+                    if item_type == 'mcp_tool_call' and t == 'item.completed':
+                        emitted = True
+                        call = str(item.get('id') or '')
+                        yield ev_tool_call(call, item.get('tool') or 'tool', item.get('arguments') or {})
+                        yield ev_tool_result(call, item.get('status') != 'failed', _content_text(
+                            (item.get('result') or {}).get('content') or (item.get('error') or {}).get('message'))[:2000])
+                    elif item_type == 'error':
                         msg = item.get('message') or item.get('text') or json.dumps(item)
                         # The cloud-requirements approval_policy downgrade
                         # notice always fires for `codex exec` and the run

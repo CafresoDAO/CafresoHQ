@@ -749,10 +749,11 @@ class Bench(object):
     touch() -> the office is busy (a hosted one is not stopped as idle)
     """
 
-    def __init__(self, store, get_driver, allowed, home, new_approval, drop_approval, cli_tools, touch):
+    def __init__(self, store, get_driver, allowed, home, new_approval, drop_approval, cli_tools, touch,
+                 computer=lambda agent, cwd: None):
         self.store, self.get_driver, self.allowed, self.home = store, get_driver, allowed, home
         self.new_approval, self.drop_approval = new_approval, drop_approval
-        self.cli_tools, self.touch = cli_tools, touch
+        self.cli_tools, self.touch, self.computer = cli_tools, touch, computer
         self._lock = threading.Lock()
         self._live = {}         # id -> {stop, hold, cwd, access, partial, driver, handle}
 
@@ -1132,6 +1133,10 @@ class Bench(object):
         names = [t for t in self.cli_tools() if t != 'Bash' and (not look or t in ('Read', 'Glob', 'Grep'))]
         task = {'system': system, 'model': model, 'cwd': job['cwd'], 'tools': names, 'addDirs': [job['cwd']],
                 'readOnly': look, 'agentName': drv.MANIFEST['displayName']}
+        if drv.MANIFEST['id'] == 'codex' and not look:
+            # In Cafreso Linux Codex cannot build its own sandbox. The office's
+            # computer tools do its work there, and ask in the approval tray.
+            task['computer'] = self.computer(drv.MANIFEST['displayName'], job['cwd'])
         if len(messages) > 1:
             task['messages'] = messages
         else:
