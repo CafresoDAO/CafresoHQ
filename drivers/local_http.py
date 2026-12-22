@@ -7,11 +7,16 @@ streaming client here. The raw same-origin relays in serve.py's ROUTES table
 drivers are the contract-native path (`POST /agent/stream`) and — step 4 —
 what night_runner's private HTTP client folds into.
 
-Plain chat backends: no tool loop, no workspace. capabilities.tools=False, so
-hosts never route elevated tasks here.
+Two roads through this file. `start_task`/`events` is plain chat: no tools, no
+workspace, which is why capabilities.tools stays False and an elevated chat
+task is never routed here. `converse` is one turn WITH tools offered, for the
+office's own agent loop (workbench.py), which owns the folder, the approvals
+and the tools themselves. The model only ever asks; the office acts.
 """
 import json
 import os
+import re
+import socket
 import sys
 import urllib.error
 import urllib.request
@@ -105,11 +110,31 @@ class OpenAICompatDriver(Driver):
         return ''
 
     # ── lifecycle ───────────────────────────────────────────────────────────
+    def list_models(self):
+        """Every chat model this backend will name for us, [] when it will not."""
+        base = self.base_url()
+        if not base:
+            return []
+        try:
+            req = urllib.request.Request(base + '/models', headers=self._headers(json_body=False))
+            with urllib.request.urlopen(req, timeout=8) as r:
+                rows = json.loads(r.read(8 << 20).decode('utf-8', 'replace')).get('data')
+        except Exception:
+            return []
+        ids = [str(m.get('id')) for m in (rows or []) if isinstance(m, dict) and m.get('id')]
+        # Google spells its ids "models/gemini-…" in the list and without the
+        # prefix everywhere else.
+        ids = [i[7:] if i.startswith('models/') else i for i in ids]
+        return [i for i in ids if not _NOT_CHAT.search(i)][:600]
+
     def detect(self, probe_version=False):
         base = self.base_url()
         reachable = False
         models = None   # None = not asked, or it would not say
-        if base and probe_version:
+        key = self.api_key()
+        needs_key = self.MANIFEST.get('authMode') == 'api-key'
+        # No key, no question: a service nobody connected hears nothing from us.
+        if base and probe_version and (key or not needs_key):
             # /models is the cheapest universal liveness probe. Only on the
             # explicit probe — detect() runs on every /agent/drivers call and
             # a down daemon would otherwise add a timeout per page load.
@@ -122,8 +147,6 @@ class OpenAICompatDriver(Driver):
                         models = self._model_ids(r)
             except Exception:
                 reachable = False
-        key = self.api_key()
-        needs_key = self.MANIFEST.get('authMode') == 'api-key'
         return {'installed': bool(base), 'authenticated': bool(key) if needs_key else True,
                 'auth': 'api-key' if key else ('' if needs_key else 'local-daemon'),
                 'version': 'reachable' if reachable else '', 'detail': base,
@@ -336,6 +359,195 @@ class OpenAICompatDriver(Driver):
                 pass
 
 
+    # ── one turn with tools (workbench.py) ───────────────────────────────────
+    def converse(self, messages, model='', tools=None, on_text=None, hold=None):
+        """Ask once, offering `tools` (OpenAI function schemas).
+
+        → {'text', 'toolCalls': [...], 'inTokens', 'outTokens', 'finish'}.
+        toolCalls keep every field the backend sent (Gemini signs its calls and
+        wants the signature back), so the caller returns them untouched.
+        `hold` is a dict the caller keeps; `hang_up(hold)` ends a turn early.
+
+        Raises ToolsUnsupported when this model cannot take tools at all, so
+        the caller can fall back to asking in plain text."""
+        base = self.base_url()
+        if not base:
+            raise DriverError('that brain has no address yet — add it in Settings', status=503)
+        if self.MANIFEST.get('authMode') == 'api-key' and not self.api_key():
+            raise DriverError('that brain has no key yet — add it in Settings', status=503)
+        body = {'model': (model or '').strip() or self.DEFAULT_MODEL,
+                'messages': messages, 'stream': True,
+                'stream_options': {'include_usage': True}}
+        if tools:
+            body['tools'] = tools
+        try:
+            resp = self._open_turn(base, body)
+        except _Rejected as e:
+            if not tools:
+                raise DriverError(_upstream_refusal(e.code), status=502, upstream=e.code)
+            if _TOOLS_REFUSED.search(e.body):
+                raise ToolsUnsupported()
+            raise DriverError(_upstream_refusal(e.code), status=502, upstream=e.code)
+        if hold is not None:
+            hold['resp'] = resp
+        try:
+            return self._read_turn(resp, on_text)
+        finally:
+            try:
+                resp.close()
+            except Exception:
+                pass
+
+    def _open_turn(self, base, body):
+        for attempt in (0, 1):
+            req = urllib.request.Request(base + '/chat/completions', data=json.dumps(body).encode('utf-8'),
+                                         method='POST', headers=self._headers())
+            try:
+                return urllib.request.urlopen(req, timeout=self.CONNECT_TIMEOUT)
+            except urllib.error.HTTPError as e:
+                try:
+                    detail = e.read(4000).decode('utf-8', 'replace')
+                except Exception:
+                    detail = ''
+                _log_upstream(self.MANIFEST['id'], e.code, detail or e.reason, self.api_key())
+                if attempt == 0 and e.code in (400, 422) and 'stream_options' in detail:
+                    body = {k: v for k, v in body.items() if k != 'stream_options'}
+                    continue
+                if e.code in (400, 404, 422):
+                    raise _Rejected(e.code, detail)
+                try:
+                    wait = min(float(e.headers.get('Retry-After')), 30.0)
+                except (TypeError, ValueError, AttributeError):
+                    wait = None
+                raise DriverError(_upstream_refusal(e.code), status=502, upstream=e.code, retry_after=wait)
+            except (urllib.error.URLError, TimeoutError, OSError) as e:
+                _log_upstream(self.MANIFEST['id'], 'unreachable', '%s: %s' % (base, e), self.api_key())
+                raise DriverError('that brain is not answering — check it is running', status=502)
+
+    def _read_turn(self, resp, on_text):
+        text, calls, order = [], {}, []
+        usage = {}
+        finish = ''
+
+        def add_call(tc, i):
+            """Tool calls arrive in pieces, matched by index. A backend that
+            leaves the index out sends each call whole, matched by its id."""
+            key = tc.get('index')
+            if key is None:
+                key = tc.get('id') or (order[-1] if order and not (tc.get('function') or {}).get('name') else 'n%d' % len(order))
+            if key not in calls:
+                calls[key] = {'id': '', 'type': 'function', 'function': {'name': '', 'arguments': ''}}
+                order.append(key)
+            c = calls[key]
+            for k, v in tc.items():
+                if k not in ('index', 'function', 'id', 'type') and v:
+                    c[k] = v
+            c['id'] = c['id'] or tc.get('id') or ''
+            fn = tc.get('function') or {}
+            if fn.get('name') and not c['function']['name']:
+                c['function']['name'] = fn['name']
+            args = fn.get('arguments')
+            if args:
+                c['function']['arguments'] += args if isinstance(args, str) else json.dumps(args)
+
+        def take(chunk):
+            nonlocal usage, finish
+            if chunk.get('usage'):
+                usage = chunk['usage']
+            for choice in (chunk.get('choices') or []):
+                d = choice.get('delta') or choice.get('message') or {}
+                t = d.get('content')
+                if isinstance(t, list):
+                    t = ''.join(p.get('text') or '' for p in t if isinstance(p, dict))
+                if t:
+                    text.append(t)
+                    if on_text:
+                        on_text(t)
+                for i, tc in enumerate(d.get('tool_calls') or []):
+                    if isinstance(tc, dict):
+                        add_call(tc, i)
+                finish = choice.get('finish_reason') or finish
+
+        try:
+            if 'text/event-stream' not in (resp.headers.get('Content-Type') or '').lower():
+                raw = resp.read(32 << 20).decode('utf-8', 'replace').strip()
+                if raw.startswith('{'):
+                    doc = json.loads(raw)
+                    err = self._frame_error(doc)
+                    if err:
+                        raise DriverError(self._said(err), status=502)
+                    take(doc)
+                    lines = []
+                else:
+                    lines = raw.splitlines()
+            else:
+                lines = resp
+            for raw in lines:
+                line = (raw.decode('utf-8', 'replace') if isinstance(raw, bytes) else raw).strip()
+                if not line.startswith('data:'):
+                    continue
+                payload = line[5:].strip()
+                if payload == '[DONE]':
+                    break
+                try:
+                    chunk = json.loads(payload)
+                except ValueError:
+                    continue
+                if not isinstance(chunk, dict):
+                    continue
+                err = self._frame_error(chunk)
+                if err:
+                    if _TOOLS_REFUSED.search(err):
+                        raise ToolsUnsupported()
+                    raise DriverError(self._said(err), status=502)
+                take(chunk)
+        except (TimeoutError, OSError, ValueError, AttributeError) as e:
+            _log_upstream(self.MANIFEST['id'], 'stream dropped', str(e), self.api_key())
+            raise DriverError('the reply stopped part-way — ask again', status=502, upstream=503)
+        out = [calls[k] for k in order if calls[k]['function']['name']]
+        for n, c in enumerate(out):
+            c['id'] = c['id'] or 'call_%d' % n
+        return {'text': ''.join(text), 'toolCalls': out, 'finish': finish,
+                'inTokens': int(usage.get('prompt_tokens') or 0),
+                'outTokens': int(usage.get('completion_tokens') or 0)}
+
+    def _said(self, err):
+        """The backend's own sentence, with the key we hold taken out of it."""
+        k = (self.api_key() or '').strip()
+        if len(k) >= 8:
+            err = err.replace(k, '<redacted>')
+        return "%s: %s" % (self.MANIFEST['displayName'], err)
+
+
+class ToolsUnsupported(Exception):
+    """This model takes no tool list. The job can still be done in plain text."""
+
+
+class _Rejected(Exception):
+    def __init__(self, code, body):
+        super().__init__(code)
+        self.code, self.body = code, body or ''
+
+
+# "registry.ollama.ai/… does not support tools", "No endpoints found that
+# support tool use", "`tools` is not supported by this model" …
+_TOOLS_REFUSED = re.compile(r'(tool|function.?call)[^\n]{0,80}(not|n.t|un)[ -]?(be )?(support|allow|available|enabled)'
+                            r'|(not|n.t) support[^\n]{0,40}(tool|function)|no endpoints[^\n]{0,60}tool'
+                            r'|enable-auto-tool-choice', re.I)
+_NOT_CHAT = re.compile(r'embed|whisper|tts|dall-e|moderation|transcri|rerank|imagen|image|veo-|audio|realtime'
+                       r'|guard|sora|aqa|computer-use|babbage|davinci', re.I)
+
+
+def hang_up(hold):
+    """End a turn that is still being read, from another thread. Closing the
+    response would wait for the reader; shutting its socket makes it return."""
+    resp = (hold or {}).get('resp')
+    try:
+        resp.fp.raw._sock.shutdown(socket.SHUT_RDWR)
+    except Exception:
+        pass
+
+
 def _cloud_key(env_var):
     """A cloud provider's key: this process's env, else the one the boss saved
     (~/.hermes/.env). Without the second half a coworker on a saved key worked
@@ -432,6 +644,8 @@ class GroqDriver(OpenAICompatDriver):
         'costHint': 'metered',
     }
 
+    DEFAULT_MODEL = 'llama-3.3-70b-versatile'     # same as hermes.PROVIDERS
+
     def base_url(self):
         return self._base_override or 'https://api.groq.com/openai/v1'
 
@@ -455,6 +669,8 @@ class GeminiDriver(OpenAICompatDriver):
         'costHint': 'metered',
     }
 
+    DEFAULT_MODEL = 'gemini-2.5-flash'            # same as hermes.PROVIDERS
+
     def base_url(self):
         # The exact URL night_runner's _PROVIDER_ENDPOINTS uses — bootstrap
         # writers disagree on /v1beta vs /v1beta/openai, so this is pinned
@@ -465,3 +681,92 @@ class GeminiDriver(OpenAICompatDriver):
         return (self._key_override
                 or _cloud_key('GOOGLE_API_KEY')
                 or os.environ.get('GEMINI_API_KEY', '').strip())
+
+
+class OpenAIDriver(OpenAICompatDriver):
+    """OpenAI by API key. (A ChatGPT plan goes through the Codex driver.)
+
+    The office's own key is kept under a CAFRESOHQ_ name, never OPENAI_API_KEY:
+    exporting that one would quietly move a signed-in Codex off the member's
+    plan and onto metered billing. An operator who set it themselves is read."""
+    MANIFEST = {
+        'id': 'openai',
+        'displayName': 'OpenAI',
+        'sprite': 'coworker-cloud',
+        'kind': 'http',
+        'authMode': 'api-key',
+        'models': [],
+        'capabilities': {'streaming': True, 'tools': False,
+                         'artifacts': False, 'workspaces': False},
+        'costHint': 'metered',
+    }
+
+    def base_url(self):
+        return self._base_override or 'https://api.openai.com/v1'
+
+    def api_key(self):
+        return (self._key_override or _cloud_key('CAFRESOHQ_OPENAI_KEY')
+                or os.environ.get('OPENAI_API_KEY', '').strip())
+
+
+class AnthropicDriver(OpenAICompatDriver):
+    """Claude by API key, through Anthropic's OpenAI-compatible surface
+    (platform.claude.com/docs → OpenAI SDK compatibility). Tools, streaming and
+    usage are all supported there; prompt caching is not. A Claude plan goes
+    through the claude-code driver, and for the same reason as OpenAIDriver the
+    office's key is not kept as ANTHROPIC_API_KEY."""
+    MANIFEST = {
+        'id': 'anthropic-api',
+        'displayName': 'Claude (API)',
+        'sprite': 'coworker-cloud',
+        'kind': 'http',
+        'authMode': 'api-key',
+        'models': [],
+        'capabilities': {'streaming': True, 'tools': False,
+                         'artifacts': False, 'workspaces': False},
+        'costHint': 'metered',
+    }
+    DEFAULT_MODEL = 'claude-sonnet-5-6'
+
+    def base_url(self):
+        return self._base_override or 'https://api.anthropic.com/v1'
+
+    def api_key(self):
+        return (self._key_override or _cloud_key('CAFRESOHQ_ANTHROPIC_KEY')
+                or os.environ.get('ANTHROPIC_API_KEY', '').strip())
+
+    def _headers(self, json_body=True):
+        h = super()._headers(json_body)
+        # The model list is the native endpoint, which reads these instead.
+        if not json_body and self.api_key():
+            h.pop('Authorization', None)
+            h['x-api-key'] = self.api_key()
+            h['anthropic-version'] = '2023-06-01'
+        return h
+
+
+class CustomDriver(OpenAICompatDriver):
+    """Any other OpenAI-compatible address: vLLM, llama.cpp, Mistral, DeepSeek,
+    Together, a company gateway. The host validates the address before saving."""
+    MANIFEST = {
+        'id': 'custom',
+        'displayName': 'Another AI',
+        'sprite': 'coworker-cloud',
+        'kind': 'http',
+        'authMode': 'custom',
+        'models': [],
+        'capabilities': {'streaming': True, 'tools': False,
+                         'artifacts': False, 'workspaces': False},
+        'costHint': 'metered',
+    }
+
+    def base_url(self):
+        return (self._base_override or _cloud_key('CAFRESOHQ_CUSTOM_URL')).rstrip('/')
+
+    def api_key(self):
+        return self._key_override or _cloud_key('CAFRESOHQ_CUSTOM_KEY')
+
+    def detect(self, probe_version=False):
+        d = super().detect(probe_version)
+        d['authenticated'] = bool(self.base_url())
+        return d

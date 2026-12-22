@@ -60,20 +60,21 @@ def _program_folder(bin_):
     return next((d for d in real.parents if d.name == '@openai'), real.parent)
 
 
-def sandbox_args(bin_, cwd, add_dirs=()):
+def sandbox_args(bin_, cwd, add_dirs=(), read_only=False):
     """The arguments that hold one `codex exec` to its job's folder.
 
     `--sandbox workspace-write` limits writes but lets a command read the
     whole disk, sign-ins and keys included. This is a permission profile of our
     own instead: nothing can be read except the job's folders and the programs
-    a command needs.
+    a command needs. With read_only it can look at those folders and change
+    nothing but the temp folder.
 
     Raises DriverError when this codex is too old to hold to it. On Windows it
     is still workspace-write: Codex documents that its Windows sandbox cannot
     always enforce reads, and we have not tried it there.
     """
     if sys.platform == 'win32':
-        args = ['--sandbox', 'workspace-write']
+        args = ['--sandbox', 'read-only' if read_only else 'workspace-write']
         for d in add_dirs:
             args += ['--add-dir', str(d)]
         return args
@@ -101,11 +102,12 @@ def sandbox_args(bin_, cwd, add_dirs=()):
         for d in home.iterdir():
             if (d.name.startswith('.') or d.name == 'Library') and str(d) not in fs:
                 fs[str(d)] = 'deny'
+    work = 'read' if read_only else 'write'
     for f in folders[1:]:
-        fs[str(f)] = 'write'
+        fs[str(f)] = work
     q = json.dumps      # a JSON string is a TOML string
     rules = ', '.join([f'{q(k)} = {q(v)}' for k, v in fs.items()]
-                      + ['":workspace_roots" = {"." = "write"}'])
+                      + ['":workspace_roots" = {"." = %s}' % q(work)])
     return ['-c', 'permissions.cafresohq = {filesystem = {%s}}' % rules,
             '-c', 'default_permissions = "cafresohq"']
 
@@ -288,7 +290,7 @@ class CodexDriver(Driver):
                '-C', cwd]
         # addDirs are passed verbatim — the host sends the extra dirs beyond
         # the cwd's own root (matching the old /codex/stream behavior).
-        cmd += sandbox_args(bin_, cwd, task.get('addDirs') or [])
+        cmd += sandbox_args(bin_, cwd, task.get('addDirs') or [], bool(task.get('readOnly')))
         # Codex talks directly to OpenAI (default provider).
         cmd += ['-c', 'model_provider="openai"']
         cmd += ['--model', (task.get('model') or '').strip() or self.DEFAULT_MODEL]

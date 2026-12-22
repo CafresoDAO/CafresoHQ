@@ -178,6 +178,8 @@ class Driver:
       cwd         str   — working dir, ALREADY validated by the host
       tools       list  — allowed tool names; empty/absent = tools disabled
       addDirs     list  — dirs the agent may touch, ALREADY validated
+      readOnly    bool  — look, change nothing. A driver that cannot promise
+                          that must refuse the task.
       computer    dict  — {command, args, env} of the office's MCP server for
                           this machine (os_mcp.py). A driver that honors it
                           turns its runtime's own file and shell tools OFF.

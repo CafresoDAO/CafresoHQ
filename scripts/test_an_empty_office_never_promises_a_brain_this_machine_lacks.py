@@ -293,6 +293,10 @@ def measure(label, drivers, expect, forbid):
         ws.call('Page.navigate', {'url': url})
         T.wait_for(ws, "!document.getElementById('cafreso-boot')", 45,
                    'the app to mount and the boot splash to clear')
+        # The office opens on Home; the alarm is the floor's.
+        T.wait_for(ws, "!!document.querySelector('.hm-box')", 30, 'Home to open')
+        T.evaluate(ws, "(() => { [...document.querySelectorAll('.rail nav a')]"
+                       ".find(a => /Office/.test(a.textContent)).click(); return 1; })()")
         # The alarm is the point: an office with nothing configured and
         # nobody hired must be showing it at all.
         T.wait_for(

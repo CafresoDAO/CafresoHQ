@@ -398,6 +398,9 @@ function hasUsableKey(s) {
     case 'gemini':      // Gemini CLI, Groq, Gemini-API and a per-agent-pinned OpenRouter
     case 'groq':        // coworker (modals/hire.jsx's FRONT_DESK cloud cards) are only ever
     case 'gemini-api':  // offered once the server reports det.authenticated — nothing left
+    case 'openai':
+    case 'anthropic-api':
+    case 'custom':
     case 'openrouter': return true;  // to check client-side. 'openrouter' HERE is always the
                         // per-agent model prefix, never the global Brain selector (it has no
                         // "openrouter" option), so this can't shadow the s.openrouterKey
@@ -1458,7 +1461,7 @@ async function streamAgentContract(driver, label, { system, messages, model, max
    back to whatever provider the user picked in Settings. */
 function parseModelId(id) {
   if (!id) return { provider: null, model: null };
-  for (const p of ['hermes:', 'anthropic:', 'lmstudio:', 'ollama:', 'claudecode:', 'cafresohq:', 'codex:', 'google:', 'openrouter:', 'groq:', 'gemini-api:', 'gemini:']) {
+  for (const p of ['hermes:', 'anthropic:', 'lmstudio:', 'ollama:', 'claudecode:', 'cafresohq:', 'codex:', 'google:', 'openrouter:', 'groq:', 'gemini-api:', 'gemini:', 'openai:', 'anthropic-api:', 'custom:']) {
     if (id.startsWith(p)) return { provider: p.slice(0, -1), model: id.slice(p.length) };
   }
   return { provider: null, model: id };
@@ -1507,6 +1510,9 @@ async function stream(opts) {
   if (provider === 'openrouter') return streamAgentContract('openrouter', 'OpenRouter', next);
   if (provider === 'groq')       return streamAgentContract('groq', 'Groq', next);
   if (provider === 'gemini-api') return streamAgentContract('gemini-api', 'Gemini', next);
+  if (provider === 'openai')     return streamAgentContract('openai', 'OpenAI', next);
+  if (provider === 'anthropic-api') return streamAgentContract('anthropic-api', 'Claude', next);
+  if (provider === 'custom')     return streamAgentContract('custom', 'Your AI', next);
   if (provider === 'gemini')     return streamAgentContract('gemini', 'Gemini', next);
   return streamLMStudio(next);
 }
@@ -1912,6 +1918,17 @@ async function localModelOptions() {
           options: [{ id: `${id}:${model}`, label: tagTier(model, model) }],
         });
       }
+    }
+    /* Connected on Home. No model of theirs is named here: each is asked what
+       it has, because a name typed into this file goes stale. */
+    const NEWER = { openai: 'OpenAI', 'anthropic-api': 'Claude (API key)', custom: 'Another AI' };
+    for (const id of Object.keys(NEWER)) {
+      const det = cloudDriver(id);
+      if (!det || !det.authenticated) continue;
+      const r = await fetch(_API_BASE + '/agent/models?driver=' + id);
+      const models = r.ok ? ((await r.json()).models || []) : [];
+      if (models.length) groups.push({ label: NEWER[id], provider: id,
+        options: models.slice(0, 60).map(m => ({ id: `${id}:${m}`, label: tagTier(m, m) })) });
     }
   } catch (_e) {}
 

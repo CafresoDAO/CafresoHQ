@@ -24,6 +24,7 @@ function getVocab(theme) { return THEME_VOCAB[theme] || THEME_VOCAB.default; }
 function Ico({ kind, size=16 }) {
   const common = { width: size, height: size, viewBox: '0 0 16 16', shapeRendering: 'crispEdges' };
   const K = '#3b2e2a';
+  if (kind === 'home') return (<svg {...common}><polygon points="1,8 8,2 15,8 13,8 13,14 9,14 9,10 7,10 7,14 3,14 3,8" fill={K}/></svg>);
   if (kind === 'tasks') return (<svg {...common}><rect x="2" y="3" width="12" height="2" fill={K}/><rect x="2" y="7" width="8" height="2" fill={K}/><rect x="2" y="11" width="10" height="2" fill={K}/></svg>);
   if (kind === 'content') return (<svg {...common}><rect x="3" y="2" width="9" height="12" fill="none" stroke={K} strokeWidth="2"/><rect x="5" y="5" width="5" height="1" fill={K}/><rect x="5" y="8" width="5" height="1" fill={K}/></svg>);
   if (kind === 'calendar') return (<svg {...common}><rect x="2" y="3" width="12" height="11" fill="none" stroke={K} strokeWidth="2"/><rect x="2" y="3" width="12" height="3" fill={K}/><rect x="5" y="1" width="2" height="3" fill={K}/><rect x="9" y="1" width="2" height="3" fill={K}/></svg>);
@@ -48,11 +49,11 @@ function Ico({ kind, size=16 }) {
 
 /* ------------ Sidebar rail ------------ */
 const ALL_NAV_ITEMS = [
+  /* Four places cover a day: say what you want done, see the team at it, find
+     what they made, open the folders. The rest sits under More (MORE_VIEWS). */
+  ['home', 'Home'],
   ['visual', 'Office'],
-  ['tasks', 'Tasks'],
   ['vault', 'Library'],
-  ['terminal', 'Terminal'],
-  ['canisters', 'Canisters'],
   /* One destination had two names. The mobile tab bar, the command
      palette's own `nav.projects` entry, and the onboarding step all say
      "Projects"; this rail and the palette's view-switch list said
@@ -67,6 +68,7 @@ const ALL_NAV_ITEMS = [
      the onboarding tells a new boss they are making, and it frees
      "Workspace" to mean the one thing it already names in there. */
   ['projects', 'Projects'],
+  ['tasks', 'Tasks'],
   /* The hiring hall — "Network" on the rail because that is what a boss
      is reaching for (a coworker from the network); the room's own sign
      says HIRING HALL (VIEW_LABELS). views/market.jsx. */
@@ -74,6 +76,8 @@ const ALL_NAV_ITEMS = [
   /* What coworkers are doing on this machine (views/computer.jsx). Only where
      the office can use the machine at all; serve.py says so in the page. */
   ['computer', 'Computer'],
+  ['terminal', 'Terminal'],
+  ['canisters', 'Canisters'],
 ];
 const hasComputer = () => typeof document !== 'undefined' && !!(document.querySelector && document.querySelector('meta[name="cafreso-computer"]'));
 
@@ -82,6 +86,7 @@ const hasComputer = () => typeof document !== 'undefined' && !!(document.querySe
    raw canister controls. They stay one switch away for the people who want
    them, and off the rail, phone bar, number keys and command palette for
    everyone else. Read once at load; the switch reloads the office. */
+const MORE_VIEWS = ['tasks', 'market', 'terminal', 'canisters'];
 const DEV_ONLY_VIEWS = ['terminal', 'canisters'];
 /* On unless switched off (2026-11-24): CafresoHQ is an ICP developer tool
    first, so Terminal and Canisters are on the rail from the start. Someone
@@ -609,4 +614,4 @@ function Tabs({
 
 const ToastCtx = React.createContext(null);
 
-export { Btn, Card, Checkbox, DEV_ONLY_VIEWS, Field, Ico, NAV_ITEMS, SearchField, Select, Tabs, TextArea, TextField, ToastCtx, Toggle, VocabCtx, getVocab, isDevMode, setDevMode, useVocab };
+export { Btn, Card, Checkbox, DEV_ONLY_VIEWS, Field, Ico, MORE_VIEWS, NAV_ITEMS, SearchField, Select, Tabs, TextArea, TextField, ToastCtx, Toggle, VocabCtx, getVocab, isDevMode, setDevMode, useVocab };

@@ -27,7 +27,7 @@ const { HireModal, SettingsModal, WorkflowModal, MeetingRoomModal, InboxModal, F
         StarterTasksModal, DeliverySheet } = CafresoHQModals;
 const { TaskBoard, MeetingRoom, MeetingPicker, FocusMode, ApprovalTray, ReceiptTray, ReceiptsModal, MorningReportModal, StandupModal, SEED_TASKS, SEED_MEMORY } = CafresoHQV2;
 const { MissionsModal, useMissionRunner } = CafresoHQMissions;
-const { TasksView, MemoryPage, TeamView, CalendarView, VaultView, GraphView, ProjectsView, WorkspaceView, TerminalView, MarketView, VIEW_LABELS, CanistersView, ComputerView } = CafresoHQViews;
+const { HomeView, TasksView, MemoryPage, TeamView, CalendarView, VaultView, GraphView, ProjectsView, WorkspaceView, TerminalView, MarketView, VIEW_LABELS, CanistersView, ComputerView } = CafresoHQViews;
 
 /* How much of a brief a message record keeps. Module scope so the check
    that the trim reports itself can lift the cap instead of restating the
@@ -711,8 +711,12 @@ function App() {
      user on a fresh browser can look like agents.length === 0 at mount. */
   const firstRunAgentsRef = useRefA(agents); firstRunAgentsRef.current = agents;
   const firstRunChatRef = useRefA(chat); firstRunChatRef.current = chat;
+  /* Home needs no team and connects an AI by itself, so the welcome waits
+     until a new boss first walks into the office or opens the chat. */
+  const [welcomeHere, setWelcomeHere] = useStateA(false);
   useEffectA(() => {
     if (tourSeen) return;
+    if (!welcomeHere) return;
     let cancelled = false;
     const t = setTimeout(async () => {
       const isNewOffice = await decideFirstRunWelcome({
@@ -776,9 +780,11 @@ function App() {
         if (cancelled || hireOpenRef.current || firstRunAgentsRef.current.length > 0) { setFirstRunQuiet(false); return; }
         setHireWelcome(true); setHireOpen(true);
       }, 1600);
-    }, 800);
+    /* The wait is for the roster to be read at start-up. Someone who came
+       here from Home has long since passed that. */
+    }, performance.now() > 4000 ? 0 : 800);
     return () => { cancelled = true; clearTimeout(t); };
-  }, []);
+  }, [welcomeHere]);
   /* Allow palette command + future button to replay the tour. */
   useEffectA(() => {
     const onReplay = () => setTourOpen(true);
@@ -1229,7 +1235,14 @@ function App() {
   const [approvals, setApprovals] = useStateA([]);
   const [ceoTokens, setCeoTokens] = useStateA(0);
   const onCeoUsage = (u) => setCeoTokens(t => t + (u.total || 0));
-  const [activeView, setActiveView] = useStored(k('activeView'), 'visual');
+  const [activeView, setActiveView] = useStored(k('activeView'), 'home');
+  /* Home arrived in 1.1. Everyone lands on it once; after that the office
+     opens wherever they left it, as before. */
+  const [metHome, setMetHome] = useStored(k('metHome'), false);
+  React.useEffect(() => { if (!metHome) { setMetHome(true); setActiveView('home'); } }, []);
+  React.useEffect(() => {
+    if (windowsEnabled || (metHome && (activeView === 'visual' || activeView === 'chat'))) setWelcomeHere(true);
+  }, [activeView, windowsEnabled, metHome]);
 
   /* Just-in-time coach marks (CEO-led first win): one contextual nudge at
      the moment the NEXT first-run step becomes relevant. Each key fires
@@ -1322,12 +1335,11 @@ function App() {
        while omitting the one it does is a stale pill waiting to happen. */
   }, [gsDismissed, coachSeen, agents, chat, taskDelegated, activity]);
 
-  // On mobile, chat is the primary view. If the stored value is the desktop
-  // default ('visual'), redirect to 'chat' on first mount so the user lands
-  // in the conversation rather than the office floor.
+  // A phone opens on Home rather than the office floor, which is drawn for a
+  // wide screen.
   React.useEffect(() => {
     if (window.matchMedia('(max-width: 768px)').matches && activeView === 'visual') {
-      setActiveView('chat');
+      setActiveView('home');
     }
    
   }, []);
@@ -6702,6 +6714,7 @@ ${d.text}` : d.text,
                 elevated: true,           // red border + "agent waiting" treatment
                 external: true,
                 cwd: p.cwd,
+                job: /^run_/.test(p.sessionId || '') ? p.sessionId : undefined,
                 /* What the boss is ACTUALLY authorising.
                    `summary` is written by the agent asking for permission —
                    it is a claim, not a fact, and this gate exists precisely
@@ -6718,7 +6731,7 @@ ${d.text}` : d.text,
               };
             });
           if (fresh.length === 0 && kept.length === prev.length) return prev;
-          if (fresh.length) say(`${fresh[0].kind === 'this computer' ? fresh[0].by : 'Claude Code'} wants ${fresh[0].title.slice(0, 30)}…`, 'STAMP');
+          if (fresh.length) say(`${/^claude-code$/i.test(fresh[0].by) ? 'Claude Code' : fresh[0].by} wants ${fresh[0].title.slice(0, 30)}…`, 'STAMP');
           /* A stamp the boss really made. The receipt carries THEIR decision
              (not 'rejected'), and its outcome says what became of the tool
              call — which for an approval is the sentence that matters, since
@@ -6735,7 +6748,8 @@ ${d.text}` : d.text,
             });
             const allowedRows = stamped.filter(
               ap => stampFate(fate.get(ap.externalId)).decision === 'allow');
-            setChat(prevChat => [...prevChat, { id: HQ.uid('m'), from: 'system', name: 'HQ',
+            /* A job's own page already shows the answer; the chat is for the rest. */
+            if (stamped.some(ap => !ap.job)) setChat(prevChat => [...prevChat, { id: HQ.uid('m'), from: 'system', name: 'HQ',
               text: stamped.length === 1
                 ? (allowedRows.length
                     ? `✓ ${stamped[0].title} was stamped — it ran.`
@@ -7433,6 +7447,8 @@ ${d.text}` : d.text,
 
   const renderViewBody = (view) => {
     switch (view) {
+      case 'home':
+        return <HomeView projects={projects} />;
       case 'chat':
         // Mobile primary view — chat panel fills the whole view area.
         return (
@@ -7588,6 +7604,7 @@ ${d.text}` : d.text,
      Raising bumps a monotonic z counter; render maps z → a small capped
      z-index inside the reserved window band (under dropdowns/modals). */
   const WIN_DEFAULT_DIMS = {
+    home: { w: 900, h: 620 },
     tasks: { w: 600, h: 500 }, memory: { w: 560, h: 540 }, team: { w: 640, h: 520 },
     calendar: { w: 660, h: 540 }, vault: { w: 720, h: 560 }, projects: { w: 760, h: 580 },
     terminal: { w: 680, h: 440 }, canisters: { w: 680, h: 540 }, visual: { w: 680, h: 500 }, market: { w: 760, h: 600 }, computer: { w: 860, h: 600 },
@@ -7855,6 +7872,11 @@ ${d.text}` : d.text,
   }, [navTo]);
 
   const vocab = getVocab(theme);
+  /* A job asks inside its own page on Home, with the full change to read. */
+  const onHome = !desktopMode && activeView === 'home';
+  const trayApprovals = onHome ? approvals.filter(a => !a.job) : approvals;
+  /* The floor's own instruments, shown on the floor. */
+  const onFloor = desktopMode || activeView === 'visual';
   return (
     <VocabCtx.Provider value={vocab}>
     <ToastProvider>
@@ -7869,7 +7891,7 @@ ${d.text}` : d.text,
       chatWinOpen={chatWinOpen} setChatWinOpen={setChatWinOpen}
       /* Same gate the <ChatWindow> below is actually mounted behind. Without
          it the palette's chat entry describes a window that isn't there. */
-      chatWindowMounted={!isNarrowViewport}
+      chatWindowMounted={!onHome && !isNarrowViewport}
       density={density} setDensity={setDensity}
       theme={theme} setTheme={setTheme}
       windowsEnabled={windowsEnabled} setWindowsEnabled={setWindowsEnabled} onOpenWindow={openOrRaise}
@@ -7967,18 +7989,18 @@ ${d.text}` : d.text,
         />
       ) : null}
       {/* Mobile floating approvals badge — always visible when pending */}
-      {approvals.length > 0 && isNarrowViewport && (
+      {trayApprovals.length > 0 && isNarrowViewport && (
         <button className="mobile-approvals-fab" onClick={() => {
           // Scroll to top of view-area where the ApprovalTray lives
           const va = document.querySelector('.view-area');
           if (va) va.scrollTo({ top: 0, behavior: 'smooth' });
         }}>
           <span>🔔</span>
-          <span className="maf-count">{approvals.length}</span>
-          <span className="maf-label">APPROVAL{approvals.length > 1 ? 'S' : ''}</span>
+          <span className="maf-count">{trayApprovals.length}</span>
+          <span className="maf-label">APPROVAL{trayApprovals.length > 1 ? 'S' : ''}</span>
         </button>
       )}
-      <PaletteFab />
+      {!(onHome && isNarrowViewport) && <PaletteFab />}
       <div className="main">
         <div className="topbar">
           <div className="crumbs">
@@ -7988,19 +8010,19 @@ ${d.text}` : d.text,
             <span style={{color:'var(--ink-2)'}}>{VIEW_LABELS[activeView] || activeView.toUpperCase()}</span>
           </div>
           <div className="status">
-            <TokenHUD tokens={totalTokens} className="mobile-hidden" />
+            {onFloor && <TokenHUD tokens={totalTokens} className="mobile-hidden" />}
             {/* Was a hardcoded chip that always read LIVE — a status-shaped
                 element measuring nothing, sitting between two that are
                 genuinely derived (WORKING and HIRED). It kept saying LIVE
                 with the backend stopped. Now it answers the question its
                 shape implies. */}
-            <div className={`chip mobile-hidden${backendDown ? ' chip-warn' : ''}`}
+            {(onFloor || backendDown) && <div className={`chip mobile-hidden${backendDown ? ' chip-warn' : ''}`}
                  title={backendDown ? 'Your office is offline — see the banner below'
                                     : 'Your office is open'}>
               <span className="dot"/> {backendDown ? 'OFFLINE' : 'LIVE'}
-            </div>
-            <div className="chip mobile-hidden">{agents.filter(a=>a.status==='busy'||a.status==='active').length} WORKING</div>
-            <div className="chip mobile-hidden">{agents.length} HIRED</div>
+            </div>}
+            {onFloor && <div className="chip mobile-hidden">{agents.filter(a=>a.status==='busy'||a.status==='active').length} WORKING</div>}
+            {onFloor && <div className="chip mobile-hidden">{agents.length} HIRED</div>}
             {/* The tooltip described the CONTENTS honestly and said nothing
                 about the NUMBER, which is the part that makes a claim. A
                 badge on an inbox reads as "8 things for you" in every product
@@ -8011,9 +8033,9 @@ ${d.text}` : d.text,
                 not drain on their own, so it sits lit.
                 The count stays (it is true of what is inside), and now says
                 what it counts and where the things that DO need you live. */}
-            <Btn variant="ghost" size="sm" className="mobile-hidden" onClick={()=>setInboxOpen(true)} title="Inbox · what your coworkers have handed to each other — live handoffs, blocked jobs, failures. The number is how many are still in flight, not how many need you: anything waiting on your decision shows on the 🔔 bell and as ⚠ needs you on the floor.">
+            {!onHome && <Btn variant="ghost" size="sm" className="mobile-hidden" onClick={()=>setInboxOpen(true)} title="Inbox · what your coworkers have handed to each other — live handoffs, blocked jobs, failures. The number is how many are still in flight, not how many need you: anything waiting on your decision shows on the 🔔 bell and as ⚠ needs you on the floor.">
               📬 INBOX{inboxActiveCount > 0 ? ` · ${inboxActiveCount}` : ''}
-            </Btn>
+            </Btn>}
             {/* Six launchers folded into one menu. The strip needed 1024px
                 and had 637 even at 1400px wide, so these were ALWAYS partly
                 behind a hidden scroll. INBOX stays out because it carries
@@ -8026,7 +8048,7 @@ ${d.text}` : d.text,
                 of its six rooms is already in the MobileTabBar's Tools
                 drawer — badges included — so on a phone this was a
                 duplicate door parked on someone else's doorway. */}
-            <TopbarMenu
+            {!onHome && <TopbarMenu
               className="mobile-hidden"
               label="⌗ ROOMS"
               title="Memory shelf, stand-up, research missions, meeting rooms, workflows"
@@ -8050,7 +8072,7 @@ ${d.text}` : d.text,
                   title: 'Toggle the floor lighting',
                   onClick: () => setNight(v => !v) },
               ]}
-            />
+            />}
           </div>
           {/* ── Pinned. Never scrolls. ────────────────────────────────────
               `.status` above is a horizontal scroller whose scrollbar is
@@ -8096,7 +8118,7 @@ ${d.text}` : d.text,
                 shelf one click away says "no brain yet" on every card. It is
                 now emptyOfficeNote's, read off what the front desk actually
                 measured. */}
-            {!officeCanWork && agents.length === 0 && (
+            {!onHome && !officeCanWork && agents.length === 0 && (
               <button className="chip chip-warn" onClick={()=>setHireOpen(true)}
                 title={emptyOfficeNote(frontDeskBrains)}
                 style={{cursor:'pointer', background:'rgba(232,169,169,0.16)', borderColor:'rgba(232,169,169,0.5)', color:'#E8A9A9'}}>
@@ -8203,7 +8225,7 @@ ${d.text}` : d.text,
                     color:'#E8A9A9', borderRadius:6, padding:'2px 8px', fontSize:12 }}>✕</button>
               </div>
             )}
-            {approvals.length > 0 && <ApprovalTray pending={approvals} onApprove={onApprove} onReject={onReject}/>}
+            {trayApprovals.length > 0 && <ApprovalTray pending={trayApprovals} onApprove={onApprove} onReject={onReject}/>}
             {/* In desktop mode the office floor is the wallpaper; apps open
                 as windows over it. A full-bleed .hq-desktop backdrop fills the
                 viewport so a wide screen reads as a desktop, not a panel. */}
@@ -8227,7 +8249,7 @@ ${d.text}` : d.text,
             it is persisted) suppressed the floating window forever while
             the office rendered regardless. Measured live: chat unreachable,
             zero visible ways back, surviving reloads. */}
-        {(desktopMode || activeView !== 'chat') && !isNarrowViewport && (
+        {!onHome && (desktopMode || activeView !== 'chat') && !isNarrowViewport && (
           <ChatWindow
             open={chatWinOpen && firstRunQuiet !== true}
             setOpen={setChatWinOpen}
@@ -8535,7 +8557,7 @@ ${d.text}` : d.text,
           was empty; see FocusMode's send() in features.jsx. */}
       <FocusMode active={focus} onClose={()=>setFocus(false)} chat={chat} setChat={setChat} agents={agents}/>
       {/* ApprovalTray moved inline into view-area */}
-      <ReceiptTray receipts={receipts} onOpen={()=>setReceiptsOpen(true)}/>
+      {!onHome && <ReceiptTray receipts={receipts} onOpen={()=>setReceiptsOpen(true)}/>}
       <MorningReportModal report={gazette} onClose={()=>setGazette(null)} onGoToOffice={()=>navTo('visual')} />
       <ReceiptsModal open={receiptsOpen} onClose={()=>setReceiptsOpen(false)} receipts={receipts} onClear={onClearReceipts}
         onPin={(r) => onPin({ kind:'receipt', text:`${r.decision === 'approved' ? '✓' : '✕'} ${r.title}`, sourceId: r.id })}/>
@@ -8551,7 +8573,7 @@ ${d.text}` : d.text,
         onClear={() => { setNotifClearedAt(Date.now()); setNotifSeenAt(Date.now()); }}
         emptyHint="Nothing pending. Approvals, your team's activity, and receipts will land here."
       />
-      {!gsDismissed && !tourOpen && !firstRunQuiet && (
+      {!gsDismissed && !tourOpen && !firstRunQuiet && !onHome && (
         <GettingStarted
           /* The step is "Your AI brain", and a local brain doing real
              work satisfies it — see officeCanWork. */
@@ -8620,7 +8642,7 @@ ${d.text}` : d.text,
           checklist is expanded, full stop. The class still carries the
           mobile geometry (see styles.css) for the collapsed-pill-vs-pill
           case; these inline styles are the shape wherever it renders. */}
-      {!tourOpen && coachMark && !(!gsDismissed && !gsCollapsed) && (
+      {!tourOpen && coachMark && !onHome && !(!gsDismissed && !gsCollapsed) && (
         <div className="coach-mark" style={{
           position: 'fixed', bottom: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 45,
           display: 'flex', alignItems: 'center', gap: 10,

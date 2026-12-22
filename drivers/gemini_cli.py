@@ -113,6 +113,9 @@ class GeminiCliDriver(Driver):
         if not cwd:
             raise DriverError('gemini requires a working directory', status=503)
 
+        if task.get('readOnly'):
+            raise DriverError('The Gemini command line cannot be held to looking only. '
+                              'Pick another AI for this, or let it edit.', status=400)
         prompt = (task.get('prompt') or '').strip()
         if not prompt:
             lines = []

@@ -184,6 +184,11 @@ class ClaudeCodeDriver(Driver):
                     '--disallowed-tools', _OWN_HANDS]
         elif tools:
             cmd += ['--allowed-tools', ','.join(tools)]
+            # The member's own Claude settings may allow more than this task does.
+            if task.get('readOnly') is not None:
+                extra = [t for t in _ALL_TOOLS.split(',') if t not in tools and t in ('Bash', 'Edit', 'Write', 'NotebookEdit')]
+                if extra:
+                    cmd += ['--disallowed-tools', ','.join(extra)]
             for d in (task.get('addDirs') or []):
                 cmd += ['--add-dir', d]
         else:

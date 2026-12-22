@@ -149,7 +149,17 @@ def summarize(rid, evs):
     last = evs[-1] if evs and evs[-1].get('type') == 'finished' else None
     turns = sum(1 for e in evs if e.get('type') == 'reply')
     tokens = sum(int(e.get('tokens') or 0) for e in evs if e.get('type') == 'reply')
+    if last and last.get('tokens'):
+        tokens = last['tokens']        # a command-line agent reports one total, at the end
+    work = {}
+    if first.get('work'):    # a workbench job (workbench.py)
+        answered = {e.get('id') for e in evs if e.get('type') == 'approval_done'}
+        work = {'kind': 'work', 'waiting': not last and any(
+                    e.get('type') == 'approval' and e.get('id') not in answered for e in evs),
+                'changes': (last or {}).get('changes') or [], 'partial': bool((last or {}).get('partial'))}
+        work.update({k: first.get(k) or '' for k in ('driver', 'model', 'cwd', 'access')})
     return {
+        **work,
         'id': rid,
         'agentId': first.get('agentId', ''),
         'agentName': first.get('agentName', ''),

@@ -1,5 +1,4 @@
-/* ========================================================================
-   CafresoHQ — pixel office command center
+/* =================================================================   CafresoHQ — pixel office command center
    Warm pastel palette, Stardew-adjacent. Business-polished typography.
    ======================================================================== */
 
@@ -1754,8 +1753,7 @@ body.theme-coffeeshop .desk::after {
 ::-webkit-scrollbar-track { background: var(--bg-2); }
 ::-webkit-scrollbar-thumb { background: var(--rule-2); border: 2px solid var(--bg-2); }
 
-/* ==============================
-   App shell
+/* =======================   App shell
    ============================== */
 .app {
   display: grid;
@@ -2011,8 +2009,7 @@ body.night .rail .brand.brand-cf-clean:hover {
 .rail-toggle:hover { transform: scale(1.06); }
 body.night .rail-toggle { background: var(--paper); color: var(--ink); }
 
-/* ==============================
-   Main area
+/* =======================   Main area
    ============================== */
 .main {
   display: grid;
@@ -2327,8 +2324,7 @@ body.night .cf-mark--dark  { display: block; filter: drop-shadow(0 1px 0 rgba(0,
   .right-col { min-height: 560px; }
 }
 
-/* ==============================
-   Office cross-section
+/* =======================   Office cross-section
    ============================== */
 .office-wrap {
   display: flex; flex-direction: column;
@@ -3061,8 +3057,7 @@ body.night .subord-name { color: var(--accent-teal, #00d4b5); }
   100% { left: var(--dest-x, 50%); }
 }
 
-/* ==============================
-   Ticker
+/* =======================   Ticker
    ============================== */
 .ticker {
   display: flex; align-items: center; gap: 10px;
@@ -3107,8 +3102,7 @@ body.night .subord-name { color: var(--accent-teal, #00d4b5); }
   to   { transform: translateX(-50%); }
 }
 
-/* ==============================
-   Right column: Chat + cards
+/* =======================   Right column: Chat + cards
    ============================== */
 .right-col {
   display: grid;
@@ -3118,8 +3112,7 @@ body.night .subord-name { color: var(--accent-teal, #00d4b5); }
 }
 
 /* Chat monitor frame — looks like a pixel CRT monitor on a desk */
-/* ==============================
-   Thread tabs below the chat monitor
+/* =======================   Thread tabs below the chat monitor
    ============================== */
 .thread-tabs {
   display: flex; gap: 2px;
@@ -3680,8 +3673,7 @@ body.night .subord-name { color: var(--accent-teal, #00d4b5); }
   text-align: center; line-height: 1.5;
 }
 
-/* ==============================
-   Modal (hiring / settings)
+/* =======================   Modal (hiring / settings)
    ============================== */
 .backdrop {
   position: fixed; inset: 0;
@@ -3995,8 +3987,7 @@ body.night .subord-name { color: var(--accent-teal, #00d4b5); }
   background: var(--accent-sun); border: 2px solid var(--ink); cursor: pointer;
 }
 
-/* ============================================================
-   Modern settings skin. Scoped under .settings-shell so ONLY the
+/* =====================================================   Modern settings skin. Scoped under .settings-shell so ONLY the
    Settings modal gets the sleeker look — the rest of the app keeps
    its pixel-art chrome (.cb-panel/.pxswitch also live in features.jsx
    and must stay retro there). The extra .settings-shell specificity
@@ -4183,8 +4174,7 @@ body.night .settings-shell .cb-panel {
 .muted { color: var(--ink-2); }
 .tiny  { font-family: 'Inter'; font-size: 10px; text-transform: uppercase; letter-spacing: 0.14em; color: var(--ink-3); }
 
-/* ==========================================================================
-   V2 features: Task board, memory shelf, meeting room, focus mode, stamps
+/* ===================================================================   V2 features: Task board, memory shelf, meeting room, focus mode, stamps
    ========================================================================== */
 
 /* ---- Task board (clipboard-like) ---- */
@@ -4591,8 +4581,7 @@ body.night .settings-shell .cb-panel {
   text-shadow: 0 1px 0 rgba(255,255,255,0.25);
 }
 
-/* =============================================
-   CEO office furnishings — added in the revamp
+/* ======================================   CEO office furnishings — added in the revamp
    - Wall clock (top center, ticking minute hand)
    - Coffee mug on desk (steaming)
    - Strategy whiteboard on right wall
@@ -4774,8 +4763,7 @@ body.night .settings-shell .cb-panel {
   100% { transform: translateX(120px); }
 }
 
-/* =============================================
-   CEO office — additional furnishings to make
+/* ======================================   CEO office — additional furnishings to make
    it feel like an actual office, not a sprite stage.
    - Ceiling pendant light
    - Office carpet (rug behind the desk)
@@ -5290,8 +5278,7 @@ body.night .focus-overlay { background: linear-gradient(180deg, #2a2340 0%, #1e1
 .sprite { display: grid; gap: 0; }
 .sprite .cell { image-rendering: pixelated; }
 
-/* ==============================
-   New: Day/Night mode
+/* =======================   New: Day/Night mode
    ============================== */
 /* Night tokens that the canonical palette does NOT set.
    The core night palette (--bg/--paper/--ink/--rule/--carpet/--wood/--tile and
@@ -5469,8 +5456,7 @@ body.night .cork-pin.kind-note    { background: rgba(240,198,116,0.30); }
 /* Toast */
 body.night .toast { background: #3a3050; color: #f3e8ff; border-color: #7a6d92; }
 
-/* ==============================
-   Mood indicator chips
+/* =======================   Mood indicator chips
    ============================== */
 .mood {
   position: absolute;
@@ -5487,8 +5473,7 @@ body.night .toast { background: #3a3050; color: #f3e8ff; border-color: #7a6d92; 
 .mood.done     { background: var(--accent-leaf); }
 .mood.idle     { background: var(--bg-2); }
 
-/* ==============================
-   Coffee machine
+/* =======================   Coffee machine
    ============================== */
 .coffee {
   position: absolute;
@@ -5542,8 +5527,7 @@ body.night .toast { background: #3a3050; color: #f3e8ff; border-color: #7a6d92; 
   100% { left: 5%; }
 }
 
-/* ==============================
-   Sticky notes (on CEO desk)
+/* =======================   Sticky notes (on CEO desk)
    ============================== */
 .sticky-stack {
   position: absolute; right: 12px; top: 10px;
@@ -5577,8 +5561,7 @@ body.night .toast { background: #3a3050; color: #f3e8ff; border-color: #7a6d92; 
 }
 .add-sticky:hover { background: var(--bg-2); }
 
-/* ==============================
-   Token / cost counter HUD
+/* =======================   Token / cost counter HUD
    ============================== */
 .token-hud {
   display: inline-flex; align-items: center; gap: 6px;
@@ -5597,8 +5580,7 @@ body.night .toast { background: #3a3050; color: #f3e8ff; border-color: #7a6d92; 
 }
 .token-hud .bar .fill { position: absolute; inset: 0; background: var(--accent-sun); }
 
-/* ==============================
-   Inspect / performance review panel
+/* =======================   Inspect / performance review panel
    ============================== */
 /* The performance-review panel. `position: fixed` with NO height bound of
    any kind was the whole bug: the panel grew to whatever its content wanted
@@ -5742,8 +5724,7 @@ body.night .toast { background: #3a3050; color: #f3e8ff; border-color: #7a6d92; 
   display: inline-block;
 }
 
-/* ==============================
-   CEOPanel — CafresoHQ-CEO modal
+/* =======================   CEOPanel — CafresoHQ-CEO modal
    ============================== */
 .ceo-panel-backdrop {
   position: fixed; inset: 0;
@@ -5968,8 +5949,7 @@ body.night .ceo-panel-action:hover {
   font-weight: 500;
 }
 
-/* ==============================
-   View area (sidebar nav surfaces)
+/* =======================   View area (sidebar nav surfaces)
    ============================== */
 .view-area {
   display: flex; flex-direction: column;
@@ -6301,8 +6281,7 @@ body.night .team-ceo-arrow { color: var(--brand-coffee); }
 /* Coming soon */
 .view-soon { padding-top: 20px; }
 
-/* ==============================
-   Projects tab
+/* =======================   Projects tab
    ============================== */
 .view-projects { display: flex; flex-direction: column; height: calc(100dvh - 110px); min-height: 0; }
 .projects-layout { display: grid; grid-template-columns: 240px 1fr; flex: 1; min-height: 0; overflow: hidden; }
@@ -6424,8 +6403,7 @@ body.night .proj-type-badge.type-local  { background: #5a4a10; color: #ffe08a; }
 body.night .proj-input { background: #2a2138; color: #f3e8ff; border-color: #6a5a8a; }
 body.night .proj-name-input { color: #f3e8ff; border-bottom-color: #6a5a8a; }
 
-/* ==============================
-   Receipts
+/* =======================   Receipts
    ============================== */
 .receipt-tray {
   position: fixed; bottom: 18px; right: 18px;
@@ -6481,8 +6459,7 @@ body.night .proj-name-input { color: #f3e8ff; border-bottom-color: #6a5a8a; }
   letter-spacing: 0.08em; color: var(--ink-3);
 }
 
-/* ==============================
-   Hire templates / job postings
+/* =======================   Hire templates / job postings
    ============================== */
 .hire-board {
   display: grid;
@@ -6825,8 +6802,7 @@ body.night .delivery-path { background: #241d33; color: #e8dcff; }
   text-align: center; color: var(--ink-2);
 }
 
-/* ==============================
-   Stand-up modal
+/* =======================   Stand-up modal
    ============================== */
 .standup-list {
   display: flex; flex-direction: column; gap: 10px;
@@ -6872,8 +6848,7 @@ body.night .delivery-path { background: #241d33; color: #e8dcff; }
 .model-chip.local { background: var(--accent-rose); }
 .model-chip.cloud { background: var(--accent-leaf); }
 
-/* ==============================
-   Bulletin board (real cork pins)
+/* =======================   Bulletin board (real cork pins)
    ============================== */
 .cork-empty {
   grid-column: 1 / -1;
@@ -6914,8 +6889,7 @@ body.night .delivery-path { background: #241d33; color: #e8dcff; }
 }
 .cork-pin:hover .cp-x { opacity: 1; }
 
-/* ==============================
-   Inter-agent DMs + system notes in the chat thread
+/* =======================   Inter-agent DMs + system notes in the chat thread
    ============================== */
 .msg-system {
   align-self: center;
@@ -6943,8 +6917,7 @@ body.night .delivery-path { background: #241d33; color: #e8dcff; }
 .msg.msg-dm p { margin: 0; line-height: 1.25; }
 .msg-target { color: var(--ink-3); font-weight: normal; margin-right: 0; left: auto; align-items: flex-end; font-size: 10px; }
 
-/* ==============================
-   Agent journal in InspectPanel
+/* =======================   Agent journal in InspectPanel
    ============================== */
 .journal {
   display: flex; flex-direction: column; gap: 4px;
@@ -6965,8 +6938,7 @@ body.night .delivery-path { background: #241d33; color: #e8dcff; }
 }
 .jsum { flex: 1; word-break: break-word; }
 
-/* ==============================
-   Research missions
+/* =======================   Research missions
    ============================== */
 .missions-section-title {
   font-family: 'Press Start 2P'; font-size: 10px;
@@ -7030,8 +7002,7 @@ body.night .delivery-path { background: #241d33; color: #e8dcff; }
 }
 .mc-actions { display: flex; gap: 6px; }
 
-/* ==============================
-   Vault view (unified: tree | editor | graph)
+/* =======================   Vault view (unified: tree | editor | graph)
    ============================== */
 /* When the Vault tab is active, the chat+roster column is hidden and the
    view-area takes the full content width. */
@@ -7489,8 +7460,7 @@ body:not(.night) .vault-line-num.active { color: rgba(94, 62, 108, 0.65); }
   font-family: 'VT323'; font-size: 16px;
 }
 
-/* ==============================
-   Vault graph (canvas)
+/* =======================   Vault graph (canvas)
    ============================== */
 .view-graph { display: flex; flex-direction: column; min-height: 600px; height: 100%; }
 .graph-toolbar {
@@ -7542,8 +7512,7 @@ body:not(.night) .vault-line-num.active { color: rgba(94, 62, 108, 0.65); }
 .go-btn:disabled { opacity: 0.4; cursor: default; }
 .go-btn.on { background: var(--accent-sun); }
 
-/* ==============================
-   Elevated agents — computer access opt-in.
+/* =======================   Elevated agents — computer access opt-in.
    Visual language: warm red / 🛡 shield. The badge never blends with
    the standard role chip; it has to read AT A GLANCE on the office
    floor as "this one can touch the disk".
@@ -7607,8 +7576,7 @@ body.night .elevated-banner { color: #f9c9c9; background: rgba(196,68,68,0.22); 
 body.night .receipt-card.tool-execution { background: rgba(255,255,255,0.06); }
 
 
-/* ========================================================================
-   Modern Dark Theme — pixel command center revamp
+/* =================================================================   Modern Dark Theme — pixel command center revamp
    Only applies when body.night is active. Day mode uses the :root vars
    defined at the top of this file (warm pastel palette).
    ======================================================================== */
@@ -7838,8 +7806,7 @@ body.night .px-btn   { background: var(--paper); border-color: rgba(0,212,181,0.
 body.night .px-btn:hover { background: rgba(0,212,181,0.1); border-color: var(--accent-teal); }
 
 
-/* ==========================================================================
-   Responsive / Mobile
+/* ===================================================================   Responsive / Mobile
    ========================================================================== */
 
 /* Mobile bottom nav — superseded by MobileTabBar (mobile-tabbar) on ≤768px.
@@ -9599,8 +9566,7 @@ select { font-size: max(16px, 1em); }
 .term-cursor { animation: term-blink 1s step-start infinite; }
 
 
-/* ==================================================================
-   HQ REVAMP — office "alive" pass (2026-06)
+/* ===========================================================   HQ REVAMP — office "alive" pass (2026-06)
    Per-desk decor variety, lounge floor, night lighting, status-driven
    screens, livelier pet, hire signage. All pure CSS; the matching DOM
    bits live in ui.jsx OfficeView. Everything respects
@@ -9966,8 +9932,7 @@ body.night .poster { filter: brightness(0.7) saturate(0.85); }
   .empty-cta-hint { animation: none !important; }
 }
 
-/* ==================================================================
-   P2 — Two-layer agent feed (attention / activity / done)
+/* ===========================================================   P2 — Two-layer agent feed (attention / activity / done)
    ================================================================== */
 .oc-inbox-tabs {
   display: flex; gap: 2px;
@@ -10099,8 +10064,7 @@ body.night .att-badge { border-color: var(--ink); }
   .otr-attn { display: none !important; }
 }
 
-/* ==================================================================
-   P4 — Honest ambient movement (walkers, away states, meeting cluster)
+/* ===========================================================   P4 — Honest ambient movement (walkers, away states, meeting cluster)
    Walkers ride the open floor like .pet (children of .office). Everything
    here is keyed to REAL state (a real meeting / a genuinely idle agent) and
    is hidden on mobile + for reduced-motion users.
@@ -10493,8 +10457,7 @@ body.night .wall-zone { background: rgba(0,0,0,0.45); }
 .icp-in:focus-visible { outline: 2px solid var(--accent-sun); outline-offset: 1px; }
 .icp-bal-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 12px; line-height: 1.6; }
 
-/* ==========================================================================
-   Desktop window manager — "Living Floor" OS mode
+/* ===================================================================   Desktop window manager — "Living Floor" OS mode
    Generic app windows (WindowFrame), a centered macOS-style dock, and the
    office floor acting as the desktop wallpaper. Most window geometry is set
    inline by WindowFrame; these rules add focus affordance, dock chrome, and
@@ -10698,8 +10661,7 @@ body.night .hq-window.focused { border-color: var(--accent-teal); }
   .hq-dock-item:hover { transform: none; background: var(--paper-2); }
 }
 
-/* ==========================================================================
-   Tip Rain — coins fall onto an agent's desk when its wallet receives a tip
+/* ===================================================================   Tip Rain — coins fall onto an agent's desk when its wallet receives a tip
    (cafresohq:moneyEvent from the app-level tip watcher). Pure CSS animation;
    reduced-motion users get only the static "+X TOKEN" chip.
    ========================================================================== */
@@ -10752,8 +10714,7 @@ body.night .tip-amount { background: #3a2f18; color: #ffd97a; border-color: #ffd
   .tip-rain .tip-coin:nth-child(n+4) { display: none; }  /* fewer coins on phones */
 }
 
-/* ==========================================================================
-   Reduced motion — global catch-all. Individual opt-outs above handle the
+/* ===================================================================   Reduced motion — global catch-all. Individual opt-outs above handle the
    fancy cases (tip rain, dock); this backstop covers everything that slipped
    through (idle pulse pips, wandering pets, cash ticker, walk cycles) so a
    reduced-motion user never sees an infinite decorative animation.
@@ -10767,8 +10728,7 @@ body.night .tip-amount { background: #3a2f18; color: #ffd97a; border-color: #ffd
   }
 }
 
-/* ========================================================================
-   PIXEL HQ — the CafresoHQ building (GBA-era cutaway)
+/* =================================================================   PIXEL HQ — the CafresoHQ building (GBA-era cutaway)
    Assets: assets/px/* from scripts/gen_pixel_hq.py. All sprites are 1x
    pixel art scaled by INTEGER factors only (×2 rooms, ×3 sign) with
    image-rendering: pixelated. Day/night pairs both render; body.night
@@ -12988,3 +12948,177 @@ body.night .vault-backlinks-pane a, body.night .vault-backlinks-list > * > :firs
   .cmp-item { min-height: 44px; }
   .cmp-text { max-height: 40vh; }
 }
+/* ── Home and the quieter frame (1.1) ────────────────────────────────────────
+   Home is for reading and typing, so it is plain: Inter, one accent, hairline
+   rules. The pixel office keeps its look; the frame around it steps back. */
+.rail { border-right: 1px solid var(--rule); padding: 14px 12px; z-index: calc(var(--z-dropdown) + 1); }
+.rail nav { gap: 2px; }
+body.night .rail nav svg, body.night .rail .door-btn svg, body.night .topbar .crumbs svg { filter: invert(0.85); }
+body.night .rail nav a.active { color: #241c10; background: var(--accent-sun); }
+body.night .rail nav a.active svg { filter: none; }
+.rail nav a, .rail .door-btn {
+  font-family: 'Inter', system-ui, sans-serif; font-size: 14px; font-weight: 500; letter-spacing: 0; text-transform: none;
+  border: 0; border-radius: var(--radius-3); min-height: 38px; box-shadow: none;
+}
+.rail nav a.active { background: var(--accent-sun); color: #241c10; border: 0; box-shadow: none; font-weight: 600; }
+.rail nav a.rail-more { color: var(--ink-2); }
+.rail .rail-ico { width: 20px; text-align: center; flex: none; }
+
+.hm { display: grid; grid-template-columns: 248px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1 1 auto; min-height: 0; height: calc(100dvh - 76px);
+  font: 15px/1.5 'Inter', system-ui, sans-serif; color: var(--ink); background: var(--paper); }
+.hq-window .hm { height: 100%; }
+.hm :where(button:not(.px-btn), input, textarea) { font: inherit; color: inherit; }
+.hm button { cursor: pointer; }
+.hm .connect-ai .px-btn { font-size: var(--text-13) !important; }
+.hm button:disabled { cursor: default; opacity: 0.5; }
+.hm :focus-visible { outline: 2px solid var(--accent-sun); outline-offset: 2px; }
+.hm p { margin: 0; }
+.hm-dim { color: var(--ink-2); font-size: var(--text-13); }
+.hm-err { color: var(--error); font-size: var(--text-13); }
+.hm-one { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-grow { flex: 1; }
+.hm-row { display: flex; align-items: center; gap: var(--sp-4); flex-wrap: wrap; }
+.hm-pad { padding: 8px 10px; }
+.hm-list > .hm-dim { padding: 6px 8px; }
+.hm-link { background: none; border: 0; padding: 0; text-decoration: underline; }
+
+.hm-btn { background: transparent; border: 1px solid var(--rule); border-radius: var(--radius-3); padding: 6px 14px; min-height: 36px; font-weight: 500; }
+.hm-btn:hover:not(:disabled) { background: var(--paper-2); }
+.hm .hm-btn.primary { background: var(--accent-sun); border-color: transparent; color: #241c10; font-weight: 600; }
+.hm .hm-btn.primary:hover:not(:disabled) { filter: brightness(0.96); }
+.hm .hm-btn.danger { color: var(--error); border-color: currentColor; }
+
+.hm-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); flex: none; }
+.hm-dot.ok, .hm-dot.run { background: var(--live); }
+.hm-dot.run { animation: hm-pulse 1.4s ease-in-out infinite; }
+.hm-dot.wait { background: var(--accent-sun); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-sun) 35%, transparent); }
+.hm-dot.bad { background: var(--error); }
+@keyframes hm-pulse { 50% { opacity: 0.35; } }
+
+.hm-side { border-right: 1px solid var(--rule); padding: var(--sp-6) var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-5); min-height: 0; }
+.hm-jobs { overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 2px; }
+.hm-jobrow { display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: 38px; padding: 6px 10px; border: 0; border-radius: var(--radius-3); background: none; text-align: left; }
+.hm-jobrow .hm-one { flex: 1; font-size: var(--text-13); }
+.hm-jobrow .hm-dim { font-size: var(--text-12); flex: none; }
+.hm-jobrow:hover, .hm-jobrow.on { background: var(--paper-2); }
+.hm-none { padding: 0 10px; }
+
+.hm-start { overflow-y: auto; padding: clamp(24px, 11vh, 120px) 24px 48px; display: flex; flex-direction: column; align-items: center; }
+.hm-start > * { width: 100%; max-width: 720px; }
+.hm-start h1 { font: 600 28px/1.25 'Inter', system-ui, sans-serif; letter-spacing: -0.02em; margin: 0 0 6px; text-wrap: balance; }
+.hm-sub { color: var(--ink-2); margin-bottom: 20px !important; }
+.hm-box { border: 1px solid var(--rule); border-radius: 12px; background: var(--paper); box-shadow: var(--shadow-1); padding: 14px; }
+.hm-box:focus-within { border-color: var(--ink-3); }
+.hm .hm-box textarea { width: 100%; border: 0; background: transparent !important; color: var(--ink); resize: none; outline: none; font-size: 16px; line-height: 1.5; padding: 0 2px; field-sizing: content; min-height: 28px; max-height: 40vh; box-sizing: border-box; }
+.hm-start .hm-box textarea { min-height: 96px; }
+.hm-box textarea::placeholder, .hm input::placeholder { color: var(--ink-2); opacity: 0.8; }
+.hm-bar { display: flex; flex-wrap: wrap; gap: var(--sp-4); align-items: center; margin-top: var(--sp-4); }
+.hm-go { margin-left: auto; min-width: 84px; }
+.hm-box > .hm-err { margin-top: var(--sp-4); }
+
+.hm-menu { position: relative; min-width: 0; }
+.hm-pick { display: inline-flex; align-items: center; gap: 6px; max-width: 280px; min-height: 36px; padding: 6px 10px; background: var(--paper-2); border: 1px solid transparent; border-radius: var(--radius-3); font-size: var(--text-13) !important; }
+.hm-pick:hover { border-color: var(--rule); }
+.hm-pick.warn { border-color: var(--error); }
+.hm-pick-k { color: var(--ink-2); }
+.hm-pick-v { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-pop { position: absolute; z-index: var(--z-dropdown); top: calc(100% + 6px); left: 0; width: 290px; max-height: min(420px, 55vh); overflow-y: auto; box-sizing: border-box;
+  background: var(--paper); border: 1px solid var(--rule); border-radius: 10px; box-shadow: var(--shadow-3); padding: 6px; }
+.hm-pop.wide { width: 390px; }
+.hm-job .hm-pop { top: auto; bottom: calc(100% + 6px); }
+.hm-sec { font-size: var(--text-12); font-weight: 600; color: var(--ink-2); padding: 10px 10px 4px; }
+.hm-ai { display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: 38px; padding: 7px 10px; border: 0; border-radius: var(--radius-3); background: none; text-align: left; font-size: var(--text-13) !important; }
+.hm-ai b { font-weight: 600; white-space: nowrap; }
+.hm-ai:hover:not(:disabled), .hm-ai.on { background: var(--paper-2); }
+.hm-ai.tall { flex-direction: column; align-items: flex-start; gap: 0; }
+.hm-word { margin-left: auto; font-size: var(--text-12); white-space: nowrap; }
+.hm-models { padding: 0 10px 6px; }
+.hm-models .hm-sec { padding-left: 0; }
+.hm-list { max-height: 190px; overflow-y: auto; margin: 4px 0; }
+.hm-list button { display: block; width: 100%; text-align: left; border: 0; background: none; border-radius: var(--radius-2); padding: 6px 8px; font-size: var(--text-13); overflow-wrap: anywhere; }
+.hm-list button:hover, .hm-list button.on { background: var(--paper-2); }
+.hm input:not([type=checkbox]) { box-sizing: border-box; width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid var(--rule); border-radius: var(--radius-3); background: var(--paper) !important; color: var(--ink); font-size: var(--text-13); }
+.hm-key, .hm-help { padding: 4px 10px 12px; display: grid; gap: var(--sp-4); font-size: var(--text-13); }
+.hm-help { display: block; }
+
+.hm-ideas { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-5); margin-top: var(--sp-6); }
+.hm-ideas button { text-align: left; background: none; border: 1px solid var(--rule); border-radius: 10px; padding: 12px 14px; display: grid; gap: 4px; align-content: start; }
+.hm-ideas button:hover { background: var(--paper-2); }
+.hm-ideas span { color: var(--ink-2); font-size: var(--text-13); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.hm-first { margin-top: var(--sp-7); }
+.hm-first > b { display: block; font-size: var(--text-18); margin-bottom: 10px; }
+.hm-first .welcome-crew-lede { display: none; }
+
+.hm-job { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.hm-head { display: flex; align-items: center; gap: var(--sp-5); padding: 12px 24px; border-bottom: 1px solid var(--rule); }
+.hm-back { display: none; }
+.hm-title { flex: 1; min-width: 0; }
+.hm-title h2 { font: 600 16px/1.35 'Inter', system-ui, sans-serif; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-pill { font-size: var(--text-12); font-weight: 600; padding: 3px 10px; border-radius: var(--radius-pill); background: var(--paper-2); white-space: nowrap; }
+.hm-pill.wait { background: var(--accent-sun); color: #241c10; }
+.hm-pill.bad { color: var(--error); }
+.hm-log { flex: 1; min-height: 0; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: var(--sp-5); }
+.hm-log > * { width: 100%; max-width: 780px; margin-inline: auto !important; box-sizing: border-box; flex: none; }
+.hm-job > .hm-box { margin: 0 auto 16px; width: calc(100% - 48px); max-width: 780px; box-sizing: border-box; }
+.hm-you { background: var(--paper-2); border-radius: 10px; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.hm-by { font-size: var(--text-12); font-weight: 600; color: var(--ink-2); }
+.hm-text { overflow-wrap: anywhere; }
+.hm-text p, .hm-text ul, .hm-text ol { margin: 0 0 10px; }
+.hm-text .md-h { font: 600 16px/1.4 'Inter', system-ui, sans-serif; margin: 12px 0 6px; }
+.hm-text pre { overflow-x: auto; }
+.hm-plan { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
+.hm-plan li { display: flex; gap: 8px; }
+.hm-plan li.done { color: var(--ink-2); }
+.hm-working { display: flex; align-items: center; gap: var(--sp-4); color: var(--ink-2); }
+
+.hm code, .hm pre { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: var(--text-12); }
+.hm pre { margin: 0; background: var(--paper-2); color: var(--ink); border: 0; border-radius: var(--radius-3); padding: 10px 12px; overflow: auto; max-height: 360px; line-height: 1.55; }
+.hm-steps > button { display: flex; gap: var(--sp-4); align-items: center; max-width: 100%; border: 0; background: none; padding: 4px 0; color: var(--ink-2); font-size: var(--text-13); text-align: left; }
+.hm-steps details { margin: 4px 0 4px 18px; font-size: var(--text-13); }
+.hm-steps summary { cursor: pointer; overflow-wrap: anywhere; }
+.hm-steps details.bad summary { color: var(--error); }
+.hm-steps details pre { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.hm-ask { border: 2px solid var(--accent-sun); border-radius: 10px; padding: 14px; display: grid; gap: var(--sp-5); }
+.hm-ask > * { min-width: 0; }
+.hm-ask input { flex: 1 1 220px; width: auto !important; }
+.hm-cmd { white-space: pre-wrap; overflow-wrap: anywhere; }
+.hm-diff span { display: block; width: max-content; min-width: 100%; }
+.hm-diff .add { background: color-mix(in srgb, var(--live) 18%, transparent); }
+.hm-diff .del { background: color-mix(in srgb, var(--error) 15%, transparent); }
+.hm-diff .at { color: var(--ink-2); }
+.hm-changes { border: 1px solid var(--rule); border-radius: 10px; padding: 8px 14px; }
+.hm-changes-top { display: flex; align-items: center; gap: var(--sp-4); min-height: 40px; flex-wrap: wrap; }
+.hm-file { display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: 36px; border: 0; border-top: 1px solid var(--rule); background: none; text-align: left; font-size: var(--text-13) !important; }
+.hm-file .hm-one { flex: 1; }
+.hm-file .add { color: color-mix(in srgb, var(--live) 60%, var(--ink)); font-variant-numeric: tabular-nums; }
+.hm-file .del { color: var(--error); font-variant-numeric: tabular-nums; }
+.hm-tag { font-size: var(--text-12); color: var(--ink-2); width: 52px; flex: none; }
+
+@media (max-width: 900px) {
+  .hm { grid-template-columns: minmax(0, 1fr); grid-template-rows: max-content max-content; align-content: start; overflow-y: auto; }
+  .hm-side { order: 2; border: 0; border-top: 1px solid var(--rule); }
+  .hm-new { display: none; }
+  .hm-jobs { overflow: visible; min-height: auto; }
+  .hm-start { overflow: visible; padding: 28px 16px 20px; }
+  .hm.has-job { grid-template-rows: minmax(0, 1fr); overflow: hidden; }
+  .hm.has-job .hm-side { display: none; }
+  .hm-back { display: block; }
+  .hm-head { padding: 10px 14px; }
+  .hm-log { padding: 16px 14px; }
+  .hm-job > .hm-box { width: calc(100% - 20px); margin-bottom: 8px; }
+}
+@media (max-width: 768px) {
+  /* No receipts pill beside it on Home, so the bell takes the corner. */
+  .app:has(.hm) .topbar-activity { right: 12px; }
+  .app:has(.hm) .topbar { min-height: 56px; box-sizing: border-box; }
+  .hm { height: auto; box-sizing: border-box; padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
+  .hm-start h1 { font-size: 24px; }
+  .hm-btn, .hm-pick, .hm-ai, .hm-file, .hm-jobrow, .hm input:not([type=checkbox]) { min-height: 44px; }
+  .hm input:not([type=checkbox]) { font-size: 16px; }
+  .hm-ideas { grid-template-columns: 1fr; }
+  .hm-ideas span { -webkit-line-clamp: 1; }
+  /* A menu the width of the screen, sitting above the tab bar. */
+  .hm .hm-pop, .hm .hm-pop.wide { position: fixed; left: 8px; right: 8px; top: auto; bottom: calc(80px + env(safe-area-inset-bottom)); width: auto; max-height: 60dvh; }
+}
+@media (prefers-reduced-motion: reduce) { .hm-dot.run { animation: none; } }

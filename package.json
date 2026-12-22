@@ -1,6 +1,6 @@
 {
   "name": "cafresohq-ui",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "CafresoHQ app UI build pipeline — transforms JSX (no in-browser Babel) and bundles the sigma.js graph engine.",
   "type": "module",

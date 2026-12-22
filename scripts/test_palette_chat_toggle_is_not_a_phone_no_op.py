@@ -99,7 +99,7 @@ def main():
           'app.jsx: ChatWindow mount gate changed shape')
 
     check("app.jsx hands the palette that same gate as chatWindowMounted",
-          re.search(r"chatWindowMounted=\{!isNarrowViewport\}", app) is not None,
+          re.search(r"chatWindowMounted=\{!onHome && !isNarrowViewport\}", app) is not None,
           'app.jsx: chatWindowMounted prop not passed to AppGlobalCommands')
 
     check("chatWindowMounted is listed in the useCommands deps array, so "

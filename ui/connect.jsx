@@ -18,8 +18,9 @@ const HERMES_MODEL = 'hermes:hermes-agent';
 /* The name a new boss knows it by, from the model id alone. */
 export function aiName(model) {
   const id = String(model || '');
-  if (/^(claudecode|cafresohq|anthropic):/.test(id)) return 'Claude';
+  if (/^(claudecode|cafresohq|anthropic|anthropic-api):/.test(id)) return 'Claude';
   if (/^codex:/.test(id)) return 'Codex';
+  if (/^openai:/.test(id)) return 'OpenAI';
   if (/^(gemini|gemini-api|google):/.test(id)) return 'Gemini';
   if (/^ollama:/.test(id)) return 'Ollama';
   if (/^lmstudio:/.test(id)) return 'LM Studio';

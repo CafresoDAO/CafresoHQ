@@ -314,6 +314,11 @@ def assert_landscape(m, covers_by_tab, width, height):
           and fab['right'] <= width and fab['bottom'] <= height,
           f"{fab['left']:.1f}->{fab['right']:.1f} x {fab['top']:.1f}->{fab['bottom']:.1f}")
     for tab_name, cov in covers_by_tab:
+        if 'Home' in tab_name:
+            # Home is one box; Search lives in Tools there and the button stays away.
+            check(f'[{tag}] the {tab_name} tab carries no floating button',
+                  cov is not None and cov['fab'] is None, f'{cov}')
+            continue
         check(f'[{tag}] on the {tab_name} tab the button hides no interactive control',
               cov is not None and cov['fab'] is not None and not cov['hits'],
               f"under it: {cov and cov['hits']}")
