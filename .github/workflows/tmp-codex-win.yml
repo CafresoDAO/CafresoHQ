@@ -1,0 +1,11 @@
+name: codex on windows (temporary)
+on: {pull_request: {paths: ['.github/tmp/**', '.github/workflows/tmp-codex-win.yml']}}
+permissions: {contents: read}
+jobs:
+  try:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install -g @openai/codex@latest
+      - run: python .github/tmp/win.py
+        env: {PYTHONUTF8: '1'}

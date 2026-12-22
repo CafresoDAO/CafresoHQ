@@ -33,7 +33,8 @@ TOO_OLD = ('Codex on this computer is too old to keep a coworker inside its fold
 # Program folders a coworker's commands may read. The first group is outside
 # what Codex calls ':minimal'; the second is where people keep language tools
 # in their home folder. Read only, and only the ones that exist.
-_SHARED_TOOLS = ('/opt', '/usr/local', '/nix', '/snap', '/Applications', '/Library/Developer')
+_SHARED_TOOLS = ('/opt', '/usr/local', '/nix', '/snap', '/Applications', '/Library/Developer') \
+    if sys.platform != 'win32' else (r'C:\Program Files', r'C:\Program Files (x86)')
 _HOME_TOOLS = ('.nvm', '.pyenv', '.rbenv', '.rustup', '.asdf', '.volta', '.bun', '.deno',
                '.cargo/bin', '.cargo/registry', '.local/bin', '.local/lib',
                '.local/share/fnm', '.local/share/mise', '.local/share/uv',
@@ -60,30 +61,48 @@ def _program_folder(bin_):
     return next((d for d in real.parents if d.name == '@openai'), real.parent)
 
 
+# For a machine where Codex cannot build its sandbox: a locked-down container,
+# or Windows before its one-time setup. It can still talk; it has no shell and
+# cannot change or open a file.
+NO_HANDS = ['--sandbox', 'read-only', '-c', 'features.shell_tool=false',
+            '-c', 'features.unified_exec=false', '-c', 'features.view_image=false']
+NO_HANDS_NOTE = ('You cannot run commands or open or change files on this machine: Codex could not '
+                 'start its sandbox here. If the job needs that, say so plainly'
+                 + (' and tell the person to run `codex sandbox setup --elevated` once, in a terminal '
+                    'opened as administrator' if sys.platform == 'win32' else '') + '.')
+
+
 def sandbox_args(bin_, cwd, add_dirs=()):
     """The arguments that hold one `codex exec` to its job's folder.
 
     `--sandbox workspace-write` limits writes but lets a command read the
     whole disk, sign-ins and keys included. This is a permission profile of our
     own instead: nothing can be read except the job's folders and the programs
-    a command needs.
+    a command needs. Where Codex cannot hold a command to that, NO_HANDS.
 
-    Raises DriverError when this codex is too old to hold to it. On Windows it
-    is still workspace-write: Codex documents that its Windows sandbox cannot
-    always enforce reads, and we have not tried it there.
+    Raises DriverError when this codex is too old for either.
     """
-    if sys.platform == 'win32':
-        args = ['--sandbox', 'workspace-write']
-        for d in add_dirs:
-            args += ['--add-dir', str(d)]
-        return args
     version = _version(bin_)
     if version and version < MIN_VERSION:
         raise DriverError(TOO_OLD, status=503)
+    args = _profile(bin_, cwd, add_dirs)
+    # Asking is the only sure way to know: the kernel, a container's rules and
+    # Windows' setup all have a say. It takes under a tenth of a second.
+    nothing = ['cmd', '/c', 'exit'] if sys.platform == 'win32' else ['true']
+    try:
+        ok = subprocess.run([bin_, 'sandbox', *args, '--', *nothing], cwd=cwd, timeout=30,
+                            stdin=subprocess.DEVNULL, capture_output=True).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        ok = False
+    return args if ok else list(NO_HANDS)
 
+
+def _profile(bin_, cwd, add_dirs):
     home = pathlib.Path.home()
     folders = [pathlib.Path(d).resolve() for d in (cwd, *add_dirs)]
-    fs = {':root': 'deny', ':minimal': 'read', ':tmpdir': 'write', ':slash_tmp': 'write'}
+    fs = {':root': 'deny', ':minimal': 'read', ':tmpdir': 'write'}
+    if sys.platform != 'win32':
+        fs[':slash_tmp'] = 'write'
     reads = [pathlib.Path(d) for d in _SHARED_TOOLS] + [home / d for d in _HOME_TOOLS]
     reads.append(_program_folder(bin_))
     for d in os.environ.get('PATH', '').split(os.pathsep):
@@ -99,15 +118,20 @@ def sandbox_args(bin_, cwd, add_dirs=()):
     # it: sign-ins, keys and browser profiles.
     if any(f == home.resolve() or f in home.resolve().parents for f in folders):
         for d in home.iterdir():
-            if (d.name.startswith('.') or d.name == 'Library') and str(d) not in fs:
+            if (d.name.startswith('.') or d.name in ('Library', 'AppData')) and str(d) not in fs:
                 fs[str(d)] = 'deny'
     for f in folders[1:]:
         fs[str(f)] = 'write'
-    q = json.dumps      # a JSON string is a TOML string
+    def q(text):
+        # A JSON string is a TOML string. On Windows codex is a .cmd file, and
+        # cmd.exe mangles double quotes, so there TOML's other quote is used.
+        return f"'{text}'" if sys.platform == 'win32' and "'" not in text else json.dumps(text)
     rules = ', '.join([f'{q(k)} = {q(v)}' for k, v in fs.items()]
-                      + ['":workspace_roots" = {"." = "write"}'])
+                      + ['%s = {%s = %s}' % (q(':workspace_roots'), q('.'), q('write'))])
+    # Of Windows' own kinds of sandbox, only this one can refuse a read.
+    windows = ['-c', "windows.sandbox = 'elevated'"] if sys.platform == 'win32' else []
     return ['-c', 'permissions.cafresohq = {filesystem = {%s}}' % rules,
-            '-c', 'default_permissions = "cafresohq"']
+            '-c', 'default_permissions = %s' % q('cafresohq'), *windows]
 
 
 def _content_text(value):
@@ -279,16 +303,18 @@ class CodexDriver(Driver):
         # codex exec has no --append-system-prompt; the system text rides in
         # front of the prompt.
         system = (task.get('system') or '').strip()
+        # addDirs are passed verbatim — the host sends the extra dirs beyond
+        # the cwd's own root (matching the old /codex/stream behavior).
+        held = sandbox_args(bin_, cwd, task.get('addDirs') or [])
+        if held == NO_HANDS:
+            system = (system + '\n\n' + NO_HANDS_NOTE).strip()
         if system:
             prompt = system + '\n\n' + prompt
 
         cmd = [bin_, 'exec',
                '--json',
                '--skip-git-repo-check',
-               '-C', cwd]
-        # addDirs are passed verbatim — the host sends the extra dirs beyond
-        # the cwd's own root (matching the old /codex/stream behavior).
-        cmd += sandbox_args(bin_, cwd, task.get('addDirs') or [])
+               '-C', cwd, *held]
         # Codex talks directly to OpenAI (default provider).
         cmd += ['-c', 'model_provider="openai"']
         cmd += ['--model', (task.get('model') or '').strip() or self.DEFAULT_MODEL]

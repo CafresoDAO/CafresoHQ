@@ -50,11 +50,13 @@ def make_home(root):
     return home
 
 
-def fake(root, name, version):
-    """A command line that answers --version and writes down how it was run."""
+def fake(root, name, version, sandbox=0):
+    """A command line that answers --version, says whether its sandbox works
+    here, and writes down how it was run."""
     f = root / name
     f.write_text(f'#!/bin/sh\n[ "$1" = --version ] && echo "{name} {version}" && exit 0\n'
-                 f'printf "%s\\n" "$@" > "{f}.args"\ncat >/dev/null\necho done\n')
+                 f'[ "$1" = sandbox ] && exit {sandbox}\n'
+                 f'printf "%s\\n" "$@" > "{f}.args"\ncat >"{f}.asked"\necho done\n')
     f.chmod(0o755)
     return f
 
@@ -91,6 +93,13 @@ def how_they_start(root, home):
     run(drv, {'cwd': str(job), 'prompt': 'hi'})
     sent = (root / 'codex.args').read_text()
     check('the driver starts Codex with it', 'permissions.cafresohq' in sent and 'workspace-write' not in sent)
+
+    drv.binary_override = str(fake(root, 'codex-bare', '0.179.0', sandbox=1))
+    run(drv, {'cwd': str(job), 'prompt': 'hi'})
+    sent, asked = (root / 'codex-bare.args').read_text(), (root / 'codex-bare.asked').read_text()
+    check('where its sandbox cannot start it gets no shell and no files',
+          'features.shell_tool=false' in sent and 'read-only' in sent and 'permissions.' not in sent, sent)
+    check('and is told, so it can say so', 'cannot run commands' in asked and asked.endswith('hi'), asked)
 
     drv.binary_override = str(fake(root, 'codex-old', '0.121.0'))
     try:
