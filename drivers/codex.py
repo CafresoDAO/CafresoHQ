@@ -65,10 +65,13 @@ def _program_folder(bin_):
 # cannot change or open a file.
 NO_HANDS = ['--sandbox', 'read-only', '-c', 'features.shell_tool=false',
             '-c', 'features.unified_exec=false', '-c', 'features.view_image=false']
-NO_HANDS_NOTE = ('You cannot run commands or open or change files on this machine: Codex could not '
-                 'start its sandbox here. If the job needs that, say so plainly'
-                 + (' and tell the person to run `codex sandbox setup --elevated --current-user` once, in a terminal '
-                    'opened as administrator' if sys.platform == 'win32' else '') + '.')
+NO_HANDS_NOTE = 'You cannot run commands or open or change files on this machine: Codex could not ' \
+    'start its sandbox here. If the job needs that, say so plainly.'
+if sys.platform == 'win32':
+    NO_HANDS_NOTE += (' There are two usual reasons to pass on. Its one-time setup may not have been run: '
+                      '`codex sandbox setup --elevated --current-user`, in a terminal opened as administrator. '
+                      'Or the person\'s own Codex has already given its commands their whole home folder, and '
+                      'this office does not run commands that way; another AI can do the job.')
 
 
 def sandbox_args(bin_, cwd, add_dirs=()):
@@ -89,39 +92,24 @@ def sandbox_args(bin_, cwd, add_dirs=()):
     # Windows' setup all have a say. It takes under a tenth of a second.
     nothing = ['cmd', '/c', 'exit'] if sys.platform == 'win32' else ['true']
     try:
-        ok = subprocess.run([bin_, 'sandbox', *args, '--', *nothing], cwd=cwd, timeout=30,
-                            stdin=subprocess.DEVNULL, capture_output=True).returncode == 0
+        ok = not (sys.platform == 'win32' and _windows_left_open(pathlib.Path.home())) and \
+            subprocess.run([bin_, 'sandbox', *args, '--', *nothing], cwd=cwd, timeout=30,
+                           stdin=subprocess.DEVNULL, capture_output=True).returncode == 0
     except (OSError, subprocess.SubprocessError):
         ok = False
     return args if ok else list(NO_HANDS)
 
 
-def _windows_rules(home, folders):
-    """Windows' sandbox cannot refuse the whole disk and hand back parts of it,
-    so there the home folder is what is closed: tools kept inside it do not run,
-    and files outside it (another drive, say) can be read.
-
-    The person's own Codex leaves its commands a standing permission to read each
-    folder in the home folder, and every project it has worked in. Windows puts
-    that before a refusal further up, so each of those is refused by name."""
-    closed = [home]
+def _windows_left_open(home):
+    """Whether Codex's commands already have a standing permission to read the
+    person's folders. Their own Codex gives itself one the first time it runs a
+    command in this sandbox, and Windows puts it before any refusal of ours."""
     try:
-        closed += sorted(d for d in home.iterdir() if d.is_dir() and not d.is_symlink()
-                         and not d.is_junction())
-    except (OSError, AttributeError):
-        pass
-    try:
-        conf = pathlib.Path(os.environ.get('CODEX_HOME', '').strip() or home / '.codex') / 'config.toml'
-        named = re.findall(r"""^\s*\[projects\.(?:'([^']+)'|("(?:[^"\\]|\\.)+"))\]""",
-                           conf.read_text('utf-8'), re.M)
-        closed += [d for d in (pathlib.Path(a or json.loads(b)) for a, b in named) if d.is_dir()]
-    except (OSError, ValueError):
-        pass
-    fs = {':root': 'read', ':tmpdir': 'write'}
-    for d in closed:
-        if not any(d.resolve() == f for f in folders):
-            fs[str(d)] = 'deny'
-    return fs
+        out = subprocess.run(['icacls', str(home / '*'), '/C'], timeout=30, stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, errors='replace').stdout
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return not out or bool(re.search(r'CodexSandboxUsers:(?:\(OI\)|\(CI\))*\((?:RX|R|F)\)', out))
 
 
 def _profile(bin_, cwd, add_dirs):
@@ -139,14 +127,18 @@ def _profile(bin_, cwd, add_dirs):
     for d in reads:
         if d.exists() and d != home and d not in home.parents:
             fs[str(d)] = 'read'
+    if sys.platform == 'win32':
+        # Windows' sandbox cannot refuse the whole disk and hand parts of it
+        # back, so there the home folder is what is shut. Tools kept inside it
+        # do not run, and files outside it (another drive, say) can be read.
+        fs = {':root': 'read', ':tmpdir': 'write', str(home): 'deny'}
     # A job given the whole home folder still does not get what is hidden in
     # it: sign-ins, keys and browser profiles.
     if any(f == home.resolve() or f in home.resolve().parents for f in folders):
+        fs.pop(str(home), None)
         for d in home.iterdir():
             if (d.name.startswith('.') or d.name in ('Library', 'AppData')) and str(d) not in fs:
                 fs[str(d)] = 'deny'
-    if sys.platform == 'win32':
-        fs = _windows_rules(home, folders)
     for f in folders[1:]:
         fs[str(f)] = 'write'
 
