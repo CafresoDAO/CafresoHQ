@@ -19,12 +19,24 @@ def tryall(label, j=None):
 import time
 def own(label, d):
     print('own codex', label, sh(B,'sandbox','-c',"sandbox_mode='workspace-write'",'-c',"windows.sandbox='elevated'",'--','cmd','/c','type',str(other/'b.txt'),cwd=str(d)))
-for i in range(2): tryall('fresh')
-own('job', job); own('job', job); own('in other', other); time.sleep(5)
-tryall('after own codex in other, not listed')
-cfg = H/'.codex'/'config.toml'; old = cfg.read_text() if cfg.exists() else ''
-cfg.write_text(old + "\n[projects.'%s']\ntrust_level = \"trusted\"\n" % other)
-tryall('after own codex in other, listed')
-own('still works', other)
-job = H/'proj two'; job.mkdir(exist_ok=True); (job/'a.txt').write_text('THE-JOB')
-tryall('folder right in the home, with a space')
+
+def acl(when):
+    for d in (H, H/'Documents', other, other/'b.txt', H/'AppData', H/'.ssh'):
+        r = subprocess.run(['icacls', str(d)], capture_output=True, text=True).stdout
+        print('  acl', when, d.name, [l.strip()[-110:] for l in r.splitlines() if l.strip() and 'Success' not in l])
+def quick(label, rules):
+    fs = ', '.join("'%s' = '%s'" % kv for kv in rules.items()) + ", ':workspace_roots' = {'.' = 'write'}"
+    a = ['-c', 'permissions.q = {filesystem = {%s}}' % fs, '-c', "default_permissions = 'q'", '-c', "windows.sandbox = 'elevated'"]
+    for t in ('b.txt',): print('**', label, sh(B, 'sandbox', *a, '--', 'cmd', '/c', 'type', str(other/t), cwd=str(job)))
+acl('start')
+own('job', job); time.sleep(5); own('job', job); own('in other', other); time.sleep(3); acl('own')
+base = {':root': 'read', ':tmpdir': 'write'}
+quick('home', {**base, str(H): 'deny'}); acl('home denied')
+quick('Documents', {**base, str(H/'Documents'): 'deny'}); acl('Documents denied')
+quick('other alone', {**base, str(other): 'deny'}); acl('other denied')
+quick('glob', {**base, str(other)+'\\**': 'deny'}); acl('glob')
+quick('file', {**base, str(other/'b.txt'): 'deny'})
+args = codex.sandbox_args(B, str(job), ())
+print('dirs we can list', sh(B, 'sandbox', *args, '--', 'cmd', '/c', f'dir /b {H}\\AppData & dir /b {H}\\Documents & whoami /groups', cwd=str(job)))
+import glob
+for f in glob.glob(str(H/'.codex'/'**'/'*.log'), recursive=True): print('LOG', f, open(f, errors='replace').read()[-3500:])
