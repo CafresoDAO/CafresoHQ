@@ -658,7 +658,7 @@ def brain_cause(raw):
     return _clean_cause(text)
 
 
-def llm_call(ctx, messages, max_tokens=MAX_ITER_TOKENS):
+def llm_call(ctx, messages, max_tokens=MAX_ITER_TOKENS, on_token=None):
     """Non-streaming OpenAI-compatible chat completion via the driver family
     (drivers/local_http.py). Returns (text, tokens).
 
@@ -679,7 +679,7 @@ def llm_call(ctx, messages, max_tokens=MAX_ITER_TOKENS):
     last_err = None
     for attempt in range(_LLM_RETRY_MAX):
         try:
-            text, usage = _run_task_text(drv, task)
+            text, usage = _run_task_text(drv, task, on_token) if on_token else _run_task_text(drv, task)
             if not text:
                 raise RuntimeError('provider returned no content')
             return text, int(usage.get('inTokens', 0)) + int(usage.get('outTokens', 0))
