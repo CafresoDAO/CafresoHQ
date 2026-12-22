@@ -1,8 +1,8 @@
 """Codex driver — OpenAI's `codex exec --json` CLI behind the driver contract.
 
 Second driver extracted from serve.py (DRIVER_CONTRACT.md §5 step 2). Codex is
-tools-always-on by design: `exec` runs in a workspace-write sandbox rooted at
-the task cwd, so hosts must only pass cwd/addDirs they have already validated.
+tools-always-on by design: `exec` runs in Codex's own sandbox (sandbox_args
+below), so hosts must only pass cwd/addDirs they have already validated.
 Auth comes from ~/.codex/auth.json or OPENAI_API_KEY — never from us.
 """
 import json
@@ -22,6 +22,92 @@ from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error, explain_f
 _GIT_BASH_DIRS = (r'C:\Program Files\Git\usr\bin',
                   r'C:\Program Files\Git\bin',
                   r'C:\Program Files\Git\mingw64\bin')
+
+
+# The first version whose permission profiles we have seen hold. Older ones
+# refuse the profile or, older still, ignore it.
+MIN_VERSION = (0, 139, 0)
+TOO_OLD = ('Codex on this computer is too old to keep a coworker inside its folder. '
+           'Update it with `npm install -g @openai/codex@latest`, then try again.')
+
+# Program folders a coworker's commands may read. The first group is outside
+# what Codex calls ':minimal'; the second is where people keep language tools
+# in their home folder. Read only, and only the ones that exist.
+_SHARED_TOOLS = ('/opt', '/usr/local', '/nix', '/snap', '/Applications', '/Library/Developer')
+_HOME_TOOLS = ('.nvm', '.pyenv', '.rbenv', '.rustup', '.asdf', '.volta', '.bun', '.deno',
+               '.cargo/bin', '.cargo/registry', '.local/bin', '.local/lib',
+               '.local/share/fnm', '.local/share/mise', '.local/share/uv',
+               '.npm-global', '.gitconfig', '.config/git')
+
+_versions = {}
+
+
+def _version(bin_):
+    """(major, minor, patch) of this codex, or None when it will not say."""
+    try:
+        key = (bin_, os.stat(bin_).st_mtime_ns)
+    except OSError:
+        return None
+    if key not in _versions:
+        m = re.search(r'(\d+)\.(\d+)\.(\d+)', probe_cli(bin_)[0])
+        _versions[key] = tuple(map(int, m.groups())) if m else None
+    return _versions[key]
+
+
+def _program_folder(bin_):
+    """The folder codex runs from: it starts itself again inside the sandbox."""
+    real = pathlib.Path(bin_).resolve()
+    return next((d for d in real.parents if d.name == '@openai'), real.parent)
+
+
+def sandbox_args(bin_, cwd, add_dirs=()):
+    """The arguments that hold one `codex exec` to its job's folder.
+
+    `--sandbox workspace-write` limits writes but lets a command read the
+    whole disk, sign-ins and keys included. This is a permission profile of our
+    own instead: nothing can be read except the job's folders and the programs
+    a command needs.
+
+    Raises DriverError when this codex is too old to hold to it. On Windows it
+    is still workspace-write: Codex documents that its Windows sandbox cannot
+    always enforce reads, and we have not tried it there.
+    """
+    if sys.platform == 'win32':
+        args = ['--sandbox', 'workspace-write']
+        for d in add_dirs:
+            args += ['--add-dir', str(d)]
+        return args
+    version = _version(bin_)
+    if version and version < MIN_VERSION:
+        raise DriverError(TOO_OLD, status=503)
+
+    home = pathlib.Path.home()
+    folders = [pathlib.Path(d).resolve() for d in (cwd, *add_dirs)]
+    fs = {':root': 'deny', ':minimal': 'read', ':tmpdir': 'write', ':slash_tmp': 'write'}
+    reads = [pathlib.Path(d) for d in _SHARED_TOOLS] + [home / d for d in _HOME_TOOLS]
+    reads.append(_program_folder(bin_))
+    for d in os.environ.get('PATH', '').split(os.pathsep):
+        # Tools somewhere unusual in the home folder: that folder and the lib
+        # beside it, never the home folder itself.
+        d = pathlib.Path(d) if d else home
+        if d.is_absolute() and home in d.parents:
+            reads += [d] + ([d.parent / 'lib'] if d.name == 'bin' and d.parent != home else [])
+    for d in reads:
+        if d.exists() and d != home and d not in home.parents:
+            fs[str(d)] = 'read'
+    # A job given the whole home folder still does not get what is hidden in
+    # it: sign-ins, keys and browser profiles.
+    if any(f == home.resolve() or f in home.resolve().parents for f in folders):
+        for d in home.iterdir():
+            if (d.name.startswith('.') or d.name == 'Library') and str(d) not in fs:
+                fs[str(d)] = 'deny'
+    for f in folders[1:]:
+        fs[str(f)] = 'write'
+    q = json.dumps      # a JSON string is a TOML string
+    rules = ', '.join([f'{q(k)} = {q(v)}' for k, v in fs.items()]
+                      + ['":workspace_roots" = {"." = "write"}'])
+    return ['-c', 'permissions.cafresohq = {filesystem = {%s}}' % rules,
+            '-c', 'default_permissions = "cafresohq"']
 
 
 def _content_text(value):
@@ -199,18 +285,16 @@ class CodexDriver(Driver):
         cmd = [bin_, 'exec',
                '--json',
                '--skip-git-repo-check',
-               '--sandbox', 'workspace-write',
                '-C', cwd]
         # addDirs are passed verbatim — the host sends the extra dirs beyond
         # the cwd's own root (matching the old /codex/stream behavior).
-        for d in (task.get('addDirs') or []):
-            cmd += ['--add-dir', d]
-        # Codex talks directly to OpenAI (default provider); OCI cloud
-        # requirements only allow approval_policy "untrusted" — anything else
-        # is rejected and used to surface as "Codex returned no content".
+        cmd += sandbox_args(bin_, cwd, task.get('addDirs') or [])
+        # Codex talks directly to OpenAI (default provider).
         cmd += ['-c', 'model_provider="openai"']
         cmd += ['--model', (task.get('model') or '').strip() or self.DEFAULT_MODEL]
-        cmd += ['-c', 'approval_policy="untrusted"']
+        # Nobody is there to answer, so a refused command goes back to Codex.
+        # "untrusted" stood here; Codex 0.179 will not start with it.
+        cmd += ['-c', 'approval_policy="never"']
 
         # Env fixups: Git Bash on PATH for Windows shell tools, drop the
         # \.codex\tmp\arg0 self-referential PATH entries codex leaves behind,

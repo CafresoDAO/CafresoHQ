@@ -32,6 +32,10 @@ _KNOWN_FAILURES = (
      'Google no longer lets this kind of account use the Gemini command line. '
      'Add a Gemini key in Settings → Connections instead, or sign the command '
      'line in with a different Google account.'),
+    # An older Codex, refusing the profile drivers/codex.py holds it to.
+    (re.compile(r'FilesystemPermission|\bin `permissions`', re.I),
+     '{name} on this computer is too old to keep a coworker inside its folder. '
+     'Update it with `npm install -g @openai/codex@latest`, then try again.'),
     (re.compile(r'\bspawn\b[^\n]*\bENOENT\b', re.I),
      '{name} is installed but part of it is missing, so it cannot start. '
      'Reinstall {name} on this machine, then try again.'),

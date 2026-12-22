@@ -1,5 +1,4 @@
-"""Gemini CLI driver — Google's `gemini --yolo --prompt` behind the driver
-contract.
+"""Gemini CLI driver — Google's `gemini --prompt` behind the driver contract.
 
 The last un-checked item in DRIVER_CONTRACT.md §5 step 2. Gemini CLI was the
 one bespoke integration style never folded in: it lived only in
@@ -9,10 +8,8 @@ is). This driver gives the contract-native paths (POST /agent/stream,
 night_runner) the same access serve.py's other four CLIs already have.
 
 Auth comes from `~/.gemini/oauth_creds.json` (Google account login) or
-GEMINI_API_KEY/GOOGLE_API_KEY — never from us. `--yolo` auto-approves tool
-calls the same way codex's workspace-write sandbox does, so tools are
-effectively always-on; the host must only pass a cwd it has already
-validated.
+GEMINI_API_KEY/GOOGLE_API_KEY — never from us. The host must only pass a cwd
+it has already validated.
 """
 import os
 import pathlib
@@ -28,6 +25,13 @@ from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error, explain_f
 # Gemini's plain-text stdout carries spinner/color escapes; strip them so a
 # chat bubble or a filed note never carries raw ANSI.
 _ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]')
+
+
+# How much Gemini may do with nobody there to ask. `--yolo` stood here: it
+# approved every shell command, and Gemini runs those with no sandbox, so one
+# could read or change anything the person can. auto_edit lets it read and edit
+# files, which Gemini keeps to the working folder, and takes the shell away.
+APPROVAL = ('--approval-mode', 'auto_edit')
 
 
 class GeminiCliDriver(Driver):
@@ -125,10 +129,8 @@ class GeminiCliDriver(Driver):
             prompt = system + '\n\n' + prompt
 
         # The prompt goes in argv, not stdin — gemini reads --prompt and runs
-        # once, printing the answer to stdout. --yolo auto-approves tool
-        # calls so the agent can actually read/edit files in cwd (parity
-        # with codex's workspace-write sandbox); cwd scopes it.
-        cmd = [bin_, '--yolo', '--prompt', prompt]
+        # once, printing the answer to stdout.
+        cmd = [bin_, *APPROVAL, '--prompt', prompt]
         cmd += ['--model', (task.get('model') or '').strip() or self.DEFAULT_MODEL]
 
         try:
