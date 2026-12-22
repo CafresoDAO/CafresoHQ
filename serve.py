@@ -634,6 +634,9 @@ pty_server._RUNTIME_ENV = _RUNTIME_ENV
 # exposure (the terminal PTY is effectively RCE). Static UI + /health stay open
 # so the app shell can bootstrap.
 CAFRESOHQ_API_KEY = os.environ.get('CAFRESOHQ_API_KEY', '').strip()
+# What the hosted gateway sends in X-Hq-Gateway to prove a request came through
+# it (see _from_gateway). Set by fleet-manager; never set on a member's computer.
+CAFRESOHQ_GATEWAY_SECRET = os.environ.get('CAFRESOHQ_GATEWAY_SECRET', '').strip()
 _KEY_PROTECTED_PREFIXES = (
     '/vault', '/hermes', '/terminal', '/cafresohq', '/codex', '/claudecode',
     '/agents', '/hq/', '/hq-state', '/spawn', '/graph/publish', '/approvals',
@@ -3052,9 +3055,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         (for WebSocket handshakes). Public paths (static UI, /health, /idle) are
         exempt.
 
-        If the gateway (Caddy) has authenticated the user, it injects X-Hq-Principal
-        (or X-User-Principal). We trust this if present.
-        
+        A hosted office sits behind the gateway (Caddy), which signs the member
+        in and names them in X-Hq-Principal. That header is believed only as
+        _from_gateway describes; anyone can type one.
+
         With no key configured the protected prefixes are restricted to LOOPBACK
         callers rather than opened to everyone. These routes are RCE- and
         write-equivalent (/tools/exec runs a shell, /terminal spawns a PTY), so
@@ -3066,10 +3070,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if not path.startswith(_KEY_PROTECTED_PREFIXES):
             return True
             
-        # Trust fleet gateway authentication
-        if self.headers.get('X-Hq-Principal') or self.headers.get('X-User-Principal'):
+        if self._from_gateway():
             return True
-            
+
         if not CAFRESOHQ_API_KEY:
             try:
                 peer = (self.client_address[0] or '').strip()
@@ -3090,6 +3093,28 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 supplied = ''
         import hmac as _hmac
         return bool(supplied) and _hmac.compare_digest(str(supplied), CAFRESOHQ_API_KEY)
+
+    def _from_gateway(self):
+        """True when the hosted gateway vouches for this request.
+
+        Never true for an office on a member's own computer: there is no gateway
+        there, so the header can only have been typed by the caller. The Docker
+        image is built with the hosted mode set, so the mode alone proves
+        nothing; USER_PRINCIPAL is given only to a real hosted office.
+
+        The gateway proves itself with CAFRESOHQ_GATEWAY_SECRET in X-Hq-Gateway.
+        Hosted offices made before that secret existed have none, and for those
+        the header must at least name the member the office belongs to."""
+        if _fleet_mode not in ('oci-fleet', 'fleet') or not _fleet_user_principal:
+            return False
+        import hmac as _hmac
+        said = (self.headers.get('X-Hq-Principal') or '').strip()
+        if not _hmac.compare_digest(said.encode(), _fleet_user_principal.encode()):
+            return False
+        if not CAFRESOHQ_GATEWAY_SECRET:
+            return True
+        proof = (self.headers.get('X-Hq-Gateway') or '').strip()
+        return _hmac.compare_digest(proof.encode(), CAFRESOHQ_GATEWAY_SECRET.encode())
 
     def _site_sandbox_ok(self):
         """True when the keyless /fs/site preview may use the relaxed local-mode
