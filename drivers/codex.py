@@ -68,7 +68,7 @@ NO_HANDS = ['--sandbox', 'read-only', '-c', 'features.shell_tool=false',
             '-c', 'features.unified_exec=false', '-c', 'features.view_image=false']
 NO_HANDS_NOTE = ('You cannot run commands or open or change files on this machine: Codex could not '
                  'start its sandbox here. If the job needs that, say so plainly'
-                 + (' and tell the person to run `codex sandbox setup --elevated` once, in a terminal '
+                 + (' and tell the person to run `codex sandbox setup --elevated --current-user` once, in a terminal '
                     'opened as administrator' if sys.platform == 'win32' else '') + '.')
 
 
