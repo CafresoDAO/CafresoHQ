@@ -25,7 +25,6 @@ struct ChatScreen: View {
         .page()
         .navigationTitle(who?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Theme.paper, for: .navigationBar)
         .alert("Where your messages go", isPresented: .init(get: { held != nil }, set: { if !$0 { held = nil } }), presenting: held) { text in
             Button("Agree") { agreed = office.address; ask(text) }
             Button("Not now", role: .cancel) {}
@@ -34,6 +33,8 @@ struct ChatScreen: View {
         }
         .onAppear { if chat == nil, let who { chat = Conversation(who: who, api: office.api) } }
         .task(id: chat.map { $0.running?.id ?? "" }) { await chat?.follow() }
+        // Their card changes with the job, not up to five seconds later.
+        .onChange(of: chat?.running?.id) { Task { await office.refresh() } }
     }
 
     private func talk(_ who: Coworker, _ chat: Conversation) -> some View {

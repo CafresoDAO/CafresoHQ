@@ -5,7 +5,7 @@ final class ScreenTests: XCTestCase {
 
     private func open(_ args: String...) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = args
+        app.launchArguments = ["-debugFresh", "YES"] + args
         app.launch()
         return app
     }
@@ -33,7 +33,6 @@ final class ScreenTests: XCTestCase {
         app.buttons["Send"].tap()
     }
 
-    /// These start from the practice office, so they need a simulator with no office saved.
     func testAnsweringAtTheDesk() {
         let app = open()
         see(app.buttons["Yes"], "Vera's question")
@@ -72,11 +71,15 @@ final class ScreenTests: XCTestCase {
         app.buttons["Agree"].tap()
         see(text("The launch is on Friday", in: app), "Robin's reply", wait: 30)
         shot(app, "real chat")
+        // The keyboard covers the tab bar until the chat is left.
+        app.navigationBars.buttons["Chat"].tap()
         app.tabBars.buttons["Library"].tap()
         see(text("Brief", in: app), "the office's own note")
         app.tabBars.buttons["Settings"].tap()
         app.buttons["Disconnect"].firstMatch.tap()
-        app.buttons["Disconnect"].allElementsBoundByIndex.last?.tap()
+        see(text("Disconnect this phone?", in: app), "the question before disconnecting")
+        // The row behind the question has the same name, but can't be tapped.
+        app.buttons.matching(identifier: "Disconnect").allElementsBoundByIndex.first { $0.isHittable }?.tap()
         see(app.buttons["Connect your office"], "the practice office again")
     }
 }

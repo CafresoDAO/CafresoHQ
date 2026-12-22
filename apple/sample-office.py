@@ -12,6 +12,7 @@ import importlib.util
 import json
 import pathlib
 import shutil
+import signal
 import tempfile
 import threading
 
@@ -41,7 +42,14 @@ class Brain(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b'data: [DONE]\n\n')
 
 
+def stop(*_):
+    raise KeyboardInterrupt
+
+
 def main():
+    # A shell that starts this with "&" has it ignore Ctrl-C, so both are asked for by name.
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
     brain = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Brain)
     threading.Thread(target=brain.serve_forever, daemon=True).start()
     tmp = pathlib.Path(tempfile.mkdtemp(prefix='sample-office-'))

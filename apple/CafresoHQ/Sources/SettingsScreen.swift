@@ -15,7 +15,7 @@ struct SettingsScreen: View {
                     LabeledContent("Connection", value: state)
                     if !office.address.isEmpty {
                         LabeledContent("Address", value: office.address)
-                        Button("Disconnect", role: .destructive) { leaving = true }
+                        Button("Disconnect", role: .destructive) { leaving = true }.foregroundStyle(Theme.alert)
                     } else {
                         Button("Connect your office") { connecting = true }.foregroundStyle(Theme.accent)
                     }
@@ -23,7 +23,7 @@ struct SettingsScreen: View {
                 .listRowBackground(Theme.paper)
                 if office.isHosted {
                     Section {
-                        Button("Delete my account", role: .destructive, action: deleteAccount)
+                        Button("Delete my account", role: .destructive, action: deleteAccount).foregroundStyle(Theme.alert)
                     } footer: {
                         Text(trouble ?? "Opens the Cafreso page where you delete your hosted office, its files and its saved copies.")
                     }

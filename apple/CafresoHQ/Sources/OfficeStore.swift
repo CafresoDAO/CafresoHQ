@@ -25,6 +25,19 @@ final class OfficeStore {
     private(set) var address = ""
 
     init() {
+        // The keychain outlives the app. Someone who deleted the app and put it
+        // back expects to start over, so the first launch forgets the old office.
+        if !UserDefaults.standard.bool(forKey: "launchedBefore") {
+            ConnectionStore.clear()
+            UserDefaults.standard.set(true, forKey: "launchedBefore")
+        }
+        #if DEBUG
+        // For tests: `-debugFresh YES` starts as a new phone would.
+        if UserDefaults.standard.bool(forKey: "debugFresh") {
+            ConnectionStore.clear()
+            UserDefaults.standard.removeObject(forKey: "agreedOffice")
+        }
+        #endif
         var saved = ConnectionStore.load()
         #if DEBUG
         // `-officeURL http://127.0.0.1:8787` points a simulator at the office on this Mac.
