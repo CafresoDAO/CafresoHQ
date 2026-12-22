@@ -664,7 +664,7 @@ const ORPHAN_TAG_NAMES =
   'DM_TO|TASK_DONE|TASK_PROGRESS|TASK_BLOCKED|HANDOFF_TO|HANDOFF|NEEDS[_ ]APPROVAL|' +
   'REQUEST_ELEVATION|SPAWN_SUBAGENT|HIRE_AGENT|HIRE_ASSISTANT|SEARCH|VAULT_SEARCH|' +
   'VAULT_READ|VAULT_NEW|VAULT_APPEND|MEMORY_LIST|MEMORY_READ|MEMORY_WRITE|' +
-  'MEMORY_APPEND|FILE_READ|FILE_WRITE|DIR_LIST|BASH|BROWSER_FETCH|' +
+  'MEMORY_APPEND|FILE_READ|FILE_WRITE|DIR_LIST|BASH|COMPUTER|BROWSER_FETCH|' +
   'BROWSER_SCREENSHOT|EXPORT_PPTX|EXPORT_DOCX|EXPORT_PDF|GENERATE_IMAGE|GENERATE_VIDEO|' +
   /* These four were never in this list at all — not behind prose, not at
      line start either. Every one of them EXECUTES and then prints its own
@@ -823,7 +823,7 @@ function stripOrphanTags(text) {
    Written as a const first, which cost a red suite to remember. */
 function stripBlocks(text) {
   const NAMES = 'DM_TO|HANDOFF_TO|HANDOFF|HIRE_AGENT|HIRE_ASSISTANT|REQUEST_ELEVATION|' +
-    'SPAWN_SUBAGENT|VAULT_NEW|VAULT_APPEND|MEMORY_WRITE|MEMORY_APPEND|FILE_WRITE|' +
+    'SPAWN_SUBAGENT|VAULT_NEW|VAULT_APPEND|MEMORY_WRITE|MEMORY_APPEND|FILE_WRITE|COMPUTER|' +
     'EXPORT_PPTX|EXPORT_DOCX|EXPORT_PDF|GENERATE_IMAGE|GENERATE_VIDEO|ASK_COWORKER';
   const re = new RegExp(
     '\\[\\s*(' + NAMES + ')\\s*:[^\\]\\n]*\\][\\s\\S]*?\\[\\s*\\/\\s*\\1\\s*\\]', 'gi');
@@ -1235,6 +1235,7 @@ function unsentBlocks(text, skipKinds) {
     ['VAULT_NEW',       'no file reached the cabinet — they started filing it and stopped partway, so the Library does not have it. Ask them to file it again.'],
     ['VAULT_APPEND',    'nothing was appended in the cabinet — they started writing and stopped partway. Ask them to try again.'],
     ['FILE_WRITE',      'nothing was written to the workspace — they started the file and stopped partway. The file is unchanged. Ask them to try again.'],
+    ['COMPUTER',        'nothing was done on the computer — they started writing the request and stopped partway. Ask them to try again.'],
     ['EXPORT_PPTX',     'no deck was produced — they started the export and stopped partway. Nothing was created. Ask them to try again.'],
     ['EXPORT_DOCX',     'no document was produced — they started the export and stopped partway. Nothing was created. Ask them to try again.'],
     ['EXPORT_PDF',      'no PDF was produced — they started the export and stopped partway. Nothing was created. Ask them to try again.'],
@@ -2237,6 +2238,26 @@ const TOOL_REGISTRY = {
     docShort: 'Run a shell command on the proxy machine. Requires Bash in CAFRESOHQ_ALLOWED_TOOLS.',
     run: async (cmd, { signal, cwd, meta }) => CafresoHQClient.toolExec('BASH', cmd.trim(), { signal, cwd, meta }),
   },
+  /* The machine itself: files, commands, programs, packages, settings. One
+     marker for all of them, with the arguments as JSON. What each may do, and
+     which ones wait for the boss, is decided in os_tools.py on the server; the
+     list in `doc` is filled in from there by toolsForAgent. */
+  computer: {
+    name: 'COMPUTER',
+    re: /\[\s*COMPUTER\s*:\s*([^\]\n]+)\]\s*\n([\s\S]*?)\n?\[\s*\/\s*COMPUTER\s*\]/i,
+    requires: async () => (await CafresoHQClient.computerTools()).length > 0,
+    doc: '- [COMPUTER: <tool>]\n<arguments as JSON>\n[/COMPUTER] — use this computer.',
+    docShort: 'Use this computer: files, commands, programs, packages, settings.',
+    run: async (tool, { signal, cwd, meta, agentName }, body) => {
+      let args;
+      try { args = JSON.parse((body || '').trim() || '{}'); }
+      catch (_e) {
+        if (meta) meta.failed = true;
+        return 'Not done: the arguments were not valid JSON.';
+      }
+      return CafresoHQClient.computerCall(tool.trim(), args, { agent: agentName, cwd, signal, meta });
+    },
+  },
   /* Per-agent memory — each agent gets a private vault folder at
      `Agents/<Name>/`. Provides persistent notes that survive across
      sessions (the in-memory `journal` only keeps 30 entries). The
@@ -2714,6 +2735,7 @@ const TOOL_CLAIM_GROUPS = [
   [/^(WEB_)?SEARCH|BROWSER_|FETCH|HTTP/i,        'web'],
   [/^VAULT_|^EXPORT_/i,                          'vault'],
   [/^GENERATE_(IMAGE|VIDEO)/i,                   'img'],
+  [/^COMPUTER$/i,                                ELEVATION_DOOR],
   [/^BASH$|^SHELL/i,                             ELEVATION_DOOR],
   [/^FILE_|^DIR_/i,                              ELEVATION_DOOR],
 ];
@@ -3166,7 +3188,10 @@ async function toolsForAgent(agent, { peers = [], askDepth = 0 } = {}) {
   } catch (_e) { /* settings store may not be ready during init */ }
   // File/shell tools for elevated agents — available regardless of LLM provider.
   if (agent.elevated) {
-    out.push(TOOL_REGISTRY.file_read, TOOL_REGISTRY.dir_list, TOOL_REGISTRY.file_write, TOOL_REGISTRY.bash);
+    const computer = await CafresoHQClient.computerTools();
+    out.push(...(computer.length
+      ? [computerToolFor(agent, computer)]
+      : [TOOL_REGISTRY.file_read, TOOL_REGISTRY.dir_list, TOOL_REGISTRY.file_write, TOOL_REGISTRY.bash]));
   }
   // FETCH is plain HTTP (urllib) — no local dependency, no jargon if it
   // fails, safe to bundle with the single most common claim a coworker
@@ -3478,6 +3503,27 @@ async function toolsForAgent(agent, { peers = [], askDepth = 0 } = {}) {
     });
   }
   return out;
+}
+
+/* COMPUTER, bound to one coworker so the approval card names who is asking,
+   and with the machine's own list of tools written into its instructions. */
+function computerToolFor(agent, list) {
+  const lines = list.map(t => {
+    const props = t.inputSchema.properties || {};
+    const need = t.inputSchema.required || [];
+    const args = Object.keys(props).map(k => k + (need.includes(k) ? '' : '?')).join(', ');
+    return `  ${t.name}(${args}): ${t.description}`;
+  }).join('\n');
+  const base = TOOL_REGISTRY.computer;
+  return {
+    ...base,
+    doc: base.doc + ' The tools are:\n' + lines + '\n'
+      + '  A ? marks an argument you can leave out. move_files takes "moves": [{"from": "…", "to": "…"}].\n'
+      + '  Tools that need the boss\'s yes ask for it themselves. If the answer is no, do not look for another way.\n'
+      + '  Example:\n  [COMPUTER: run_command]\n  {"command": "ls -la"}\n  [/COMPUTER]',
+    docShort: base.docShort + ' Put the tool in "arg" and its arguments, as a JSON object in a string, in "body". The tools are:\n' + lines,
+    run: (tool, ctx, body) => base.run(tool, { ...ctx, agentName: agent.name }, body),
+  };
 }
 
 function toolsPromptSnippet(tools) {

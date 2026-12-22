@@ -174,6 +174,9 @@ class Driver:
       cwd         str   — working dir, ALREADY validated by the host
       tools       list  — allowed tool names; empty/absent = tools disabled
       addDirs     list  — dirs the agent may touch, ALREADY validated
+      computer    dict  — {command, args, env} of the office's MCP server for
+                          this machine (os_mcp.py). A driver that honors it
+                          turns its runtime's own file and shell tools OFF.
       agentName   str   — display name, for audit lines
       limits      dict  — {'maxTokens': int} caps drivers honor best-effort
     Path/allowlist validation is the HOST's job (serve.py) — drivers trust

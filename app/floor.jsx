@@ -76,6 +76,9 @@ const VISIT_WORDS = [
      coworker walked to another desk, and the answer is the result under
      the header. Ahead of the noun rows so nothing in the name matches one. */
   [/ASK_COWORKER/,               { now: 'asking',        past: 'Asked',     fail: "Couldn't ask",      icon: '🗣' }],
+  /* One marker for the whole machine, so the subject is the tool's own name
+     (run_command, move_files). No verb is claimed that the name may not be. */
+  [/^COMPUTER$/,                 { now: 'at the computer:', past: 'On the computer:', fail: "Couldn't, on the computer:", icon: '🖥' }],
   [/SEARCH|LIBRARY|RESEARCH/,    { now: 'searching for', past: 'Looked up', fail: "Couldn't look up", icon: '🔎' }],
   /* Asking, not doing. PUBLISH_SITE is the one tool here whose SUCCESS is a
      request: `run()` queues an approval and returns "Asked the boss to

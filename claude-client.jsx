@@ -3010,6 +3010,44 @@ async function toolExec(tool, arg, { body = '', signal, cwd, meta } = {}) {
   return j.result;
 }
 
+/* Computer tools (docs/COMPUTER_TOOLS.md). The list is what the office will
+   really do on this machine: [] when they are off or the machine cannot
+   sandbox them, and then coworkers keep the older FILE_ and BASH tools. */
+let _computerTools = null;
+async function computerTools() {
+  if (_computerTools && Date.now() - _computerTools.at < 60000) return _computerTools.list;
+  let list = [];
+  try {
+    const r = await fetch(_API_BASE + '/os/tools', { cache: 'no-store' });
+    if (r.ok) list = (await r.json()).tools || [];
+  } catch (_e) { /* an older office, or none answering */ }
+  _computerTools = { at: Date.now(), list };
+  return list;
+}
+
+/* One computer tool, start to finish. When the person has to say yes, the
+   office answers `pending` and this waits. If this stops asking, the office
+   withdraws the request, so nothing runs for a coworker who has gone. */
+async function computerCall(tool, args, { agent, cwd, signal, meta } = {}) {
+  const read = async (r) => {
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) throw new Error(j.error || 'the office did not answer');
+    return j;
+  };
+  let j = await read(await fetch(_API_BASE + '/os/call', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ tool, args, agent, cwd }),
+    signal,
+  }));
+  while (j.pending) {
+    j = await read(await fetch(_API_BASE + '/os/result?id=' + encodeURIComponent(j.pending),
+                               { cache: 'no-store', signal }));
+  }
+  if (meta) meta.failed = !!j.failed;
+  return j.result;
+}
+
 /* Clone a GitHub repo into the first allowed dir.
    url can be 'owner/repo' or a full https URL.
    Returns { path, name, url } on success. */
@@ -3306,7 +3344,7 @@ const CafresoHQClient = {
   hermesExportConfig, hermesImportConfig,
   connectStatus, connectStart, agentsStatus, agentsInstall, agentDrivers, streamAgentContract,
   agentLogin, agentLoginStatus, agentLoginInput, agentLoginCancel, agentLogout,
-  cafresohqStatus, codexStatus, toolExec, cloneRepo, fsUpload, fsMkdir, fsRename, fsDelete, fsReadText, fsStat, fsCollect, publishSite, publishFile, fileSharePage, sharePage,
+  cafresohqStatus, codexStatus, toolExec, computerTools, computerCall, cloneRepo, fsUpload, fsMkdir, fsRename, fsDelete, fsReadText, fsStat, fsCollect, publishSite, publishFile, fileSharePage, sharePage,
   ANTHROPIC_MODELS, CLAUDECODE_MODELS, CAFRESOHQ_MODELS, CODEX_MODELS, GEMINI_MODELS, HERMES_MODELS,
 };
 
