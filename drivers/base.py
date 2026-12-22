@@ -223,11 +223,12 @@ class DriverError(Exception):
         self.retry_after = retry_after
 
 
-def run_task_text(driver, task):
+def run_task_text(driver, task, on_token=None):
     """Run a task to completion, non-streaming: returns (text, usage) where
     usage = {'inTokens', 'outTokens'}. For callers that want an answer, not a
     stream (night_runner, future cron/search jobs). Raises DriverError when
-    the driver ends in error having produced no text."""
+    the driver ends in error having produced no text. `on_token(text)` hears
+    each piece as it arrives."""
     handle = driver.start_task(task)
     parts, usage, err = [], {'inTokens': 0, 'outTokens': 0}, None
     try:
@@ -235,6 +236,8 @@ def run_task_text(driver, task):
             k = ev['event']
             if k == 'token':
                 parts.append(ev['text'])
+                if on_token:
+                    on_token(ev['text'])
             elif k == 'usage':
                 usage = {'inTokens': ev['inTokens'], 'outTokens': ev['outTokens']}
             elif k == 'error':
