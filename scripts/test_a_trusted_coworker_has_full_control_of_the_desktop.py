@@ -198,7 +198,7 @@ def chains():
             word = lambda n: f'{n:064x}'
             call = q['params'][0].get('data', '')[:10] if q['method'] == 'eth_call' else ''
             self.send(json.dumps({'result': {
-                'eth_getBalance': hex(15 * 10 ** 17), 'eth_getCode': '0x',
+                'eth_getBalance': hex(15 * 10 ** 17), 'eth_getCode': '0xef0100' + 'a' * 40,
                 'eth_call': {'0x70a08231': '0x' + word(2500000), '0x313ce567': '0x' + word(6),
                              '0x95d89b41': '0x' + word(32) + word(4) + b'USDC'.hex().ljust(64, '0')}.get(call),
                 'eth_getTransactionByHash': {'from': '0xa', 'to': '0xb', 'value': hex(10 ** 18)},
@@ -211,7 +211,8 @@ def chains():
     check('a token on the Internet Computer', 'holds 1.2345 CF' in look('icp', 'balance', me, 'cf'), seen)
     r = look('icp', 'canister', me)
     check('a canister', 'abcd' in r and f'Controllers: {me}' in r, r)
-    check('ether', 'holds 1.5 ETH on base' in look('base', 'balance', eth))
+    r = look('base', 'balance', eth)
+    check('ether, and a wallet with borrowed code is still a wallet', 'holds 1.5 ETH on base' in r and 'contract' not in r, r)
     r = look('ethereum', 'balance', eth, '0x' + 'b2' * 20)
     check('a token on Ethereum', 'holds 2.5 USDC' in r, r)
     check('a failed payment is called failed', 'State: failed' in look('ethereum', 'transaction', '0x' + 'c' * 64))

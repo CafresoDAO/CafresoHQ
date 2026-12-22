@@ -122,7 +122,7 @@ def _evm(network, what, address, token):
         h = '0x' + address.removeprefix('0x')
         tx, done = _rpc(network, 'eth_getTransactionByHash', h), _rpc(network, 'eth_getTransactionReceipt', h)
         if not tx:
-            raise Unknown('there is no such transaction')
+            raise Unknown('that server has no such transaction; it may be wrong, or too old for the server to keep')
         state = 'waiting' if not done else 'succeeded' if done.get('status') == '0x1' else 'failed'
         return '\n'.join([f'Transaction {h}', f'State: {state}', f'From: {tx["from"]}',
                           f'To: {tx.get("to") or "a new contract, " + str((done or {}).get("contractAddress"))}',
@@ -132,7 +132,9 @@ def _evm(network, what, address, token):
     if not token or token.upper() == 'ETH':
         wei = int(_rpc(network, 'eth_getBalance', address, 'latest'), 16)
         code = _rpc(network, 'eth_getCode', address, 'latest')
-        return f'{address} holds {_amount(wei, 18)} ETH on {network}' + (' (this is a contract)' if len(code) > 2 else '')
+        # 0xef0100 marks an ordinary wallet that borrows a contract's code (EIP-7702).
+        contract = len(code) > 2 and not code.lower().startswith('0xef0100')
+        return f'{address} holds {_amount(wei, 18)} ETH on {network}' + (' (this is a contract)' if contract else '')
     if not _EVM.fullmatch(token):
         raise Unknown('for a token on this network, give its contract address')
     ask = lambda data: _rpc(network, 'eth_call', {'to': token, 'data': data}, 'latest')
