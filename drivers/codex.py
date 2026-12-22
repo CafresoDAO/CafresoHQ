@@ -199,7 +199,7 @@ class CodexDriver(Driver):
         cmd = [bin_, 'exec',
                '--json',
                '--skip-git-repo-check',
-               '--sandbox', 'workspace-write',
+               '--sandbox', 'read-only' if task.get('readOnly') else 'workspace-write',
                '-C', cwd]
         # addDirs are passed verbatim — the host sends the extra dirs beyond
         # the cwd's own root (matching the old /codex/stream behavior).

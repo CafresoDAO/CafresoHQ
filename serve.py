@@ -1506,6 +1506,28 @@ except Exception as _e:      # a bad run file must never stop the server booting
     print('[runs] reconcile error:', _e)
 
 
+# ── The workbench (workbench.py) ─────────────────────────────────────────────
+# Jobs with a real folder, for any AI. Same run files, same /runs routes; the
+# approvals land in the same list as the Claude Code hook's, so a job can be
+# answered from the tray, the bell or the watch as well as from its own page.
+def _work_home():
+    return os.path.join(_cafresohq_allowed_dirs[0], 'CafresoHQ') if _cafresohq_allowed_dirs else ''
+
+
+def _work_drop_approval(aid):
+    with _approvals_lock:
+        e = _approvals_pending.pop(aid, None)
+        if e and e['decision'] is None:
+            e['decision'], e['reason'] = 'deny', 'the job no longer needs an answer'
+            _remember_resolution(e, expired=True)
+
+
+import workbench as _workbench
+_bench = _workbench.Bench(_runs.store, _drivers.get, _within_allowed_dirs, _work_home,
+                          lambda payload: _new_approval(payload), _work_drop_approval,
+                          lambda: list(_cafresohq_allowed_tools), _runs_busy)
+
+
 # ---- Ai Cafreso Search — network worker (EXTRACTED) -------------------------
 # The search-network worker (claim → Brave → LLM → graph → fulfill) and the
 # gap/news/topics crons now live in search_worker_service/worker.py, run via
@@ -3180,6 +3202,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._agents_status()
         if self.path.split('?')[0] == '/agent/drivers':
             return self._agent_drivers()
+        if self.path.split('?')[0] == '/agent/models':
+            return self._agent_models()
         # `## 320.`: the whole /terminal family, gated ahead of dispatch for
         # the same reason the /fs family below it is. Only ONE of these six
         # ever looked at where the request came from — /terminal/nonce, and it
@@ -3544,6 +3568,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._codex_configure()
         if self.path == '/agent/stream':
             return self._agent_stream()
+        if self.path == '/agent/key':
+            return self._agent_key()
         if self.path == '/claudecode/stream':
             return self._claudecode_stream()
         if self.path == '/cafresohq/stream':
@@ -3698,7 +3724,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             }
         return self._send_json(200, {
             'status':           'ok',
-            'version':          '1.0.0',
+            'version':          '1.1.0',
             # apiVersion: integer contract between the (canister-served) UI and
             # this API. Bump on a BREAKING endpoint change; the UI min-checks it
             # so a freshly-deployed UI degrades gracefully against an older
@@ -3772,6 +3798,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         falls inside an allowed dir and exists, else the first allowed dir.
         (Shared by every agent stream route — was duplicated per-route.)"""
         cwd = _cafresohq_allowed_dirs[0] if _cafresohq_allowed_dirs else None
+        # A new computer may not have the folder yet (~/Documents), and an agent
+        # started in a folder that is not there dies as "did not answer".
+        if cwd and not pathlib.Path(cwd).is_dir():
+            try:
+                pathlib.Path(cwd).mkdir(parents=True, exist_ok=True)
+            except OSError:
+                cwd = None
         req_cwd = (body.get('cwd') or '').strip()
         if req_cwd:
             try:
@@ -3827,6 +3860,74 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             d['detect'] = detects[d['id']]
             out.append(d)
         return self._send_json(200, {'drivers': out})
+
+    def _agent_models(self):
+        """GET /agent/models?driver=<id> → {models, default}. [] means this
+        backend would not say, not that it has none."""
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        drv = _drivers.get((q.get('driver') or [''])[0])
+        if drv is None:
+            return self._send_json(400, {'error': 'unknown driver'})
+        ids = drv.list_models() if hasattr(drv, 'list_models') else []
+        return self._send_json(200, {'models': ids, 'default': getattr(drv, 'DEFAULT_MODEL', '')})
+
+    # Where each cloud AI's key is kept. Not the providers' own variable names
+    # for OpenAI and Anthropic: see OpenAIDriver.
+    _AGENT_KEYS = {'openrouter': 'OPENROUTER_API_KEY', 'groq': 'GROQ_API_KEY', 'gemini-api': 'GOOGLE_API_KEY',
+                   'openai': 'CAFRESOHQ_OPENAI_KEY', 'anthropic-api': 'CAFRESOHQ_ANTHROPIC_KEY',
+                   'custom': 'CAFRESOHQ_CUSTOM_KEY'}
+
+    def _agent_key(self):
+        """POST /agent/key {driver, key, baseUrl?} — save one AI's key (or, with
+        an empty key, forget it). Changes nothing about any other AI, and never
+        sends a key back. `reachable` says whether the AI accepted it."""
+        try:
+            length = int(self.headers.get('content-length', 0) or 0)
+            body = json.loads(self.rfile.read(min(length, 65536)).decode('utf-8') or '{}')
+        except (ValueError, UnicodeDecodeError):
+            body = None
+        if not isinstance(body, dict):
+            return self._send_json(400, {'error': 'bad json'})
+        did = str(body.get('driver') or '')
+        env = self._AGENT_KEYS.get(did)
+        key = str(body.get('key') or '').strip()
+        if not env:
+            return self._send_json(400, {'error': 'That AI does not take a key.'})
+        if key and not re.fullmatch(r'[\x21-\x7e]{8,512}', key):
+            return self._send_json(400, {'error': 'That does not look like a key. Copy the whole thing and paste it again.'})
+        if did == 'custom':
+            url = str(body.get('baseUrl') or '').strip().rstrip('/')
+            if url:
+                ok = self._custom_ai_url_ok(url)
+                if not ok:
+                    return self._send_json(400, {'error': 'Use an https address, or an http one on this computer or network. '
+                                                          'It usually ends in /v1.'})
+            _drivers.hermes.save_office_key('CAFRESOHQ_CUSTOM_URL', url)
+        _drivers.hermes.save_office_key(env, key)
+        if not key:
+            os.environ.pop(env, None)      # a key Hermes's own set-up exported
+        elif os.environ.get(env):
+            os.environ[env] = key
+        d = _drivers.get(did).detect(probe_version=True)
+        return self._send_json(200, {'ok': True, 'authenticated': d['authenticated'],
+                                     'reachable': d['version'] == 'reachable'})
+
+    @staticmethod
+    def _custom_ai_url_ok(url):
+        """https to a real host name: a rebound name cannot answer for the
+        certificate, so it cannot be turned on this machine's own network. Plain
+        http only where _validate_local_base_url already allows it."""
+        if _validate_local_base_url(url)[0]:
+            return True
+        try:
+            p = urllib.parse.urlsplit(url)
+            port = p.port
+        except ValueError:
+            return False
+        return bool(p.scheme == 'https' and not p.username and not p.password and not p.query and not p.fragment
+                    and port in (None, 443, 8443) and len(url) <= 300
+                    and re.fullmatch(r'(?=.{4,253}$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}', (p.hostname or '').lower())
+                    and re.fullmatch(r'(/[\w\-.]+)*/?', p.path or '') and '..' not in p.path)
 
     def _agent_stream(self):
         """POST /agent/stream — the contract-native task route.
@@ -4133,6 +4234,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
           GET  /runs[?limit=N]       { runs: [summary, newest first], running: [ids] }
           GET  /runs/<id>[?after=N]  { run: summary, events: [those after N] }
           POST /runs/<id>/cancel     { ok }
+
+        A body that names a `driver` (or continues a job that had one) is a
+        workbench job instead: any AI, in a folder. See workbench.py.
+
+          POST /runs                 { prompt, driver, model?, cwd?, access?,
+                                       continueFrom? } -> 202 { id, cwd }
+          GET  /runs/<id>            also { partial }: words still arriving
+          GET  /runs/<id>/changes    { files: [{path, status, diff}], undone }
+          POST /runs/<id>/undo       { restored, kept }
         """
         url = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(url.query)
@@ -4145,10 +4255,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return default
 
         if method == 'GET' and not parts:
-            return self._send_json(200, {'runs': _runs.list(num('limit', 50)), 'running': _runs.running()})
+            return self._send_json(200, {'runs': _runs.list(num('limit', 50)),
+                                         'running': _runs.running() + _bench.running()})
         if method == 'GET' and len(parts) == 1:
             try:
-                return self._send_json(200, _runs.get(parts[0], num('after', -1)))
+                return self._send_json(200, dict(_runs.get(parts[0], num('after', -1)),
+                                                 partial=_bench.partial(parts[0])))
+            except KeyError:
+                return self._send_json(404, {'error': 'There is no run with that id.'})
+        if method == 'GET' and len(parts) == 2 and parts[1] == 'changes':
+            # File contents, so the same Host gate as the /fs reads.
+            if not self._rebind_host_gate():
+                return
+            try:
+                return self._send_json(200, _bench.changes(parts[0]))
             except KeyError:
                 return self._send_json(404, {'error': 'There is no run with that id.'})
         if method == 'POST' and not parts:
@@ -4159,14 +4279,27 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._send_json(400, {'error': 'bad json'})
             if not isinstance(req, dict):
                 return self._send_json(400, {'error': 'bad json'})
-            code, body = _runs.start(req)
+            work = bool(req.get('driver'))
+            if not work and req.get('continueFrom'):
+                try:
+                    first = _runs.store.events(str(req['continueFrom']))[:1]
+                    work = bool(first and first[0].get('work'))
+                except KeyError:
+                    pass
+            code, body = (_bench if work else _runs).start(req)
+            return self._send_json(code, body)
+        if method == 'POST' and len(parts) == 2 and parts[1] == 'undo':
+            try:
+                code, body = _bench.undo(parts[0])
+            except KeyError:
+                return self._send_json(404, {'error': 'There is no run with that id.'})
             return self._send_json(code, body)
         if method == 'POST' and len(parts) == 2 and parts[1] == 'cancel':
             try:
                 _runs.store.events(parts[0])
             except KeyError:
                 return self._send_json(404, {'error': 'There is no run with that id.'})
-            return self._send_json(200, {'ok': _runs.cancel(parts[0])})
+            return self._send_json(200, {'ok': _bench.cancel(parts[0]) or _runs.cancel(parts[0])})
         return self._send_json(404, {'error': 'not found'})
 
     def _missions_scheduled_get(self):

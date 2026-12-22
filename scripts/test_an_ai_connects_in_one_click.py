@@ -8,7 +8,7 @@ serve.py, the real page, a scratch HOME. Pinned:
     or a stranger's site cannot start one;
   * Ollama: the download is sized for the computer, reports progress, stops;
   * Claude Code and Codex install with no npm, by their makers' scripts;
-  * in a browser: one press on each path ends with the crew at the door.
+  * in a browser: one press on each path ends with Home ready for a first job.
 
 Run: python3 scripts/test_an_ai_connects_in_one_click.py
 """
@@ -66,7 +66,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
             self.send_response(302)
             self.send_header('Location', q['callback_url'] + '?' + urllib.parse.urlencode({'code': 'code-1', 'state': q['state']}))
             self.end_headers()
-        elif u.path == '/v1/models':
+        elif u.path.endswith('/v1/models'):
             self._json(200, {'data': [{'id': m} for m in Fake.models]})
         else:
             self._json(404, {})
@@ -284,25 +284,26 @@ def browser(fake):
             H.wait_for(ws, "!!document.querySelector('.connect-ai')", 30, 'the connect step')
             for s in steps:
                 press(ws, s)
-            door = "!document.querySelector('.connect-ai') && !!document.querySelector('.welcome-crew')"
+            # Home puts the step away and has an AI, and its model, picked for the first job.
+            door = "!document.querySelector('.connect-ai') && !!document.querySelector('.hm-ideas') && !document.querySelector('.hm-pick.warn')"
             again = "(([...document.querySelectorAll('.connect-ai a')].find(a => a.textContent.includes('Open it again')) || {}).href) || ''"
             if name == 'Start free':
                 # A headless browser may refuse the new window, since this press is not a person's.
                 # The page keeps a link to the same sign-in for exactly that case: follow it.
                 try:
-                    H.wait_for(ws, door, 10, 'the crew at the door')
+                    H.wait_for(ws, door, 10, 'Home ready for a first job')
                 except Exception:  # noqa: BLE001
                     link = H.evaluate(ws, again)
                     if link:
                         print('  note  the new window did not open; followed "Open it again"')
                         urllib.request.urlopen(link, timeout=20).read()
-            H.wait_for(ws, door, secs, 'the crew at the door')
-            check(f'{name}: ends with the crew at the door', True)
+            H.wait_for(ws, door, secs, 'Home ready for a first job')
+            check(f'{name}: ends with Home ready for a first job', True)
             kept = H.evaluate(ws, 'JSON.stringify(localStorage)')
             check(f'{name}: no key in the browser', KEY not in kept)
         except Exception as e:  # noqa: BLE001
             said = H.evaluate(ws, "(document.querySelector('.connect-ai')||{}).innerText||''") if ws else ''
-            check(f'{name}: ends with the crew at the door', False, f'{e} · {said}')
+            check(f'{name}: ends with Home ready for a first job', False, f'{e} · {said}')
         finally:
             if proc:
                 proc.kill()

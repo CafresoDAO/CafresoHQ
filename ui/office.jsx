@@ -1,6 +1,6 @@
 import { CafresoHQChain, CafresoHQClient } from '../claude-client.jsx';
 import { SPRITES, Sprite } from '../sprites.jsx';
-import { Ico, NAV_ITEMS, useVocab } from './primitives.jsx';
+import { Ico, MORE_VIEWS, NAV_ITEMS, useVocab } from './primitives.jsx';
 import { deskKit, floorOn, PROP_PLACARD, toolProp } from '../app/floor.jsx';
 import { xpLastAttempt, xpLastAttemptText } from '../app/experience.jsx';
 import { OFFICE_EFFORT_TIP } from '../app/cast.jsx';
@@ -37,6 +37,22 @@ function Rail({ onOpenSettings, onShowCEO, active, setActive, collapsed = false,
     if (!onShowCEO) return;
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onShowCEO(); }
   };
+  /* The rest of the rooms, one press away. Being in one of them (or having its
+     window open) keeps the list open, so you can always see where you are. */
+  const [moreOpen, setMoreOpen] = useState(false);
+  const inMore = (v) => MORE_VIEWS.includes(v);
+  const chatLink = onOpenChat && (
+    <a
+      className={'rail-chat' + (chatOpen ? ' active' : '')}
+      onClick={onOpenChat}
+      title="Talk to CafresoHQ"
+      {...pressable(onOpenChat, 'Chat')}
+    >
+      <span className="rail-ico" aria-hidden="true">💬</span>
+      {!collapsed && <span>Chat</span>}
+    </a>
+  );
+  const showMore = moreOpen || inMore(active) || (runningViews || []).some(inMore);
   return (
     <aside className={`rail${collapsed ? ' collapsed' : ''}`}>
       {onToggle && (
@@ -62,7 +78,7 @@ function Rail({ onOpenSettings, onShowCEO, active, setActive, collapsed = false,
         </div>
       </div>
       <nav>
-        {/* Chat sits with the brand, not in NAV_ITEMS, for two reasons.
+        {/* Chat sits just under Home, not in NAV_ITEMS, for two reasons.
             NAV_ITEMS drives the 1-8 keyboard shortcuts and the mobile tab
             bar, so inserting into it renumbers every shortcut a boss has
             learned. And more importantly this is the line to the chief of
@@ -73,24 +89,14 @@ function Rail({ onOpenSettings, onShowCEO, active, setActive, collapsed = false,
             were zero visible ways back anywhere in the UI, and `chatWinOpen`
             is persisted, so a single ✕ lost the boss their chief of staff
             across reloads too. */}
-        {onOpenChat && (
-          <a
-            className={'rail-chat' + (chatOpen ? ' active' : '')}
-            onClick={onOpenChat}
-            title="Talk to CafresoHQ"
-            {...pressable(onOpenChat, 'Chat')}
-          >
-            <span className="rail-ico" aria-hidden="true">💬</span>
-            {!collapsed && <span>Chat</span>}
-          </a>
-        )}
         {NAV_ITEMS.map(([k, label], i) => {
+          if (inMore(k) && !showMore) return null;
           // In desktop (window) mode the rail is a launcher: clicking opens
           // or raises that app's window instead of switching the full view.
           const running = onLaunch && runningViews && runningViews.indexOf(k) !== -1;
           return (
+            <React.Fragment key={k}>
             <a
-              key={k}
               className={(onLaunch ? (running ? 'running' : '') : (active===k?'active':''))}
               onClick={()=> onLaunch ? onLaunch(k) : setActive(k)}
               /* Collapsed, this is the only label the icon has, so it must
@@ -104,8 +110,16 @@ function Rail({ onOpenSettings, onShowCEO, active, setActive, collapsed = false,
             >
               <Ico kind={k}/> {!collapsed && label}
             </a>
+            {i === 0 && chatLink}
+            </React.Fragment>
           );
         })}
+        {!showMore && (
+          <a className="rail-more" onClick={() => setMoreOpen(true)} title="Tasks, Network and the builder tools"
+            {...pressable(() => setMoreOpen(true), 'More')}>
+            <span className="rail-ico" aria-hidden="true">⋯</span> {!collapsed && 'More'}
+          </a>
+        )}
       </nav>
       <a
         onClick={onOpenSettings}
@@ -132,14 +146,14 @@ function Rail({ onOpenSettings, onShowCEO, active, setActive, collapsed = false,
 }
 
 /* Bottom tab bar — visible only on narrow viewports (CSS @media).
-   Chat is the primary mobile entry point; Office, Team, Library, Projects
-   are secondary. Settings lives behind the ⚙ More button. */
+   Home is the way in; Chat, Office, Library and Projects sit beside it, and
+   Team opens from the Tools drawer. Settings lives behind the ⚙ More button. */
 function MobileTabBar({ active, setActive, onOpenSettings, onOpenInbox, onOpenStandup, onOpenResearch, onOpenMeeting, onOpenWorkflow, onOpenMemory, onToggleNight, night, inboxCount, missionCount, meetingCount }) {
-  const ALL_VIEWS = ['chat','visual','tasks','memory','vault','team','projects'];
+  const ALL_VIEWS = ['home','chat','visual','tasks','memory','vault','team','projects'];
   const TAB_BOOKMARKS = [
+    ['home',     '🏠', 'Home'],
     ['chat',     '💬', 'Chat'],
     ['visual',   '🏢', 'Office'],
-    ['team',     '👥', 'Team'],
     ['vault',    '📓', 'Library'],
     ['projects', '🗂', 'Projects'],
   ];
@@ -153,6 +167,7 @@ function MobileTabBar({ active, setActive, onOpenSettings, onOpenInbox, onOpenSt
     const el = document.querySelector('.view-area');
     if (!el || window.innerWidth > 768) return;
     const onStart = (e) => {
+      if (e.target.closest && e.target.closest('pre')) return;   // reading code sideways, not changing rooms
       const t = e.touches[0];
       touchRef.current = { x: t.clientX, y: t.clientY, t: Date.now() };
     };
@@ -204,6 +219,7 @@ function MobileTabBar({ active, setActive, onOpenSettings, onOpenInbox, onOpenSt
      floor's task rail carries a visible "Board →". Checking that before
      reporting it is what kept a real finding from becoming three. */
   const toolItems = [
+    { icon: '👥', label: 'Team',     badge: 0,                  action: () => setActive('team') },
     { icon: '📬', label: 'Inbox',    badge: inboxCount || 0,   action: onOpenInbox },
     { icon: '📁', label: 'Memory',   badge: 0,                  action: onOpenMemory },
     { icon: '🌅', label: 'Stand-up', badge: 0,                  action: onOpenStandup },

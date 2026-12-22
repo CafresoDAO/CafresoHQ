@@ -35,6 +35,7 @@ function AppGlobalCommands({
 }) {
   const allCmds = [
     /* Switch view — one entry per nav item. */
+    { id: 'nav.home',       label: 'Switch view: Home',      section: 'Navigation', icon: '🏠', run: () => navigate('home') },
     { id: 'nav.office',     label: 'Switch view: Office',    section: 'Navigation', icon: '🏢', run: () => navigate('visual') },
     { id: 'nav.tasks',      label: 'Switch view: Tasks',     section: 'Navigation', icon: '📋', run: () => navigate('tasks') },
     { id: 'nav.memory',     label: 'Switch view: Memory',    section: 'Navigation', icon: '📁', run: () => navigate('memory') },
@@ -265,7 +266,11 @@ function AppGlobalCommands({
        `gsDismissed` and a command that appears only once you already know
        to look for it is not a way back. */
     { id: 'help.gettingstarted', label: 'Show getting started checklist', section: 'Help', icon: '✦',
-      run: () => window.dispatchEvent(new CustomEvent('cafresohq:showGettingStarted'))
+      /* The checklist hangs in the office; Home does without it. */
+      run: () => {
+        if (activeView === 'home') navigate('visual');
+        window.dispatchEvent(new CustomEvent('cafresohq:showGettingStarted'));
+      }
     },
   ];
   /* Developer tools stay out of the palette too unless Developer mode is on

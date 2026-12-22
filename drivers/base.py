@@ -174,6 +174,8 @@ class Driver:
       cwd         str   — working dir, ALREADY validated by the host
       tools       list  — allowed tool names; empty/absent = tools disabled
       addDirs     list  — dirs the agent may touch, ALREADY validated
+      readOnly    bool  — look, change nothing. A driver that cannot promise
+                          that must refuse the task.
       agentName   str   — display name, for audit lines
       limits      dict  — {'maxTokens': int} caps drivers honor best-effort
     Path/allowlist validation is the HOST's job (serve.py) — drivers trust

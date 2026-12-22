@@ -521,6 +521,25 @@ def saved_key(env_var):
     except Exception:
         return ''
 
+def save_office_key(env_var, value):
+    """Keep one key (or '' to forget it) in ~/.hermes/.env, and nothing else:
+    no config rewrite, no restart, no change to which brain Hermes uses, and
+    not in this process's environment, where every program the office starts
+    would inherit it."""
+    path = os.path.join(home(), '.env')
+    os.makedirs(home(), exist_ok=True)
+    lines = []
+    if os.path.exists(path):
+        with open(path, 'r', encoding='utf-8') as f:
+            lines = [l for l in f.read().splitlines() if not l.startswith(env_var + '=')]
+    if value:
+        lines.append('%s=%s' % (env_var, value))
+    _atomic_write(path, ('\n'.join(lines) + '\n') if lines else '')
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
 # Spellings of the cloud backends as they appear in config.yaml.
 _CONFIG_PROVIDER = {'google-openai': 'gemini', 'google': 'gemini'}
 
