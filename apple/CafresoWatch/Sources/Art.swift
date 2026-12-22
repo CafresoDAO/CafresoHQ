@@ -138,6 +138,7 @@ struct Person: View {
                 .opacity(f % 2 == 0 ? 1 : 0.45)
         case .asleep:
             Text(f % 4 < 2 ? "z" : "zZ").font(Art.label(4.5 * scale)).foregroundStyle(.white)
+                .shadow(color: Art.ink, radius: 0, x: 1, y: 1).shadow(color: Art.ink, radius: 0, x: -1, y: -1)
                 .offset(x: 6 * scale)
         default:
             EmptyView()
