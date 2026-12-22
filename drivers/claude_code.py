@@ -24,6 +24,9 @@ from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error, explain_f
 _ALL_TOOLS = ('Bash,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch,'
               'TodoWrite,Task')
 
+# What the CLI can touch this machine with by itself.
+_OWN_HANDS = 'Bash,BashOutput,KillShell,Read,Glob,Grep,Edit,Write,MultiEdit,NotebookEdit,Task,Agent'
+
 # Git Bash locations prepended to PATH on Windows so the CLI's Bash tool can
 # find bash.exe (without this it exits 255, "cannot find the path specified").
 _GIT_BASH_DIRS = (r'C:\Program Files\Git\usr\bin',
@@ -166,11 +169,20 @@ class ClaudeCodeDriver(Driver):
             raise DriverError('no prompt', status=400)
 
         tools = [t for t in (task.get('tools') or []) if t]
+        # The office's computer tools replace the CLI's own hands: same machine,
+        # but in the office's sandbox and behind the office's approvals.
+        computer = task.get('computer') if tools else None
         cmd = [bin_, '--print',
                '--output-format', 'stream-json',
                '--verbose',
                '--input-format', 'text']
-        if tools:
+        if computer:
+            cmd += ['--mcp-config', json.dumps({'mcpServers': {'cafreso-computer': computer}}),
+                    '--strict-mcp-config',
+                    '--allowed-tools', ','.join(['mcp__cafreso-computer',
+                                                 *(t for t in tools if t.startswith('Web'))]),
+                    '--disallowed-tools', _OWN_HANDS]
+        elif tools:
             cmd += ['--allowed-tools', ','.join(tools)]
             # The member's own Claude settings may allow more than this task does.
             if task.get('readOnly') is not None:
@@ -189,6 +201,8 @@ class ClaudeCodeDriver(Driver):
             cmd += ['--append-system-prompt', system]
 
         env = dict(os.environ)
+        if computer:        # a person may take half an hour to answer
+            env.setdefault('MCP_TOOL_TIMEOUT', '2400000')
         for d in reversed(_GIT_BASH_DIRS):
             if os.path.isdir(d) and d not in env.get('PATH', ''):
                 env['PATH'] = d + os.pathsep + env.get('PATH', '')

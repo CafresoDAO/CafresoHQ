@@ -6702,7 +6702,7 @@ ${d.text}` : d.text,
                    copies into the audit trail, so it outlives the row. */
                 title: approvalTitle(p.tool, p.summary, p.input),
                 by: p.agent || 'claude-code',
-                kind: 'claude-code · tool use',
+                kind: p.tool === 'This computer' ? 'this computer' : 'claude-code · tool use',
                 elevated: true,           // red border + "agent waiting" treatment
                 external: true,
                 cwd: p.cwd,
@@ -6752,8 +6752,10 @@ ${d.text}` : d.text,
           if (reallyTimedOut.length) {
             reallyTimedOut.forEach(ap => {
               const rcId = recordReceipt(ap, 'rejected');
-              settleReceipt(rcId, 'expired',
-                'Timed out waiting for you (30 min) — automatically denied so the waiting tool call could stop blocking.');
+              const f = fate.get(ap.externalId);
+              settleReceipt(rcId, 'expired', f && /stopped waiting/.test(f.reason || '')
+                ? 'The coworker stopped waiting for this, so it was not done.'
+                : 'Timed out waiting for you (30 min) — automatically denied so the waiting tool call could stop blocking.');
             });
             setChat(prevChat => [...prevChat, { id: HQ.uid('m'), from: 'system', name: 'HQ',
               text: reallyTimedOut.length === 1

@@ -176,6 +176,9 @@ class Driver:
       addDirs     list  — dirs the agent may touch, ALREADY validated
       readOnly    bool  — look, change nothing. A driver that cannot promise
                           that must refuse the task.
+      computer    dict  — {command, args, env} of the office's MCP server for
+                          this machine (os_mcp.py). A driver that honors it
+                          turns its runtime's own file and shell tools OFF.
       agentName   str   — display name, for audit lines
       limits      dict  — {'maxTokens': int} caps drivers honor best-effort
     Path/allowlist validation is the HOST's job (serve.py) — drivers trust
