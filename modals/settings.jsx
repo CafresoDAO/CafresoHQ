@@ -32,6 +32,7 @@ import { cleanCause, officeCause } from '../app/floor.jsx';
    process starts. The component itself needed no changes — it already
    uses only `CafresoHQClient` and `HQ`, both already imported here. */
 import { VaultTab } from './providers.jsx';
+import { PhonePanel } from './phone.jsx';
 /* MediaTab: Settings -> Media, the missing door onto GENERATE_IMAGE/
    GENERATE_VIDEO — see the comment above MediaTab's own definition in
    providers.jsx for the full unreachable-tool story. */
@@ -121,6 +122,7 @@ const SETTINGS_INDEX = [
      "session". `kw` keeps 'session' so that old muscle-memory search
      still lands here, without the wrong span being asserted as fact. */
   { tab:'account', label:'Usage so far', hint:'tokens your crew has spent since you hired them', kw:'usage tokens spend cost billing session since load' },
+  { tab:'account', label:'Connect a phone', hint:'show a code for the CafresoHQ phone app to scan', kw:'phone iphone ios mobile app pair qr code scan connect device remove' },
   { tab:'account', label:'Copy diagnostics', hint:'one-click support snapshot', kw:'diagnostics debug support copy help' },
   { tab:'account', label:'Reset onboarding', hint:'replay the new-user guide', kw:'onboarding tour guide reset replay' },
   { tab:'icp-services', label:'Modules', hint:'optional add-ons — the OS works the same with all of them off', kw:'modules add-ons addons optional capabilities icp internet computer dfinity service catalog install marketplace on-chain blockchain' },
@@ -2005,6 +2007,7 @@ function AccountTab({ usageTokens = 0 }) {
         </div>
         {note && <div className="hint" style={{marginTop:8}}>{note}</div>}
       </div>
+      {health && !managed && <PhonePanel />}
       <div className="cb-panel">
         <h4>OFFICE BACKUP</h4>
         <div className="row-knob">
