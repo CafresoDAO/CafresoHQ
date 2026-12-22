@@ -63,6 +63,22 @@ browsers treat `localhost` as a secure origin even from an https page.
 `serve.py` then issues a browser-trusted `https://localhost` cert on its
 own at the next start, and the shell probes https first.
 
+## Your phone
+
+In the office, open **Settings → Account → Phones** and press the button to show
+a code, then scan it with the CafresoHQ app. The phone and this computer must be
+on the same network. The code works once and lasts five minutes.
+
+- The phone does not use the office's normal port, which stays on `localhost`.
+  It gets its own, `8790` (`CAFRESOHQ_PHONE_PORT` to move it), which is open only
+  while a phone is connected or being connected, speaks only https, and answers
+  only what the app needs: the floor, jobs, questions waiting for a yes, and
+  reading the Library. It never reaches the terminal, tools or files.
+- The code carries the fingerprint of the office's certificate, so the phone
+  refuses any other computer that answers at that address.
+- **Remove** in the same panel ends a phone's access at once.
+- Your firewall may ask once whether Python may accept connections.
+
 ## What the office can reach from here
 
 `serve.py` on your Mac sees your local brains directly: the Claude Code,
