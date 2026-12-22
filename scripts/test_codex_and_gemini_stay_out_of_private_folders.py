@@ -112,6 +112,22 @@ def how_they_start(root, home):
           'too old' in base.explain_failure('Codex', 'Error loading config.toml: data did not match any variant '
                                             'of untagged enum FilesystemPermissionToml\nin `permissions`', 1))
 
+    # What Windows' own icacls says, as seen on Windows Server 2025.
+    for says, open_, what in (
+            (r'C:\Users\a\Documents PC\CodexSandboxUsers:(OI)(CI)(RX)', True, "after the person's own Codex has run"),
+            (r'C:\Users\a\job PC\CodexSandboxUsers:(OI)(CI)(M)', False, 'after a job of ours'),
+            (r'C:\Users\a\.ssh PC\CodexSandboxUsers:(I)(DENY)(R)', False, 'where it is refused'),
+            ('', True, 'when icacls says nothing')):
+        (root / 'says').write_text(says)
+        fake_ = root / 'bin-icacls' / 'icacls'
+        fake_.parent.mkdir(exist_ok=True)
+        fake_.write_text(f'#!/bin/sh\ncase "$1" in *"*") cat {root}/says;; *) echo PC;; esac\n')
+        fake_.chmod(0o755)
+        was, os.environ['PATH'] = os.environ['PATH'], f"{fake_.parent}{os.pathsep}{os.environ['PATH']}"
+        check(f"Windows, {what}: {'no hands' if open_ else 'it may work'}", codex._windows_left_open(job) is open_)
+        os.environ['PATH'] = was
+    check('Windows, a job on the whole home folder: no hands', codex._windows_left_open(home) is True)
+
     print('Gemini')
     drv = gemini_cli.GeminiCliDriver()
     drv.binary_override = str(fake(root, 'gemini', '0.74.1'))
