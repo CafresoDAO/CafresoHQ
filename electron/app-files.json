@@ -9,6 +9,7 @@
     "kg_builder.py",
     "night_runner.py",
     "runs.py",
+    "wrist.py",
     "ic_agent.py",
     "market_worker.py",
     "claude_approval_hook.py",
