@@ -71,6 +71,8 @@ enum RunFollower {
                         if finished { break }
                     } catch let error as OfficeError where !passes(error) {
                         return out.finish(throwing: error)
+                    } catch let problem as ConnectionProblem {
+                        return out.finish(throwing: problem)
                     } catch {
                         if Task.isCancelled { return out.finish() }
                     }

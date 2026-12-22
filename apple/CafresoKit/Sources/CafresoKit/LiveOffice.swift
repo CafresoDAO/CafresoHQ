@@ -132,10 +132,12 @@ public final class LiveOffice: OfficeAPI {
         return body
     }
 
-    /// Any trouble on the line is "unreachable", except being cancelled.
+    /// Any trouble on the line is "unreachable", except being cancelled
+    /// and finding another computer at the address.
     private func reach<T>(_ work: () async throws -> T) async throws -> T {
         do { return try await work() } catch {
             if Task.isCancelled { throw CancellationError() }
+            if let problem = error as? ConnectionProblem { throw problem }
             throw OfficeError.unreachable
         }
     }

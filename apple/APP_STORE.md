@@ -29,7 +29,7 @@ and [upcoming requirements](https://developer.apple.com/news/upcoming-requiremen
 | 3.1.5 | Limits on crypto | No wallet, coins or trading in the app. Keep them out. |
 | 4.7 / 1.2 | Chatbots need a filter, and a way to report and block | **To do in the app:** "Report this reply" on a coworker's message. The brain is the one the member chose; its maker filters it. |
 | 4.8 | Another sign-in beside a social one | Not needed. The only sign-in is Cafreso's own page. |
-| 5.1.1(v) | Delete the account from inside the app | **To do in the app:** the button in Settings. It opens `ai.cafreso.com/hq/phone?do=delete`, which erases the hosted office, its files and the saved copies (`HostedSignIn.deleteAccount`). |
+| 5.1.1(v) | Delete the account from inside the app | The button in Settings opens `ai.cafreso.com/hq/phone?do=delete`, which erases the hosted office, its files and the saved copies (`HostedSignIn.deleteAccount`). |
 | 5.1.2(i) | Ask before sending personal data to outside AI | The app asks before the first message, and says where messages go. |
 | 4.5.4 | Alerts are optional and carry nothing private | **To do in the app:** the switch in Settings, off to begin with. An alert holds a coworker's name and one of three fixed sentences, never what was said. |
 
@@ -52,7 +52,7 @@ computer and nowhere else of ours. The brain the member chose there may be an ou
 > office on their own computer or in our hosted service, and use the app to chat with
 > coworkers, answer their questions and read the notes they file.
 >
-> You can try all of it without an account: choose the practice office on the first screen.
+> You can try all of it without an account: the app opens in a practice office.
 > For a live one, use the demo sign-in below. [sign-in details]
 >
 > To delete an account: Settings, Delete my account.

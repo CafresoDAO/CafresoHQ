@@ -79,6 +79,8 @@ public struct OfficeConnection: Codable, Equatable, Sendable {
 
 public enum ConnectionProblem: Error, Equatable, Sendable, LocalizedError {
     case badAddress, notSecure, badLink, codeRefused, cancelled, noOffice
+    /// A computer answered, but not with the certificate from the code.
+    case wrongComputer
     case failed(String)
 
     public var errorDescription: String? {
@@ -89,6 +91,7 @@ public enum ConnectionProblem: Error, Equatable, Sendable, LocalizedError {
         case .codeRefused: return "That code has expired or was already used. Show a new one on your computer."
         case .cancelled: return "Sign-in was cancelled."
         case .noOffice: return "This account has no hosted office yet."
+        case .wrongComputer: return "This isn't the computer that showed the code. Show a new code and scan it."
         case .failed(let words): return words
         }
     }
