@@ -1,0 +1,26 @@
+name: home sandbox on a mac (temporary)
+on: {pull_request: {paths: ['.github/workflows/tmp-home-mac.yml', 'workbench.py']}}
+permissions: {contents: read}
+jobs:
+  try:
+    strategy: {fail-fast: false, matrix: {os: [macos-15-intel, macos-15]}}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 - <<'P'
+          import pathlib, threading, tempfile, os, workbench as w
+          home = pathlib.Path.home(); (home/'.ssh').mkdir(exist_ok=True); (home/'.ssh/id').write_text('THE-KEY')
+          job = home/'Documents/job'; job.mkdir(parents=True, exist_ok=True); own = pathlib.Path(tempfile.mkdtemp())/'os-home'
+          for c in ['git --version', 'git init . && git status', 'python3 -c "print(6*7)"', 'node -v; npm -v', 'cat ~/.ssh/id; cat %s/.ssh/id' % home, 'ls %s' % home,
+                    'echo x > %s/out.txt' % home, 'curl -sSI https://registry.npmjs.org/left-pad | head -1', 'curl -sS --noproxy "*" -m 5 https://example.com | head -1',
+                    'npm init -y >/dev/null && npm i left-pad 2>&1 | tail -3', 'cc --version; printf "int main(){return 0;}" > a.c && cc a.c -o a && ./a && echo built',
+                    'open -a Calculator; echo open $?', 'osascript -e "tell application \\"Finder\\" to get name of home"', 'launchctl submit -l x -- /usr/bin/touch %s/esc; echo lc $?' % home,
+                    'security list-keychains', 'mktemp', 'ps aux | wc -l', 'pbpaste; echo pb $?', 'defaults read com.apple.finder | head -2']:
+              try: r = w.run_shell(c, str(job), 60, threading.Event(), own)
+              except w.Refused as e: r = 'REFUSED ' + str(e)
+              print('$', c, '\n   ', r[-500:].replace('\n', '\n    '))
+          print('escaped:', (home/'out.txt').exists(), (home/'esc').exists())
+          P
+      - run: python3 scripts/test_any_ai_does_real_work_in_a_folder.py 2>&1 | grep -v 'HTTP/1.1'
+        if: always()

@@ -43,6 +43,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -522,24 +523,38 @@ _HOME_TOOLS = ('.nvm', '.pyenv', '.rbenv', '.rustup', '.asdf', '.volta', '.bun',
                '.npm-global', '.gitconfig', '.config/git')
 
 
+_SEATBELT = '/usr/bin/sandbox-exec'      # what macOS keeps its own programs in
+
+
+def cage():
+    """Which sandbox this machine has for a command: 'linux', 'mac' or ''."""
+    if sys.platform == 'darwin':
+        return 'mac' if os.path.exists(_SEATBELT) else ''
+    return '' if os_sandbox.problem() else 'linux'
+
+
 def command_reach():
     """What a command could touch on this machine, for whoever is asked to allow it."""
-    if os_sandbox.problem():
+    kind = cage()
+    if not kind:
         return 'It runs with your own access, so it can open or change anything you can.'
     return ('It runs in a sandbox: it can change this job\'s folder, and cannot open your other files. '
-            + ('It can reach public websites.' if os_sandbox.can_go_online() else 'It has no internet.'))
+            + ('It can reach public websites.' if kind == 'mac' or os_sandbox.can_go_online() else 'It has no internet.'))
 
 
 def run_shell(cmd, cwd, secs, stop, own_home):
     """Run it, wait, and end everything it started, so a job leaves nothing
-    running behind it. The office's keys are not passed on. In os_sandbox.py's
-    cage where this machine can build one, which is Linux only."""
+    running behind it. The office's keys are not passed on. In a sandbox where
+    this machine has one."""
     env = {k: v for k, v in os.environ.items() if not _SECRET_ENV.search(k)}
+    for k in [k for k in env if re.match(r'GIT_CONFIG_(COUNT|VALUE_)', k)]:
+        del env[k]      # the names went with the keys above, and git stops at half a list
     env.update(CI='1', TERM='dumb', GIT_TERMINAL_PROMPT='0')
-    if os_sandbox.problem():
-        note, rc, text, size = _run_open(cmd, cwd, secs, stop, env)
+    kind = cage()
+    if kind:
+        note, rc, text, size = _run_caged(kind, cmd, cwd, secs, stop, env, own_home)
     else:
-        note, rc, text, size = _run_caged(cmd, cwd, secs, stop, env, own_home)
+        note, rc, text, size = _run_open(cmd, cwd, secs, stop, env)
     text = re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', text)
     if len(text) > OUTPUT_MAX or size > OUTPUT_MAX * 4:
         text = '… earlier output left out\n' + text[-OUTPUT_MAX:]
@@ -550,7 +565,7 @@ def run_shell(cmd, cwd, secs, stop, own_home):
     return result
 
 
-def _run_caged(cmd, cwd, secs, stop, env, own_home):
+def _run_caged(kind, cmd, cwd, secs, stop, env, own_home):
     """→ (why it was ended, exit code, output, bytes of output)"""
     home = pathlib.Path.home()
     reads = [home / d for d in _HOME_TOOLS]
@@ -566,36 +581,77 @@ def _run_caged(cmd, cwd, secs, stop, env, own_home):
         env.setdefault('RUSTUP_HOME', str(home / '.rustup'))
     env['HOME'] = str(own_home)
     argv, limit = ['/bin/sh', '-c', cmd], OUTPUT_MAX * 4
-    kw = dict(ro=reads, rw=[cwd, own_home], env=env, timeout=secs, limit=limit, stop=stop)
+
+    def run(port=None):
+        if kind == 'mac':
+            return _run_seatbelt(argv, cwd, reads, own_home, port, secs, stop, env)
+        r = os_sandbox.run(argv, cwd, ro=reads, rw=[cwd, own_home], env=env, timeout=secs,
+                           limit=limit, stop=stop, port=port)
+        note = '' if not r['timedOut'] else 'stopped' if stop.is_set() else _TOO_LONG % secs
+        return note, r['rc'], r['out'], len(r['out'])
     refused = set()
     try:
-        if os_sandbox.can_go_online():
+        if kind == 'mac' or os_sandbox.can_go_online():
             with os_sandbox.EgressProxy() as proxy:
                 for k in ('http_proxy', 'https_proxy', 'all_proxy'):
                     env[k] = env[k.upper()] = 'http://127.0.0.1:%d' % proxy.port
                 env['NODE_USE_ENV_PROXY'] = '1'
-                r = os_sandbox.run(argv, cwd, port=proxy.port, **kw)
+                note, rc, text, size = run(proxy.port)
                 refused = proxy.refused
         else:
-            r = os_sandbox.run(argv, cwd, **kw)
+            note, rc, text, size = run()
     except os_sandbox.SandboxError as e:
         if stop.is_set():
             return 'stopped', None, '', 0
         raise Refused('The sandbox could not start, so the command was not run: %s.' % e)
-    text = r['out']
     if refused:
         text += '\n(not allowed to reach: %s)' % ', '.join(sorted(refused)[:10])
-    note = '' if not r['timedOut'] else 'stopped' if stop.is_set() else 'stopped after %d seconds without finishing' % secs
-    return note, r['rc'], text, len(text)
+    return note, rc, text, size
 
 
-def _run_open(cmd, cwd, secs, stop, env):
-    """The same, with nothing between the command and the computer."""
+# macOS's sandbox. Everything is refused but this. Without the services that
+# open other apps (launchd, Apple events), a command cannot get one to act for it.
+_SEATBELT_RULES = '''(version 1)
+(deny default)
+(allow process-exec process-fork sysctl-read file-read-metadata ipc-posix-sem)
+(allow signal process-info* (target same-sandbox))
+(allow mach-lookup
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.system.logger")
+  (global-name "com.apple.system.notification_center")
+  (global-name "com.apple.trustd.agent"))
+(allow file-read* (literal "/") %(reads)s)
+(deny file-read* (subpath "/Library/Keychains"))
+(allow file-read* file-write* %(writes)s)
+(allow file-write* file-ioctl (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper"))
+%(net)s'''
+_MAC_SYSTEM = ('/usr', '/bin', '/sbin', '/opt', '/System', '/Library', '/Applications', '/dev', '/private/etc',
+               '/private/var/select', '/private/var/db/timezone', '/private/var/db/xcode_select_link',
+               '/private/var/db/dyld')
+
+
+def _run_seatbelt(argv, cwd, reads, own_home, port, secs, stop, env):
+    def paths(items):
+        real = sorted({os.path.realpath(p) for p in items if os.path.exists(p)})
+        return ' '.join('(subpath "%s")' % p.replace('\\', '\\\\').replace('"', '\\"') for p in real)
+    with tempfile.TemporaryDirectory(prefix='cafreso-') as tmp:
+        env['TMPDIR'] = os.path.realpath(tmp)
+        rules = _SEATBELT_RULES % {
+            'reads': paths([*_MAC_SYSTEM, *reads]), 'writes': paths([cwd, own_home, tmp]),
+            'net': '(allow network-outbound (remote ip "localhost:%d"))' % port if port else ''}
+        return _run_open([_SEATBELT, '-p', rules, *argv], cwd, secs, stop, env, shell=False)
+
+
+_TOO_LONG = 'stopped after %d seconds without finishing'
+
+
+def _run_open(cmd, cwd, secs, stop, env, shell=True):
+    """→ the same, with nothing between the command and the computer."""
     extra = {'start_new_session': True} if os.name != 'nt' else {
         'creationflags': getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)}
     with tempfile.TemporaryFile() as out:
         try:
-            p = subprocess.Popen(cmd, shell=True, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+            p = subprocess.Popen(cmd, shell=shell, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                  stdout=out, stderr=subprocess.STDOUT, **extra)
         except OSError as e:
             raise Refused('That command could not start: %s' % e)
@@ -606,7 +662,7 @@ def _run_open(cmd, cwd, secs, stop, env):
                     note = 'stopped'
                     break
                 if time.time() > end:
-                    note = 'stopped after %d seconds without finishing' % secs
+                    note = _TOO_LONG % secs
                     break
                 time.sleep(0.05)
         finally:

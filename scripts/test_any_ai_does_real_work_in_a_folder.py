@@ -37,7 +37,7 @@ import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-import os_sandbox   # noqa: E402
+import workbench   # noqa: E402
 
 FAILS = []
 
@@ -258,12 +258,17 @@ def main():
         r = wait(rid)
         res = json.dumps(results(r))
         check('it works in the folder', (proj / 'in.txt').is_file(), res)
-        if os_sandbox.problem():
-            print('  note  no sandbox here: ' + os_sandbox.problem())
+        if not workbench.cage():
+            print('  note  no sandbox on this machine')
             check('the person is told it has their own access', 'your own access' in ap['reach'], ap)
         else:
             check('the person is told it is held to the folder', 'cannot open your other files' in ap['reach'], ap)
             check('it cannot read outside', 'private' not in res, res)
+            tools = 'git --version && python3 -c "print(6*7)" && git init -q g && ls -a g'
+            rid = job([[('run_command', {'command': tools})], 'ok'])
+            answer(rid, 'allow')
+            res = json.dumps(results(wait(rid)))
+            check('ordinary tools still run', '42' in res and '.git' in res and 'exit code 0' in res, res)
             check('or write there', not (outside.parent / 'dropped.txt').exists())
             rid = job([[('run_command', {'command': 'sleep 1.5; echo x > kept-going.txt'})], 'ok'])
             answer(rid, 'allow')
