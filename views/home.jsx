@@ -31,7 +31,7 @@ async function api(path, body) {
 const AI = {
   'claude-code':   { name: 'Claude Code', how: 'Your Claude plan', order: 1, rules: 'Edits files in the folder. It cannot run commands here.' },
   codex:           { name: 'Codex', how: 'Your ChatGPT plan', order: 2, rules: 'Edits files and runs commands inside its own sandbox, without asking.' },
-  gemini:          { name: 'Gemini command line', how: 'Your Google account', order: 3, rules: 'Edits files and runs commands by itself, without asking.' },
+  gemini:          { name: 'Gemini command line', how: 'Your Google account', order: 3, rules: 'Edits files in the folder. It cannot run commands here.' },
   ollama:          { name: 'Ollama', how: 'On this computer, free', order: 4, local: 'Open Ollama and download a model, then look again.' },
   lmstudio:        { name: 'LM Studio', how: 'On this computer, free', order: 5, local: 'Open LM Studio, load a model and start its server, then look again.' },
   openrouter:      { name: 'OpenRouter', how: 'Hundreds of models, one key', order: 6, keyAt: 'https://openrouter.ai/keys' },
@@ -520,14 +520,14 @@ const ago = (t) => {
 /* Sign in, install or paste a key: the same step first run uses. It ends when
    the AI has answered a question, not when a key was typed. */
 const CONNECTED = { claudecode: 'claude-code', codex: 'codex', gemini: 'gemini', ollama: 'ollama', lmstudio: 'lmstudio', hermes: 'openrouter', openrouter: 'openrouter' };
-function Connect({ refresh, onDone }) {
+function Connect({ refresh, onDone, prefer = '' }) {
   const [drivers, setDrivers] = useState(null);
   const look = async () => { const r = await CafresoHQClient.agentDrivers(true); setDrivers(r.drivers || []); };
   const signinCtl = useAgentSignin({ onSignedIn: look });
   useEffect(() => { look(); }, []);
   if (!drivers) return <p className="hm-dim">Looking for AIs on this computer…</p>;
   return (
-    <ConnectAI drivers={drivers} signinCtl={signinCtl} onLookAgain={look}
+    <ConnectAI drivers={drivers} signinCtl={signinCtl} onLookAgain={look} prefer={prefer}
       onConnected={async (model) => {
         /* The chief of staff thinks with it too, if it had nothing. */
         if (!CafresoHQClient.hasUsableKey()) CafresoHQClient.setSettings(settingsForAI(model));
@@ -546,6 +546,9 @@ export function HomeView({ projects }) {
   const [open, setOpen] = useState('');
   const [seed, setSeed] = useState(null);
   const [signingIn, setSigningIn] = useState(false);
+  /* The AI picked in Cafreso Linux's setup, before the office was on screen. It
+     goes first until the person picks here, and is asked for if it isn't ready. */
+  const [first, setFirst] = useState('');
 
   const refresh = useCallback(async () => {
     const r = await CafresoHQClient.agentDrivers(true);
@@ -556,18 +559,22 @@ export function HomeView({ projects }) {
     return list;
   }, []);
   useEffect(() => {
-    refresh();
+    fetch((window._API_BASE || '') + '/hq/state/first-brain').then(r => (r.ok ? r.json() : null))
+      .then(d => { if (d && AI[d.driver]) setFirst(d.driver); }).catch(() => {}).then(refresh);
     const back = () => { if (!document.hidden) refresh(); };   // back from a sign-in page
     document.addEventListener('visibilitychange', back);
     return () => document.removeEventListener('visibilitychange', back);
   }, []);
+
+  const waiting = !!first && !choice.driver && !ais.some(a => a.id === first && a.state.ok);
 
   /* Nothing picked yet, or what was picked is gone: take the first that works,
      with a model filled in, so the box is ready to use. */
   useEffect(() => {
     if (!looked) return;
     const now = ais.find(a => a.id === choice.driver && a.state.ok);
-    const a = now || ais.find(x => x.state.ok);
+    if (waiting) return;
+    const a = now || ais.find(x => x.id === first && x.state.ok) || ais.find(x => x.state.ok);
     if (!a) return;
     if (!now && a.id !== choice.driver) { setChoice({ driver: a.id, model: '' }); return; }
     if (choice.model || AI[a.id].rules) return;
@@ -577,7 +584,7 @@ export function HomeView({ projects }) {
       if (live && m) setChoice(c => (c.driver === a.id && !c.model ? { ...c, model: m } : c));
     }).catch(() => {});
     return () => { live = false; };
-  }, [ais, looked, choice.driver, choice.model]);
+  }, [ais, looked, waiting, choice.driver, choice.model]);
 
   const load = useCallback(async () => {
     try { setJobs((await api('/runs?limit=100')).runs.filter(r => r.kind === 'work')); } catch (_e) { setJobs(j => j || []); }
@@ -602,7 +609,7 @@ export function HomeView({ projects }) {
   const connected = (driver, model) => { setSigningIn(false); if (driver) setChoice({ driver, model }); };
   const shared = { ais, looked, choice, setChoice, refresh, onSignIn, projects };
   const started = (id) => { setOpen(id); load(); };
-  const none = looked && !ais.some(a => a.state.ok);
+  const none = looked && (waiting || !ais.some(a => a.state.ok));
 
   return (
     <div className={'hm' + (open ? ' has-job' : '')}>
@@ -629,8 +636,8 @@ export function HomeView({ projects }) {
           <Composer {...shared} seed={seed} onStarted={started} />
           {none ? (
             <div className="hm-first">
-              <b>First, connect an AI</b>
-              <Connect refresh={refresh} onDone={connected} />
+              <b>{waiting ? `First, connect ${aiLabel(first)}` : 'First, connect an AI'}</b>
+              <Connect refresh={refresh} onDone={connected} prefer={waiting ? first : ''} />
             </div>
           ) : (
             <div className="hm-ideas">{IDEAS.map(([name, text, access]) => (
@@ -641,7 +648,7 @@ export function HomeView({ projects }) {
       )}
       {signingIn && (
         <Modal open onClose={() => { setSigningIn(false); refresh(); }} title="Connect an AI" size="md">
-          <Connect refresh={refresh} onDone={connected} />
+          <Connect refresh={refresh} onDone={connected} prefer={waiting ? first : ''} />
         </Modal>
       )}
     </div>

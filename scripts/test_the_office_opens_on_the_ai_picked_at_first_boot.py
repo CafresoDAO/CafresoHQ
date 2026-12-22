@@ -4,7 +4,8 @@
 Cafreso Linux asks "which AI?" in its own first-boot setup and leaves the
 answer in the office's state as `first-brain`. Pinned, with the real serve.py
 and the real page: a picked AI that is not ready opens the connect step at
-that AI, even when another one is; with no pick, the ready one is used.
+that AI, even when another one is; with no pick, the ready one is used. Home,
+which is on screen first, and the Office's own welcome both keep to this.
 
 Run: python3 scripts/test_the_office_opens_on_the_ai_picked_at_first_boot.py
 """
@@ -30,12 +31,16 @@ def load(name):
 C = load('test_an_ai_connects_in_one_click')
 S = load('test_a_coworker_signs_in_with_the_subscription_you_already_pay_for')
 H = S.H
+HOME = "(document.querySelector('.hm-first .connect-opt.is-open .connect-title') || {}).textContent || " \
+       "((document.querySelector('.hm-ideas') && !document.querySelector('.hm-pick.warn')) ? 'ready' : '')"
+TO_OFFICE = "[...document.querySelectorAll('.rail nav a')].find(a => /Office/.test(a.textContent)).click()"
 CREW = "!!document.querySelector('.welcome-crew')"
-OPEN_PANE = "((document.querySelector('.connect-opt.is-open .connect-title') || {}).textContent || '')"
+OPEN_PANE = "((document.querySelector('.modal .connect-opt.is-open .connect-title') || {}).textContent || '')"
 
 
 def first_screen(fake, picked):
-    """→ 'crew', or the title of the open choice on the connect step."""
+    """→ what Home opens on ('ready', or the title of the open choice on the
+    connect step), then the same for the Office ('crew', or that title)."""
     C.Fake.models[:] = ['llama3.2:3b']      # Ollama is up, with a model: ready
     o = C.Office(fake, True)
     proc = None
@@ -50,8 +55,11 @@ def first_screen(fake, picked):
             proc, ws = S.open_office(o.base)
         finally:
             H.press_escape = real
+        H.wait_for(ws, HOME, 40, 'Home')
+        home = H.evaluate(ws, HOME)
+        H.evaluate(ws, TO_OFFICE)
         H.wait_for(ws, f'{CREW} || !!{OPEN_PANE}', 40, 'the first screen')
-        return 'crew' if H.evaluate(ws, CREW) else H.evaluate(ws, OPEN_PANE)
+        return home, 'crew' if H.evaluate(ws, CREW) else H.evaluate(ws, OPEN_PANE)
     finally:
         if proc:
             proc.kill()
@@ -68,8 +76,9 @@ def main():
     fake = f'http://127.0.0.1:{srv.server_address[1]}'
     for picked, want in (('', 'crew'), ('ollama', 'crew'), ('not-an-ai', 'crew'),
                          ('codex', 'Use my Claude or ChatGPT plan'), ('openrouter', 'Start free')):
-        got = first_screen(fake, picked)
-        C.check(f'picked {picked or "nothing"}: opens on {want}', got == want, got)
+        home, office = first_screen(fake, picked)
+        C.check(f'picked {picked or "nothing"}: Home opens on {want}', home == want.replace('crew', 'ready'), home)
+        C.check(f'picked {picked or "nothing"}: the Office opens on {want}', office == want, office)
     print()
     print(f'{len(C.FAILS)} FAILED' if C.FAILS else 'all checks passed')
     return 1 if C.FAILS else 0
