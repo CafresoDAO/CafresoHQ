@@ -210,7 +210,7 @@ def the_real_one(bin_, home):
 
 def main():
     if sys.platform == 'win32':
-        print('  skip: Windows keeps the older sandbox (drivers/codex.py)')
+        print('  skip: these are Linux and Mac rules')
         return 0
     real = os.environ.get('CAFRESOHQ_TEST_CODEX') or shutil.which('codex')
     with tempfile.TemporaryDirectory(prefix='cafresohq-hold-', dir=os.path.expanduser('~')) as d:

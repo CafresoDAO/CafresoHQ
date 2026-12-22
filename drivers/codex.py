@@ -68,31 +68,34 @@ NO_HANDS = ['--sandbox', 'read-only', '-c', 'features.shell_tool=false',
 NO_HANDS_NOTE = 'You cannot run commands or open or change files on this machine: Codex could not ' \
     'start its sandbox here. If the job needs that, say so plainly.'
 if sys.platform == 'win32':
-    NO_HANDS_NOTE += (' There are two usual reasons to pass on. Its one-time setup may not have been run: '
-                      '`codex sandbox setup --elevated --current-user`, in a terminal opened as administrator. '
-                      'Or the person\'s own Codex has already given its commands their whole home folder, and '
-                      'this office does not run commands that way; another AI can do the job.')
+    NO_HANDS_NOTE += (' The usual reasons, to pass on: its one-time setup may not have been run: '
+                      '`codex sandbox setup --elevated --current-user`, in a terminal opened as administrator; '
+                      'or the job\'s folder is their whole home folder, and a smaller one would work; '
+                      'or their own Codex has already given its commands everything in the home folder, and '
+                      'this office does not run commands that way, so another AI can do the job.')
 
 
-def sandbox_args(bin_, cwd, add_dirs=()):
+def sandbox_args(bin_, cwd, add_dirs=(), read_only=False):
     """The arguments that hold one `codex exec` to its job's folder.
 
     `--sandbox workspace-write` limits writes but lets a command read the
     whole disk, sign-ins and keys included. This is a permission profile of our
     own instead: nothing can be read except the job's folders and the programs
-    a command needs. Where Codex cannot hold a command to that, NO_HANDS.
+    a command needs. With read_only it can look at those folders and change
+    nothing but the temp folder. Where Codex cannot hold a command to that,
+    NO_HANDS.
 
     Raises DriverError when this codex is too old for either.
     """
     version = _version(bin_)
     if version and version < MIN_VERSION:
         raise DriverError(TOO_OLD, status=503)
-    args = _profile(bin_, cwd, add_dirs)
+    args = _profile(bin_, cwd, add_dirs, read_only)
     # Asking is the only sure way to know: the kernel, a container's rules and
     # Windows' setup all have a say. It takes under a tenth of a second.
     nothing = ['cmd', '/c', 'exit'] if sys.platform == 'win32' else ['true']
     try:
-        ok = not (sys.platform == 'win32' and _windows_left_open(pathlib.Path.home())) and \
+        ok = not (sys.platform == 'win32' and _windows_left_open(cwd, *add_dirs)) and \
             subprocess.run([bin_, 'sandbox', *args, '--', *nothing], cwd=cwd, timeout=30,
                            stdin=subprocess.DEVNULL, capture_output=True).returncode == 0
     except (OSError, subprocess.SubprocessError):
@@ -100,19 +103,42 @@ def sandbox_args(bin_, cwd, add_dirs=()):
     return args if ok else list(NO_HANDS)
 
 
-def _windows_left_open(home):
-    """Whether Codex's commands already have a standing permission to read the
-    person's folders. Their own Codex gives itself one the first time it runs a
-    command in this sandbox, and Windows puts it before any refusal of ours."""
-    try:
-        out = subprocess.run(['icacls', str(home / '*'), '/C'], timeout=30, stdin=subprocess.DEVNULL,
-                             capture_output=True, text=True, errors='replace').stdout
-    except (OSError, subprocess.SubprocessError):
+def computer_args(computer):
+    """The office's computer tools (os_mcp.py) in place of Codex's own hands:
+    the same machine, in the office's sandbox and behind the office's questions."""
+    q = json.dumps
+    table = ', '.join([f'command = {q(computer["command"])}',
+                       'args = [%s]' % ', '.join(map(q, computer['args'])),
+                       'env = {%s}' % ', '.join(f'{k} = {q(v)}' for k, v in computer['env'].items()),
+                       # Named, not written out: a command line can be read by others.
+                       'env_vars = ["CAFRESOHQ_API_KEY"]',
+                       'required = true', 'startup_timeout_sec = 30',
+                       'tool_timeout_sec = 2400',       # a person may take half an hour to answer
+                       'default_tools_approval_mode = "approve"'])
+    return [*NO_HANDS, '-c', 'mcp_servers.cafreso-computer = {%s}' % table]
+
+
+def _windows_left_open(*folders):
+    """Whether Windows would let Codex's commands read the person's folders
+    whatever we ask. Codex's own way in is a standing permission on the folder
+    itself, which Windows puts before a refusal further up. The person's own
+    Codex takes one for each folder in the home folder the first time it runs a
+    command in this sandbox; a job on the whole home folder would take it too."""
+    home = pathlib.Path.home()
+    if any(f == home or f in home.parents for f in (pathlib.Path(d).resolve() for d in folders)):
         return True
-    return not out or bool(re.search(r'CodexSandboxUsers:(?:\(OI\)|\(CI\))*\((?:RX|R|F)\)', out))
+    for where, given in ((home, 'RX|R|M|F'), (home / '*', 'RX|R|F')):
+        try:
+            out = subprocess.run(['icacls', str(where), '/C'], timeout=30, stdin=subprocess.DEVNULL,
+                                 capture_output=True, text=True, errors='replace').stdout
+        except (OSError, subprocess.SubprocessError):
+            return True
+        if not out or re.search(r'CodexSandboxUsers:(?:\(OI\)|\(CI\))*\((?:%s)\)' % given, out):
+            return True
+    return False
 
 
-def _profile(bin_, cwd, add_dirs):
+def _profile(bin_, cwd, add_dirs, read_only):
     home = pathlib.Path.home()
     folders = [pathlib.Path(d).resolve() for d in (cwd, *add_dirs)]
     fs = {':root': 'deny', ':minimal': 'read', ':tmpdir': 'write', ':slash_tmp': 'write'}
@@ -135,19 +161,19 @@ def _profile(bin_, cwd, add_dirs):
     # A job given the whole home folder still does not get what is hidden in
     # it: sign-ins, keys and browser profiles.
     if any(f == home.resolve() or f in home.resolve().parents for f in folders):
-        fs.pop(str(home), None)
         for d in home.iterdir():
-            if (d.name.startswith('.') or d.name in ('Library', 'AppData')) and str(d) not in fs:
+            if (d.name.startswith('.') or d.name == 'Library') and str(d) not in fs:
                 fs[str(d)] = 'deny'
+    work = 'read' if read_only else 'write'
     for f in folders[1:]:
-        fs[str(f)] = 'write'
+        fs[str(f)] = work
 
     def q(text):
         # A JSON string is a TOML string. On Windows codex is a .cmd file, and
         # cmd.exe mangles double quotes, so there TOML's other quote is used.
         return f"'{text}'" if sys.platform == 'win32' and "'" not in text else json.dumps(text)
     rules = ', '.join([f'{q(k)} = {q(v)}' for k, v in fs.items()]
-                      + ['%s = {%s = %s}' % (q(':workspace_roots'), q('.'), q('write'))])
+                      + ['%s = {%s = %s}' % (q(':workspace_roots'), q('.'), q(work))])
     # Of Windows' own kinds of sandbox, only this one can refuse a read.
     windows = ['-c', "windows.sandbox = 'elevated'"] if sys.platform == 'win32' else []
     return ['-c', 'permissions.cafresohq = {filesystem = {%s}}' % rules,

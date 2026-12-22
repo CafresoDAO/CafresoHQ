@@ -21,6 +21,6 @@ import time
 all_('first'); time.sleep(8)
 one = job; job = H/'proj two'; job.mkdir(exist_ok=True); (job/'a.txt').write_text('THE-JOB'); all_('a folder in the home, with a space')
 job = one; all_('back again')
-job = H; print('whole home'); (H/'a.txt').write_text('THE-HOME'); ask('home file', 'type', 'a.txt'); ask('key', 'type', str(H/'.ssh'/'id'))
+job = H; ask('whole home', 'type', 'a.txt')
 job = one; all_('after the whole home')
 own('job', job); time.sleep(6); own('job', job); all_('after their own codex')
