@@ -85,12 +85,23 @@ final class OfficeStore {
     /// False when this phone could not keep the connection for next time.
     private(set) var remembered = true
 
-    func disconnect() {
-        // The office forgets this phone too, if it can be reached.
-        if let office = api as? LiveOffice { Task { try? await office.signOut() } }
+    /// An office Cafreso runs, rather than one on the member's own computer.
+    var isHosted: Bool {
+        if case .hosted? = (api as? LiveOffice)?.connection.pass { return true }
+        return false
+    }
+
+    /// The hosted office was deleted, so there is nothing left to sign out of.
+    func forget() {
         ConnectionStore.clear()
         remembered = true
         move(to: PracticeOffice(), address: "", floor: Floor(creatures: []), link: .practice)
+    }
+
+    func disconnect() {
+        // The office forgets this phone too, if it can be reached.
+        if let office = api as? LiveOffice { Task { try? await office.signOut() } }
+        forget()
     }
 
     private func move(to next: any OfficeAPI, address: String, floor: Floor, link: Link) {

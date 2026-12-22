@@ -6,6 +6,7 @@ struct SettingsScreen: View {
     @AppStorage("appearance") private var appearance = Appearance.system
     @State private var connecting = false
     @State private var leaving = false
+    @State private var trouble: String?
 
     var body: some View {
         NavigationStack {
@@ -20,6 +21,14 @@ struct SettingsScreen: View {
                     }
                 } header: { Text("Your office") } footer: { Text(footer) }
                 .listRowBackground(Theme.paper)
+                if office.isHosted {
+                    Section {
+                        Button("Delete my account", role: .destructive, action: deleteAccount)
+                    } footer: {
+                        Text(trouble ?? "Opens the Cafreso page where you delete your hosted office, its files and its saved copies.")
+                    }
+                    .listRowBackground(Theme.paper)
+                }
                 Section("Look") {
                     Picker("Appearance", selection: $appearance) {
                         ForEach(Appearance.allCases) { Text($0.word).tag($0) }
@@ -39,6 +48,14 @@ struct SettingsScreen: View {
             .confirmationDialog("Disconnect this phone?", isPresented: $leaving, titleVisibility: .visible) {
                 Button("Disconnect", role: .destructive) { office.disconnect() }
             } message: { Text("Your office keeps running. You can connect again any time.") }
+        }
+    }
+
+    private func deleteAccount() {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
+        guard let window = scene?.keyWindow else { return }
+        Task {
+            do { if try await HostedSignIn(window: window).deleteAccount() { office.forget() } } catch { trouble = OfficeError.words(error) }
         }
     }
 
