@@ -6,6 +6,7 @@ Landlock; anywhere else it checks that the tools stay off, and says so.
 
 Run: python3 scripts/test_a_coworker_uses_the_computer_inside_the_lines.py
 """
+import atexit
 import http.server
 import json
 import os
@@ -117,7 +118,10 @@ for f, a in ((socket.AF_INET, ("127.0.0.1", {port})), (socket.AF_UNIX, "{unix}")
 P''')
     check('no network, no localhost, no desktop sockets', 'REACHED' not in r['result'] and r['result'].count('shut') == 2, r)
 
-    victim = subprocess.Popen(['sleep', '300'])
+    # Never on our own output pipe: left behind by a crash, it would hold the
+    # suite runner until its timeout and hide the reason.
+    victim = subprocess.Popen(['sleep', '300'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    atexit.register(victim.kill)
     r = sh(f'kill -9 {victim.pid}; cat /proc/{os.getpid()}/environ')
     time.sleep(0.1)
     check('cannot stop or look inside other programs', victim.poll() is None and 'HOME=' not in r['result'], r)
@@ -134,6 +138,20 @@ P''')
     r = sh('rm -rf a.txt', answer='allow')
     check('yes means it runs, once', not (ws / 'a.txt').exists() and not T.wait(r['asked']['id'])['ok'], r)
     check('the card shows the command itself', r['asked']['input']['command'] == 'rm -rf a.txt')
+
+    # Stock Ubuntu lets a program into a new user namespace, then refuses its uid map.
+    half = subprocess.run([sys.executable, '-B', '-c', '''
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import os_sandbox as s
+def halfway():
+    s._libc.unshare(s._CLONE_NEWUSER)
+    return False
+s._enter_namespaces = halfway
+before = os.readlink("/proc/self/ns/user")
+print(s._own_namespaces(), os.readlink("/proc/self/ns/user") == before)
+''', str(ROOT)], capture_output=True, text=True)
+    check('namespaces refused halfway leave the sandbox as it was', half.stdout.split() == ['False', 'True'], half)
 
     print('going online')
     if os_sandbox.can_go_online():

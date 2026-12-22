@@ -221,15 +221,37 @@ def _seccomp(online):
     _prctl(_PR_SET_SECCOMP, 2, ctypes.addressof(pbuf))
 
 
-def _own_namespaces():
-    """Own users, processes and IPC where the kernel allows it. True if so."""
+def _enter_namespaces():
     uid, gid = os.geteuid(), os.getegid()
     if _libc.unshare(_CLONE_NEWUSER | _CLONE_NEWPID | _CLONE_NEWIPC) != 0:
         return False
-    for name, text in (('setgroups', 'deny'), ('uid_map', f'{uid} {uid} 1'),
-                       ('gid_map', f'{gid} {gid} 1')):
-        with open(f'/proc/self/{name}', 'w') as f:
-            f.write(text)
+    try:
+        for name, text in (('setgroups', 'deny'), ('uid_map', f'{uid} {uid} 1'),
+                           ('gid_map', f'{gid} {gid} 1')):
+            with open(f'/proc/self/{name}', 'w') as f:
+                f.write(text)
+    except OSError:
+        return False
+    return True
+
+
+def _own_namespaces():
+    """Own users, processes and IPC where the kernel allows it. True if so.
+
+    A child tries it first. Ubuntu 24.04 and later let an ordinary program
+    leave its namespaces and then refuse to say who it is in the new ones, and
+    there is no way back from that."""
+    pid = os.fork()
+    if pid == 0:
+        ok = False
+        try:
+            ok = _enter_namespaces()
+        finally:
+            os._exit(0 if ok else 1)
+    if os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) != 0:
+        return False
+    if not _enter_namespaces():
+        raise SandboxError('the kernel changed its mind about namespaces')
     return True
 
 
