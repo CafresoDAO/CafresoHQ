@@ -12956,3 +12956,35 @@ body.night .vault-backlinks-pane a, body.night .vault-backlinks-list > * > :firs
 .quest-stat.is-win span { color: var(--ink); }
 .quest-stat.is-hot b { color: var(--error); }
 @media (prefers-reduced-motion: reduce) { .rank-bar > span { transition: none; } }
+
+/* Computer: what coworkers are doing on this machine */
+.view-computer { padding: 20px 24px; box-sizing: border-box; height: 100%; container-type: inline-size; font-family: 'Inter', system-ui, sans-serif; }
+.cmp-bar { display: grid; gap: 8px; margin-bottom: 16px; padding: 12px 14px; border: 1px solid var(--frame-line); border-radius: 12px; background: var(--paper-2); }
+.cmp-bar-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px; }
+.cmp-bar-row > span { min-width: 0; overflow-wrap: anywhere; }
+.cmp-split { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.cmp-follow { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
+.cmp-list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 2px; }
+.cmp-item { display: flex; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.cmp-item:hover { background: var(--paper-2); }
+.cmp-item.on { background: var(--paper-2); box-shadow: inset 2px 0 0 var(--accent, #c33); }
+.cmp-item > span:first-child { flex: 0 0 20px; text-align: center; }
+.cmp-item-words { min-width: 0; display: grid; gap: 2px; }
+.cmp-item-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmp-item-who { font-size: 12px; color: var(--ink-2); }
+.cmp-item.failed .cmp-item-who { color: #c44; }
+.cmp-detail { min-width: 0; margin: 0; }
+.cmp-detail-head h3 { font-family: inherit; margin: 4px 0; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
+.cmp-detail-head p { margin: 0 0 8px; font-size: 13px; color: var(--ink-2); }
+.cmp-kind { font-size: 12px; color: var(--ink-2); }
+.cmp-where { display: block; margin-bottom: 8px; font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
+.cmp-text { margin: 8px 0 0; padding: 14px; max-height: 60vh; overflow: auto; border: 1px solid var(--frame-line); border-radius: 10px; background: var(--paper); color: var(--ink); font: 12px/1.55 'JetBrains Mono', ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cmp-picture { display: block; max-width: 100%; margin-top: 8px; border: 1px solid var(--frame-line); border-radius: 10px; }
+.cmp-page { display: grid; gap: 10px; justify-items: start; margin-top: 8px; }
+.msg-visit-see { margin-left: 8px; color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+@container (max-width: 560px) {
+  .cmp-split { grid-template-columns: minmax(0, 1fr); }
+  .cmp-detail { order: -1; }
+  .cmp-item { min-height: 44px; }
+  .cmp-text { max-height: 40vh; }
+}

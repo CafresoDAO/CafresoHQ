@@ -103,6 +103,7 @@ NIGHT_ERROR_MAX = 50
 NIGHT_CANNOT = {
     'ASK_COWORKER':       'a colleague',
     'BASH':               'shell commands',
+    'COMPUTER':           'computer use',
     'BROWSER_SCREENSHOT': 'screenshots',
     'DM_TO':              'messaging',
     'EXPORT_DOCX':        'exports',

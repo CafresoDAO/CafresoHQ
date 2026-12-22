@@ -1597,6 +1597,7 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
                       <div className="msg-visit-head">
                         <span className="msg-visit-icon" aria-hidden="true">{v.icon}</span>
                         {v.head}
+                        {v.view ? <a className="msg-visit-see" href={'#computer/' + v.view}>See it</a> : null}
                       </div>
                       {v.body ? <div className="msg-visit-body">{v.body}</div> : null}
                     </div>

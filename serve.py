@@ -611,6 +611,8 @@ _RUNTIME_ENV = _detect_runtime()
 import connect_routes
 import exporters
 import fs_routes
+import os_root
+import os_tools
 import pty_server
 pty_server._client_path = _client_path
 exporters._vault_root = lambda: _vault_root
@@ -638,6 +640,8 @@ _KEY_PROTECTED_PREFIXES = (
     '/vault', '/hermes', '/terminal', '/cafresohq', '/codex', '/claudecode',
     '/agents', '/hq/', '/hq-state', '/spawn', '/graph/publish', '/approvals',
     '/browser', '/missions',
+    # /os is a coworker's hands on this computer: files, commands, packages.
+    '/os/',
     # /wrist is the whole office in one short answer for a watch: who is
     # working, on what, and what is waiting for a yes.
     '/wrist',
@@ -1605,15 +1609,46 @@ def _gc_approvals():
     """Drop entries older than TTL with no decision — terminal probably went away."""
     now = time.time()
     with _approvals_lock:
+        # A computer tool runs only while its coworker is still waiting for it,
+        # so a request whose coworker has gone would be a stamp on nothing.
+        gone = {k for k, e in _approvals_pending.items()
+                if e['decision'] is None and now - e.get('lastPoll', now) > 90}
         stale = [k for k, e in _approvals_pending.items()
-                 if e['decision'] is None and now - e['ts'] > _APPROVAL_TTL_SEC]
+                 if k in gone or (e['decision'] is None and now - e['ts'] > _APPROVAL_TTL_SEC)]
         for k in stale:
             e = _approvals_pending.pop(k, None)
             if e:
                 e['decision'] = 'deny'
-                e['reason'] = 'expired (no human present)'
+                e['reason'] = ('the coworker stopped waiting for this' if k in gone
+                               else 'expired (no human present)')
                 _remember_resolution(e, expired=True)
                 e['event'].set()
+
+
+# ---- Computer tools (os_tools.py; docs/COMPUTER_TOOLS.md) --------------------
+def _withdraw_approval(aid):
+    with _approvals_lock:
+        _approvals_pending.pop(aid, None)
+
+_os_tools = os_tools.OsTools(
+    _cafresohq_allowed_dirs, _hq_state_dir, os.path.dirname(os.path.abspath(__file__)),
+    _new_approval, _withdraw_approval, os_root.Door(), lambda: [PORT]) if os_tools.switched_on() else None
+
+def _os_tools_live():
+    """The computer tools when they are on AND this machine can hold them."""
+    return _os_tools if _os_tools and not _os_tools.problem() else None
+
+_OFFICE_SCHEME = 'http'     # main() makes this https when it serves TLS
+
+def _computer_for_cli(agent, cwd):
+    """How a brain with MCP reaches the computer tools; None when they are off.
+    No key in here: this ends up on a command line. os_mcp.py inherits it."""
+    if not _os_tools_live():
+        return None
+    return {'command': sys.executable,
+            'args': [os.path.join(os.path.dirname(os.path.abspath(__file__)), 'os_mcp.py')],
+            'env': {'CAFRESOHQ_HQ_URL': f'{_OFFICE_SCHEME}://127.0.0.1:{PORT}',
+                    'CAFRESOHQ_AGENT': agent, 'CAFRESOHQ_CWD': cwd or ''}}
 
 
 # Vault config: env vars at startup, can be re-set at runtime via POST /vault/configure.
@@ -3261,6 +3296,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._approval_wait()
         if self.path == '/approvals/external/list':
             return self._approval_list()
+        if self.path == '/os/tools':
+            return self._os_list()
+        if self.path.startswith('/os/result'):
+            return self._os_result()
+        if self.path == '/os/desk' or self.path.startswith('/os/view'):
+            return self._os_look()
         if self.path.startswith('/bundle/'):
             return self._serve_bundle()
         _p0 = self.path.split('?', 1)[0]
@@ -3392,6 +3433,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             with open(os.path.join(os.getcwd(), 'hq.html'), encoding='utf-8') as fh:
                 html = fh.read()
             html = html.replace('<!--HQ_SCRIPTS-->', self._hq_manifest_tags())
+            if _os_tools_live():        # puts Computer on the rail (ui/primitives.jsx)
+                html = html.replace('</head>', '<meta name="cafreso-computer" content="1">\n</head>', 1)
             # A stale bundle is invisible from the browser and looks exactly
             # like a fix that did not work — the corrected .jsx is even
             # served correctly over HTTP, because nothing loads it. Said
@@ -3593,6 +3636,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._devices_route('POST')
         if self.path == '/tools/exec':
             return self._tool_exec()
+        if self.path == '/os/call':
+            return self._os_call()
+        if self.path in ('/os/take-back', '/os/stop'):
+            return self._os_person()
         # #318: the mutation half of the family. These four ARE in
         # _KEY_PROTECTED_PREFIXES, but with no CAFRESOHQ_API_KEY configured
         # that gate degrades to "loopback peers only" — which a rebound page
@@ -3891,6 +3938,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     'tools requested but CAFRESOHQ_ALLOWED_DIRS/TOOLS not configured'})
             task['tools'] = list(_cafresohq_allowed_tools)
             task['addDirs'] = list(_cafresohq_allowed_dirs)
+            task['computer'] = _computer_for_cli(task['agentName'], task['cwd'])
         try:
             handle = drv.start_task(task)
         except _DriverError as e:
@@ -4432,6 +4480,78 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                      'existed': len(kept) != len(scheds),
                                      'stopped': was_running})
 
+    # ---- Computer tools ---------------------------------------------------
+    def _os_list(self):
+        why = _os_tools.problem() if _os_tools else 'computer tools are switched off'
+        return self._send_json(200, {'enabled': not why, 'reason': why,
+                                     'tools': [] if why else _os_tools.listing()})
+
+    def _os_call(self):
+        """Body: {tool, args, agent?, cwd?}. Answers {ok, result, failed}, or
+        {ok, pending: id} while the person decides: then GET /os/result?id=."""
+        length = int(self.headers.get('content-length', 0) or 0)
+        if length > 8_000_000:
+            return self._send_json(413, {'ok': False, 'error': 'that is too big'})
+        try:
+            body = json.loads(self.rfile.read(length).decode('utf-8') or '{}')
+            tool, args = body.get('tool'), body.get('args') or {}
+        except (ValueError, AttributeError):
+            return self._send_json(400, {'ok': False, 'error': 'bad json'})
+        if not _os_tools:
+            return self._send_json(503, {'ok': False, 'error': 'computer tools are switched off'})
+        return self._send_json(200, _os_tools.call(
+            str(tool or ''), args, body.get('agent') or '', str(body.get('cwd') or '')))
+
+    def _os_result(self):
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        if not _os_tools:
+            return self._send_json(503, {'ok': False, 'error': 'computer tools are switched off'})
+        _gc_approvals()
+        _os_tools.forget_stale()
+        return self._send_json(200, _os_tools.wait(qs.get('id', [''])[0]))
+
+    def _os_look(self):
+        """The Computer page. GET /os/desk is the overview, /os/view?id= one
+        record in full, and /os/view/picture?id= the picture it is about."""
+        url = urllib.parse.urlparse(self.path)
+        if not _os_tools_live():
+            return self._send_json(200, {'ok': False, 'error': _os_tools.problem() if _os_tools
+                                         else 'computer tools are switched off'})
+        if url.path == '/os/desk':
+            return self._send_json(200, {'ok': True, **_os_tools.desk()})
+        vid = urllib.parse.parse_qs(url.query).get('id', [''])[0]
+        if url.path == '/os/view/picture':
+            found = _os_tools.picture(vid)
+            if not found:
+                return self._send_json(404, {'ok': False, 'error': 'there is no picture there'})
+            self.send_response(200)
+            self.send_header('Content-Type', found[0])
+            self.send_header('Content-Length', str(len(found[1])))
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            return self.wfile.write(found[1])
+        view = _os_tools.view(vid) if url.path == '/os/view' else None
+        return self._send_json(200 if view else 404, {'ok': True, 'view': view} if view else
+                               {'ok': False, 'error': 'that record is no longer kept'})
+
+    def _os_person(self):
+        """The person's own two switches: {agent} loses full control, or {id}
+        stops. Both only ever take something away from a coworker."""
+        try:
+            body = json.loads(self.rfile.read(min(int(self.headers.get('content-length', 0) or 0), 10000)) or b'{}')
+            if not _os_tools_live():
+                raise os_tools.Refused('computer tools are switched off')
+            if self.path == '/os/take-back':
+                _os_tools.take_back(str(body.get('agent') or ''))
+            else:
+                _os_tools.stop_kept(body.get('id'))
+        except (ValueError, AttributeError):
+            return self._send_json(400, {'ok': False, 'error': 'bad json'})
+        except (os_tools.Refused, os_tools.SandboxError, OSError) as e:
+            return self._send_json(200, {'ok': False, 'error': str(e)})
+        return self._send_json(200, {'ok': True})
+
     def _tool_exec(self):
         """Execute a bracket-format tool call dispatched by the frontend.
         Body: {tool, arg, body?}
@@ -4495,7 +4615,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             p = pathlib.Path(raw)
             if not p.is_absolute():
                 p = pathlib.Path(tool_cwd) / p
-            return self._validate_path(str(p))
+            p = self._validate_path(str(p))
+            if _os_tools_live():
+                # These older tools must not open what the computer tools keep
+                # shut, such as the sign-ins in the home folder.
+                try:
+                    _os_tools.path(str(p), tool_cwd)
+                except os_tools.Refused as e:
+                    raise PermissionError(str(e))
+            return p
 
         # Some tools fail WITHOUT raising: a missing file or a path that
         # isn't a directory are ordinary answers to an ordinary question, so
@@ -4541,6 +4669,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 result = f'Wrote {len(content)} chars → {p}'
 
             elif tool == 'BASH':
+                if _os_tools_live():
+                    return self._send_json(403, {'ok': False,
+                        'error': 'commands go through the computer tools on this machine: [COMPUTER: run_command]'})
                 if 'Bash' not in _cafresohq_allowed_tools:
                     return self._send_json(403, {'ok': False,
                         'error': 'Bash not in CAFRESOHQ_ALLOWED_TOOLS — add it to enable shell access'})
@@ -5388,6 +5519,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             'When you intend to perform an action with side effects, first emit '
             '[NEEDS_APPROVAL: <one-line description>] and stop until the boss replies.'
         )
+        cwd = self._agent_task_cwd(body)
+        computer = _computer_for_cli(agent, cwd)
+        if computer:
+            guard = (
+                f'You are {agent}, an HQ coworker with computer access. Use the cafreso-computer tools '
+                'for files, commands, programs, packages and settings on this machine. The tools that '
+                'need the person\'s yes ask for it themselves: call them and wait. If the answer is no, '
+                'stop and say so.')
         model = (body.get('model') or '').strip()
 
         # Audit: log every elevated invocation server-side so there's a
@@ -5399,7 +5538,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             'messages':  body.get('messages') or [],
             'system':    guard + ('\n\n' + system if system else ''),
             'model':     model,
-            'cwd':       self._agent_task_cwd(body),
+            'cwd':       cwd,
+            'computer':  computer,
             'tools':     list(_cafresohq_allowed_tools),
             'addDirs':   list(_cafresohq_allowed_dirs),
             'agentName': agent,
@@ -8208,6 +8348,7 @@ if __name__ == '__main__':
                      pathlib.Path(_tls_cert).is_file() and
                      pathlib.Path(_tls_key).is_file())
     _scheme   = 'https' if _tls_on else 'http'
+    _OFFICE_SCHEME = _scheme
     # Night-shift runner self-calls loop back over the live scheme/port.
     _night_base_url[0] = '%s://127.0.0.1:%d' % (_scheme, PORT)
 
@@ -8301,4 +8442,7 @@ if __name__ == '__main__':
         else:
             print('  /codex/stream     DISABLED (codex not found or CAFRESOHQ_ALLOWED_DIRS not set)')
         print('  /approvals/external  Claude Code PreToolUse hook bridge')
+        if _os_tools:
+            print('  /os/*              COMPUTER TOOLS · '
+                  + (_os_tools.problem() and f'off: {_os_tools.problem()}' or 'on, in the sandbox'))
         httpd.serve_forever()

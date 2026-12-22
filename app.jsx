@@ -27,7 +27,7 @@ const { HireModal, SettingsModal, WorkflowModal, MeetingRoomModal, InboxModal, F
         StarterTasksModal, DeliverySheet } = CafresoHQModals;
 const { TaskBoard, MeetingRoom, MeetingPicker, FocusMode, ApprovalTray, ReceiptTray, ReceiptsModal, MorningReportModal, StandupModal, SEED_TASKS, SEED_MEMORY } = CafresoHQV2;
 const { MissionsModal, useMissionRunner } = CafresoHQMissions;
-const { TasksView, MemoryPage, TeamView, CalendarView, VaultView, GraphView, ProjectsView, WorkspaceView, TerminalView, MarketView, VIEW_LABELS, CanistersView } = CafresoHQViews;
+const { TasksView, MemoryPage, TeamView, CalendarView, VaultView, GraphView, ProjectsView, WorkspaceView, TerminalView, MarketView, VIEW_LABELS, CanistersView, ComputerView } = CafresoHQViews;
 
 /* How much of a brief a message record keeps. Module scope so the check
    that the trim reports itself can lift the cap instead of restating the
@@ -1247,6 +1247,14 @@ function App() {
   const goTo = React.useCallback((view) => {
     if (navToRef.current) navToRef.current(view);
   }, []);
+  /* #computer/<record>: a link to what a coworker is looking at on the
+     machine. The Computer page reads which one from the address itself. */
+  React.useEffect(() => {
+    const open = () => { if (/^#computer(\/|$)/.test(window.location.hash)) goTo('computer'); };
+    const t = setTimeout(open, 0);
+    window.addEventListener('hashchange', open);
+    return () => { clearTimeout(t); window.removeEventListener('hashchange', open); };
+  }, [goTo]);
   /* Calendar draws a task row for every task on the books — the same rows
      TaskBoard draws — but had no door on it at all: mission rows here at
      least say "wraps up"/"finished", a task row was pixel-inert. Clicking
@@ -6690,7 +6698,7 @@ ${d.text}` : d.text,
                    copies into the audit trail, so it outlives the row. */
                 title: approvalTitle(p.tool, p.summary, p.input),
                 by: p.agent || 'claude-code',
-                kind: 'claude-code · tool use',
+                kind: p.tool === 'This computer' ? 'this computer' : 'claude-code · tool use',
                 elevated: true,           // red border + "agent waiting" treatment
                 external: true,
                 cwd: p.cwd,
@@ -6710,7 +6718,7 @@ ${d.text}` : d.text,
               };
             });
           if (fresh.length === 0 && kept.length === prev.length) return prev;
-          if (fresh.length) say(`Claude Code wants ${fresh[0].title.slice(0, 30)}…`, 'STAMP');
+          if (fresh.length) say(`${fresh[0].kind === 'this computer' ? fresh[0].by : 'Claude Code'} wants ${fresh[0].title.slice(0, 30)}…`, 'STAMP');
           /* A stamp the boss really made. The receipt carries THEIR decision
              (not 'rejected'), and its outcome says what became of the tool
              call — which for an approval is the sentence that matters, since
@@ -6738,8 +6746,10 @@ ${d.text}` : d.text,
           if (reallyTimedOut.length) {
             reallyTimedOut.forEach(ap => {
               const rcId = recordReceipt(ap, 'rejected');
-              settleReceipt(rcId, 'expired',
-                'Timed out waiting for you (30 min) — automatically denied so the waiting tool call could stop blocking.');
+              const f = fate.get(ap.externalId);
+              settleReceipt(rcId, 'expired', f && /stopped waiting/.test(f.reason || '')
+                ? 'The coworker stopped waiting for this, so it was not done.'
+                : 'Timed out waiting for you (30 min) — automatically denied so the waiting tool call could stop blocking.');
             });
             setChat(prevChat => [...prevChat, { id: HQ.uid('m'), from: 'system', name: 'HQ',
               text: reallyTimedOut.length === 1
@@ -7564,6 +7574,8 @@ ${d.text}` : d.text,
         return <TerminalView />;
       case 'canisters':
         return <CanistersView active={activeView} />;
+      case 'computer':
+        return <ComputerView />;
       case 'market':
         return <MarketView agents={agents} />;
       default:
@@ -7578,7 +7590,7 @@ ${d.text}` : d.text,
   const WIN_DEFAULT_DIMS = {
     tasks: { w: 600, h: 500 }, memory: { w: 560, h: 540 }, team: { w: 640, h: 520 },
     calendar: { w: 660, h: 540 }, vault: { w: 720, h: 560 }, projects: { w: 760, h: 580 },
-    terminal: { w: 680, h: 440 }, canisters: { w: 680, h: 540 }, visual: { w: 680, h: 500 }, market: { w: 760, h: 600 },
+    terminal: { w: 680, h: 440 }, canisters: { w: 680, h: 540 }, visual: { w: 680, h: 500 }, market: { w: 760, h: 600 }, computer: { w: 860, h: 600 },
   };
   const openOrRaise = useCallbackA((view) => {
     if (!view || view === 'chat') return;
