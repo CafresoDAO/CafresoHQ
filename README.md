@@ -94,7 +94,7 @@ the one way to widen it past the sandbox is the explicitly named
 
 **Self-hosted container**
 ```bash
-docker run -d --name cafresohq -p 8787:8787 \
+docker run -d --name cafresohq -p 127.0.0.1:8787:8787 \
   -v cafresohq-data:/data docker.io/anthonycf1/cafresoai-serve:latest
 ```
 

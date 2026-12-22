@@ -57,7 +57,7 @@ Write-Host "✓ Pushed multi-arch manifest: ${IMAGE}:latest  [$PLATFORMS]" -Fore
 if ($Tag -ne "") { Write-Host "  also tagged:               ${IMAGE}:${Tag}" -ForegroundColor Green }
 Write-Host ""
 Write-Host "Users can now run:"
-Write-Host "  docker run -d --name cafresohq -p 8787:8787 ``"
+Write-Host "  docker run -d --name cafresohq -p 127.0.0.1:8787:8787 ``"
 Write-Host "    -v cafresohq-data:/data ``"
 Write-Host "    ${IMAGE}:latest"
 Write-Host ""
