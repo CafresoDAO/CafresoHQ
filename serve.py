@@ -644,6 +644,8 @@ _KEY_PROTECTED_PREFIXES = (
     # /runs starts a coworker on a job with the office's own brain and reads
     # back everything it did.
     '/runs',
+    # /devices makes and removes the keys phones use to reach this office.
+    '/devices',
     # /marketplace/worker/* switches the network coworker on and off and
     # points it at a canister — a stranger who can reach it can put this
     # office to work for other people's jobs (and stop it working for you).
@@ -1463,6 +1465,18 @@ def _runs_ask(agent_id, messages, max_tokens):
     return _nr.llm_call(_runs_ctx(agent_id), messages, max_tokens=max_tokens)
 
 
+def _runs_ask_live(agent_id, messages, max_tokens, on_token):
+    import night_runner as _nr
+    _runs_busy()
+    return _nr.llm_call(_runs_ctx(agent_id), messages, max_tokens=max_tokens, on_token=on_token)
+
+
+def _runs_finished(run):
+    # Stopping a job is the boss's own doing, and needs no alert.
+    if run['status'] != 'cancelled':
+        _alerts.tell('done' if run['status'] == 'done' else 'stuck', run['agentName'], run['id'])
+
+
 def _runs_find_tool(text):
     import night_runner as _nr
     return _nr.find_first_tool(text)
@@ -1497,9 +1511,16 @@ def _runs_error(e):
     return _nr.brain_cause(e)
 
 
+# Phones: who is paired, and where their alerts go. CAFRESOHQ_PUSH_URL is the
+# relay that holds Apple's sending key; with none set, alerts are off.
+import phone as _phone
+_devices = _phone.Devices(_hq_state_dir / 'devices.json')
+_alerts = _phone.Alerts(_devices, os.environ.get('CAFRESOHQ_PUSH_URL', ''))
+
 import runs as _runs_mod
 _runs = _runs_mod.Engine(_runs_mod.Store(_hq_state_dir / 'runs'), _runs_system, _runs_ask,
-                         _runs_find_tool, _runs_run_tool, check=_runs_check, error_text=_runs_error)
+                         _runs_find_tool, _runs_run_tool, check=_runs_check, error_text=_runs_error,
+                         ask_live=_runs_ask_live, on_finish=_runs_finished)
 try:
     _runs.reconcile()
 except Exception as _e:      # a bad run file must never stop the server booting
@@ -1577,6 +1598,7 @@ def _new_approval(payload: dict) -> dict:
     }
     with _approvals_lock:
         _approvals_pending[aid] = entry
+    _alerts.tell('needs_you', entry['agent'])
     return entry
 
 def _gc_approvals():
@@ -3136,6 +3158,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._runs_route('GET')
         if self.path.split('?', 1)[0] == '/wrist':
             return self._wrist()
+        if self.path == '/devices':
+            return self._devices_route('GET')
         if self.path in ('/gap/status', '/news/status'):
             return self._cron_status_proxy()
         if self.path.startswith('/brave/'):
@@ -3565,6 +3589,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._missions_schedule()
         if self.path == '/runs' or self.path.startswith('/runs/'):
             return self._runs_route('POST')
+        if self.path.startswith('/devices/'):
+            return self._devices_route('POST')
         if self.path == '/tools/exec':
             return self._tool_exec()
         # #318: the mutation half of the family. These four ARE in
@@ -3624,6 +3650,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._vault('DELETE')
         if self.path.startswith('/missions/scheduled/'):
             return self._missions_delete()
+        if self.path.startswith('/devices/'):
+            return self._devices_route('DELETE')
         self.send_error(405)
 
     def do_OPTIONS(self):
@@ -4132,6 +4160,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                        maxTokens?, continueFrom? } -> 202 { id }
           GET  /runs[?limit=N]       { runs: [summary, newest first], running: [ids] }
           GET  /runs/<id>[?after=N]  { run: summary, events: [those after N] }
+          GET  /runs/<id>/stream[?after=N]   the same events as they happen, as
+                                     text/event-stream, plus {type:'typing', turn,
+                                     text} for the reply being written. Ends with
+                                     the run.
           POST /runs/<id>/cancel     { ok }
         """
         url = urllib.parse.urlparse(self.path)
@@ -4151,6 +4183,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._send_json(200, _runs.get(parts[0], num('after', -1)))
             except KeyError:
                 return self._send_json(404, {'error': 'There is no run with that id.'})
+        if method == 'GET' and len(parts) == 2 and parts[1] == 'stream':
+            return self._runs_stream(parts[0], num('after', -1))
         if method == 'POST' and not parts:
             length = int(self.headers.get('content-length', 0) or 0)
             try:
@@ -4167,6 +4201,72 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except KeyError:
                 return self._send_json(404, {'error': 'There is no run with that id.'})
             return self._send_json(200, {'ok': _runs.cancel(parts[0])})
+        return self._send_json(404, {'error': 'not found'})
+
+    def _runs_stream(self, rid, after):
+        try:
+            _runs.store.events(rid, after)
+        except KeyError:
+            return self._send_json(404, {'error': 'There is no run with that id.'})
+        try:
+            self.send_response(200)
+            self.send_header('content-type', 'text/event-stream')
+            self.send_header('x-accel-buffering', 'no')
+            self.end_headers()
+            for ev in _runs.follow(rid, after):
+                self.wfile.write(b': still here\n\n' if ev is None else
+                                 b'data: ' + json.dumps(ev, ensure_ascii=False).encode('utf-8') + b'\n\n')
+                self.wfile.flush()
+        except OSError:
+            pass      # whoever was reading has gone; the run carries on
+
+    def _devices_route(self, method):
+        """The phones that may reach this office (phone.py).
+
+          GET    /devices        { devices: [{id, name, createdAt, lastSeen, alerts}], alerts }
+          POST   /devices/pair   { link, code, expiresAt, addresses }; opens the phone door
+          POST   /devices/push   { token, owner, sandbox }: where to send this phone's alerts
+          DELETE /devices/push   { owner }: no more alerts for it
+          DELETE /devices/<id>   take a phone off the list
+        """
+        name = self.path[len('/devices'):].strip('/')
+        body = {}
+        if method != 'GET':
+            try:
+                length = max(0, min(_phone.BODY_MAX, int(self.headers.get('content-length', 0) or 0)))
+                body = json.loads(self.rfile.read(length).decode('utf-8')) if length else {}
+            except ValueError:
+                return self._send_json(400, {'error': 'bad json'})
+            if not isinstance(body, dict):
+                return self._send_json(400, {'error': 'bad json'})
+        if method == 'GET' and not name:
+            return self._send_json(200, {'devices': _devices.list(), 'alerts': _alerts.on})
+        if name == 'push':
+            # A paired phone speaks only for itself. A hosted office's app names itself.
+            owner = getattr(self, 'device', None)
+            owner = owner['id'] if owner else body.get('owner')
+            if method == 'DELETE':
+                _devices.drop_push(owner=str(owner or ''))
+                return self._send_json(200, {'ok': True})
+            if not _devices.set_push(owner, body.get('token'), body.get('sandbox') is True):
+                return self._send_json(400, {'error': 'That is not an address for alerts.'})
+            return self._send_json(200, {'ok': True, 'alerts': _alerts.on})
+        if method == 'POST' and name == 'pair':
+            try:
+                port, fingerprint = _open_phone_door()
+            except _PhoneDoorError as e:
+                return self._send_json(409, {'error': str(e)})
+            addresses = _phone_addresses(port)
+            if not addresses:
+                return self._send_json(409, {'error': 'This computer is not on a network. Join the same Wi-Fi as your phone, then try again.'})
+            code, until = _devices.new_code()
+            return self._send_json(200, {
+                'link': _phone.link(addresses, code, fingerprint, socket.gethostname().split('.')[0]),
+                'code': code, 'expiresAt': until, 'addresses': addresses})
+        if method == 'DELETE' and name:
+            if not _devices.remove(name):
+                return self._send_json(404, {'error': 'That phone is not on the list.'})
+            return self._send_json(200, {'ok': True})
         return self._send_json(404, {'error': 'not found'})
 
     def _missions_scheduled_get(self):
@@ -7728,6 +7828,143 @@ def _local_ip():
         return None
 
 
+class PhoneHandler(Handler):
+    """The phone door: the same office through a much smaller opening. Every
+    call needs a paired phone's key, and only the routes in phone.may exist."""
+    timeout = 40        # a phone that goes quiet mid-call does not hold a thread
+
+    def _enter(self, method):
+        self.device = None
+        path = self.path.split('?', 1)[0]
+        if self.headers.get('Origin'):
+            # The app sends none; a web page always does, and none belongs here.
+            self._send_json(403, {'error': 'not allowed'})
+            return False
+        try:
+            too_big = int(self.headers.get('content-length', 0) or 0) > _phone.BODY_MAX
+        except ValueError:
+            too_big = True
+        if too_big:
+            self._send_json(413, {'error': 'That is too long.'})
+            return False
+        if method == 'GET' and path == '/health':
+            self._send_json(200, {'status': 'ok', 'apiVersion': API_VERSION})
+            return False
+        if method == 'POST' and path == '/devices/claim':
+            self._claim()
+            return False
+        self.device = _devices.check(self.headers.get(_phone.HEADER, ''))
+        if not self.device:
+            self._send_json(401, {'error': 'This phone is not paired with the office.'})
+            return False
+        if not _phone.may(method, self.path):
+            self._send_json(404, {'error': 'not found'})
+            return False
+        return True
+
+    def _claim(self):
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get('content-length', 0) or 0)).decode('utf-8'))
+            got = _devices.claim(body.get('code'), body.get('name'))
+        except (ValueError, AttributeError):
+            return self._send_json(400, {'error': 'bad json'})
+        if not got:
+            return self._send_json(403, {'error': 'That code has expired or was already used.'})
+        return self._send_json(200, got)
+
+    # `_enter` has already asked for more than these do.
+    def _api_key_ok(self):
+        return True
+
+    def _host_gate_ok(self):
+        return True
+
+    def _state_change_gate(self):
+        return True
+
+    def do_GET(self):
+        if self._enter('GET'):
+            super().do_GET()
+
+    def do_POST(self):
+        if self._enter('POST'):
+            super().do_POST()
+
+    def do_DELETE(self):
+        if self._enter('DELETE'):
+            if self.path == '/devices/me':
+                self.path = '/devices/' + self.device['id']
+            super().do_DELETE()
+
+    def _shut(self):
+        self._send_json(404, {'error': 'not found'})
+
+    do_HEAD = do_PUT = do_OPTIONS = _shut
+
+
+class _PhoneDoorError(Exception):
+    """Why a phone cannot be paired here, as a sentence."""
+
+
+_phone_door = {'server': None, 'fingerprint': ''}
+_phone_door_lock = threading.Lock()
+
+
+def _phone_addresses(port):
+    """Where a phone can find this computer. On a Mac its .local name comes
+    first, because that still works after the router hands out a new address."""
+    hosts = []
+    name = socket.gethostname()
+    if name.endswith('.local') and _re.match(r'^[A-Za-z0-9.-]+$', name):
+        hosts.append(name)
+    ip = _local_ip()
+    if ip and not ip.startswith('127.'):
+        hosts.append(ip)
+    return ['https://%s:%d' % (h, port) for h in hosts]
+
+
+def _open_phone_door():
+    """Open the phone door if it is not open. Returns (port, fingerprint)."""
+    if _fleet_mode in ('oci-fleet', 'fleet'):
+        raise _PhoneDoorError('This office is hosted. Open the app and choose Sign in instead.')
+    if _RUNTIME_ENV != 'local':
+        raise _PhoneDoorError('Pairing works when the office runs directly on your computer, not in a container.')
+    with _phone_door_lock:
+        if _phone_door['server']:
+            return _phone_door['server'].server_address[1], _phone_door['fingerprint']
+        tls = _hq_state_dir / 'tls'
+        cert, key = tls / 'phone.pem', tls / 'phone-key.pem'
+        # Never replaced once made: paired phones know this one certificate.
+        if not (cert.is_file() and key.is_file()):
+            tls.mkdir(parents=True, exist_ok=True)
+            if not _self_signed_pair(cert, key, ['cafresohq.local'], days=3650):
+                raise _PhoneDoorError('This computer has no tool to make a secure connection. '
+                                      'Install openssl, then try again.')
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(str(cert), str(key))
+        fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest()
+        first = _devices.port or int(os.environ.get('CAFRESOHQ_PHONE_PORT') or 8790)
+        httpd = None
+        for port in range(first, min(first + 10, 65536)):
+            try:
+                httpd = ThreadedServer(('', port), PhoneHandler)
+                break
+            except OSError:
+                continue
+        if httpd is None:
+            raise _PhoneDoorError('Ports %d to %d are all in use on this computer. '
+                                  'Close another program, then try again.' % (first, first + 9))
+        # The handshake waits for the call's own thread. Done here it would let
+        # one silent visitor hold up everybody.
+        httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=False)
+        threading.Thread(target=httpd.serve_forever, name='phone-door', daemon=True).start()
+        _phone_door.update(server=httpd, fingerprint=fingerprint)
+        _devices.port = httpd.server_address[1]
+        print('  📱 Phone door open on port %d' % httpd.server_address[1], flush=True)
+        return httpd.server_address[1], fingerprint
+
+
 def _ensure_local_tls(state_dir, lan_ip='', allow_selfsigned=True):
     """Provision a localhost TLS cert+key so a LOCAL run can serve HTTPS.
 
@@ -7802,7 +8039,18 @@ def _ensure_local_tls(state_dir, lan_ip='', allow_selfsigned=True):
         # than degrade to an unreachable self-signed TLS-only server.
         return None, None, False
 
-    # ── Tier 2a: openssl self-signed ──────────────────────────────────────────
+    # ── Tier 2: self-signed ───────────────────────────────────────────────────
+    if _self_signed_pair(cert, key, hosts):
+        return str(cert), str(key), False
+
+    sys.stderr.write('[tls] no cert tool available (mkcert/openssl/cryptography) '
+                     '— staying on HTTP\n')
+    return None, None, False
+
+
+def _self_signed_pair(cert, key, hosts, days=825):
+    """Write a self-signed cert and key for `hosts`. False when no tool here can."""
+    # ── openssl ───────────────────────────────────────────────────────────────
     openssl = shutil.which('openssl')
     if openssl:
         try:
@@ -7811,19 +8059,20 @@ def _ensure_local_tls(state_dir, lan_ip='', allow_selfsigned=True):
                 for h in hosts)
             r = subprocess.run(
                 [openssl, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-                 '-keyout', str(key), '-out', str(cert), '-days', '825',
+                 '-keyout', str(key), '-out', str(cert), '-days', str(days),
                  '-subj', '/CN=localhost', '-addext', san],
                 capture_output=True, text=True, timeout=60,
             )
             if r.returncode == 0 and cert.is_file() and key.is_file():
                 sys.stderr.write('[tls] generated a self-signed cert via openssl '
                                  '(browser will warn until trusted)\n')
-                return str(cert), str(key), False
+                os.chmod(key, 0o600)
+                return True
             sys.stderr.write(f'[tls] openssl failed: {(r.stderr or r.stdout)[:200]}\n')
         except (subprocess.SubprocessError, OSError) as e:
             sys.stderr.write(f'[tls] openssl error: {e}\n')
 
-    # ── Tier 2b: pure-Python self-signed via cryptography ─────────────────────
+    # ── the cryptography library ──────────────────────────────────────────────
     try:
         from cryptography import x509
         from cryptography.x509.oid import NameOID
@@ -7859,15 +8108,13 @@ def _ensure_local_tls(state_dir, lan_ip='', allow_selfsigned=True):
             serialization.NoEncryption()))
         sys.stderr.write('[tls] generated a self-signed cert via cryptography '
                          '(browser will warn until trusted)\n')
-        return str(cert), str(key), False
+        os.chmod(key, 0o600)
+        return True
     except ImportError:
         pass
     except Exception as e:
         sys.stderr.write(f'[tls] cryptography generation failed: {e}\n')
-
-    sys.stderr.write('[tls] no cert tool available (mkcert/openssl/cryptography) '
-                     '— staying on HTTP\n')
-    return None, None, False
+    return False
 
 
 if __name__ == '__main__':
@@ -7962,6 +8209,11 @@ if __name__ == '__main__':
             print(f'  🔒 TLS enabled  cert={_tls_cert}'
                   + ('  (browser-trusted)' if _tls_trusted else '  (self-signed)'))
 
+        if _devices.list():
+            try:
+                _open_phone_door()
+            except _PhoneDoorError as e:
+                print('  ⚠  paired phones cannot connect: %s' % e)
         lan = _local_ip()
         print(f'CafresoHQ -> {_scheme}://localhost:{PORT}/hq.html')
         _stale = _ui_bundle_stale()
