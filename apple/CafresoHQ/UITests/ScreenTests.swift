@@ -46,6 +46,8 @@ final class ScreenTests: XCTestCase {
         say("Tidy my notes", to: "Sage", in: app)
         see(text("This is a practice office", in: app), "Sage's reply")
         shot(app, "chat")
+        app.buttons["More for this reply"].firstMatch.tap()
+        see(app.buttons["Report this reply"], "the way to report a reply")
     }
 
     func testReadingANoteAndFollowingItsFolder() {

@@ -37,6 +37,7 @@ struct SettingsScreen: View {
                 .listRowBackground(Theme.paper)
                 Section("About") {
                     LabeledContent("Version", value: version)
+                    LabeledContent("Help", value: Support.email).textSelection(.enabled)
                 }
                 .listRowBackground(Theme.paper)
             }

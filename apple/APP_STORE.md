@@ -27,7 +27,7 @@ and [upcoming requirements](https://developer.apple.com/news/upcoming-requiremen
 | 4.2.7(e) | No thin clients for cloud apps | The app does not show a remote screen. It is a chat, approvals and notes app with its own interface that syncs with a server. |
 | 3.1.1 | Digital goods are sold through Apple | The app sells nothing and must not mention or link to plans. |
 | 3.1.5 | Limits on crypto | No wallet, coins or trading in the app. Keep them out. |
-| 4.7 / 1.2 | Chatbots need a filter, and a way to report and block | **To do in the app:** "Report this reply" on a coworker's message. The brain is the one the member chose; its maker filters it. |
+| 4.7 / 1.2 | Chatbots need a filter, and a way to report and block | "Report this reply" under each reply opens an email to contact@cafreso.com. The brain is the one the member chose; its maker filters it. |
 | 4.8 | Another sign-in beside a social one | Not needed. The only sign-in is Cafreso's own page. |
 | 5.1.1(v) | Delete the account from inside the app | The button in Settings opens `ai.cafreso.com/hq/phone?do=delete`, which erases the hosted office, its files and the saved copies (`HostedSignIn.deleteAccount`). |
 | 5.1.2(i) | Ask before sending personal data to outside AI | The app asks before the first message, and says where messages go. |

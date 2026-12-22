@@ -195,10 +195,11 @@ private struct TurnView: View {
         case .reply:
             let said = Transcript.spoken(event.text)
             if !said.isEmpty {
-                MarkdownText(source: said)
-                    .padding(12).card()
-                    .padding(.trailing, 24)
-                    .contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = said } }
+                VStack(alignment: .leading, spacing: 0) {
+                    MarkdownText(source: said).padding(12).card()
+                    ReplyMenu(said: said, name: name)
+                }
+                .padding(.trailing, 24)
             }
         case .tool:
             Label(Transcript.action(event.name, event.arg), systemImage: "wrench.and.screwdriver")
@@ -217,6 +218,41 @@ private struct TurnView: View {
         }
     }
 }
+
+/// What you can do with a reply: copy it, or report it to the people who make the app.
+private struct ReplyMenu: View {
+    let said: String
+    let name: String
+    @Environment(\.openURL) private var openURL
+    @State private var noMail = false
+
+    var body: some View {
+        Menu {
+            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = said }
+            Button("Report this reply", systemImage: "flag", action: report)
+        } label: {
+            Image(systemName: "ellipsis").foregroundStyle(Theme.ink3).frame(width: 44, height: 36).contentShape(Rectangle())
+        }
+        .accessibilityLabel("More for this reply")
+        .alert("No mail app is set up", isPresented: $noMail) {
+            Button("Copy the address") { UIPasteboard.general.string = Support.email }
+            Button("OK", role: .cancel) {}
+        } message: { Text("Write to \(Support.email) and paste in the reply you want to report.") }
+    }
+
+    /// Opens an email for the person to read, change and send. Nothing is sent by itself.
+    private func report() {
+        var mail = URLComponents()
+        mail.scheme = "mailto"
+        mail.path = Support.email
+        mail.queryItems = [URLQueryItem(name: "subject", value: "Report a CafresoHQ reply"),
+                           URLQueryItem(name: "body", value: "What was wrong with it:\n\n\nThe reply, from \(name):\n\(said.prefix(1500))")]
+        guard let url = mail.url else { return }
+        openURL(url) { opened in noMail = !opened }
+    }
+}
+
+enum Support { static let email = "contact@cafreso.com" }
 
 private struct Ending: View {
     let icon: String, text: String
