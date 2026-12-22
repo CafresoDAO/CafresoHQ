@@ -21,6 +21,10 @@ public protocol OfficeAPI: Sendable {
     func note(_ path: String) async throws -> String
     /// GET /vault/search
     func searchNotes(_ query: String) async throws -> [NoteEntry]
+    /// GET /runs/<id>/stream?after=N: the job's steps, and its replies as they
+    /// are written, until it ends. An office that cannot stream is asked again
+    /// and again instead (see RunStream.swift).
+    func followRun(_ id: String, after: Int) -> AsyncThrowingStream<RunUpdate, Error>
 }
 
 public enum OfficeError: Error, Equatable, Sendable {
@@ -35,6 +39,7 @@ public enum OfficeError: Error, Equatable, Sendable {
     /// A sentence for the person holding the phone.
     public static func words(_ error: Error) -> String {
         switch error {
+        case let problem as ConnectionProblem: return problem.errorDescription ?? ""
         case OfficeError.refused: return "The office refused the key."
         case OfficeError.tooOld: return "This office is too old for the app. Update it on your computer."
         case OfficeError.answered(let status, let message):
