@@ -33,8 +33,7 @@ TOO_OLD = ('Codex on this computer is too old to keep a coworker inside its fold
 # Program folders a coworker's commands may read. The first group is outside
 # what Codex calls ':minimal'; the second is where people keep language tools
 # in their home folder. Read only, and only the ones that exist.
-_SHARED_TOOLS = ('/opt', '/usr/local', '/nix', '/snap', '/Applications', '/Library/Developer') \
-    if sys.platform != 'win32' else (r'C:\Program Files', r'C:\Program Files (x86)')
+_SHARED_TOOLS = ('/opt', '/usr/local', '/nix', '/snap', '/Applications', '/Library/Developer')
 _HOME_TOOLS = ('.nvm', '.pyenv', '.rbenv', '.rustup', '.asdf', '.volta', '.bun', '.deno',
                '.cargo/bin', '.cargo/registry', '.local/bin', '.local/lib',
                '.local/share/fnm', '.local/share/mise', '.local/share/uv',
@@ -97,12 +96,38 @@ def sandbox_args(bin_, cwd, add_dirs=()):
     return args if ok else list(NO_HANDS)
 
 
+def _windows_rules(home, folders):
+    """Windows' sandbox cannot refuse the whole disk and hand back parts of it,
+    so there the home folder is what is closed: tools kept inside it do not run,
+    and files outside it (another drive, say) can be read.
+
+    The person's own Codex leaves its commands a standing permission to read each
+    folder in the home folder, and every project it has worked in. Windows puts
+    that before a refusal further up, so each of those is refused by name."""
+    closed = [home]
+    try:
+        closed += sorted(d for d in home.iterdir() if d.is_dir() and not d.is_symlink()
+                         and not d.is_junction())
+    except (OSError, AttributeError):
+        pass
+    try:
+        conf = pathlib.Path(os.environ.get('CODEX_HOME', '').strip() or home / '.codex') / 'config.toml'
+        named = re.findall(r"""^\s*\[projects\.(?:'([^']+)'|("(?:[^"\\]|\\.)+"))\]""",
+                           conf.read_text('utf-8'), re.M)
+        closed += [d for d in (pathlib.Path(a or json.loads(b)) for a, b in named) if d.is_dir()]
+    except (OSError, ValueError):
+        pass
+    fs = {':root': 'read', ':tmpdir': 'write'}
+    for d in closed:
+        if not any(d.resolve() == f for f in folders):
+            fs[str(d)] = 'deny'
+    return fs
+
+
 def _profile(bin_, cwd, add_dirs):
     home = pathlib.Path.home()
     folders = [pathlib.Path(d).resolve() for d in (cwd, *add_dirs)]
-    fs = {':root': 'deny', ':minimal': 'read', ':tmpdir': 'write'}
-    if sys.platform != 'win32':
-        fs[':slash_tmp'] = 'write'
+    fs = {':root': 'deny', ':minimal': 'read', ':tmpdir': 'write', ':slash_tmp': 'write'}
     reads = [pathlib.Path(d) for d in _SHARED_TOOLS] + [home / d for d in _HOME_TOOLS]
     reads.append(_program_folder(bin_))
     for d in os.environ.get('PATH', '').split(os.pathsep):
@@ -120,8 +145,11 @@ def _profile(bin_, cwd, add_dirs):
         for d in home.iterdir():
             if (d.name.startswith('.') or d.name in ('Library', 'AppData')) and str(d) not in fs:
                 fs[str(d)] = 'deny'
+    if sys.platform == 'win32':
+        fs = _windows_rules(home, folders)
     for f in folders[1:]:
         fs[str(f)] = 'write'
+
     def q(text):
         # A JSON string is a TOML string. On Windows codex is a .cmd file, and
         # cmd.exe mangles double quotes, so there TOML's other quote is used.
