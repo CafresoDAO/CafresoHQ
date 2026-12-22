@@ -228,7 +228,7 @@ const CLAUDECODE_MODELS = [
 const CAFRESOHQ_MODELS = CLAUDECODE_MODELS;
 
 /* Gemini CLI elevated agent (drivers/gemini_cli.py) — one-shot
-   `gemini --yolo --prompt` runs under the user's own Google sign-in.
+   `gemini --prompt` runs under the user's own Google sign-in.
    Models are what the CLI accepts via --model. */
 const GEMINI_CLI_MODELS = [
   'gemini-2.5-pro',

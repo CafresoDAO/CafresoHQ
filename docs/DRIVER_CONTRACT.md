@@ -96,7 +96,7 @@ layer, usage metering, and the approval flow consume **only** this stream.
 |---|---|---|
 | `claude-code` | cli | `_claudecode_stream`, `_cafresohq_stream` (tools-enabled variant becomes a task option, not a separate route) |
 | `codex` | cli | `_codex_stream` + its bespoke JSON parsing |
-| `gemini-cli` | cli | ✅ shipped 2026-08-11 as `drivers/gemini_cli.py` — one-shot `--yolo --prompt` spawn, contract events from day one; serve.py's detection + auth probe delegate to it |
+| `gemini-cli` | cli | ✅ shipped 2026-08-11 as `drivers/gemini_cli.py` — one-shot `--prompt` spawn, edits only, no shell, contract events from day one; serve.py's detection + auth probe delegate to it |
 | `hermes` | http | `/hermes/*` proxy + gateway lifecycle + config/env management, all private to the driver |
 | `ollama` / `lmstudio` | http | the `ROUTES` relay entries, wrapped to emit contract events |
 | `openrouter` | http | `night_runner`'s HTTP client, promoted out of the scheduler into a shared driver both night missions and live tasks use |
