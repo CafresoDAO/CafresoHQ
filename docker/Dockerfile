@@ -93,6 +93,8 @@ RUN pip install --no-cache-dir "hermes-agent==0.15.1" aiohttp
 # ── App files — copy only what serve.py needs to serve ───────────────────────
 WORKDIR /app
 
+# Apache 2.0 asks that every copy carries the licence.
+COPY LICENSE                  ./LICENSE
 COPY serve.py                 ./serve.py
 # serve.py imports these at module load (serve.py:458-460, :2300); an image
 # without them starts, prints ModuleNotFoundError, and exits.
