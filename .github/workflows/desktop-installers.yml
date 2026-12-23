@@ -189,6 +189,31 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a node scripts/smoke-app.mjs; else node scripts/smoke-app.mjs; fi
 
+      # An app that cannot update cannot be repaired by an update, so try it:
+      # from the version members have now, and from this build. A Mac app
+      # without a Developer ID cannot be replaced in place, so there it is only
+      # this build that is tried, up to the new disk image opening.
+      - name: Update an installed app to this build
+        working-directory: electron
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          RUN=(); [ "$RUNNER_OS" = Linux ] && RUN=(xvfb-run -a)
+          "${RUN[@]}" node scripts/smoke-update.mjs --from=build
+          if [ "$RUNNER_OS" != macOS ]; then
+            "${RUN[@]}" node scripts/smoke-update.mjs --from=published
+            "${RUN[@]}" node scripts/smoke-update.mjs --from=published --later
+          fi
+
+      - name: TEMPORARY what 1.0.1 on a Mac does
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        working-directory: electron
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/smoke-update.mjs --from=published
+
       - uses: actions/upload-artifact@v4
         with:
           name: CafresoHQ-${{ matrix.name }}

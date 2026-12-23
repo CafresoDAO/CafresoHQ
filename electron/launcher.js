@@ -327,7 +327,38 @@ function linuxDesktopEntry({ appImage, icon, hidden = false }) {
   ].join('\n');
 }
 
+// ─── Updates ──────────────────────────────────────────────────────────────────
+/** Reads `codesign -dv` output: an ad-hoc signature has no team. */
+function signedByATeam(codesignOutput) {
+  const m = /^TeamIdentifier=(.+)$/m.exec(codesignOutput);
+  return !!m && m[1].trim() !== 'not set';
+}
+
+/** The disk image for this kind of Mac among a release's files. */
+function diskImageFor(files, arch) {
+  return files.find(f => String(f.url).endsWith(`-${arch}.dmg`) && f.info && f.info.sha512) || null;
+}
+
+function sha512(file) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha512');
+    fs.createReadStream(file).on('error', reject).on('data', d => hash.update(d))
+      .on('end', () => resolve(hash.digest('base64')));
+  });
+}
+
+/** An update gives a Linux AppImage a new file name. Point a menu entry made
+ * for the old one at the new one; leave entries that already match alone. */
+function repointDesktopEntry(text, appImage) {
+  const exec = /^Exec=(.*)$/m.exec(linuxDesktopEntry({ appImage, icon: '', hidden: / --hidden( |$)/m.test(text) }))[0];
+  return text.replace(/^Exec=.*$/m, () => exec);
+}
+
 module.exports = {
+  signedByATeam,
+  diskImageFor,
+  sha512,
+  repointDesktopEntry,
   OFFICE_PORTS,
   HERMES_PORT,
   isPortFree,
