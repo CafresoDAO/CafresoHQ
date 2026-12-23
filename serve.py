@@ -4371,6 +4371,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
           GET  /runs/<id>            also { partial }: words still arriving
           GET  /runs/<id>/changes    { files: [{path, status, diff}], undone }
           POST /runs/<id>/undo       { restored, kept }
+          GET  /runs/sandbox         { on, canTurnOn, canTurnOff, reach }: what holds
+                                     a command here
+          POST /runs/sandbox         { on } -> the same. Windows asks the person
+                                     for an administrator's yes, and this waits.
         """
         url = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(url.query)
@@ -4385,6 +4389,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if method == 'GET' and not parts:
             return self._send_json(200, {'runs': _runs.list(num('limit', 50)),
                                          'running': _runs.running() + _bench.running()})
+        if parts == ['sandbox']:
+            if method == 'GET':
+                return self._send_json(200, _workbench.sandbox())
+            if isinstance(self, PhoneHandler):
+                return self._send_json(403, {'error': 'Do this on the computer itself. It asks for your yes there.'})
+            if not self._rebind_host_gate():
+                return
+            try:
+                length = int(self.headers.get('content-length', 0) or 0)
+                on = json.loads(self.rfile.read(length).decode('utf-8'))['on'] is True
+            except Exception:
+                return self._send_json(400, {'error': 'bad json'})
+            code, body = _workbench.set_sandbox(on)
+            return self._send_json(code, body)
         if method == 'GET' and len(parts) == 1:
             try:
                 return self._send_json(200, dict(_runs.get(parts[0], num('after', -1)),
