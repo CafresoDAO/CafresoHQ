@@ -36,7 +36,7 @@ off.
 | Installed version | What the member sees |
 |---|---|
 | Windows and Linux, 1.0.0 and later | It downloads in the background, then "Restart now" or "Later" (installed on the next quit) |
-| Mac, 1.0.0 and 1.0.1 | Nothing. They have to download the new version once from cafreso.com/download |
+| Mac, 1.0.0 and 1.0.1 | "Ready to install", but **Restart now** does nothing: macOS refuses the update. They have to download the new version once from cafreso.com/download |
 | Mac, 1.1.0 and later, not signed | A question to download it, then they drag it into Applications |
 | Mac, signed with a Developer ID | Same as Windows and Linux |
 | `.deb` | Nothing. Install the new `.deb` |

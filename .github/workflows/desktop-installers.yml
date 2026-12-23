@@ -206,14 +206,6 @@ jobs:
             "${RUN[@]}" node scripts/smoke-update.mjs --from=published --later
           fi
 
-      - name: TEMPORARY what 1.0.1 on a Mac does
-        if: runner.os == 'macOS'
-        continue-on-error: true
-        working-directory: electron
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/smoke-update.mjs --from=published
-
       - uses: actions/upload-artifact@v4
         with:
           name: CafresoHQ-${{ matrix.name }}
