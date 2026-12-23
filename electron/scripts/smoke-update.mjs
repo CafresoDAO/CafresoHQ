@@ -202,8 +202,9 @@ try {
 
   if (platform === 'darwin') {
     // No Developer ID on these builds: the new disk image opens instead.
-    const volume = await until('the new disk image opens', 60, () => fs.readdirSync('/Volumes').find(v => v.startsWith('CafresoHQ')));
-    if (!fs.existsSync(path.join('/Volumes', volume, 'CafresoHQ.app'))) throw new Error('The disk image has no app in it');
+    // Its folder shows up a moment before what is in it does.
+    const volume = await until('the new disk image opens with the app in it', 60, () => fs.readdirSync('/Volumes')
+      .find(v => v.startsWith('CafresoHQ') && fs.existsSync(path.join('/Volumes', v, 'CafresoHQ.app'))));
     step(`the new version's disk image is open: ${volume}`);
     execFileSync('hdiutil', ['detach', '-force', path.join('/Volumes', volume)]);
   } else {
