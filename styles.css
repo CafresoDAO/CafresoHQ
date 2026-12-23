@@ -13061,7 +13061,7 @@ body.night .rail nav a.active svg { filter: none; }
 .fr { margin-top: var(--sp-7); }
 .fr-steps { list-style: none; margin: 0; padding: 0; }
 .fr-step { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; padding-bottom: 20px; position: relative; }
-.fr-step:not(:last-child)::before { content: ''; position: absolute; left: 13px; top: 30px; bottom: 2px; width: 2px; background: var(--rule); }
+.fr-step:not(:last-child)::before { content: ''; pointer-events: none; position: absolute; left: 13px; top: 30px; bottom: 2px; width: 2px; background: var(--rule); }
 .fr-mark { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--rule); display: grid; place-items: center; font-weight: 700; font-size: var(--text-13); }
 .fr-step.is-done .fr-mark { background: var(--accent-sun); border-color: var(--accent-sun); color: #241c10; }
 .fr-step.is-warn .fr-mark { border-color: var(--danger, #c33); color: var(--danger, #c33); }

@@ -58,8 +58,8 @@ export function FirstRun({ api, setup, onLook, ai, aiTitle, connect, extra = nul
             )}
           </Step>
         )}
-        {extra}
         <Step done={!!ai} title={ai ? `${ai} is ready` : aiTitle}>{!ai && connect}</Step>
+        {ai && extra}
         {!(jobs > 0 && !ai) && <Step title="Get a first job done">
           {ai && (running ? <p className="hm-dim">Working on it. Open it from the list of jobs.</p> : (
             <>
