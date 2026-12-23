@@ -328,6 +328,19 @@ def cut_off(p):
     check('it goes on in plain text', r['run']['status'] == 'done' and 'tools' not in ASKED[0]
           and '```tool' in ASKED[0]['messages'][0]['content'] and 'Created a.txt' in ASKED[0]['messages'][-1]['content'], ASKED)
 
+    print('one job straight after another')
+    d, refused = p.folder(), []
+    for _ in range(15):
+        rid = p.job(d, ['Done.'])
+        while p.http('/runs/' + rid)[1]['run']['status'] == 'running':
+            pass
+        code, r = p.http('/runs', {'driver': 'ollama', 'model': 'big-model', 'cwd': str(d), 'access': 'auto', 'prompt': 'Next'})
+        refused += [r] if code != 202 else []
+        if code == 202:
+            p.wait(r['id'])
+            p.wait(rid)
+    check('its folder is free the moment it reads as over', not refused, refused)
+
     print('an AI that goes away for a moment')
     d = p.folder()
     rid = p.job(d, [EDIT, [('run_command', {'command': 'sleep 1'})], 'Back again.'])
@@ -464,6 +477,8 @@ def small_things(p):
     print('pieces')
     d = p.folder()
     keep = p.tmp / 'keep'
+    (d / '.git' / 'hooks').mkdir(parents=True)
+    (d / '.git' / 'hooks' / 'pre-push').write_text('theirs')
     c = workbench.Checkpoint(workbench.Folder(d), keep)
     c.remember('a.txt', d / 'a.txt')
     (d / 'a.txt').write_text('a')
@@ -473,6 +488,7 @@ def small_things(p):
     with open(str(keep / 'before.jsonl'), 'a') as f:
         f.write('["half a li')                 # cut short
     c = workbench.Checkpoint.load(workbench.Folder(d), keep)
+    check('what git ran by itself before the job is remembered too', list(c.git) == ['hooks/pre-push'], c.git)
     rows = c.settle()
     check('a new file written twice is still new', [(r['path'], r['status']) for r in rows] == [('a.txt', 'added'), ('index.html', 'edited')], rows)
     (d / 'index.html').write_text(START)        # an undo that died after its first file
