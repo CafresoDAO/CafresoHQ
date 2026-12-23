@@ -15,7 +15,7 @@ person gets:
   · a tool that only reads runs, any other asks, and a no is respected;
   · "always" is for the tool as it was: if it changes, it asks again;
   · its secrets are never sent back, and its program never sees the office's;
-  · Claude Code gets all of it through os_mcp.py;
+  · Claude Code gets all of it through os_mcp.py, and Chat by a marker;
   · a job that may only look can change none of it.
 """
 import http.server
@@ -23,6 +23,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -38,6 +39,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / 'scripts')]
 import coworker_kit                                                     # noqa: E402
 import mcp_client                                                       # noqa: E402
 from test_any_ai_does_real_work_in_a_folder import ASKED, FAILS, SCRIPT, Model, check, free_port   # noqa: E402
+from test_a_coworker_uses_the_computer_inside_the_lines import HARNESS as CHAT                 # noqa: E402
 
 READS = {'readOnlyHint': True}
 TOOLS = [{'name': 'look_up', 'description': 'Look up a word.', 'annotations': READS,
@@ -153,8 +155,34 @@ def small_rules():
     check('and what we write reads back', coworker_kit.read_skill(coworker_kit.write_skill('a', 'Say "hi": now', 'x', 'Zoë'))[1] == 'Say "hi": now')
 
 
+def in_chat():
+    """The [TOOLBOX: ...] marker, through the page's own runtime and a canned brain."""
+    print('in chat, any brain that can write text')
+    if not shutil.which('node') or not (ROOT / 'node_modules/esbuild').is_dir():
+        print('  skip  needs node and npm install')
+        return
+    page = CHAT.replace("kitTools: async () => [], kitBrief: async () => ''", """kitTools: async () => globalThis.__tools, kitBrief: async (id, about) => 'BRIEF ' + id + ' ' + about,
+  kitCall: async (tool, args, ctx) => { globalThis.__done.push({ tool, args, agent: ctx.agent }); return 'RESULT-42'; }""")
+    page = page.replace('[COMPUTER: run_command]', '[TOOLBOX: run_command]').replace('[/COMPUTER]', '[/TOOLBOX]')
+    page = page.replace('computerTools: async () => globalThis.__tools', 'computerTools: async () => []')
+    with tempfile.TemporaryDirectory() as tmp:
+        script = pathlib.Path(tmp, 'h.mjs')
+        script.write_text(page, 'utf-8')
+        p = subprocess.run(['node', str(script), str(ROOT), tmp], capture_output=True, text=True, timeout=60)
+    try:
+        r = json.loads(p.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return check('the page runs', False, p.stderr[-600:])
+    one = r['junior']                   # no special access needed
+    check('a coworker is told what it has', 'BRIEF a do it' in one['system'] and 'run_command(command, online?): Run it.' in one['system'], one['system'][-900:])
+    check('its marker runs the tool, as that coworker', one['done'] == [{'tool': 'run_command', 'args': {'command': 'ls [a]'}, 'agent': 'a'}], one['done'])
+    check('and the result comes back to it', 'RESULT-42' in one['second'], one['second'][-400:])
+    check('with none to offer, nothing is said about them', '[TOOLBOX:' not in r['off']['system'])
+
+
 def main():
     small_rules()
+    in_chat()
     tmp = pathlib.Path(tempfile.mkdtemp(prefix='kit-')).resolve()
     work, home, state, memory = tmp / 'Work', tmp / 'home', tmp / 'state', tmp / 'memory'
     library = state / 'vault'
