@@ -10,6 +10,8 @@ This runs a real office and pins, for each of the three:
   - a command waits too, and runs in the job's folder;
   - paths out of the folder and files holding keys are refused without asking;
   - nobody is asked twice, and nothing is left waiting when the job ends or is stopped;
+  - an office that dies or quits while it waits takes the job up again: what had
+    a yes is not asked twice, what had none is asked again;
   - it starts away from the job's folder, with the office's key out of sight.
 
 Stand-ins play the three. For each real one named in CAFRESOHQ_TEST_CLAUDE,
@@ -277,7 +279,16 @@ def one(who, base, real=''):
                GEMINI_API_KEY='none', GOOGLE_GEMINI_BASE_URL=url, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1', DISABLE_AUTOUPDATER='1')
     env[{'claude-code': 'CAFRESOHQ_CLAUDE_BIN', 'codex': 'CAFRESOHQ_CODEX_BIN', 'gemini': 'CAFRESOHQ_GEMINI_BIN'}[who]] = str(cli)
     log = open(base / 'office.log', 'w')
-    office = subprocess.Popen([sys.executable, '-B', str(ROOT / 'serve.py')], cwd=base, env=env, stdout=log, stderr=log)
+
+    def opened():
+        o = subprocess.Popen([sys.executable, '-B', str(ROOT / 'serve.py')], cwd=base, env=env, stdout=log, stderr=log)
+        for _ in range(150):
+            try:
+                http_('/runs')
+                break
+            except OSError:
+                time.sleep(0.1)
+        return o
 
     def http_(path, body=None):
         req = urllib.request.Request(f'http://127.0.0.1:{port}{path}', data=json.dumps(body).encode() if body is not None else None,
@@ -305,13 +316,12 @@ def one(who, base, real=''):
 
     def say(q, decision, reason=''):
         http_('/approvals/external/decide', {'id': q.get('id'), 'decision': decision, 'reason': reason})
+
+    def starts():
+        """The folders its agent was started in, oldest first."""
+        return [x['cwd'] for x in map(json.loads, (base / 'said').read_text().splitlines()) if 'cwd' in x]
+    office = opened()
     try:
-        for _ in range(150):
-            try:
-                http_('/runs')
-                break
-            except OSError:
-                time.sleep(0.1)
         new = {'driver': who, 'prompt': 'write it', 'cwd': str(job), 'access': 'ask', 'model': 'claude-sonnet-5-6' if who == 'claude-code' else ''}
         r = http_('/runs', new)
         note('the job starts', 'id' in r, r)
@@ -376,6 +386,48 @@ def one(who, base, real=''):
         note('the question goes with it', http_('/approvals/external/list')['pending'] == [])
         late = http_('/runs/%s/tool' % rid, {'tool': 'write_file', 'args': {'path': 'late.txt', 'content': 'x'}})
         note('and the job\'s tools are shut', not late.get('ok') and not (job / 'late.txt').exists() and not (job / 'made.txt').exists(), late)
+
+        # The office dies under a question, comes back, then quits under the next.
+        rid = http_('/runs', new)['id']
+        say(question(rid, 1)[0], 'allow')
+        question(rid, 2)
+        office.kill()
+        office.wait()
+        first = starts()[-1]
+        (job / 'own.txt').write_text('by the person\n')
+        later = time.time() + 60            # well after the office died
+        os.utime(job / 'own.txt', (later, later))
+        office = opened()
+        q, r = question(rid, 3)
+        note('after a crash it goes on, and asks again what had no answer', q.get('arg') == 'unwanted.txt'
+             and [e['arg'] for e in r['events'] if e['type'] == 'approval'] == ['made.txt', 'unwanted.txt', 'unwanted.txt'], r)
+        note('it is not taken for a yes', not (job / 'unwanted.txt').exists())
+        tray = http_('/approvals/external/list')['pending']
+        note('only the new question is waiting', [t['id'] for t in tray] == [q.get('id')], tray)
+        note('it has a new empty folder, and the old one is gone', starts()[-1] != first and not os.path.exists(first), starts())
+        say(q, 'deny')
+        say(question(rid, 4)[0], 'allow')
+        until(rid, lambda r: r['run']['status'] != 'running')
+        note('it finishes', http_('/runs/' + rid)['run']['status'] == 'done' and (job / 'ran.txt').is_file(), http_('/runs/' + rid))
+        r = http_('/runs/' + rid)
+        note('what the person made meanwhile is not on its list', [c['path'] for c in r['run']['changes']] == ['made.txt', 'ran.txt'], r['run'])
+        u = http_('/runs/%s/undo' % rid, {})
+        note('Undo reaches back past the crash, and leaves theirs', not (job / 'made.txt').exists() and not (job / 'ran.txt').exists()
+             and (job / 'own.txt').exists(), u)
+
+        rid = http_('/runs', new)['id']
+        say(question(rid, 1)[0], 'allow')
+        question(rid, 2)
+        office.terminate()
+        office.wait(20)
+        first = starts()[-1]
+        note('quitting leaves no agent folder behind', not os.path.exists(first), first)
+        office = opened()
+        q, r = question(rid, 3)
+        note('after a quit it goes on the same way', q.get('arg') == 'unwanted.txt' and
+             not any('went wrong' in str(e.get('text')) for e in r['events']), r)
+        http_('/runs/%s/cancel' % rid, {})
+        until(rid, lambda r: r['run']['status'] != 'running', 10)
     except Exception as e:                                          # noqa: BLE001
         note('the test ran to the end', False, repr(e))
     finally:
