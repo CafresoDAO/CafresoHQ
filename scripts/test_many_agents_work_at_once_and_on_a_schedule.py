@@ -17,7 +17,9 @@ rest runs against a real serve.py and a stand-in model that takes its time:
   · a night shift asks for the next piece until nothing is left;
   · a command agreed beforehand runs, any other still asks;
   · costs: known, free, and "not known" never shown as nothing; the day's limit
-    holds what starts by itself.
+    holds what starts by itself;
+  · a job waiting for a yes leaves its place free, and a repeating job outlives
+    a crash as itself: not started twice, not asked again, its count whole.
 """
 import http.server
 import json
@@ -201,6 +203,31 @@ def wait(what, seconds=25):
     return what()
 
 
+class Shut(object):
+    """A crew whose office is just closing, on a state folder of its own."""
+
+    def __init__(self, o):
+        self.dir = o.tmp / 'shut'
+
+    def start_while_closing(self, cwd):
+        class Bench(object):
+            store, max_live, seen = None, 1, 0
+
+            def start(self, _req, _extra):
+                self.seen = 503
+                return 503, {'error': 'The office is closing.'}
+
+            def busy(self, _cwd):
+                return False
+        b = Bench()
+        c = crew.Crew(self.dir, b, None, list)
+        with c.book.edit() as doc:
+            doc['queue'].append(c._item({'prompt': 'x', 'cwd': cwd, 'access': 'look'}, {}))
+        c._start(c.book.read()['queue'][0]['id'], crew._ms())
+        left = c.book.read()['queue'][0]
+        return [b.seen, left['held'], left.get('starting')]
+
+
 def main():
     clock()
     tmp = pathlib.Path(tempfile.mkdtemp(prefix='crew-')).resolve()
@@ -346,6 +373,34 @@ def walk(o, tmp, a, b, c):
     check('the agreed command ran without asking', ran and ran[0]['ok'] and 'agreed' in ran[0]['text'], evs)
     check('another one asks', len(ev) == 1 and ev[0]['arg'] == 'echo other', ev)
     o.ask('/runs/%s/cancel' % rid, {})
+
+    print('Waiting for a person, and a crash')
+    idle = lambda: not o.crew()['now']                              # noqa: E731
+    wait(idle)
+    o.ask('/crew/settings', {'limit': 1})
+    rid = o.job('TEST and wait', c, 'auto')[1]['id']
+    wait(lambda: [r for r in o.runs() if r['id'] == rid and r['waiting']])
+    check('a job waiting for a yes leaves its place to another', bool(o.job('Meanwhile', a)[1].get('id')))
+    o.ask('/runs/%s/cancel' % rid, {})
+    wait(idle)
+    o.ask('/crew/settings', {'limit': 4})
+    SLOW['hold'].clear()
+    s = o.ask('/crew/schedules', {'prompt': 'TEST then HOLD', 'driver': 'ollama', 'model': 'slow-model', 'cwd': str(c),
+                                  'access': 'auto', 'cron': '0 3 * * *', 'tz': 'UTC', 'commands': 'echo agreed\necho other'})[1]['schedule']
+    o.ask('/crew/schedules/%s/run' % s['id'], {})
+    rid = wait(lambda: [r['id'] for r in o.crew()['now'] if (r.get('via') or {}).get('id') == s['id']])[0]
+    o.close()
+    o.open()
+    now = [r for r in o.crew()['now'] if r['id'] == rid]
+    check('a repeating job is picked up after a crash, still as one', now and now[0]['via']['id'] == s['id'], now)
+    check('and is not started a second time', o.ask('/crew/schedules/%s/run' % s['id'], {})[0] == 409)
+    SLOW['hold'].set()
+    done = wait(lambda: [r for r in o.runs() if r['id'] == rid and r['status'] == 'done'])
+    check('it finishes, with what was agreed and its whole count', done and done[0]['tokens'] == 3300 and done[0]['costKnown'], done or o.ask('/runs/' + rid))
+    check('nobody was asked', not [e for e in o.ask('/runs/' + rid)[1]['events'] if e['type'] == 'approval'])
+    o.ask('/crew/schedules/' + s['id'], method='DELETE')
+    code = Shut(o).start_while_closing(str(c))
+    check('a job reached while the office closes keeps its turn', code == [503, '', None], code)
 
     print('What it costs')
     t = o.crew()['today']

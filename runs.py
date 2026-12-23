@@ -33,6 +33,8 @@ import threading
 import time
 import uuid
 
+import job_state
+
 MAX_TURNS_DEFAULT = 24
 MAX_TURNS_CAP = 60
 MAX_TOKENS_DEFAULT = 2048
@@ -253,7 +255,8 @@ class Engine(object):
         self._closed = set()      # ids whose 'finished' line is already written
 
     def reconcile(self):
-        """Close every run the last server left open."""
+        """Close every run the last server left open. A Home job that kept its
+        own record is left for the workbench, which can go on with it."""
         closed = []
         for rid in self.store.ids():
             if rid in self._live:
@@ -261,7 +264,7 @@ class Engine(object):
             evs = self.store.events(rid)
             if not evs:
                 continue
-            if evs[-1].get('type') != 'finished':
+            if evs[-1].get('type') != 'finished' and not os.path.exists(job_state.record_path(self.store.root, rid)):
                 self.store.append(rid, 'finished', status='interrupted', summary='',
                                   error='The office restarted while this was running.',
                                   turns=sum(1 for e in evs if e.get('type') == 'reply'),

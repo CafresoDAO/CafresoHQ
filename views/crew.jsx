@@ -182,7 +182,7 @@ export function Board({ crew, reload, onOpen, onNew, onBack }) {
       </header>
       {err && <p className="hm-err" role="alert">{err}</p>}
 
-      <h2>Working now <span className="hm-dim">{lead.length} of {crew.limit}</span></h2>
+      <h2>Working now <span className="hm-dim">{lead.filter(r => !r.waiting).length} of {crew.limit}</span></h2>
       {!lead.length && <p className="hm-dim">Nobody is working.</p>}
       <ul>{lead.map(r => {
         const mine = helpers.filter(h => h.helperOf === r.id);

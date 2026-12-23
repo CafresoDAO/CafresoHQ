@@ -18,6 +18,7 @@
     "runs.py",
     "phone.py",
     "workbench.py",
+    "job_state.py",
     "crew.py",
     "prices.py",
     "wrist.py",

@@ -459,7 +459,9 @@ class OpenAICompatDriver(Driver):
                 raise DriverError(why, status=502, upstream=e.code, retry_after=wait)
             except (urllib.error.URLError, TimeoutError, OSError) as e:
                 _log_upstream(self.MANIFEST['id'], 'unreachable', '%s: %s' % (base, e), self.api_key())
-                raise DriverError('that brain is not answering — check it is running', status=502)
+                gone = DriverError('that brain is not answering — check it is running', status=502)
+                gone.unreachable = True        # nothing was asked, so asking again is safe
+                raise gone
 
     def _read_turn(self, resp, on_text):
         text, calls, order = [], {}, []

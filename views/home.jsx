@@ -418,11 +418,21 @@ function blocksOf(events) {
   for (const e of events) {
     if (e.type === 'reply') { if (e.text) { steps = null; out.push({ kind: 'text', text: e.text }); } }
     else if (e.type === 'plan') plan = e.steps;
-    else if (e.type === 'tool') { if (!steps) { steps = { kind: 'steps', steps: [] }; out.push(steps); } steps.steps.push({ name: e.name, arg: e.arg }); }
+    else if (e.type === 'note') { steps = null; out.push({ kind: 'note', text: e.text }); }
+    else if (e.type === 'tool') { if (!steps) { steps = { kind: 'steps', steps: [] }; out.push(steps); } steps.steps.push({ name: e.name, arg: e.arg, at: e.at }); }
     else if (e.type === 'tool_result') { const s = steps && steps.steps.filter(x => x.text === undefined)[0]; if (s) { s.text = e.text; s.ok = e.ok; } }
     else if (e.type === 'approval' && !answered.has(e.id)) out.push({ kind: 'ask', ev: e });
   }
-  return { blocks: out, plan };
+  const tail = steps && steps.steps[steps.steps.length - 1];
+  return { blocks: out, plan, doing: tail && tail.text === undefined ? tail : null };
+}
+
+/* A command can take an hour. Say which one, and for how long, so it never
+   looks like nothing is happening. */
+function working(step) {
+  if (!step) return 'Working…';
+  const min = Math.floor((Date.now() - step.at) / 60000);
+  return `${{ run_command: 'Running', Bash: 'Running' }[step.name] || 'Working on'} ${step.arg}${min > 0 ? ` · ${min} min` : ''}`;
 }
 
 /* A model's words are not a page. A picture address in them would be fetched
@@ -440,10 +450,26 @@ const Words = React.memo(({ text }) => (
     dangerouslySetInnerHTML={{ __html: renderMarkdown(String(text).replace(/!\[/g, '[')) }} />
 ));
 
-function Turn({ data, onAnswer, live, onUndone }) {
+/* The same AI, in the same folder, told what it had got through. */
+function CarryOn({ run, onStarted }) {
+  const [busy, setBusy] = useState(false), [err, setErr] = useState('');
+  const go = async () => {
+    setBusy(true); setErr('');
+    try { onStarted((await api('/runs', { continueFrom: run.id, prompt: 'Carry on from where you stopped, and finish the job.' })).id); }
+    catch (e) { setErr(e.message); setBusy(false); }
+  };
+  return (
+    <div className="hm-row">
+      <button type="button" className="hm-btn primary" disabled={busy} onClick={go}>{busy ? 'Starting…' : 'Carry on'}</button>
+      {err && <p className="hm-err" role="alert">{err}</p>}
+    </div>
+  );
+}
+
+function Turn({ data, onAnswer, live, onUndone, onCarryOn }) {
   const { run, events, partial } = data;
   const full = (events[0] && events[0].prompt) || run.prompt;
-  const { blocks, plan } = useMemo(() => blocksOf(events), [events]);
+  const { blocks, plan, doing } = useMemo(() => blocksOf(events), [events]);
   const going = run.status === 'running';
   return (
     <>
@@ -453,11 +479,13 @@ function Turn({ data, onAnswer, live, onUndone }) {
       {plan && <ul className="hm-plan" aria-label="Plan">{plan.map((s, i) => <li key={i} className={s.done ? 'done' : ''}><span aria-hidden="true">{s.done ? '✓' : '○'}</span>{s.text}</li>)}</ul>}
       {blocks.map((b, i) => b.kind === 'text' ? <Words key={i} text={b.text} />
         : b.kind === 'steps' ? <Steps key={i} steps={b.steps} />
+        : b.kind === 'note' ? <p key={i} className="hm-dim">{b.text}</p>
         : going ? <Ask key={b.ev.id} ev={b.ev} onAnswer={onAnswer} /> : null)}
       {going && partial && <div className="hm-text"><p>{partial.replace(/```(tool|json)?[\s\S]*$/, '')}</p></div>}
-      {going && !run.waiting && <p className="hm-working" role="status"><span className="hm-dot run" aria-hidden="true" />Working…</p>}
+      {going && !run.waiting && <p className="hm-working" role="status"><span className="hm-dot run" aria-hidden="true" /><span className="hm-one">{working(doing)}</span></p>}
       {run.error && <p className="hm-err">{run.error}</p>}
       {run.warning && <p className="hm-dim">{run.warning}</p>}
+      {onCarryOn && ['interrupted', 'out_of_turns'].includes(run.status) && <CarryOn run={run} onStarted={onCarryOn} />}
       {run.status === 'cancelled' && <p className="hm-dim">You stopped this.</p>}
       {!going && <Changes run={run} live={live} onUndone={onUndone} />}
       {!going && tally(run) && <p className="hm-dim">{tally(run)}</p>}
@@ -465,7 +493,7 @@ function Turn({ data, onAnswer, live, onUndone }) {
   );
 }
 
-function JobPage({ id, composer, crew, next, onOpen, onBack, onChanged }) {
+function JobPage({ id, composer, crew, next, onOpen, onBack, onChanged, onStarted }) {
   const [turns, setTurns] = useState([]);
   const [err, setErr] = useState('');
   const [nonce, setNonce] = useState(0);
@@ -516,7 +544,7 @@ function JobPage({ id, composer, crew, next, onOpen, onBack, onChanged }) {
         {going && <button type="button" className="hm-btn danger" onClick={() => api(`/runs/${last.id}/cancel`, {}).then(() => setNonce(n => n + 1)).catch(e => setErr(e.message))}>Stop</button>}
       </header>
       <div className="hm-log" ref={scroller} onScroll={e => { const t = e.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 80; }}>
-        {turns.map(t => <Turn key={t.run.id} data={t} live={going} onAnswer={() => setNonce(n => n + 1)} onUndone={onChanged} />)}
+        {turns.map(t => <Turn key={t.run.id} data={t} live={going} onCarryOn={t.run === last && !next ? onStarted : null} onAnswer={() => setNonce(n => n + 1)} onUndone={onChanged} />)}
         {err && <p className="hm-err" role="alert">{err}</p>}
         {next && <button type="button" className="hm-btn hm-on" onClick={() => onOpen(next.id)}>{aiLabel(next.driver)} carried on with this →</button>}
         <UpNext crew={crew} id={id} reload={onChanged} />
@@ -651,12 +679,12 @@ export function HomeView({ projects }) {
       </aside>
       {open === 'board' ? <Board crew={crew} reload={load} onOpen={setOpen} onNew={() => setOpen('')} onBack={() => setOpen('')} />
       : open ? (
-        <JobPage key={open} id={open} crew={crew} next={(jobs || []).find(j => j.continues === open)} onOpen={setOpen} onBack={() => setOpen('')} onChanged={load}
+        <JobPage key={open} id={open} crew={crew} next={(jobs || []).find(j => j.continues === open)} onOpen={setOpen} onBack={() => setOpen('')} onChanged={load} onStarted={started}
           composer={(last) => <Composer {...shared} continuing={last} onStarted={started} onLined={lined} />} />
       ) : (
         <section className="hm-start">
           <h1>What do you want done?</h1>
-          <p className="hm-sub">Any AI, working in a folder on your terms. It keeps going if you close this page.</p>
+          <p className="hm-sub">Any AI, working in a folder on your terms. It keeps going if you close this page, and picks up again if the office restarts.</p>
           <Composer {...shared} seed={seed} onStarted={started} onLined={lined} />
           {none ? (
             <div className="hm-first">

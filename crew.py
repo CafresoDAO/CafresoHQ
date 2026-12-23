@@ -291,7 +291,7 @@ class Crew(object):
         fresh = True
         while True:
             try:
-                if self.book.leads():
+                if not self.bench.closing and self.book.leads():
                     if fresh:
                         self._after_restart()
                         fresh = False
@@ -538,7 +538,7 @@ class Crew(object):
                     mine.pop('starting', None)
                     if body.get('cwd'):
                         mine['req']['cwd'] = body['cwd']
-                    if code not in (409, 429):
+                    if code not in (409, 429, 503):        # 503: the next office starts it
                         mine['held'] = body['error']
                         self.alert('stuck', self._name(it), '')
 
