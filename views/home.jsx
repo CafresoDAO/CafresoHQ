@@ -9,6 +9,7 @@ import { k, useStored } from '../app/storage.jsx';
 import { CafresoHQClient } from '../claude-client.jsx';
 import { ConnectAI, settingsForAI } from '../ui/connect.jsx';
 import { useAgentSignin } from '../ui/signin.jsx';
+import { FirstRun, FirstRunDone, useSetup } from '../ui/first-run.jsx';
 import { Modal } from '../modals/base.jsx';
 import { renderMarkdown } from './ide.jsx';
 
@@ -232,7 +233,11 @@ function FolderPicker({ cwd, setCwd, projects, close }) {
 function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects, continuing, onStarted, seed, disabled }) {
   const [text, setText] = useState('');
   const [cwd, setCwd] = useState('');
-  const [access, setAccess] = useStored(k('homeAccess'), 'ask');
+  /* A follow-up keeps its job's access and leaves the choice for new jobs alone:
+     looking at a job that edits freely must not make the next one do so. */
+  const [forNew, setForNew] = useStored(k('homeAccess'), 'ask');
+  const [forThis, setForThis] = useState('ask');
+  const [access, setAccess] = continuing ? [forThis, setForThis] : [forNew, setForNew];
   const [busy, setBusy] = useState(false), [err, setErr] = useState('');
   const box = useRef(null);
   useEffect(() => { if (seed) { setText(seed.text); if (canUse(choice.driver, seed.access)) setAccess(seed.access); if (box.current) box.current.focus(); } }, [seed]);
@@ -355,12 +360,30 @@ function Ask({ ev, onAnswer }) {
   );
 }
 
+/* A page the job made, to look at. It is a model's page, so it gets a frame of
+   its own with no way into the office. */
+function SeePage({ run, path }) {
+  const [html, setHtml] = useState(null), [err, setErr] = useState('');
+  useEffect(() => {
+    let live = true;
+    fetch((window._API_BASE || '') + '/fs/file?path=' + encodeURIComponent(run.cwd + '/' + path), { cache: 'no-store', credentials: 'include' })
+      .then(r => (r.ok ? r.text() : Promise.reject(new Error('gone'))))
+      .then(t => { if (live) setHtml(t); }).catch(() => { if (live) setErr('That page is not there any more.'); });
+    return () => { live = false; };
+  }, []);
+  if (err) return <p className="hm-err" role="alert">{err}</p>;
+  return html === null ? <p className="hm-dim">Opening…</p> : <iframe className="hm-page" title={'Page: ' + path} sandbox="allow-scripts" srcDoc={html} />;
+}
+
 function Changes({ run, live, onUndone }) {
+  const [page, setPage] = useState('');
   const [open, setOpen] = useState(''), [doc, setDoc] = useState(null), [sure, setSure] = useState(false), [note, setNote] = useState('');
   useEffect(() => { let on = true; api(`/runs/${run.id}/changes`).then(d => { if (on) setDoc(d); }).catch(() => {}); return () => { on = false; }; }, [run.id]);
   const files = run.changes;
   if (!files.length) return null;
   const undone = doc && doc.undone;
+  const pages = undone ? [] : files.filter(f => f.status !== 'deleted' && /\.html?$/i.test(f.path));
+  const main = (pages.find(f => /^index\.html?$/i.test(f.path)) || pages[0] || {}).path;
   const undo = async () => {
     setSure(false);
     try {
@@ -375,11 +398,13 @@ function Changes({ run, live, onUndone }) {
       <div className="hm-changes-top">
         <b>{files.length} {files.length === 1 ? 'file' : 'files'} changed</b>
         <span className="hm-grow" />
+        {main && <button type="button" className="hm-btn primary" aria-expanded={page === main} onClick={() => setPage(page === main ? '' : main)}>{page === main ? 'Hide the page' : 'See the page'}</button>}
         {undone ? <span className="hm-dim">Undone</span>
           : !doc || !doc.files.some(f => f.undoable) ? null
           : sure ? <><span>Put every file back?</span><button type="button" className="hm-btn danger" onClick={undo}>Undo</button><button type="button" className="hm-btn" onClick={() => setSure(false)}>Keep</button></>
           : <button type="button" className="hm-btn" disabled={live} onClick={() => setSure(true)}>Undo all</button>}
       </div>
+      {main && page === main && <SeePage key={main} run={run} path={main} />}
       {files.slice(0, 200).map(f => {
         const d = doc && doc.files.find(x => x.path === f.path);
         return (
@@ -609,7 +634,10 @@ export function HomeView({ projects }) {
   const connected = (driver, model) => { setSigningIn(false); if (driver) setChoice({ driver, model }); };
   const shared = { ais, looked, choice, setChoice, refresh, onSignIn, projects };
   const started = (id) => { setOpen(id); load(); };
+  const [setup, lookSetup] = useSetup(api, jobs ? jobs.filter(j => j.status !== 'running').length : -1);
   const none = looked && (waiting || !ais.some(a => a.state.ok));
+  /* Until a first job exists, or while there is no AI to do one. */
+  const starting = looked && jobs && (none || (!rows.length && !!choice.driver));
 
   return (
     <div className={'hm' + (open ? ' has-job' : '')}>
@@ -631,15 +659,23 @@ export function HomeView({ projects }) {
           composer={(last) => <Composer {...shared} continuing={last} disabled={last.going} onStarted={started} />} />
       ) : (
         <section className="hm-start">
-          <h1>What do you want done?</h1>
-          <p className="hm-sub">Any AI, working in a folder on your terms. It keeps going if you close this page.</p>
-          <Composer {...shared} seed={seed} onStarted={started} />
-          {none ? (
-            <div className="hm-first">
-              <b>{waiting ? `First, connect ${aiLabel(first)}` : 'First, connect an AI'}</b>
-              <Connect refresh={refresh} onDone={connected} prefer={waiting ? first : ''} />
-            </div>
-          ) : (
+          {none ? (<>
+            <h1>{rows.length ? 'Connect an AI to carry on' : 'Get your first job done'}</h1>
+            <p className="hm-sub">{rows.length ? 'The one this office used is not answering.' : 'Connect an AI, then watch it make something.'}</p>
+          </>) : (<>
+            <h1>What do you want done?</h1>
+            <p className="hm-sub">Any AI, working in a folder on your terms. It keeps going if you close this page.</p>
+            <Composer {...shared} seed={seed} onStarted={started} />
+          </>)}
+          <FirstRunDone setup={setup} jobs={rows.length} />
+          {starting && (
+            <FirstRun api={api} setup={setup} onLook={lookSetup} jobs={rows.length}
+              ai={none ? '' : aiLabel(choice.driver)} aiTitle={waiting ? `Connect ${aiLabel(first)}` : 'Connect an AI'}
+              connect={<Connect refresh={refresh} onDone={connected} prefer={waiting ? first : ''} />}
+              canStart={!!choice.driver && (!!choice.model || !!(AI[choice.driver] || {}).rules)}
+              onStarted={async (prompt) => started((await api('/runs', { prompt, driver: choice.driver, model: choice.model, access: 'auto', cwd: '' })).id)} />
+          )}
+          {!none && !starting && (
             <div className="hm-ideas">{IDEAS.map(([name, text, access]) => (
               <button type="button" key={name} onClick={() => setSeed({ text, access, at: Date.now() })}><b>{name}</b><span>{text.replace(/[:\s]+$/, '')}{/[:\s]$/.test(text) ? '…' : ''}</span></button>
             ))}</div>

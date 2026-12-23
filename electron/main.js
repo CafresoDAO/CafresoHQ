@@ -184,6 +184,14 @@ ipcMain.handle('welcome:add-to-menu', () => {
     return { ok: false, message: `Could not add it: ${err.message}` };
   }
 });
+/** The hosted office is a web page behind the member's own sign-in, so it opens
+ * in their browser. This window stays, and asks again next time, until they
+ * open an office here. */
+let choseHosted = false;
+ipcMain.handle('welcome:hosted', async () => {
+  try { await shell.openExternal('https://ai.cafreso.com/hq?enter=1'); choseHosted = true; } catch (_) { return false; }
+  return true;
+});
 ipcMain.handle('welcome:finish', () => {
   markWelcomeDone();
   if (welcomeWin && !welcomeWin.isDestroyed()) welcomeWin.close();
@@ -209,7 +217,7 @@ function showWelcome() {
   // not a gate, and it is one tray click away.
   welcomeWin.on('closed', () => {
     welcomeWin = null;
-    if (!welcomeDone()) { markWelcomeDone(); if (!app.isQuitting) showWindow(); }
+    if (!welcomeDone() && !choseHosted) { markWelcomeDone(); if (!app.isQuitting) showWindow(); }
   });
 }
 
