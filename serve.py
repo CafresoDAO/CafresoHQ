@@ -8374,7 +8374,8 @@ class PhoneHandler(Handler):
             self._send_json(403, {'error': 'not allowed'})
             return False
         try:
-            too_big = int(self.headers.get('content-length', 0) or 0) > _phone.BODY_MAX
+            # Below zero would mean "read until I hang up", from someone with no key.
+            too_big = not 0 <= int(self.headers.get('content-length', 0) or 0) <= _phone.BODY_MAX
         except ValueError:
             too_big = True
         if too_big:

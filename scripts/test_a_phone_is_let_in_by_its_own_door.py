@@ -318,6 +318,8 @@ def server_suite(relay):
             check('its key does not open %s %s' % (m, p), knock(m, p, {} if m in ('POST', 'PUT') else None, key)[0] == 404)
         check('a web page with the key is refused', knock('GET', '/wrist', key=key, headers={'Origin': 'https://evil.example'})[0] == 403)
         check('a huge body is refused', knock('POST', '/runs', {'prompt': 'x' * 300000}, key)[0] == 413)
+        # A length below zero used to mean "read until I hang up", key or no key.
+        check('a length below zero is refused', knock('POST', '/devices/claim', headers={'Content-Length': '-1'})[0] == 413)
 
         silent = socket.create_connection(('127.0.0.1', door))    # connects and never says a word
         check('one silent visitor does not hold up the rest', knock('GET', '/wrist', key=key)[0] == 200)

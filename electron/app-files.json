@@ -23,6 +23,7 @@
     "ic_agent.py",
     "market_worker.py",
     "claude_approval_hook.py",
+    "LICENSE",
     "hq.html",
     "graph-viewer.html",
     "styles.css",
