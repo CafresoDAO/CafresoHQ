@@ -57,6 +57,7 @@ ACCESS = ('look', 'ask', 'auto')
 MAX_TURNS = 60
 MAX_LIVE = 4
 APPROVAL_WAIT_S = 30 * 60
+SHOWN_MAX = 20000                # characters of a change or a command a person is shown
 COMMAND_S, COMMAND_MAX_S = 120, 600
 READ_MAX = 24000                 # characters of one file handed to the brain at once
 OUTPUT_MAX = 12000               # characters of a command's output kept
@@ -127,6 +128,30 @@ def _digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+# Git runs these by itself, later, outside any sandbox and with nobody asked.
+_GIT_RUNS = re.compile(r'^\s*(fsmonitor|hookspath|sshcommand|pager|editor|askpass|program|textconv|external|clean|smudge|'
+                       r'process|command|driver|helper|cmd|path|\w+\s*=\s*"?!)', re.I)
+
+
+def git_runs(root):
+    """What git would run on its own in this folder: {where: digest}."""
+    git, found = pathlib.Path(root) / '.git', {}
+    try:
+        for f in sorted((git / 'hooks').glob('*')):
+            if f.is_file() and f.suffix != '.sample':
+                found['hooks/' + f.name] = _digest(f.read_bytes())
+    except OSError:
+        pass
+    for name in ('config', 'config.worktree'):
+        try:
+            text = (git / name).read_text('utf-8', 'replace').replace('\\\n', '')
+        except OSError:
+            continue
+        found.update(('%s: %s' % (name, l.strip()), '') for l in text.splitlines()
+                     if _GIT_RUNS.match(re.sub(r'^\s*\[[^\]]*\]', '', l)))
+    return found
+
+
 # ── What changed, and how to put it back ─────────────────────────────────────
 class Checkpoint(object):
     """The folder as it was, so a job can say what it changed and be undone."""
@@ -134,6 +159,7 @@ class Checkpoint(object):
     def __init__(self, folder, keep_dir):
         self.folder, self.dir = folder, pathlib.Path(keep_dir)
         self.before, self.partial = {}, False
+        self.git = git_runs(folder.root)
         used = 0
         for n, (rel, full) in enumerate(folder.walk()):
             if n >= SCAN_FILES:
@@ -510,6 +536,8 @@ class Toolbox(object):
             secs = max(1, min(COMMAND_MAX_S, int(a.get('timeout') or COMMAND_S)))
         except (TypeError, ValueError):
             secs = COMMAND_S
+        if len(cmd) > SHOWN_MAX:
+            raise Refused('That command is too long for a person to check. Put it in a script file and run that.')
         if cmd not in self.allowed_commands:
             self.ask('run_command', cmd, cmd)
             self.allowed_commands.add(cmd)
@@ -964,6 +992,10 @@ class Bench(object):
             except Exception as e:                                  # noqa: BLE001
                 print('[workbench] could not compare the folder: %s' % e)
                 end['warning'] = 'The office could not work out which files changed.'
+            new = [k for k, v in git_runs(job['cwd']).items() if checkpoint.git.get(k) != v]
+            if new:
+                end['warning'] = (end['warning'] + ' This job set up something git runs by itself in this folder (.git/%s). '
+                                  'Look at it before you use git there.' % new[0][:120]).strip()
         try:
             self.store.append(rid, 'finished', changes=changes, partial=bool(checkpoint and checkpoint.partial), **end)
         finally:
@@ -990,10 +1022,13 @@ class Bench(object):
 
     def _asker(self, rid, job, name):
         def ask(tool, arg, detail):
+            if len(detail) > SHOWN_MAX:     # never a yes to something out of sight without saying so
+                detail = detail[:SHOWN_MAX] + '\n… %d more characters are not shown here. Say no to see it in smaller pieces.' % (
+                    len(detail) - SHOWN_MAX)
             reach = {'reach': command_reach()} if tool == 'run_command' else {}
             entry = self.new_approval({'tool': tool, 'summary': arg[:300], 'cwd': job['cwd'], 'agent': name,
-                                       'sessionId': rid, 'input': {'command' if tool == 'run_command' else 'change': detail[:20000], **reach}})
-            self.store.append(rid, 'approval', id=entry['id'], name=tool, arg=arg[:500], detail=detail[:20000], **reach)
+                                       'sessionId': rid, 'input': {'command' if tool == 'run_command' else 'change': detail, **reach}})
+            self.store.append(rid, 'approval', id=entry['id'], name=tool, arg=arg[:500], detail=detail, **reach)
             until, decision = time.time() + APPROVAL_WAIT_S, ''
             while not entry['event'].wait(0.25):
                 if job['stop'].is_set() or time.time() > until:
