@@ -17,6 +17,7 @@ State that *must* be trustless lives on Internet Computer canisters (identity, v
 | **HQ browser app** | `hq.html` + `*.jsx` (`app.jsx`, `views.jsx`, `ui.jsx`, `modals.jsx`, `missions.jsx`, …) | The agent command center. Bundled by esbuild (`scripts/build_ui_bundle.mjs`); also servable from the `cafresohq_ui` asset canister. |
 | **Backend / proxy** | `serve.py` | Stdlib HTTP server: LLM proxy, vault, PTY/terminal, approvals. Listens on `PORT` (default **8787**). |
 | **Jobs (Home)** | `workbench.py`, `views/home.jsx` | Any AI does work in a folder: the office's own tools for HTTP models, the agent's own loop for Claude Code, Codex and Gemini. Approvals, change list with diffs, undo. `POST /runs` with a `driver`. |
+| **Internet Computer apps** | `icp_apps.py`, `views/canisters.jsx` | App folders made here or sent from Obsidian.Computer, put online with the person's own `icp` tool after a yes. See [docs/ICP_APPS.md](docs/ICP_APPS.md). |
 | **Canisters** | `src/` + `dfx.json` | `cafresohq_keys` (vetKeys, Motoko); Phase-2 `cafresohq_state` (on-chain per-user state) on a feature branch. |
 | **Desktop** | `electron/` | The desktop app: one installer per system (Mac .dmg, Windows .exe, Linux AppImage) carrying its own Python, the built UI and, on Mac and Linux, the Hermes brain. See [`electron/README.md`](electron/README.md). |
 | **Linux package** | `packaging/linux/` | A `.deb` for Cafreso Linux, Ubuntu and Debian: each person's office starts with the computer. See [`docs/LINUX_PACKAGE.md`](docs/LINUX_PACKAGE.md). |

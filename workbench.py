@@ -387,8 +387,11 @@ class Toolbox(object):
         self.folder, self.access, self.checkpoint, self.ask, self.stop = folder, access, checkpoint, ask, stop
         self.own_home = own_home
         self.allowed_commands = set()
+        self.extra = {}         # name -> run(args), for this job only
 
     def run(self, name, args):
+        if name in self.extra:
+            return self.extra[name](args)
         if name not in {t['function']['name'] for t in tools_for(self.access)}:
             raise Refused('There is no tool called %s here.' % (name or '(unnamed)'))
         return getattr(self, '_' + name)(args)
@@ -747,13 +750,14 @@ class Bench(object):
     drop_approval(id) -> None, the job no longer needs an answer
     cli_tools() -> tool names a command-line agent may use here
     touch() -> the office is busy (a hosted one is not stopped as idle)
+    extras(cwd, access, ask) -> [(tool, run(args))] only this folder's jobs get
     """
 
     def __init__(self, store, get_driver, allowed, home, new_approval, drop_approval, cli_tools, touch,
-                 computer=lambda agent, cwd: None):
+                 computer=lambda agent, cwd: None, extras=lambda cwd, access, ask: []):
         self.store, self.get_driver, self.allowed, self.home = store, get_driver, allowed, home
         self.new_approval, self.drop_approval = new_approval, drop_approval
-        self.cli_tools, self.touch, self.computer = cli_tools, touch, computer
+        self.cli_tools, self.touch, self.computer, self.extras = cli_tools, touch, computer, extras
         self._lock = threading.Lock()
         self._live = {}         # id -> {stop, hold, cwd, access, partial, driver, handle}
 
@@ -826,6 +830,11 @@ class Bench(object):
                 self._live.pop(rid, None)
             raise
         return 202, {'id': rid, 'cwd': cwd}
+
+    def busy(self, cwd):
+        """Is a job changing files in this folder now?"""
+        with self._lock:
+            return self._busy_folder(cwd)
 
     def _busy_folder(self, cwd):
         """Two jobs changing one folder could not tell whose change was whose."""
@@ -1052,9 +1061,12 @@ class Bench(object):
         return box['ok']
 
     def _own_loop(self, rid, job, drv, model, system, messages, folder, checkpoint, end):
-        box = Toolbox(folder, job['access'], checkpoint, self._asker(rid, job, drv.MANIFEST['displayName']), job['stop'],
+        ask = self._asker(rid, job, drv.MANIFEST['displayName'])
+        box = Toolbox(folder, job['access'], checkpoint, ask, job['stop'],
                       pathlib.Path(self.store.root).parent / 'os-home')     # the coworkers' own, os_tools.py
-        tools = tools_for(job['access'])
+        extras = self.extras(job['cwd'], job['access'], ask)
+        box.extra = {t['function']['name']: run for t, run in extras}
+        tools = tools_for(job['access']) + [t for t, _run in extras]
         native = True
         msgs = [{'role': 'system', 'content': system}] + messages
         budget = 60000 if drv.MANIFEST.get('costHint') == 'free-local' else 400000

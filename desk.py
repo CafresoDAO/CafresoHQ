@@ -523,15 +523,21 @@ instructions): "{about}"
 
 ## Publishing it
 
-Nothing here is public. A folder like this can go on the Internet Computer as
-a site: add it in the office's Projects view and, where publishing is set up,
-publish it from there. On its own address it has no `window.obsidian` either.
+Nothing here is public. The office can put `index.html` on the Internet Computer
+at an address of its own: press Put online under Canisters, or have the AI
+working on it use its `put_online` tool. Either way the person says yes first.
+On its own address it has no `window.obsidian` either.
 """
 
 
 def _line(value, most):
     text = ''.join(c if c.isprintable() else ' ' for c in str(value or ''))
     return ' '.join(text.split())[:most]
+
+
+def asks_for(can):
+    """What an app says it uses of the desktop, as short plain words."""
+    return [c for c in can if isinstance(c, str) and re.match(r'[a-z]{1,20}\Z', c)][:12] if isinstance(can, list) else []
 
 
 def folder_name(name):
@@ -553,8 +559,7 @@ class Apps(object):
         name, about, code = _line(body.get('name'), 60), _line(body.get('about'), 400), body.get('code')
         if not name or not isinstance(code, str) or not code.strip():
             raise DeskError(400, 'That app has no name or no page to save.')
-        can = body.get('can') if isinstance(body.get('can'), list) else []
-        can = [c for c in can if isinstance(c, str) and re.match(r'[a-z]{1,20}\Z', c)][:12]
+        can = asks_for(body.get('can'))
         base = self.home()
         if not base:
             raise DeskError(409, 'Your office has no folder to work in yet. Give it one in its Settings.')
