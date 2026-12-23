@@ -307,7 +307,7 @@ def with_a_stand_in(tmp):
         q = hq.post('/desk/pair', {'code': 'ABCD'}, headers=page)[1]['id']
         hq.answer(hq.pending('Code ABCD'), 'allow')
         page['X-Obsidian-Desk'] = hq.get('/desk/pair?id=' + q, headers=page)[1]['key']
-        sent = hq.post('/desk/apps', {'name': 'Tip splitter', 'code': '<h1>split</h1>', 'can': ['store']}, headers=page)[1]['folder']
+        sent = hq.post('/desk/apps', {'name': 'Tip splitter', 'code': '<h1>split</h1>', 'can': ['ai', 'notify']}, headers=page)[1]['folder']
         status = lambda f=sent: hq.get('/desk/apps/status?folder=' + f, headers=page)
         mine = next(a for a in hq.get('/icp/apps')[1]['apps'] if a['name'] == 'Tip splitter')
         check('it is in the list, and the desktop can see it is saved', mine['state'] == 'draft' and status() == (200, {'state': 'saved'}), status())
@@ -321,12 +321,16 @@ def with_a_stand_in(tmp):
         check('nor ask at all without its key', hq.get('/desk/apps/status?folder=' + sent, headers={'Origin': page['Origin']})[0] == 401)
         hq.post('/icp/apps/%s/deploy' % mine['id'])
         a = hq.pending(wait=8) or check('it asks', False, hq.get('/icp/apps/' + mine['id'])) or {'input': {}}
-        check('the question says what will not work at its own address', 'store' in a['input'].get('may not work there', '')
+        check('the question says what will not work at its own address', a['input'].get('will not work there', '').startswith('The AI.')
               and a['input']['files'] == 'index.html' and status()[1] == {'state': 'waiting'}, a)
         hq.answer(a, 'allow')
         d = hq.settled(mine['id'])
-        check('its page goes online, and the desktop learns the address', ran()[-1]['page'] == '<h1>split</h1>'
+        check('its page goes online, and the desktop learns the address', ran()[-1]['page'].endswith('</script><h1>split</h1>')
               and status()[1] == {'state': 'live', 'url': d['url'], 'canister': d['canisters']['web']}, status())
+        import icp_apps
+        page_ = icp_apps.standalone(b'<!-- hi -->\n<!DOCTYPE html><html><head><title>T</title>')
+        check('with the stand-in after its doctype, once', page_.startswith(b'<!-- hi -->\n<!DOCTYPE html><meta charset')
+              and page_.endswith(b'<html><head><title>T</title>') and ran()[-1]['page'].startswith('<!doctype html><meta'), page_[:80])
         say(fail='secret detail')
         hq.post('/icp/apps/%s/deploy' % mine['id'])
         hq.answer(hq.pending(), 'allow')

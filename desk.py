@@ -526,7 +526,9 @@ instructions): "{about}"
 Nothing here is public. The office can put `index.html` on the Internet Computer
 at an address of its own: press Put online under Canisters, or have the AI
 working on it use its `put_online` tool. Either way the person says yes first.
-On its own address it has no `window.obsidian` either.
+The office adds a small stand-in for `window.obsidian` to the page that goes
+online: `store`, `notify` and `theme` work, and the rest reject with a sentence
+to show.
 """
 
 

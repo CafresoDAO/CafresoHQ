@@ -103,6 +103,67 @@ JOB = '''This folder is an app for the Internet Computer. README.md says how it 
 
 The job: %s'''
 
+# An app from Obsidian.Computer is written for `window.obsidian`, which the
+# desktop gives it (src/box/index.html there). At its own address it gets this:
+# what can work without the desktop does, and the rest says why not. Same
+# promises, same error name, same page theme. Nothing here sends anything.
+STAND_IN = '''<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><script>
+(function () {
+  'use strict';
+  if (window.obsidian) return;
+  var P = 'obsidian.store.';
+  var fail = function (m) { var e = new Error(m); e.name = 'ObsidianError'; return e; };
+  var only = function (what) { return function () { return Promise.reject(fail(what + ' works only when this app is open in Obsidian.Computer.')); }; };
+  var keep = function (f) { return function (k, v) { return new Promise(function (yes) {
+    try { yes(f(String(k), v)); } catch (e) { throw e.name === 'ObsidianError' ? e : fail('This browser is not letting the app keep anything.'); }
+  }); }; };
+  var names = function () { return Object.keys(localStorage).filter(function (k) { return k.indexOf(P) === 0; }); };
+  var dark = window.matchMedia('(prefers-color-scheme: dark)');
+  var ACCENT = '#c8963e';
+  var paint = function () { document.documentElement.setAttribute('data-theme', dark.matches ? 'dark' : 'light'); };
+  dark.addEventListener('change', function () { paint(); window.dispatchEvent(new CustomEvent('obsidian-theme', { detail: { dark: dark.matches, accent: ACCENT } })); });
+  paint();
+  var api = {
+    store: Object.freeze({
+      get: keep(function (k) { var t = localStorage.getItem(P + k); return t === null ? null : JSON.parse(t); }),
+      set: keep(function (k, v) {
+        var text = JSON.stringify(v === undefined ? null : v), size = text.length;
+        names().forEach(function (n) { if (n !== P + k) size += localStorage.getItem(n).length; });
+        if (size > 200 * 1024) throw fail('The app has used its space. It can keep about 200 KB.');
+        localStorage.setItem(P + k, text); return null;
+      }),
+      remove: keep(function (k) { localStorage.removeItem(P + k); return null; }),
+      keys: keep(function () { return names().map(function (n) { return n.slice(P.length); }); })
+    }),
+    ai: Object.freeze({ ask: only('The AI') }),
+    chain: Object.freeze({ query: only('Reading the blockchain'), balance: only('Reading a balance'), price: only('Reading a price'), describe: only('Looking at a canister') }),
+    account: only('Your account'),
+    pay: only('Paying'),
+    notify: function (text) { return new Promise(function (yes) {
+      var n = document.createElement('div');
+      n.setAttribute('role', 'status');
+      n.textContent = String(text).slice(0, 300);
+      n.style.cssText = 'position:fixed;right:16px;bottom:16px;max-width:min(320px,calc(100vw - 32px));padding:12px 16px;border-radius:12px;background:#222;color:#fff;font:15px/1.4 system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.3);z-index:2147483647;overflow-wrap:anywhere';
+      document.body.appendChild(n);
+      setTimeout(function () { n.remove(); }, 6000);
+      yes(null);
+    }); },
+    theme: Object.freeze({ get dark() { return dark.matches; }, get accent() { return ACCENT; } })
+  };
+  Object.defineProperty(window, 'obsidian', { value: Object.freeze(api) });
+})();
+</script>'''
+_DESK_ONLY = {'ai': 'the AI', 'chain': 'reading the blockchain', 'account': 'your account', 'pay': 'paying'}
+_DOCTYPE = re.compile(rb'(?:\xef\xbb\xbf)?\s*(?:<!--.*?-->\s*)*<!doctype[^>]*>', re.I | re.S)
+
+
+def standalone(page):
+    """A desktop app's page, ready for an address of its own."""
+    m = _DOCTYPE.match(page)
+    head, rest = (page[:m.end()], page[m.end():]) if m else (b'<!doctype html>', page.removeprefix(b'\xef\xbb\xbf'))
+    return head + STAND_IN.encode() + rest
+
+
 TOOL = {'type': 'function', 'function': {
     'name': 'put_online',
     'description': 'Put this app online on the Internet Computer, or update it there. Use it once the app is '
@@ -420,7 +481,7 @@ class IcpApps(object):
         if app.get('desk') and not os.path.lexists(str(web)):
             # One page, in the folder itself, beside notes that stay home.
             one_page = True
-            data = _read_plain(str(src / 'index.html'), 'index.html', MAX_BYTES)
+            data = standalone(_read_plain(str(src / 'index.html'), 'index.html', MAX_BYTES))
             (dst / 'web').mkdir()
             (dst / 'web' / 'index.html').write_bytes(data)
             names, size = ['index.html'], len(data)
@@ -604,9 +665,10 @@ class IcpApps(object):
         if 'backend' in ids:
             shown['its data'] = 'The backend program keeps its saved data.' if what['backend'] else \
                 'The backend is no longer in the folder. The one online stays as it is.'
-        if app.get('needs'):
-            shown['may not work there'] = 'It uses %s from Obsidian.Computer, which its own address does not have.' % (
-                ', '.join(app['needs']))
+        lost = [_DESK_ONLY[n] for n in app.get('needs') or [] if n in _DESK_ONLY]
+        if lost:
+            shown['will not work there'] = '%s. The app gets these from Obsidian.Computer, and its own address does not ' \
+                'have them.' % (lost[0][0].upper() + ', '.join(lost)[1:])
         shown['signed by'] = 'the identity "%s" in your icp tool (%s)' % (who['identity'], who['principal'])
         shown['files'] = ', '.join(what['files'][:60]) + (
             ' and %d more' % (len(what['files']) - 60) if len(what['files']) > 60 else '')

@@ -59,5 +59,7 @@ Start a test network with `icp network start -d`, then run the office with `CAFR
 ## Not done yet
 
 - A hosted office has no `icp` identity, so it can build apps but not put them online this way.
-- An app that uses `window.obsidian` loses those parts at its own address. The question says so.
+- An app from Obsidian.Computer is written for `window.obsidian`. At its own address the office adds a
+  stand-in: saved data (`store`, kept in that browser), notes and the theme work. The AI, the blockchain, the
+  account and paying do not, and say so when used. The question names the ones the app asked for.
 - The web host is fetched from GitHub the first time, and checked against a fixed hash.
