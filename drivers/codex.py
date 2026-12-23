@@ -360,10 +360,10 @@ class CodexDriver(Driver):
         # the cwd's own root (matching the old /codex/stream behavior).
         held = (computer_args(computer) if computer else
                 sandbox_args(bin_, cwd, task.get('addDirs') or [], bool(task.get('readOnly'))))
+        if held == NO_HANDS:
+            system = (system + '\n\n' + NO_HANDS_NOTE).strip()
         if task.get('kit'):
             held = [*held, *server_args('cafreso-office', task['kit'], required=False)]
-        elif held == NO_HANDS:
-            system = (system + '\n\n' + NO_HANDS_NOTE).strip()
         if system:
             prompt = system + '\n\n' + prompt
 

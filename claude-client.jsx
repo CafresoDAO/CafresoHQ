@@ -3077,24 +3077,53 @@ async function computerTools() {
 /* One computer tool, start to finish. When the person has to say yes, the
    office answers `pending` and this waits. If this stops asking, the office
    withdraws the request, so nothing runs for a coworker who has gone. */
-async function computerCall(tool, args, { agent, cwd, signal, meta } = {}) {
+const computerCall = (tool, args, opts) => _officeCall('/os', tool, args, opts);
+async function _officeCall(door, tool, args, { agent, cwd, signal, meta } = {}) {
   const read = async (r) => {
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) throw new Error(j.error || 'the office did not answer');
     return j;
   };
-  let j = await read(await fetch(_API_BASE + '/os/call', {
+  let j = await read(await fetch(_API_BASE + door + '/call', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ tool, args, agent, cwd }),
     signal,
   }));
   while (j.pending) {
-    j = await read(await fetch(_API_BASE + '/os/result?id=' + encodeURIComponent(j.pending),
+    j = await read(await fetch(_API_BASE + door + '/result?id=' + encodeURIComponent(j.pending),
                                { cache: 'no-store', signal }));
   }
   if (meta) { meta.failed = !!j.failed; meta.view = j.view || ''; }
   return j.result;
+}
+
+/* Memory, skills and connectors (coworker_kit.py), kept by the office for every
+   coworker and the same on any AI. The coworker goes by id. */
+const kitCall = (tool, args, opts) => _officeCall('/kit', tool, args, opts);
+async function _kitGet(path) {
+  const r = await fetch(_API_BASE + '/kit' + path, { cache: 'no-store' });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'The office did not answer.');
+  return j;
+}
+async function kitTools(agentId) {
+  try { return (await _kitGet('/tools?chat=1&agent=' + encodeURIComponent(agentId))).tools || []; }
+  catch (_e) { return []; }                 // an older office, or none answering
+}
+async function kitBrief(agentId, about) {
+  try { return (await _kitGet('/brief?chat=1&agent=' + encodeURIComponent(agentId) + '&about=' + encodeURIComponent(String(about || '').slice(0, 1500)))).text || ''; }
+  catch (_e) { return ''; }
+}
+const kitOverview = () => _kitGet('');
+/* The person's own changes. what: 'memory' | 'skill' | 'connector'. */
+async function kitChange(what, body) {
+  const r = await fetch(_API_BASE + '/kit/' + what, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.ok) throw new Error(j.error || 'The office did not answer.');
+  return j;
 }
 
 /* The Computer page (views/computer.jsx): what coworkers did on the machine,
@@ -3412,7 +3441,7 @@ const CafresoHQClient = {
   hermesExportConfig, hermesImportConfig,
   connectStatus, connectStart, agentsStatus, agentsInstall, agentDrivers, streamAgentContract,
   agentLogin, agentLoginStatus, agentLoginInput, agentLoginCancel, agentLogout,
-  cafresohqStatus, codexStatus, toolExec, computerTools, computerCall, computerDesk, computerView, computerTakeBack, computerStop, computerPicture, cloneRepo, fsUpload, fsMkdir, fsRename, fsDelete, fsReadText, fsStat, fsCollect, publishSite, publishFile, fileSharePage, sharePage,
+  cafresohqStatus, codexStatus, toolExec, computerTools, computerCall, kitTools, kitBrief, kitCall, kitOverview, kitChange, computerDesk, computerView, computerTakeBack, computerStop, computerPicture, cloneRepo, fsUpload, fsMkdir, fsRename, fsDelete, fsReadText, fsStat, fsCollect, publishSite, publishFile, fileSharePage, sharePage,
   ANTHROPIC_MODELS, CLAUDECODE_MODELS, CAFRESOHQ_MODELS, CODEX_MODELS, GEMINI_MODELS, HERMES_MODELS,
 };
 

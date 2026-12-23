@@ -79,6 +79,7 @@ const VISIT_WORDS = [
   /* One marker for the whole machine, so the subject is the tool's own name
      (run_command, move_files). No verb is claimed that the name may not be. */
   [/^COMPUTER$/,                 { now: 'at the computer:', past: 'On the computer:', fail: "Couldn't, on the computer:", icon: '🖥' }],
+  [/^TOOLBOX$/,                  { now: 'using',         past: 'Used',      fail: "Couldn't use",      icon: '🧰' }],
   [/SEARCH|LIBRARY|RESEARCH/,    { now: 'searching for', past: 'Looked up', fail: "Couldn't look up", icon: '🔎' }],
   /* Asking, not doing. PUBLISH_SITE is the one tool here whose SUCCESS is a
      request: `run()` queues an approval and returns "Asked the boss to

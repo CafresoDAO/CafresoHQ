@@ -17,6 +17,8 @@
     "runs.py",
     "phone.py",
     "workbench.py",
+    "coworker_kit.py",
+    "mcp_client.py",
     "wrist.py",
     "ic_agent.py",
     "market_worker.py",
