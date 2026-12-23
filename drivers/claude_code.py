@@ -35,6 +35,28 @@ _TALK_ONLY = ('--tools', '', '--strict-mcp-config', '--disable-slash-commands',
               '--setting-sources', '', '--no-session-persistence', '--include-partial-messages')
 _NOT_HELD = 'Claude Code on this computer could not be kept to talking only, so it was stopped.'
 
+# Pre-approving one of these by name approves it for the whole disk, sign-ins
+# and keys included. So they are never pre-approved: the permission mode lets
+# them work in the task's own folders, and the CLI refuses them anywhere else.
+_FILE_TOOLS = ('Read', 'Glob', 'Grep', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit')
+_CHANGES = ('Bash', 'Edit', 'Write', 'NotebookEdit')
+_NOTES_MAX = 40000
+
+
+def _folder_notes(cwd):
+    """The folder's CLAUDE.md, which --setting-sources user leaves out."""
+    p = pathlib.Path(cwd or '.') / 'CLAUDE.md'
+    try:
+        # Not through a link: it could name any file on the disk.
+        if p.is_symlink() or not p.is_file():
+            return ''
+        with open(str(p), encoding='utf-8', errors='replace') as f:
+            text = f.read(_NOTES_MAX).strip()
+    except OSError:
+        return ''
+    return 'Notes this folder keeps for you, from its CLAUDE.md:\n' + text if text else ''
+
+
 # Git Bash locations prepended to PATH on Windows so the CLI's Bash tool can
 # find bash.exe (without this it exits 255, "cannot find the path specified").
 _GIT_BASH_DIRS = (r'C:\Program Files\Git\usr\bin',
@@ -218,6 +240,13 @@ class ClaudeCodeDriver(Driver):
                 f.write(system or 'You are a helpful assistant.')
             cmd += ['--system-prompt-file', note]
             system = ''
+        else:
+            # A folder can carry its own Claude settings, and with --print
+            # their hooks run with nobody asked. Only the person's own count.
+            cmd += ['--setting-sources', 'user']
+            system = '\n\n'.join(t for t in (system, _folder_notes(task.get('cwd'))) if t)
+        if talk_only:
+            pass
         elif computer:
             cmd += ['--mcp-config', json.dumps({'mcpServers': {'cafreso-computer': computer}}),
                     '--strict-mcp-config',
@@ -225,12 +254,15 @@ class ClaudeCodeDriver(Driver):
                                                  *(t for t in tools if t.startswith('Web'))]),
                     '--disallowed-tools', _OWN_HANDS]
         elif tools:
-            cmd += ['--allowed-tools', ','.join(tools)]
+            edits = any(t in tools for t in ('Edit', 'Write', 'MultiEdit', 'NotebookEdit'))
+            cmd += ['--permission-mode', 'acceptEdits' if edits else 'default']
+            free = [t for t in tools if t not in _FILE_TOOLS]
+            if free:
+                cmd += ['--allowed-tools', ','.join(free)]
             # The member's own Claude settings may allow more than this task does.
-            if task.get('readOnly') is not None:
-                extra = [t for t in _ALL_TOOLS.split(',') if t not in tools and t in ('Bash', 'Edit', 'Write', 'NotebookEdit')]
-                if extra:
-                    cmd += ['--disallowed-tools', ','.join(extra)]
+            extra = [t for t in _CHANGES if t not in tools]
+            if extra:
+                cmd += ['--disallowed-tools', ','.join(extra)]
             for d in (task.get('addDirs') or []):
                 cmd += ['--add-dir', d]
         else:
