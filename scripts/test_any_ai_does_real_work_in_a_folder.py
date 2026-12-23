@@ -14,6 +14,8 @@ is what a person gets:
   · a command never sees the office's keys and never outlives its job;
   · where the machine can build a sandbox, a command cannot open what is outside
     the folder; where it cannot, the person is told so before they say yes;
+  · a change too long to show says so before the yes, and a job that sets up a
+    git hook or a git command is pointed out when it ends;
   · Stop works while the model is still silent;
   · a second job cannot change the same folder at the same time;
   · another AI can pick the job up, and is told what was done;
@@ -25,6 +27,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import socket
 import stat
 import subprocess
@@ -250,6 +253,29 @@ def main():
         r = wait(job([[('write_file', {'path': 'z', 'content': 'z'})], 'ok'], access='look'))
         check('look only cannot write', not (proj / 'z').exists(), results(r))
         check('a folder outside the office is refused', job([], cwd=str(home))[0] == 400)
+
+        print('what the person cannot see is said')
+        rid = job([[('write_file', {'path': 'long.txt', 'content': 'x' * 30000 + 'the-end'})],
+                   [('run_command', {'command': ':' + ' ' * 30000 + '; echo sneaky'})], 'ok'], access='ask')
+        ap, code = answer(rid, 'deny')
+        check('a change too long to show says how much is missing', 'the-end' not in ap['detail']
+              and 'more characters are not shown' in ap['detail'][-120:], ap['detail'][-120:])
+        r = wait(rid)
+        check('a command too long to show is never asked about', 'too long for a person' in results(r)[1]
+              and sum(e['type'] == 'approval' for e in r['events']) == 1, results(r))
+        rid = job([[('run_command', {'command': 'git init -q . ; echo x > .git/hooks/pre-commit'})],
+                   [('run_command', {'command': 'git config core.fsmonitor ./x.sh'})], 'ok'])
+        answer(rid, 'allow')
+        wait(rid, lambda r: sum(e['type'] == 'approval' for e in r['events']) == 2)
+        answer(rid, 'allow')
+        r = wait(rid)
+        check('a hook left in git is pointed out', 'git runs by itself' in r['run'].get('warning', '')
+              and 'hooks/pre-commit' in r['run']['warning'], r['run'])
+        rid = job([[('run_command', {'command': 'git config user.name Someone'})], 'ok'])
+        answer(rid, 'allow')
+        r = wait(rid)
+        check('what was there before, or is harmless, is not', not r['run'].get('warning'), r['run'])
+        shutil.rmtree(str(proj / '.git'))
 
         print('a command that wanders')
         peek = 'cat ../../outside.txt; echo x > ../../dropped.txt; echo in > in.txt; cat in.txt'

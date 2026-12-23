@@ -51,6 +51,7 @@ import threading
 import time
 
 import os_sandbox
+import os_sandbox_win
 import prices
 import runs
 from drivers.base import DriverError
@@ -60,6 +61,7 @@ ACCESS = ('look', 'ask', 'auto')
 MAX_TURNS = 60
 MAX_LIVE = 4                     # until the person picks another number (crew.py)
 APPROVAL_WAIT_S = 30 * 60
+SHOWN_MAX = 20000                # characters of a change or a command a person is shown
 COMMAND_S, COMMAND_MAX_S = 120, 600
 READ_MAX = 24000                 # characters of one file handed to the brain at once
 OUTPUT_MAX = 12000               # characters of a command's output kept
@@ -130,6 +132,30 @@ def _digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+# Git runs these by itself, later, outside any sandbox and with nobody asked.
+_GIT_RUNS = re.compile(r'^\s*(fsmonitor|hookspath|sshcommand|pager|editor|askpass|program|textconv|external|clean|smudge|'
+                       r'process|command|driver|helper|cmd|path|\w+\s*=\s*"?!)', re.I)
+
+
+def git_runs(root):
+    """What git would run on its own in this folder: {where: digest}."""
+    git, found = pathlib.Path(root) / '.git', {}
+    try:
+        for f in sorted((git / 'hooks').glob('*')):
+            if f.is_file() and f.suffix != '.sample':
+                found['hooks/' + f.name] = _digest(f.read_bytes())
+    except OSError:
+        pass
+    for name in ('config', 'config.worktree'):
+        try:
+            text = (git / name).read_text('utf-8', 'replace').replace('\\\n', '')
+        except OSError:
+            continue
+        found.update(('%s: %s' % (name, l.strip()), '') for l in text.splitlines()
+                     if _GIT_RUNS.match(re.sub(r'^\s*\[[^\]]*\]', '', l)))
+    return found
+
+
 # ── What changed, and how to put it back ─────────────────────────────────────
 class Checkpoint(object):
     """The folder as it was, so a job can say what it changed and be undone."""
@@ -137,6 +163,7 @@ class Checkpoint(object):
     def __init__(self, folder, keep_dir):
         self.folder, self.dir = folder, pathlib.Path(keep_dir)
         self.before, self.partial = {}, False
+        self.git = git_runs(folder.root)
         used = 0
         for n, (rel, full) in enumerate(folder.walk()):
             if n >= SCAN_FILES:
@@ -516,6 +543,8 @@ class Toolbox(object):
             secs = max(1, min(COMMAND_MAX_S, int(a.get('timeout') or COMMAND_S)))
         except (TypeError, ValueError):
             secs = COMMAND_S
+        if len(cmd) > SHOWN_MAX:
+            raise Refused('That command is too long for a person to check. Put it in a script file and run that.')
         if cmd not in self.allowed_commands:
             self.ask('run_command', cmd, cmd)
             self.allowed_commands.add(cmd)
@@ -533,7 +562,9 @@ _SEATBELT = '/usr/bin/sandbox-exec'      # what macOS keeps its own programs in
 
 
 def cage():
-    """Which sandbox this machine has for a command: 'linux', 'mac' or ''."""
+    """Which sandbox this machine has for a command: 'linux', 'mac', 'windows' or ''."""
+    if sys.platform == 'win32':
+        return 'windows' if os_sandbox_win.ready() else ''
     if sys.platform == 'darwin':
         return 'mac' if os.path.exists(_SEATBELT) else ''
     return '' if os_sandbox.problem() else 'linux'
@@ -545,7 +576,31 @@ def command_reach():
     if not kind:
         return 'It runs with your own access, so it can open or change anything you can.'
     return ('It runs in a sandbox: it can change this job\'s folder, and cannot open your other files. '
-            + ('It can reach public websites.' if kind == 'mac' or os_sandbox.can_go_online() else 'It has no internet.'))
+            + ('It can reach public websites.' if kind != 'linux' or os_sandbox.can_go_online() else 'It has no internet.'))
+
+
+_setting_up = threading.Lock()
+
+
+def sandbox():
+    """For the screen: whether commands are held, and whether they could be."""
+    kind = cage()
+    return {'on': bool(kind), 'canTurnOn': not kind and os_sandbox_win.supported(),
+            'canTurnOff': kind == 'windows', 'reach': command_reach()}
+
+
+def set_sandbox(on):
+    """→ (HTTP code, body). Waits while Windows asks the person."""
+    if not _setting_up.acquire(blocking=False):
+        return 409, {'error': 'Windows is already asking. Look for its question on your screen.'}
+    try:
+        if on != (cage() == 'windows'):
+            (os_sandbox_win.set_up if on else os_sandbox_win.remove)()
+        return 200, sandbox()
+    except (os_sandbox_win.SandboxError, OSError) as e:
+        return 502, {'error': 'That did not work: %s.' % e}
+    finally:
+        _setting_up.release()
 
 
 def run_shell(cmd, cwd, secs, stop, own_home):
@@ -577,15 +632,19 @@ def _run_caged(kind, cmd, cwd, secs, stop, env, own_home):
     reads = [home / d for d in _HOME_TOOLS]
     for d in map(pathlib.Path, env.get('PATH', '').split(os.pathsep)):
         # A tool folder somewhere unusual, and the lib beside it. Never the
-        # home folder itself, and never what is above it.
-        if d.is_absolute() and d != home and d not in home.parents:
+        # home folder itself, what is above it, or a whole drive.
+        if d.is_absolute() and d != home and d not in home.parents and d != d.parent:
             reads += [d] + ([d.parent / 'lib'] if d.name == 'bin' and d.parent != home else [])
-    own_home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # On Windows 0o700 would shut out the person too, for what the account makes
+    # in it; there the folders above already keep other accounts out.
+    own_home.mkdir(parents=True, exist_ok=True, mode=0o777 if kind == 'windows' else 0o700)
     if (home / '.gitconfig').is_file():
         env.setdefault('GIT_CONFIG_GLOBAL', str(home / '.gitconfig'))
     if (home / '.rustup').is_dir():
         env.setdefault('RUSTUP_HOME', str(home / '.rustup'))
     env['HOME'] = str(own_home)
+    if kind == 'windows':
+        return _run_as_guest(cmd, cwd, reads, own_home, secs, stop, env)
     argv, limit = ['/bin/sh', '-c', cmd], OUTPUT_MAX * 4
 
     def run(port=None):
@@ -646,6 +705,34 @@ def _run_seatbelt(argv, cwd, reads, own_home, port, secs, stop, env):
             'reads': paths([*_MAC_SYSTEM, *reads]), 'writes': paths([cwd, own_home, tmp]),
             'net': '(allow network-outbound (remote ip "localhost:%d"))' % port if port else ''}
         return _run_open([_SEATBELT, '-p', rules, *argv], cwd, secs, stop, env, shell=False)
+
+
+def _run_as_guest(cmd, cwd, reads, own_home, secs, stop, env):
+    own_home = own_home.resolve()
+    for key, sub in (('USERPROFILE', '.'), ('APPDATA', 'AppData/Roaming'), ('LOCALAPPDATA', 'AppData/Local'),
+                     ('TEMP', 'AppData/Local/Temp'), ('TMP', 'AppData/Local/Temp')):
+        (own_home / sub).mkdir(parents=True, exist_ok=True)
+        env[key] = str(own_home / sub)
+    env['HOMEDRIVE'], env['HOMEPATH'] = os.path.splitdrive(str(own_home))
+    # The folder is the person's, not the account's, which git takes as a warning.
+    # And Windows' own secure connections refuse a limited program: git has another kind.
+    env.update(GIT_CONFIG_COUNT='2', GIT_CONFIG_KEY_0='safe.directory', GIT_CONFIG_VALUE_0='*',
+               GIT_CONFIG_KEY_1='http.sslBackend', GIT_CONFIG_VALUE_1='openssl', GCM_INTERACTIVE='never',
+               NPM_CONFIG_CACHE=str(own_home / 'AppData/Local/npm-cache'))
+    shell = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'cmd.exe')
+    spec = {'line': '"%s" /d /s /c "%s"' % (shell, cmd), 'cwd': cwd, 'home': str(own_home), 'env': env,
+            'reads': [str(p) for p in reads]}
+    with tempfile.TemporaryDirectory(prefix='cafreso-') as tmp:
+        path = os.path.join(tmp, 'job.json')
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(spec, f)
+        out = _run_open(os_sandbox_win.argv(path), cwd, secs, stop, dict(os.environ), shell=False)
+    if out[1] == os_sandbox_win.FAILED:
+        raise Refused('The sandbox could not start, so the command was not run: %s.' % out[2])
+    if 'No credentials are available in the security package' in out[2]:
+        out = (*out[:2], out[2] + "\n(Windows' own secure connections do not work in this sandbox, so its curl and "
+               "PowerShell cannot open https addresses. Node, npm, Python and git can.)", out[3])
+    return out
 
 
 _TOO_LONG = 'stopped after %d seconds without finishing'
@@ -1003,6 +1090,10 @@ class Bench(object):
             except Exception as e:                                  # noqa: BLE001
                 print('[workbench] could not compare the folder: %s' % e)
                 end['warning'] = 'The office could not work out which files changed.'
+            new = [k for k, v in git_runs(job['cwd']).items() if checkpoint.git.get(k) != v]
+            if new:
+                end['warning'] = (end['warning'] + ' This job set up something git runs by itself in this folder (.git/%s). '
+                                  'Look at it before you use git there.' % new[0][:120]).strip()
         try:
             self.store.append(rid, 'finished', changes=changes, partial=bool(checkpoint and checkpoint.partial), **end)
         finally:
@@ -1034,10 +1125,13 @@ class Bench(object):
 
     def _asker(self, rid, job, name):
         def ask(tool, arg, detail):
+            if len(detail) > SHOWN_MAX:     # never a yes to something out of sight without saying so
+                detail = detail[:SHOWN_MAX] + '\n… %d more characters are not shown here. Say no to see it in smaller pieces.' % (
+                    len(detail) - SHOWN_MAX)
             reach = {'reach': command_reach()} if tool == 'run_command' else {}
             entry = self.new_approval({'tool': tool, 'summary': arg[:300], 'cwd': job['cwd'], 'agent': name,
-                                       'sessionId': rid, 'input': {'command' if tool == 'run_command' else 'change': detail[:20000], **reach}})
-            self.store.append(rid, 'approval', id=entry['id'], name=tool, arg=arg[:500], detail=detail[:20000], **reach)
+                                       'sessionId': rid, 'input': {'command' if tool == 'run_command' else 'change': detail, **reach}})
+            self.store.append(rid, 'approval', id=entry['id'], name=tool, arg=arg[:500], detail=detail, **reach)
             until, decision = time.time() + APPROVAL_WAIT_S, ''
             while not entry['event'].wait(0.25):
                 if job['stop'].is_set() or time.time() > until:
