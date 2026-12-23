@@ -124,3 +124,8 @@ Found a hole? Please report it privately: [SECURITY.md](SECURITY.md).
   (The branch name is the pre-rename spelling and is load-bearing — `git branch`
   lists `merge/pages-cafresoai`; there is no `merge/pages-cafresohq`.)
 - Secrets and machine-specific config go in `.env` (gitignored), never committed.
+
+## License
+
+Copyright 2026 Cafreso. Licensed under the Apache License, Version 2.0: [LICENSE](LICENSE).
+The Press Start 2P font keeps its own licence, the SIL Open Font License.
