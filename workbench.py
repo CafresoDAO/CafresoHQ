@@ -731,7 +731,7 @@ def _run_caged(kind, cmd, cwd, secs, stop, env, own_home, record=None):
         env.setdefault('RUSTUP_HOME', str(home / '.rustup'))
     env['HOME'] = str(own_home)
     if kind == 'windows':
-        return _run_as_guest(cmd, cwd, reads, own_home, secs, stop, env)
+        return _run_as_guest(cmd, cwd, reads, own_home, secs, stop, env, record)
     argv, limit = ['/bin/sh', '-c', cmd], OUTPUT_MAX * 4
 
     def run(port=None):
@@ -794,7 +794,7 @@ def _run_seatbelt(argv, cwd, reads, own_home, port, secs, stop, env, record=None
         return _run_open([_SEATBELT, '-p', rules, *argv], cwd, secs, stop, env, shell=False, record=record)
 
 
-def _run_as_guest(cmd, cwd, reads, own_home, secs, stop, env):
+def _run_as_guest(cmd, cwd, reads, own_home, secs, stop, env, record=None):
     own_home = own_home.resolve()
     for key, sub in (('USERPROFILE', '.'), ('APPDATA', 'AppData/Roaming'), ('LOCALAPPDATA', 'AppData/Local'),
                      ('TEMP', 'AppData/Local/Temp'), ('TMP', 'AppData/Local/Temp')):
@@ -813,7 +813,7 @@ def _run_as_guest(cmd, cwd, reads, own_home, secs, stop, env):
         path = os.path.join(tmp, 'job.json')
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(spec, f)
-        out = _run_open(os_sandbox_win.argv(path), cwd, secs, stop, dict(os.environ), shell=False)
+        out = _run_open(os_sandbox_win.argv(path), cwd, secs, stop, dict(os.environ), shell=False, record=record)
     if out[1] == os_sandbox_win.FAILED:
         raise Refused('The sandbox could not start, so the command was not run: %s.' % out[2])
     if 'No credentials are available in the security package' in out[2]:
