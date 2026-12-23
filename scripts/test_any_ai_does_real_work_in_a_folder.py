@@ -310,7 +310,6 @@ def main():
         check('it was told what came before', 'Write the notes' in said and 'notes.md (added)' in said and 'Now improve them' in said, said)
         check('it was given no shell', re.search(r'--disallowed-tools \S*Bash', said) and 'Bash' not in said.split('--allowed-tools ')[1].split()[0], said)
         check('its steps read the same way', any(e['type'] == 'tool' and e['arg'] == 'from-claude.txt' for e in r['events']), r['events'])
-        check('it cannot promise to ask first', http_('/runs', {'driver': 'claude-code', 'prompt': 'x', 'cwd': str(proj), 'access': 'ask'})[0] == 400)
 
         print('a job with no folder')
         code, r2 = http_('/runs', {'driver': 'ollama', 'prompt': 'Make me a page!', 'access': 'auto'})

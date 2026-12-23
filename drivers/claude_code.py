@@ -14,7 +14,7 @@ import subprocess
 import sys
 import threading
 
-from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error, explain_failure,
+from .base import (HANDS, HANDS_WAIT_MS, Driver, DriverError, TaskHandle, ev_done, ev_error, explain_failure,
                    ev_status, ev_token, ev_tool_call, ev_tool_result, ev_usage,
                    probe_cli)
 
@@ -172,11 +172,21 @@ class ClaudeCodeDriver(Driver):
         # The office's computer tools replace the CLI's own hands: same machine,
         # but in the office's sandbox and behind the office's approvals.
         computer = task.get('computer') if tools else None
+        hands = task.get('hands')
         cmd = [bin_, '--print',
                '--output-format', 'stream-json',
                '--verbose',
                '--input-format', 'text']
-        if computer:
+        if hands:
+            # --tools names every tool of its own it is given at all, so one a
+            # later version adds is not among them. Its config goes in a file:
+            # on Windows claude can be a .cmd, and cmd.exe mangles quotes.
+            conf = pathlib.Path(task['cwd']) / 'tools.json'
+            conf.write_text(json.dumps({'mcpServers': {HANDS: hands}}), encoding='utf-8')
+            cmd += ['--mcp-config', str(conf), '--strict-mcp-config',
+                    '--tools', ','.join(tools), '--disable-slash-commands',
+                    '--allowed-tools', ','.join(['mcp__' + HANDS, *tools])]
+        elif computer:
             cmd += ['--mcp-config', json.dumps({'mcpServers': {'cafreso-computer': computer}}),
                     '--strict-mcp-config',
                     '--allowed-tools', ','.join(['mcp__cafreso-computer',
@@ -203,6 +213,11 @@ class ClaudeCodeDriver(Driver):
         env = dict(os.environ)
         if computer:        # a person may take half an hour to answer
             env.setdefault('MCP_TOOL_TIMEOUT', '2400000')
+        if hands:
+            env.update(MCP_TOOL_TIMEOUT=str(HANDS_WAIT_MS), ENABLE_TOOL_SEARCH='false',
+                       # The person's own claude_approval_hook.py steps aside:
+                       # the office is already asking.
+                       CAFRESOHQ_OFFICE_ASKS='1')
         for d in reversed(_GIT_BASH_DIRS):
             if os.path.isdir(d) and d not in env.get('PATH', ''):
                 env['PATH'] = d + os.pathsep + env.get('PATH', '')

@@ -124,6 +124,14 @@ def probe_cli(bin_, timeout=6):
 # truth for payload shapes — drivers must emit through them, never hand-roll
 # dicts, so a schema change is one edit.
 
+# What the office's tools for one job are called when a runtime holds them. No
+# underscore: Gemini splits a tool's full name at the first one.
+HANDS = 'cafreso-job'
+# Milliseconds a runtime waits for one of them. Longer than any person is given
+# to answer: the office ends the job itself when nobody does.
+HANDS_WAIT_MS = 48 * 3600 * 1000
+
+
 def ev_status(state):
     # state: 'starting' | 'thinking' | 'working'
     return {'event': 'status', 'state': state}
@@ -183,6 +191,13 @@ class Driver:
       computer    dict  — {command, args, env} of the office's MCP server for
                           this machine (os_mcp.py). A driver that honors it
                           turns its runtime's own file and shell tools OFF.
+      hands       dict  — the same shape, for one job where a person approves
+                          every change and command (workbench.py). The driver
+                          must give its runtime NOTHING else that can open,
+                          change or run anything: not its own tools, not the
+                          person's own tool servers. `cwd` is then an empty
+                          folder it may keep its settings files in. A driver
+                          that cannot promise this must refuse the task.
       agentName   str   — display name, for audit lines
       limits      dict  — {'maxTokens': int} caps drivers honor best-effort
     Path/allowlist validation is the HOST's job (serve.py) — drivers trust

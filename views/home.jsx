@@ -57,14 +57,13 @@ export function aiState(d) {
 }
 const aiLabel = (id) => (AI[id] || {}).name || id || 'AI';
 const shortModel = (m) => String(m || '').split('/').pop();
-const asksFirst = (id) => !(AI[id] || {}).rules;
 
 const ACCESS = [
   ['ask', 'Ask me first', 'You approve every file change and command.'],
   ['auto', 'Edit files', 'It changes files freely. You approve new commands.'],
   ['look', 'Look only', 'It reads and answers. Nothing changes.'],
 ];
-const canUse = (driver, access) => (access === 'ask' ? asksFirst(driver) : access === 'look' ? driver !== 'gemini' : true);
+const canUse = (driver, access) => access !== 'look' || driver !== 'gemini';
 
 const IDEAS = [
   ['Build a page', 'Build a one-page website for ', 'auto'],
