@@ -410,6 +410,14 @@ function stripOfficeVoice(text) {
    unrecognised falls through to the old cleaned first line: a wrong-but-
    confident diagnosis is worse than a vague honest one. */
 const SNAG_CAUSES = [
+  /* The prompt did not fit the model. First, because these lines carry token
+     counts that the status patterns below would read as HTTP codes. */
+  [/context (?:length|size|window)|n_keep|n_ctx|tokens to keep|context[^\n]{0,20}overflow|prompt is too long|model ran out of room/i,
+   'that model ran out of room — load it again with a larger context length, or pick a bigger one'],
+  /* serve.py's own two-sentence answer, which the cap below cut off at
+     "…is answering as a model, so there…". */
+  [/office has no brain yet/i,
+   'this office has no AI yet — connect one in Settings → Connections'],
   [/no api key|api[- ]?key (?:not|isn'?t) |missing api key|unauthor|invalid bearer|\b401\b/i,
    "that brain isn't signed in yet — add it in Settings, or give this to someone else"],
   [/\b429\b|rate.?limit|too many requests/i,

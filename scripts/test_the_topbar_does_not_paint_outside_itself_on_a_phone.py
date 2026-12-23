@@ -189,6 +189,9 @@ def boot(ws, url, width, height):
     office.wait_for(ws, "!document.getElementById('cafreso-boot')", 20,
                     'the boot splash to clear')
     dismiss_first_run(ws)
+    # On a phone the card starts as its pill, which has no ✕.
+    office.evaluate(ws, "(() => { const p = document.querySelector('.gs-coach-mini'); if (p) p.click(); })()")
+    time.sleep(0.4)
     office.evaluate(ws, """(() => {
       const x = document.querySelector('.gs-coach button.gs-dismiss');
       if (x) x.click();

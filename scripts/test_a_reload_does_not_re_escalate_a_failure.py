@@ -68,6 +68,7 @@ function mount(state) {
   const HQ = { uid: (p) => p + '_' + (state.nextId++) };
   const snagCause = (s) => String(s || 'unknown');
   const withRouteOut = (text) => text;
+  const otherBrains = (list) => list;
   const CafresoHQClient = {};
   const window = { cafresohqToast: { error: () => { state.toasts++; } } };
   const setChat = (updater) => {

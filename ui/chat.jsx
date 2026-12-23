@@ -2,7 +2,7 @@ import { Ico } from './primitives.jsx';
 import { HQ } from '../hq-runtime.jsx';
 import { Sprite } from '../sprites.jsx';
 import { attachVisit, snagCause, snagOpener, snagSentence } from '../app/floor.jsx';
-import { roomStrayNote, withHandoff, withRouteOut } from '../app/cast.jsx';
+import { otherBrains, roomStrayNote, withHandoff, withRouteOut } from '../app/cast.jsx';
 import { CafresoHQClient } from '../claude-client.jsx';
 const { useState, useEffect, useLayoutEffect, useRef, useMemo, createContext, useContext } = React;
 const THREADS = [
@@ -86,7 +86,7 @@ function SwipeMessage({ children, onReply, onDM, agentName }) {
    the missions door lives one level down inside ROOMS. The research
    thread is read-only, so that door was the only way to start a mission
    and the office was naming it wrong. */
-function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMeetings, onDelegate, onCeoUsage, onApprovalRequest, onDispatchToAgent, onPinAsTask, onInferTaskAssignment, backendDown = false, onStopTurn = null, onHire = null, onOpenResearch = null, turnEpochRef = null, onBossAsk = null, onBossAskSettled = null }) {
+function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMeetings, onDelegate, onCeoUsage, onApprovalRequest, onDispatchToAgent, onPinAsTask, onInferTaskAssignment, backendDown = false, onStopTurn = null, onBossTurn = null, onHire = null, onOpenResearch = null, turnEpochRef = null, onBossAsk = null, onBossAskSettled = null }) {
   /* #413 — the half-typed message. This was a bare `useState('')`, and it is
      the ONLY row on the durability map that a plain reload eats: not a
      restart, not a fresh browser, just F5 or a crashed tab. Every other loss
@@ -509,6 +509,7 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
         }
         emitDoorNote(activeThread);
         setStreaming(true);
+        if (onBossTurn) onBossTurn(true);
         /* `userText` existed for exactly this and no caller ever set it, so
            every downstream surface that wanted "what the boss asked" had to
            slice the ASSEMBLED prompt instead. Here the boss's own words are
@@ -589,6 +590,7 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
           }
         } finally {
           setStreaming(false);
+          if (onBossTurn) onBossTurn(false);
         }
         return;
       }
@@ -622,6 +624,7 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
         `Then DM at most ONE coworker (using [DM_TO: name]…[/DM_TO]) whose perspective you most want — ask a sharp follow-up. ` +
         `Do not chain further; one DM is the cap. Keep responses tight.`;
       setStreaming(true);
+      if (onBossTurn) onBossTurn(true);
       try {
         // Fire all dispatches in parallel — each agent's DM chain is bounded
         // by the existing dmDepth check so this can't loop infinitely.
@@ -634,6 +637,7 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
         ));
       } finally {
         setStreaming(false);
+        if (onBossTurn) onBossTurn(false);
       }
       return;
     }
@@ -700,6 +704,7 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
           }]);
         }
         setStreaming(true);
+        if (onBossTurn) onBossTurn(true);
         try {
           // Fan-out in parallel; both agents stream into the same thread.
           // Each agent gets a coParticipants list so they know who else is
@@ -717,6 +722,7 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
           ));
         } finally {
           setStreaming(false);
+          if (onBossTurn) onBossTurn(false);
         }
         return;
       }
@@ -771,6 +777,7 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
       }]);
       emitDoorNote(activeThread);
       setStreaming(true);
+      if (onBossTurn) onBossTurn(true);
       try {
         await onDispatchToAgent(handoffAgent, text, {
           suppressUserEcho: true,
@@ -781,6 +788,7 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
           text: `(${handoffAgent.name} bowed out — ${snagCause(err && err.message || String(err))})`, thread: activeThread }]);
       } finally {
         setStreaming(false);
+        if (onBossTurn) onBossTurn(false);
       }
       return;
     }
@@ -909,7 +917,7 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
            door now matches its own floor. */
         ? {...m, text: stopped ? (m.text + ' …(stopped)')
              : withRouteOut(`⚠ ${snagOpener(err && err.message || String(err))}`,
-                            agents, CafresoHQClient, agents),
+                            otherBrains(agents, '', CafresoHQClient, err), CafresoHQClient, agents),
            error: !stopped}
         : m));
     }
@@ -1071,7 +1079,7 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
           setChat(prev => [...prev, { id: HQ.uid('m'), from: 'system', name: 'HQ',
             text: withHandoff(
               `(${target.name} couldn't take the handoff — ${snagCause(err && err.message || String(err))})`,
-              agents.filter(a => a.id !== target.id), CafresoHQClient),
+              otherBrains(agents.filter(a => a.id !== target.id), target.model, CafresoHQClient, err), CafresoHQClient),
             thread: activeThread }]);
         } finally {
           setStreaming(false);
@@ -1973,16 +1981,25 @@ function MessageProse({ text }) {
     cursor = im.index + im[0].length;
   }
   if (cursor < text.length) blocks.push({ kind: 'text', value: text.slice(cursor) });
-  const renderText = (s, key) => {
+  /* **bold**, "# heading" and "- item": the marks nearly every AI writes. They
+     used to reach the reader as typed, so a plain list arrived full of stars. */
+  const words = (s, key) => s.split(/(^#{1,6} [^\n]+|\*\*[^*\n]+\*\*|^_\([^\n]+\)_$)/m).map((part, i) => {
+    if (i % 2 === 0) return part;
+    if (part[0] === '_') return <em key={key+'i'+i}>{part.slice(1, -1)}</em>;   // the office's own asides
+    const bare = part[0] === '#' ? part.replace(/^#+ /, '').replace(/\*\*/g, '') : part.slice(2, -2);
+    return <strong key={key+'b'+i}>{bare}</strong>;
+  });
+  const renderText = (raw, key) => {
+    const s = raw.replace(/^([ \t]*)[-*] /gm, '$1• ');
     const parts = [];
     let last = 0; let m;
     _INLINE_CODE_RE.lastIndex = 0;
     while ((m = _INLINE_CODE_RE.exec(s)) !== null) {
-      if (m.index > last) parts.push(s.slice(last, m.index));
+      if (m.index > last) parts.push(...words(s.slice(last, m.index), key+'w'+last));
       parts.push(<code key={key+'ic'+m.index} className="msg-icode">{m[1]}</code>);
       last = m.index + m[0].length;
     }
-    if (last < s.length) parts.push(s.slice(last));
+    if (last < s.length) parts.push(...words(s.slice(last), key+'w'+last));
     return <p key={key} style={{whiteSpace:'pre-wrap', margin:0}}>{parts}</p>;
   };
   return <>{blocks.map((b, i) => b.kind === 'img'

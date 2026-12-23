@@ -108,7 +108,7 @@ let uidN = 0;
 
 const CHAT_PARAMS = [
   'input', 'streaming', 'backendDown', 'window', 'HQ', 'setChat', 'setInput',
-  'setStreaming', 'activeRoom', 'activeThread', 'agents', 'roomStrayNote',
+  'setStreaming', 'onBossTurn', 'activeRoom', 'activeThread', 'agents', 'roomStrayNote',
   'onDispatchToAgent', 'snagCause', 'turnEpochRef', 'onInferTaskAssignment',
   'handoffAgent', 'returnToCEO', 'setHandoffFor', 'chatRef', 'onBossAsk',
   'onBossAskSettled', 'abortRef', 'attachVisit', 'onCeoUsage',
@@ -129,7 +129,7 @@ function chatWorld(text, nAgents) {
     activeRoom: null,
     activeThread: 'direct',
     setInput: () => {},
-    setStreaming: () => {},
+    setStreaming: () => {}, onBossTurn: null,
     setChat: (u) => { chat = typeof u === 'function' ? u(chat) : u; },
     chatRef: { get current() { return chat; } },
     roomStrayNote: () => '',
@@ -206,7 +206,7 @@ function focusWorld() {
     input: 'what should I do today?',
     streaming: false,
     setInput: () => {},
-    setStreaming: () => {},
+    setStreaming: () => {}, onBossTurn: null,
     get chat() { return chat; },
     setChat: (u) => {
       chat = typeof u === 'function' ? u(chat) : u;

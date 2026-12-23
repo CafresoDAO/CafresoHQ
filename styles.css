@@ -704,6 +704,9 @@ body.night select.oc-input {
   max-width: min(560px, calc(100vw - var(--sp-6) * 2));
   width: max-content;
 }
+/* On the chat page the bottom edge is the message box; a twelve second notice
+   sat on top of it. */
+body:has(.mobile-chat-view) .oc-toast-stack { bottom: 160px; }
 .oc-toast {
   pointer-events: auto;
   display: flex;
@@ -8384,6 +8387,10 @@ body.night .bn-item.active { background: rgba(0,212,181,0.15); color: var(--acce
        118px (its right offset) + 44px (its own width) − 10px (topbar padding,
        already inside .status-pinned's right edge) = 152px. */
   .topbar .status-pinned { padding-right: 152px; }
+  /* The receipts pill is only there once something is on file. Until then the
+     bell sat a pill's width in from the edge, beside nothing. */
+  .app:not(:has(.receipt-tray)) .topbar-activity { right: 8px; }
+  .app:not(:has(.receipt-tray)) .topbar .status-pinned { padding-right: 42px; }
 
   /* `.mobile-hidden` is also declared at ≤640px. That breakpoint is the odd
      one out: the mobile SHELL — tab bar, wrapped topbar, 44px tap targets —
@@ -13125,3 +13132,10 @@ body.night .rail nav a.active svg { filter: none; }
   .hm .hm-pop, .hm .hm-pop.wide { position: fixed; left: 8px; right: 8px; top: auto; bottom: calc(80px + env(safe-area-inset-bottom)); width: auto; max-height: 60dvh; }
 }
 @media (prefers-reduced-motion: reduce) { .hm-dot.run { animation: none; } }
+
+/* The Tasks, Memory and Office headings ran flush into the left edge on a
+   computer; every other page already has this margin. */
+@media (min-width: 769px) {
+  .view-tasks, .view-memory { padding: 16px 18px; box-sizing: border-box; }
+  .office-wrap > .section-title { padding: 10px 14px 0; }
+}

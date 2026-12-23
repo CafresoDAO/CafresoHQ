@@ -51,6 +51,23 @@ from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error,
 # and inside 90 characters, because `cleanCause` truncates there
 # (app/floor.jsx:720).
 
+# A prompt that does not fit the model. LM Studio loads models with a short
+# context length by default, and a coworker's instructions alone nearly fill
+# it, so this is the refusal a local model gives most often. "Try a shorter
+# prompt" sends the person to the wrong fix: theirs was already one line.
+_NO_ROOM = re.compile(r'context (length|size|window)|n_keep|n_ctx|tokens to keep|context[^\n]{0,20}overflow'
+                      r'|prompt is too long', re.I)
+CUT_OFF = 'the reply stopped part-way — ask again'
+NO_ROOM = 'that model ran out of room — load it again with a larger context length'
+
+
+def _refusal(status: int, body: str) -> str:
+    """The sentence for a refusal whose body may name the one we can fix."""
+    if status in (400, 413, 422, 500) and _NO_ROOM.search(body or ''):
+        return NO_ROOM
+    return _upstream_refusal(status)
+
+
 def _upstream_refusal(status: int) -> str:
     """One honest sentence per class of upstream refusal. Digit-free, <=90."""
     if status in (401, 403):
@@ -240,7 +257,8 @@ class OpenAICompatDriver(Driver):
                 retry_after = min(float(ra), 30.0) if ra else None
             except (TypeError, ValueError):
                 pass
-            raise DriverError(_upstream_refusal(e.code),
+            why = _refusal(e.code, detail)
+            raise DriverError(why,
                               status=502, upstream=e.code,
                               retry_after=retry_after)
         except (urllib.error.URLError, TimeoutError, OSError) as e:
@@ -294,6 +312,10 @@ class OpenAICompatDriver(Driver):
         # yielded ev_error and then ev_done anyway. `err` latches the cause so
         # the terminal event below is a failure, not a certificate.
         err = ''
+        # A finished reply says so: a finish_reason, [DONE], or both. A stream
+        # that just ends is a brain that quit or crashed mid-sentence, and the
+        # socket closes as politely as it does after a full answer.
+        ended = False
         try:
             for raw in resp:
                 if handle.cancelled.is_set():
@@ -303,6 +325,7 @@ class OpenAICompatDriver(Driver):
                     continue
                 payload = line[5:].strip()
                 if payload == '[DONE]':
+                    ended = True
                     break
                 try:
                     chunk = json.loads(payload)
@@ -313,6 +336,7 @@ class OpenAICompatDriver(Driver):
                     if err:
                         break
                 for choice in (chunk.get('choices') or []):
+                    ended = ended or bool(choice.get('finish_reason'))
                     text = (choice.get('delta') or {}).get('content') or ''
                     if text:
                         emitted = True
@@ -326,12 +350,14 @@ class OpenAICompatDriver(Driver):
             # sentence — same split as the pre-stream path above.
             _log_upstream(self.MANIFEST['id'], 'stream dropped', str(e),
                           self.api_key())
-            err = 'the reply stopped part-way — ask again'
+            err = CUT_OFF
         finally:
             try:
                 resp.close()
             except Exception:
                 pass
+        if emitted and not (ended or err or handle.cancelled.is_set()):
+            err = CUT_OFF
         if in_tok or out_tok:
             yield ev_usage(in_tok, out_tok, self.MANIFEST['costHint'])
         if err:
@@ -349,6 +375,8 @@ class OpenAICompatDriver(Driver):
             _k = (self.api_key() or '').strip()
             if len(_k) >= 8:
                 err = err.replace(_k, '<redacted>')
+            if _NO_ROOM.search(err):
+                err = NO_ROOM
             yield ev_error(f"{self.MANIFEST['displayName']}: {err}",
                            recoverable=bool(emitted))
         elif emitted:
@@ -391,10 +419,10 @@ class OpenAICompatDriver(Driver):
             resp = self._open_turn(base, body)
         except _Rejected as e:
             if not tools:
-                raise DriverError(_upstream_refusal(e.code), status=502, upstream=e.code)
+                raise DriverError(_refusal(e.code, e.body), status=502, upstream=e.code)
             if _TOOLS_REFUSED.search(e.body):
                 raise ToolsUnsupported()
-            raise DriverError(_upstream_refusal(e.code), status=502, upstream=e.code)
+            raise DriverError(_refusal(e.code, e.body), status=502, upstream=e.code)
         if hold is not None:
             hold['resp'] = resp
         try:
@@ -426,7 +454,8 @@ class OpenAICompatDriver(Driver):
                     wait = min(float(e.headers.get('Retry-After')), 30.0)
                 except (TypeError, ValueError, AttributeError):
                     wait = None
-                raise DriverError(_upstream_refusal(e.code), status=502, upstream=e.code, retry_after=wait)
+                why = _refusal(e.code, detail)
+                raise DriverError(why, status=502, upstream=e.code, retry_after=wait)
             except (urllib.error.URLError, TimeoutError, OSError) as e:
                 _log_upstream(self.MANIFEST['id'], 'unreachable', '%s: %s' % (base, e), self.api_key())
                 raise DriverError('that brain is not answering — check it is running', status=502)
@@ -435,6 +464,7 @@ class OpenAICompatDriver(Driver):
         text, calls, order = [], {}, []
         usage = {}
         finish = ''
+        ended = True       # only a stream can stop part-way; see events()
 
         def add_call(tc, i):
             """Tool calls arrive in pieces, matched by index. A backend that
@@ -488,13 +518,14 @@ class OpenAICompatDriver(Driver):
                 else:
                     lines = raw.splitlines()
             else:
-                lines = resp
+                lines, ended = resp, False
             for raw in lines:
                 line = (raw.decode('utf-8', 'replace') if isinstance(raw, bytes) else raw).strip()
                 if not line.startswith('data:'):
                     continue
                 payload = line[5:].strip()
                 if payload == '[DONE]':
+                    ended = True
                     break
                 try:
                     chunk = json.loads(payload)
@@ -510,7 +541,10 @@ class OpenAICompatDriver(Driver):
                 take(chunk)
         except (TimeoutError, OSError, ValueError, AttributeError) as e:
             _log_upstream(self.MANIFEST['id'], 'stream dropped', str(e), self.api_key())
-            raise DriverError('the reply stopped part-way — ask again', status=502, upstream=503)
+            raise DriverError(CUT_OFF, status=502, upstream=503)
+        if not (ended or finish) and (text or order):
+            _log_upstream(self.MANIFEST['id'], 'stream dropped', 'it ended without finishing', self.api_key())
+            raise DriverError(CUT_OFF, status=502, upstream=503)
         out = [calls[k] for k in order if calls[k]['function']['name']]
         for n, c in enumerate(out):
             c['id'] = c['id'] or 'call_%d' % n
@@ -520,6 +554,8 @@ class OpenAICompatDriver(Driver):
 
     def _said(self, err):
         """The backend's own sentence, with the key we hold taken out of it."""
+        if _NO_ROOM.search(err):
+            return NO_ROOM
         k = (self.api_key() or '').strip()
         if len(k) >= 8:
             err = err.replace(k, '<redacted>')

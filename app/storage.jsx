@@ -1,5 +1,5 @@
 import { CHAT_CUT_NOTE, CHAT_GONE_NOTE, floorEmit, snagOpener } from './floor.jsx';
-import { withRouteOut } from './cast.jsx';   // import-free module — no cycle
+import { otherBrains, withRouteOut } from './cast.jsx';   // import-free module — no cycle
 import { CafresoHQClient } from '../claude-client.jsx';
 const { useState: useStateA, useEffect: useEffectA, useMemo: useMemoA, useRef: useRefA, useCallback: useCallbackA } = React;
 
@@ -850,7 +850,7 @@ const makeScreenEmitter = (agentId) => {
    defect. Seen live: Pip failed on a missing model and the bubble read
    "Llama and Pip are still working, though — @mention one of them". */
 const chatErrorText = (err, agents, selfId) => {
-  const others = selfId ? (agents || []).filter(a => a && a.id !== selfId) : agents;
+  let others = selfId ? (agents || []).filter(a => a && a.id !== selfId) : agents;
   const raw = (err && err.message) || String(err);
   let out = '⚠ ' + snagOpener(raw);
   try {
@@ -875,6 +875,8 @@ const chatErrorText = (err, agents, selfId) => {
        `agents` as well as `others`: rung 2 asks who is HIRED, and `others`
        is empty in a one-coworker office the moment that coworker falls
        over. */
+    const self = (agents || []).find(a => a && a.id === selfId);
+    if (self) others = otherBrains(others, self.model, C, raw);
     out = withRouteOut(out, others, C, agents);
   } catch (_) {}
   return out;

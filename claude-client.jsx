@@ -317,6 +317,12 @@ function saveSettings(s) {
 }
 
 let _settings = loadSettings();
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('beforeunload', () => {
+    window.__hqLeaving = true;
+    setTimeout(() => { window.__hqLeaving = false; }, 3000);   // they chose to stay
+  });
+}
 const _listeners = new Set();
 function getSettings() { return { ..._settings }; }
 function setSettings(patch) {
@@ -444,7 +450,17 @@ async function parseSSE(res, onLine) {
   let event = 'message';
   let sawData = false;
   while (true) {
-    const { done, value } = await reader.read();
+    let part;
+    try { part = await reader.read(); }
+    catch (err) {
+      /* Reloading or closing the page cuts every reply off, and the browser
+         words that as a network failure. Reporting it replaced the words
+         already written with "couldn't reach that brain". Hold it back while
+         the page goes; if it stays after all, the failure was real. */
+      if (typeof window !== 'undefined' && window.__hqLeaving) await new Promise(r => setTimeout(r, 4000));
+      throw err;
+    }
+    const { done, value } = part;
     if (done) break;
     buf += dec.decode(value, { stream: true });
     let idx;
@@ -537,11 +553,17 @@ async function fetchStreamHead(url, init = {}, headMs = 20000) {
       } catch (_e) {}
     }, SLOW_HEAD_MS);
     try {
+      /* The link from the caller's Stop to this request must outlive the
+         headers. It used to be cut here, so once the first word arrived ■ Stop
+         did nothing: the button stayed, the AI kept writing, and the person
+         could not send anything until it was done. */
       return await fetch(url, Object.assign({}, init, { signal: ctl.signal }));
+    } catch (err) {
+      if (outer) { try { outer.removeEventListener('abort', propagate); } catch (_e) {} }
+      throw err;
     } finally {
       clearTimeout(t);
       clearTimeout(slow);
-      if (outer) { try { outer.removeEventListener('abort', propagate); } catch (_e) {} }
     }
   };
 
@@ -774,11 +796,16 @@ async function streamOpenAICompat({ base, label, system, messages, model, temper
   let sawContent = false, sawReasoning = false;
   let streamError = '';
   let truncated = false;
+  /* A finished reply says so, with a finish_reason, [DONE] or both. A local
+     server that crashes or is closed mid-sentence says neither, and the
+     office's relay ends the stream just as politely as after a full answer. */
+  let ended = false;
   await parseSSE(res, (event, data) => {
     if (event === "hermes.tool.progress") {
       try { if (window.setTelemetry) window.setTelemetry(JSON.parse(data).message); } catch (_e) {}
       return;
     }
+    if (data === '[DONE]') ended = true;
     if (!data || data === '[DONE]') return;
     try {
       const j = JSON.parse(data);
@@ -789,6 +816,7 @@ async function streamOpenAICompat({ base, label, system, messages, model, temper
       /* `finish_reason` sits on the CHOICE, not the delta, and backends
          differ on whether it rides the last content frame or a trailing
          empty one — so read it every frame. "length" means cut off. #406 */
+      if (j.choices && j.choices[0] && j.choices[0].finish_reason) ended = true;
       if (j.choices && j.choices[0] && j.choices[0].finish_reason === 'length') truncated = true;
       const delta = j.choices && j.choices[0] && j.choices[0].delta;
       if (delta) {
@@ -824,6 +852,10 @@ async function streamOpenAICompat({ base, label, system, messages, model, temper
   if (streamError) {
     if (sawContent) onToken(`\n⚠ ${label}: ${streamError}`);
     else throw new Error(`${label}: ${streamError}`);
+  }
+  if (!ended && !streamError) {
+    if (sawContent) onToken('\n⚠ the reply stopped part-way — this answer is incomplete. Ask again.');
+    else if (sawReasoning) throw new Error('the reply stopped part-way — ask again');
   }
   if (!sawContent && sawReasoning) {
     onToken('(thought it through but ran out of room before answering — ask again, or give them a shorter question)');
