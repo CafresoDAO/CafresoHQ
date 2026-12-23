@@ -87,7 +87,7 @@ function tailOf(file, lines = 12) {
 }
 
 // ─── Environment for serve.py and Hermes ──────────────────────────────────────
-function officeEnv() {
+async function officeEnv() {
   const first = [];
   if (python && python.binDir) first.push(python.binDir);
   if (python && python.root && process.platform === 'win32') first.push(python.root);
@@ -98,8 +98,7 @@ function officeEnv() {
     // The office's own records live with this user's app data, not inside
     // the (read-only) app.
     CAFRESOHQ_HQ_STATE_DIR: path.join(app.getPath('userData'), 'hq-state'),
-    HERMES_HOME: launcher.hermesHome(),
-    HERMES_API_PORT: String(launcher.HERMES_PORT),
+    HERMES_HOME: launcher.hermesHome(app.getPath('userData')),
     API_SERVER_ENABLED: 'true',
     PYTHONDONTWRITEBYTECODE: '1',
     PYTHONUNBUFFERED: '1',
@@ -107,6 +106,10 @@ function officeEnv() {
     CAFRESOHQ_DESKTOP: '1',
   };
   env.API_SERVER_KEY = process.env.API_SERVER_KEY || launcher.hermesServerKey(env.HERMES_HOME);
+  // The office's proxy reads the first name, the gateway itself the second.
+  const hermesPort = String(await launcher.findHermesPort(env.API_SERVER_KEY));
+  env.HERMES_API_PORT = hermesPort;
+  env.API_SERVER_PORT = hermesPort;
   return env;
 }
 
@@ -456,12 +459,19 @@ async function boot() {
   }
   port = pick.port;
 
-  const env = officeEnv();
+  try {
+    launcher.adoptOldHermes({
+      home: launcher.hermesHome(app.getPath('userData')),
+      before: fs.existsSync(path.join(app.getPath('userData'), 'hq-state')),
+    });
+  } catch (_) { /* the office runs without it; its AIs can be connected again */ }
+  const env = await officeEnv();
   const officeLog = freshLog('office.log');
 
   // The brain starts alongside the office and never holds it up.
   brain = new launcher.HermesBrain({
     env,
+    port: Number(env.HERMES_API_PORT),
     pythonExe: python.exe,
     bootstrapPy: path.join(serveDir(), 'docker', 'hermes-bootstrap.py'),
     logFile: freshLog('hermes-gateway.log'),

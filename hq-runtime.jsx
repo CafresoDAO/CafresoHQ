@@ -4536,6 +4536,13 @@ async function ceoStream(prompt, onToken, { chat, agents, system, model, tempera
      brain-may-be-busy line even right after it had just read the vault. */
   let toolsExecuted = 0;
 
+  /* A backup brain answered: said once per reply, however many steps it took. */
+  let swapNote = '';
+  const swapped = (note) => {
+    if (swapNote) return;
+    swapNote = note;
+    if (onHint) onHint(`_(${note})_`);
+  };
   for (let hop = 0; hop < MAX_TOOL_HOPS; hop++) {
     let buf = '';
     const hopStarted = Date.now();
@@ -4548,6 +4555,7 @@ async function ceoStream(prompt, onToken, { chat, agents, system, model, tempera
       onUsage,
       signal,
       maxTokens,
+      onSwitch: swapped,
     });
     /* Recorded before the tool-call check, so a hop that DOES fire a tool
        still contributes any second, ungranted marker it opened. */
@@ -4813,7 +4821,7 @@ FILE-DELIVERY RULE: There is no Library wired up this session, so there is nowhe
      falls back to the shared Cafreso GPU and says so, instead of failing the run. Done before
      the tool format below is chosen, so it follows the real model. */
   {
-    const eff = CafresoHQClient.effectiveModel ? CafresoHQClient.effectiveModel(agent.model) : { model: agent.model, note: '' };
+    const eff = CafresoHQClient.effectiveModel ? CafresoHQClient.effectiveModel(agent.model, { elevated: !!agent.elevated }) : { model: agent.model, note: '' };
     if (eff.note) { agent = { ...agent, model: eff.model }; if (onHint) onHint(eff.note); }
   }
   const useJson = agent.toolFormat === 'json' || (agent.toolFormat !== 'bracket' && supportsJsonToolFormat(agent.model));
@@ -4835,6 +4843,13 @@ FILE-DELIVERY RULE: There is no Library wired up this session, so there is nowhe
      tell the boss. */
   const reachedFor = new Set();
   const KNOWN_MARKERS = Object.keys(TOOL_REGISTRY).map(k => TOOL_REGISTRY[k].name);
+  /* A backup brain answered: said once per reply, however many steps it took. */
+  let swapNote = '';
+  const swapped = (note) => {
+    if (swapNote) return;
+    swapNote = note;
+    if (onHint) onHint(`_(${note})_`);
+  };
   for (let hop = 0; hop < maxToolHops; hop++) {
     let buf = '';
     const hopStarted = Date.now();
@@ -4851,6 +4866,7 @@ FILE-DELIVERY RULE: There is no Library wired up this session, so there is nowhe
       agentName: agent.name,
       elevated: !!agent.elevated,
       cwd,
+      onSwitch: swapped,
     });
     /* A driver that failed is done — there is no point spending the
        remaining hops on a CLI that will not start. Return rather than break

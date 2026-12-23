@@ -34,6 +34,9 @@ export function aiName(model) {
 export function trialFailure(raw, model) {
   const t = String(raw || '');
   const who = aiName(model);
+  if (/^lmstudio:/.test(model) && /\b40[13]\b|unauthor|api.?token/i.test(t)) {
+    return 'LM Studio is asking for a token. In its Developer tab, open Server Settings and turn off Require Authentication, then try again.';
+  }
   if (/\b40[13]\b|turned down the key|unauthor|invalid.{0,12}key|not signed in|log ?in|sign(ed)? ?in|authenticat/i.test(t)) {
     return /^(openrouter|hermes):/.test(model) ? 'That key was not accepted. Copy it again from OpenRouter and paste the whole thing.'
       : `${who} is here but not signed in. Sign in below, then try again.`;
@@ -65,7 +68,7 @@ export async function tryAI(model, { waitMs = 0, timeoutMs = LOCAL.test(model) ?
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
     try {
       await CafresoHQClient.stream({
-        model, signal: ctl.signal, maxTokens: 1000,
+        model, signal: ctl.signal, maxTokens: 1000, noBackup: true,
         system: 'You are checking a connection. Answer with one word.',
         messages: [{ role: 'user', content: 'Reply with the word: ready' }],
         onToken: (tk) => { text += tk; },
@@ -119,20 +122,26 @@ export function officeAI(s) {
 export function keepOfficeAI() {
   const C = CafresoHQClient;
   const url = `${window._API_BASE || ''}/hq/state/office-ai`;
-  const keep = (model) => fetch(url, {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }),
+  const keep = (s) => fetch(url, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: officeAI(s), backup: s.backupBrain || 'auto' }),
   }).catch(() => {});
-  let known = officeAI(C.getSettings());
+  const both = (s) => `${officeAI(s)} ${s.backupBrain || 'auto'}`;
+  let known = both(C.getSettings());
   fetch(url).then(r => (r.ok ? r.json() : null)).then(kept => {
     const model = (kept && typeof kept.model === 'string') ? kept.model : '';
-    if (known) { if (!model) keep(known); return; }
-    if (!model || /^(anthropic|google):/.test(model) || officeAI(C.getSettings())) return;
-    known = model;
-    C.setSettings(settingsForAI(model));
+    /* The backup is the office's too: the night shift reads it from there. */
+    const backup = (kept && typeof kept.backup === 'string') ? kept.backup : '';
+    const mine = C.getSettings();
+    const take = {};
+    if (backup && backup !== mine.backupBrain && both(mine) === known) take.backupBrain = backup;
+    if (model && !officeAI(mine) && !/^(anthropic|google):/.test(model)) Object.assign(take, settingsForAI(model));
+    if (Object.keys(take).length) { known = both({ ...mine, ...take }); C.setSettings(take); }
+    if (!model && officeAI(mine)) keep(C.getSettings());
   }).catch(() => {});
   return C.onSettingsChange(s => {
-    const now = officeAI(s);
-    if (now !== known) { known = now; keep(now); }
+    const now = both(s);
+    if (now !== known) { known = now; keep(s); }
   });
 }
 

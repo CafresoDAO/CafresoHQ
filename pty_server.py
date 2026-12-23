@@ -434,6 +434,11 @@ def _terminal_pty_ws(self):
     # without one, `clear`, colours and full-screen tools fail in the shell.
     if not agent_env.get('TERM'):
         agent_env['TERM'] = 'xterm-256color'
+    if cli == 'shell' and agent_env.get('CAFRESOHQ_DESKTOP'):
+        # The member's own shell. A `hermes` they type there is theirs and
+        # must find its own folder, not the desktop app's.
+        for _k in ('HERMES_HOME', 'HERMES_API_PORT', 'API_SERVER_KEY', 'API_SERVER_PORT', 'API_SERVER_ENABLED'):
+            agent_env.pop(_k, None)
     for _d in [r'C:\Program Files\Git\usr\bin',
                r'C:\Program Files\Git\bin',
                r'C:\Program Files\Git\mingw64\bin']:

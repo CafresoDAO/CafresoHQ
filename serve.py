@@ -491,8 +491,11 @@ _cafresohq_allowed_dirs = [d.strip() for d in
 # so every Terminal tab 400'd with "directory not found: /root/Documents" —
 # a path that doesn't exist, and isn't even readable, outside the Dockerfile.
 # Mirrors CAFRESOHQ_ALLOWED_DIRS's own local-mode default one directory up.
+# A bare Linux home has no Documents folder, so there it is the home itself.
+_home_documents = os.path.join(os.path.expanduser('~'), 'Documents')
 _cafresohq_terminal_cwd = os.environ.get('CAFRESOHQ_TERMINAL_CWD',
-                              os.path.join(os.path.expanduser('~'), 'Documents'))
+                              _home_documents if os.path.isdir(_home_documents)
+                              else os.path.expanduser('~'))
 
 def _within_allowed_dirs(p):
     """True iff resolved path `p` is inside one of _cafresohq_allowed_dirs.
@@ -1176,6 +1179,17 @@ def _night_agent_tools(agent_id):
     return None
 
 
+def _night_agent_model(agent_id):
+    """The brain a coworker was hired on, '' when it has none of its own."""
+    try:
+        with open(str(_hq_memory_dir / 'agents.json'), 'r', encoding='utf-8') as f:
+            roster = json.load(f)
+        return next((str(a.get('model') or '') for a in roster
+                     if isinstance(a, dict) and str(a.get('id', '')) == str(agent_id)), '')
+    except Exception:
+        return ''
+
+
 def _night_ctx(agent_tools=None, agent_id=''):
     import night_runner as _nr
     # A mission's own ctx outlives its dispatch by up to 4 hours (see
@@ -1191,7 +1205,8 @@ def _night_ctx(agent_tools=None, agent_id=''):
         _night_base_url[0] or ('http://127.0.0.1:%d' % PORT),
         api_key=CAFRESOHQ_API_KEY,
         agent_tools=agent_tools,
-        agent_tools_lookup=lookup)
+        agent_tools_lookup=lookup,
+        agent_model=_night_agent_model(agent_id) if agent_id else '')
 
 
 def _night_post_activity(run):
@@ -1466,16 +1481,13 @@ def _runs_busy():
     _LAST_ACTIVITY[0] = time.time()
 
 
-def _runs_ask(agent_id, messages, max_tokens):
+def _runs_ask(agent_id, messages, max_tokens, on_token=None):
+    """→ (text, tokens, note). The note is '' unless a backup brain answered."""
     import night_runner as _nr
     _runs_busy()
-    return _nr.llm_call(_runs_ctx(agent_id), messages, max_tokens=max_tokens)
-
-
-def _runs_ask_live(agent_id, messages, max_tokens, on_token):
-    import night_runner as _nr
-    _runs_busy()
-    return _nr.llm_call(_runs_ctx(agent_id), messages, max_tokens=max_tokens, on_token=on_token)
+    ctx = _runs_ctx(agent_id)
+    text, used = _nr.llm_call(ctx, messages, max_tokens=max_tokens, on_token=on_token)
+    return text, used, ctx.brain_note
 
 
 def _runs_finished(run):
@@ -1527,7 +1539,7 @@ _alerts = _phone.Alerts(_devices, os.environ.get('CAFRESOHQ_PUSH_URL', ''))
 import runs as _runs_mod
 _runs = _runs_mod.Engine(_runs_mod.Store(_hq_state_dir / 'runs'), _runs_system, _runs_ask,
                          _runs_find_tool, _runs_run_tool, check=_runs_check, error_text=_runs_error,
-                         ask_live=_runs_ask_live, on_finish=_runs_finished)
+                         ask_live=_runs_ask, on_finish=_runs_finished)
 try:
     _runs.reconcile()
 except Exception as _e:      # a bad run file must never stop the server booting
@@ -3287,6 +3299,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._agents_status()
         if self.path.split('?')[0] == '/agent/drivers':
             return self._agent_drivers()
+        if self.path.split('?')[0] == '/agent/backup':
+            return self._agent_backup()
         if self.path.split('?')[0] == '/agent/models':
             return self._agent_models()
         # `## 320.`: the whole /terminal family, gated ahead of dispatch for
@@ -3961,6 +3975,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             d['detect'] = detects[d['id']]
             out.append(d)
         return self._send_json(200, {'drivers': out})
+
+    def _agent_backup(self):
+        """GET /agent/backup?for=<model id>&choice=<auto|off|model id>
+        → {model, name}. Who answers when that brain does not ('' = nobody).
+        The rules are in drivers/brains.py."""
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        model = _drivers.brains.backup_for(
+            (q.get('for') or [''])[0], (q.get('choice') or ['auto'])[0],
+            shared=bool(os.environ.get('LMSTUDIO_BASE_URL', '').strip()))
+        return self._send_json(200, {'model': model, 'name': _drivers.brains.name_of(model) if model else ''})
 
     def _agent_models(self):
         """GET /agent/models?driver=<id> → {models, default}. [] means this

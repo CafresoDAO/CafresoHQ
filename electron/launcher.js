@@ -130,8 +130,53 @@ function systemPython() {
 // ─── Hermes ───────────────────────────────────────────────────────────────────
 const HERMES_PORT = Number(process.env.HERMES_API_PORT || 8642);
 
-function hermesHome() {
-  return process.env.HERMES_HOME || path.join(os.homedir(), '.hermes');
+/** The office's Hermes keeps its own folder. It used to work inside ~/.hermes,
+ * where a member who also runs Hermes keeps theirs: usually a different
+ * version, so two programs shared one database, one settings file and one set
+ * of keys, and whichever was newer rewrote them under the other. */
+function hermesHome(userData) {
+  return process.env.HERMES_HOME || path.join(userData, 'hermes');
+}
+
+const OFFICE_KEYS = ['OPENROUTER_API_KEY', 'GOOGLE_API_KEY', 'GROQ_API_KEY', 'CAFRESOHQ_OPENAI_KEY',
+  'CAFRESOHQ_ANTHROPIC_KEY', 'CAFRESOHQ_CUSTOM_URL', 'CAFRESOHQ_CUSTOM_KEY'];
+
+/** An office from before that change saved its connections in ~/.hermes. Bring
+ * those over once, so an update does not disconnect it: the keys this app
+ * saves, and which model it was on. Everything else there may belong to the
+ * member's own Hermes, and ~/.hermes itself is only read. A new office brings
+ * nothing: it was never told it may use those keys. */
+function adoptOldHermes({ home, before, old = path.join(os.homedir(), '.hermes') }) {
+  if (fs.existsSync(home)) return false;
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  if (!before || path.resolve(home) === path.resolve(old)) return false;
+  const read = name => { try { return fs.readFileSync(path.join(old, name), 'utf8'); } catch (_) { return ''; } };
+  const keys = read('.env').split(/\r?\n/).filter(l => OFFICE_KEYS.some(k => l.startsWith(k + '=')));
+  if (keys.length) fs.writeFileSync(path.join(home, '.env'), keys.join('\n') + '\n', { mode: 0o600 });
+  const model = /^model:[ \t]*\r?\n(?:[ \t]+.*(?:\r?\n|$))+/m.exec(read('config.yaml'));
+  // docker/hermes-bootstrap.py builds the new settings file around this.
+  if (model) fs.writeFileSync(path.join(home, 'model.yaml'), model[0].trimEnd() + '\n', { mode: 0o600 });
+  return keys.length > 0 || !!model;
+}
+
+/** Does the gateway on this port open to our key? */
+function answersKey(port, key) {
+  return new Promise(resolve => {
+    const req = http.get({ host: '127.0.0.1', port, path: '/v1/models', timeout: 3000,
+      headers: { Authorization: `Bearer ${key}` } }, res => { res.resume(); resolve(res.statusCode === 200); });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve(false));
+  });
+}
+
+/** Hermes's usual port, unless the member's own Hermes is on it: that one
+ * has another key, so the office would be turned away. Then the next free. */
+async function findHermesPort(key, { from = HERMES_PORT, taken = canConnect, ours = answersKey } = {}) {
+  if (process.env.HERMES_API_PORT || process.env.HERMES_HOME) return from;
+  for (let port = from; port < from + 10; port++) {
+    if (!(await taken(port)) || await ours(port, key)) return port;
+  }
+  return from;
 }
 
 function canConnect(port, host = '127.0.0.1', timeoutMs = 800) {
@@ -148,7 +193,7 @@ function canConnect(port, host = '127.0.0.1', timeoutMs = 800) {
  * HERMES_HOME/.env when Hermes has one; otherwise make a fresh random one on
  * this machine for the bootstrap to write there. It only ever guards a
  * loopback port; it is not a provider key and never leaves the machine. */
-function hermesServerKey(home = hermesHome()) {
+function hermesServerKey(home) {
   try {
     const m = /^API_SERVER_KEY\s*=\s*([^\r\n]+)/m.exec(fs.readFileSync(path.join(home, '.env'), 'utf8'));
     if (m && m[1].trim()) return m[1].trim();
@@ -369,6 +414,8 @@ module.exports = {
   bundledPython,
   systemPython,
   hermesHome,
+  adoptOldHermes,
+  findHermesPort,
   hermesServerKey,
   resolveOnPath,
   canConnect,
