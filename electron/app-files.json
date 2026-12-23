@@ -18,6 +18,7 @@
     "phone.py",
     "workbench.py",
     "wrist.py",
+    "hermes_import.py",
     "ic_agent.py",
     "market_worker.py",
     "claude_approval_hook.py",

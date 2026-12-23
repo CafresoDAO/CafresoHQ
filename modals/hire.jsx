@@ -6,6 +6,7 @@ import { Modal, ModelPicker, loadTemplates, saveTemplates } from './base.jsx';
 import { visibleToolsCatalog } from './settings.jsx';
 import { AgentSignin, useAgentSignin } from '../ui/signin.jsx';
 import { ConnectAI, aiName, settingsForAI, tryAI } from '../ui/connect.jsx';
+import { HermesOffer } from './hermes-import.jsx';
 const { useState: useStateM, useEffect: useEffectM, useRef: useRefM } = React;
 
 /* Every tile on the job-postings board was a bare <div onClick>: reachable
@@ -862,6 +863,8 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
       footer={footer}
     >
           {showBoard ? (
+            <>
+            <HermesOffer agents={currentAgents} />
             <div className="hire-board">
               {driverList === null && (
                 <div className="frontdesk-head" style={{gridColumn: '1 / -1'}}>
@@ -1010,6 +1013,7 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
                 </div>
               )}
             </div>
+            </>
           ) : (
           <div className="form-grid">
             <div className="form-row">
@@ -1161,4 +1165,4 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
    ACCOUNT replaces SYSTEM as the "is my HQ
    healthy" surface, in plan-and-usage language instead of gateway jargon. */
 
-export { HireModal };
+export { HireModal, candidateReady, realModel };

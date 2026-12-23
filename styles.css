@@ -6588,6 +6588,19 @@ body.night .welcome-crew-card { background: #312842; }
 .connect-dot.ok { background: var(--accent-leaf); }
 .connect-change { padding: 4px 2px; border: 0; background: none; font: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 
+/* ── Import from Hermes (modals/hermes-import.jsx) ───── */
+.hermes-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 4px 12px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 10px; font-family: 'Inter'; font-size: 13px; line-height: 1.5; color: var(--ink); }
+.hermes-offer > span { flex: 1 1 200px; }
+.hermes-import { font-family: 'Inter'; font-size: 14px; line-height: 1.5; color: var(--ink); }
+.hermes-import p { margin: 0 0 10px; }
+.hermes-import ul { list-style: none; margin: 0 0 14px; padding: 0; }
+.hermes-import li { margin-bottom: 8px; border: 1px solid var(--rule); border-radius: 10px; }
+.hermes-import label { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 10px 12px; cursor: pointer; }
+.hermes-import input { width: 18px; height: 18px; margin: 2px 0 0; flex: none; }
+.hermes-import small { display: block; font-size: 13px; color: var(--ink-2); }
+.hermes-import .hermes-stays { margin-bottom: 6px; font-size: 13px; color: var(--ink-2); }
+.hermes-import .hermes-bad { color: var(--accent-rose, #c44); }
+
 /* ── Connect an AI (ui/connect.jsx): the step before the starter crew ───── */
 .connect-opt { border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); margin-bottom: 10px; }
 .connect-opt.is-open { border-color: var(--ink); }

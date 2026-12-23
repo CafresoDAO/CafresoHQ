@@ -3269,7 +3269,9 @@ async function toolsForAgent(agent, { peers = [], askDepth = 0 } = {}) {
       run: async (rel, ctx) => {
         try {
           const text = await CafresoHQClient.vaultRead(scope(rel));
-          return text.length > 4000 ? text.slice(0, 4000) + '\n\n…(truncated)' : text;
+          // Half a skill is worse than none: its last steps are the ones that check the work.
+          const cap = String(rel || '').endsWith('SKILL.md') ? 16000 : 4000;
+          return text.length > cap ? text.slice(0, cap) + '\n\n…(truncated)' : text;
         } catch (e) {
           if (String(e.message || '').includes('404') || String(e.message || '').toLowerCase().includes('not found')) {
             // Same two-reader problem as memory_list above.

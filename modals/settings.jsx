@@ -1,4 +1,5 @@
 import { CafresoHQChain, CafresoHQClient } from '../claude-client.jsx';
+import { HermesOffer } from './hermes-import.jsx';
 import { HQ } from '../hq-runtime.jsx';
 import { Sprite } from '../sprites.jsx';
 import { Modal, ModelPicker } from './base.jsx';
@@ -1324,6 +1325,7 @@ function SettingsModal({ open, onClose, agents, onDismiss, onUpdateAgent, scanli
               <div className="cb-panel">
                 <h4>AGENTS</h4>
                 <div className="stack">
+                  <HermesOffer agents={agents} />
                   {agents.length === 0 && <div className="muted">No coworkers hired.</div>}
                   {agents.map(a => (
                     <div key={a.id} className={`row`} style={{
