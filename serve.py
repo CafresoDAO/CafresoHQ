@@ -1627,6 +1627,7 @@ def _new_approval(payload: dict) -> dict:
         'decision': None,           # 'allow' | 'deny' | None
         'reason': '',
         'event': threading.Event(),
+        'ttl': payload.get('ttl') or _APPROVAL_TTL_SEC,
     }
     with _approvals_lock:
         _approvals_pending[aid] = entry
@@ -1642,7 +1643,7 @@ def _gc_approvals():
         gone = {k for k, e in _approvals_pending.items()
                 if e['decision'] is None and now - e.get('lastPoll', now) > 90}
         stale = [k for k, e in _approvals_pending.items()
-                 if k in gone or (e['decision'] is None and now - e['ts'] > _APPROVAL_TTL_SEC)]
+                 if k in gone or (e['decision'] is None and now - e['ts'] > e.get('ttl', _APPROVAL_TTL_SEC))]
         for k in stale:
             e = _approvals_pending.pop(k, None)
             if e:
@@ -4353,6 +4354,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
           GET  /runs/<id>            also { partial }: words still arriving
           GET  /runs/<id>/changes    { files: [{path, status, diff}], undone }
           POST /runs/<id>/undo       { restored, kept }
+          GET  /runs/sandbox         { on, canTurnOn, canTurnOff, reach }: what holds
+                                     a command here
+          POST /runs/sandbox         { on } -> the same. Windows asks the person
+                                     for an administrator's yes, and this waits.
         """
         url = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(url.query)
@@ -4367,6 +4372,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if method == 'GET' and not parts:
             return self._send_json(200, {'runs': _runs.list(num('limit', 50)),
                                          'running': _runs.running() + _bench.running()})
+        if parts == ['sandbox']:
+            if method == 'GET':
+                return self._send_json(200, _workbench.sandbox())
+            if isinstance(self, PhoneHandler):
+                return self._send_json(403, {'error': 'Do this on the computer itself. It asks for your yes there.'})
+            if not self._rebind_host_gate():
+                return
+            try:
+                length = int(self.headers.get('content-length', 0) or 0)
+                on = json.loads(self.rfile.read(length).decode('utf-8'))['on'] is True
+            except Exception:
+                return self._send_json(400, {'error': 'bad json'})
+            code, body = _workbench.set_sandbox(on)
+            return self._send_json(code, body)
         if method == 'GET' and len(parts) == 1:
             try:
                 return self._send_json(200, dict(_runs.get(parts[0], num('after', -1)),
@@ -8189,7 +8208,8 @@ class PhoneHandler(Handler):
             self._send_json(403, {'error': 'not allowed'})
             return False
         try:
-            too_big = int(self.headers.get('content-length', 0) or 0) > _phone.BODY_MAX
+            # Below zero would mean "read until I hang up", from someone with no key.
+            too_big = not 0 <= int(self.headers.get('content-length', 0) or 0) <= _phone.BODY_MAX
         except ValueError:
             too_big = True
         if too_big:
@@ -8619,4 +8639,16 @@ if __name__ == '__main__':
         if _os_tools:
             print('  /os/*              COMPUTER TOOLS · '
                   + (_os_tools.problem() and f'off: {_os_tools.problem()}' or 'on, in the sandbox'))
-        httpd.serve_forever()
+        # Quitting is not the end of a Home job: its programs are ended here, and
+        # the next office picks it up. A signal lands on this thread, inside
+        # serve_forever.
+        def _asked_to_leave(*_a):
+            raise SystemExit(0)
+        signal.signal(signal.SIGTERM, _asked_to_leave)
+        _bench.recover()
+        try:
+            httpd.serve_forever()
+        except (SystemExit, KeyboardInterrupt):
+            _bench.shutdown()
+            sys.stdout.flush()
+            os._exit(0)      # as before: no waiting on whatever else was going

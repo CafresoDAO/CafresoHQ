@@ -9,6 +9,7 @@ import { isDevMode, setDevMode } from '../ui/primitives.jsx';
 import { AgentSignin, useAgentSignin } from '../ui/signin.jsx';
 /* And the install, for a row that says not found / will not start (#436). */
 import { AgentInstall, useAgentInstall } from '../ui/install.jsx';
+import { SandboxPanel } from '../ui/sandbox.jsx';
 import { aiName, officeAI, settingsForAI, tryAI } from '../ui/connect.jsx';
 /* cleanCause, NOT snagCause. Every sentence in snagCause's table names a
    BRAIN, and nothing on this screen is one: the probe below asks the
@@ -2059,6 +2060,7 @@ function AccountTab({ usageTokens = 0 }) {
         {note && <div className="hint" style={{marginTop:8}}>{note}</div>}
       </div>
       {health && !managed && <PhonePanel />}
+      {health && !managed && <SandboxPanel />}
       <div className="cb-panel">
         <h4>OFFICE BACKUP</h4>
         <div className="row-knob">
