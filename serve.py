@@ -1723,6 +1723,7 @@ def _new_approval(payload: dict) -> dict:
         'decision': None,           # 'allow' | 'deny' | None
         'reason': '',
         'event': threading.Event(),
+        'ttl': payload.get('ttl') or _APPROVAL_TTL_SEC,
     }
     with _approvals_lock:
         _approvals_pending[aid] = entry
@@ -1738,7 +1739,7 @@ def _gc_approvals():
         gone = {k for k, e in _approvals_pending.items()
                 if e['decision'] is None and now - e.get('lastPoll', now) > 90}
         stale = [k for k, e in _approvals_pending.items()
-                 if k in gone or (e['decision'] is None and now - e['ts'] > _APPROVAL_TTL_SEC)]
+                 if k in gone or (e['decision'] is None and now - e['ts'] > e.get('ttl', _APPROVAL_TTL_SEC))]
         for k in stale:
             e = _approvals_pending.pop(k, None)
             if e:
@@ -8777,4 +8778,17 @@ if __name__ == '__main__':
         if _os_tools:
             print('  /os/*              COMPUTER TOOLS · '
                   + (_os_tools.problem() and f'off: {_os_tools.problem()}' or 'on, in the sandbox'))
-        httpd.serve_forever()
+        # Quitting is not the end of a Home job: its programs are ended here, and
+        # the next office picks it up. A signal lands on this thread, inside
+        # serve_forever.
+        def _asked_to_leave(*_a):
+            raise SystemExit(0)
+        signal.signal(signal.SIGTERM, _asked_to_leave)
+        _bench.recover()
+        try:
+            httpd.serve_forever()
+        except (SystemExit, KeyboardInterrupt):
+            _bench.shutdown()
+            _kit.close()         # os._exit runs no atexit
+            sys.stdout.flush()
+            os._exit(0)      # as before: no waiting on whatever else was going

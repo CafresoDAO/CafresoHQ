@@ -16,7 +16,8 @@ person gets:
   · "always" is for the tool as it was: if it changes, it asks again;
   · its secrets are never sent back, and its program never sees the office's;
   · Claude Code gets all of it through os_mcp.py, and Chat by a marker;
-  · a job that may only look can change none of it.
+  · a job that may only look can change none of it;
+  · a job taken up after a crash is still the same coworker's.
 """
 import http.server
 import json
@@ -202,8 +203,17 @@ def main():
                CAFRESOHQ_MEMORY_DIR=str(memory), CAFRESOHQ_ALLOWED_DIRS=str(work), CAFRESOHQ_OLLAMA_URL='http://127.0.0.1:%d/v1' % mport,
                CAFRESOHQ_CLAUDE_BIN=str(claude), FAKE_API_KEY='do-not-pass-on')
     log = open(str(tmp / 'log'), 'w')
-    srv = subprocess.Popen([sys.executable, str(ROOT / 'serve.py')], cwd=str(ROOT), env=env, stdout=log, stderr=log)
     base = 'http://127.0.0.1:%d' % port
+
+    def office():
+        p = subprocess.Popen([sys.executable, str(ROOT / 'serve.py')], cwd=str(ROOT), env=env, stdout=log, stderr=log)
+        for _ in range(100):
+            try:
+                http_('/health')
+                break
+            except OSError:
+                time.sleep(0.1)
+        return p
 
     def http_(path, body=None):
         req = urllib.request.Request(base + path, data=None if body is None else json.dumps(body).encode(),
@@ -245,13 +255,8 @@ def main():
     def offered():
         return [t['function']['name'] for t in ASKED[0].get('tools', [])]
 
+    srv = office()
     try:
-        for _ in range(100):
-            try:
-                http_('/health')
-                break
-            except OSError:
-                time.sleep(0.1)
         (memory / 'agents.json').write_text(json.dumps([{'id': 'a1', 'name': 'Mara'}, {'id': 'a2', 'name': 'Bo'}]))
 
         print('memory')
@@ -379,6 +384,26 @@ def main():
         check('it has the connectors, and a yes happens', 'post__look_up' in heard['tools'] and 'Claude' in sent.read_text(), heard)
         check('only our server is allowed, and by name', 'mcp__cafreso-office' in heard['argv'][heard['argv'].index('--allowed-tools') + 1], heard['argv'])
         check('no key is on its command line', 'tok-very' not in ' '.join(heard['argv']) and 'letmein' not in ' '.join(heard['argv']))
+
+        print('the office dies while a coworker works')
+        rid = job([[('post__look_up', {'word': 'first'})], 'HANG'])
+        wait(rid, lambda r: len(ASKED) == 2)
+        SCRIPT[:] = [[('post__look_up', {'word': 'second'})], 'Finished.']
+        srv.kill()
+        srv.wait(10)
+        ASKED[:] = []
+        srv = office()
+        r = wait(rid)
+        check('the job goes on as the same coworker', r['run']['status'] == 'done' and 'day first' in told()
+              and 'post__look_up' in offered() and 'second' in results(r)[-1], r)
+        started = subprocess.run(['pgrep', '-f', str(prog)], capture_output=True, text=True).stdout.split() if shutil.which('pgrep') else []
+        check('its connector is started again', bool(started) or not shutil.which('pgrep'))
+        srv.terminate()
+        srv.wait(10)
+        time.sleep(0.5)
+        left = subprocess.run(['pgrep', '-f', str(prog)], capture_output=True, text=True).stdout.split() if started else []
+        check('an office that closes leaves no connector running', not left, left)
+        srv = office()
 
         print('the person tidies up')
         http_('/kit/connector', {'do': 'remove', 'id': 'post'})
