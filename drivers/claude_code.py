@@ -27,6 +27,28 @@ _ALL_TOOLS = ('Bash,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch,'
 # What the CLI can touch this machine with by itself.
 _OWN_HANDS = 'Bash,BashOutput,KillShell,Read,Glob,Grep,Edit,Write,MultiEdit,NotebookEdit,Task,Agent'
 
+# Pre-approving one of these by name approves it for the whole disk, sign-ins
+# and keys included. So they are never pre-approved: the permission mode lets
+# them work in the task's own folders, and the CLI refuses them anywhere else.
+_FILE_TOOLS = ('Read', 'Glob', 'Grep', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit')
+_CHANGES = ('Bash', 'Edit', 'Write', 'NotebookEdit')
+_NOTES_MAX = 40000
+
+
+def _folder_notes(cwd):
+    """The folder's CLAUDE.md, which --setting-sources user leaves out."""
+    p = pathlib.Path(cwd or '.') / 'CLAUDE.md'
+    try:
+        # Not through a link: it could name any file on the disk.
+        if p.is_symlink() or not p.is_file():
+            return ''
+        with open(str(p), encoding='utf-8', errors='replace') as f:
+            text = f.read(_NOTES_MAX).strip()
+    except OSError:
+        return ''
+    return 'Notes this folder keeps for you, from its CLAUDE.md:\n' + text if text else ''
+
+
 # Git Bash locations prepended to PATH on Windows so the CLI's Bash tool can
 # find bash.exe (without this it exits 255, "cannot find the path specified").
 _GIT_BASH_DIRS = (r'C:\Program Files\Git\usr\bin',
@@ -175,7 +197,10 @@ class ClaudeCodeDriver(Driver):
         cmd = [bin_, '--print',
                '--output-format', 'stream-json',
                '--verbose',
-               '--input-format', 'text']
+               '--input-format', 'text',
+               # A folder can carry its own Claude settings, and with --print
+               # their hooks run with nobody asked. Only the person's own count.
+               '--setting-sources', 'user']
         kit = task.get('kit')
         ours = {**({'cafreso-computer': computer} if computer else {}), **({'cafreso-office': kit} if kit else {})}
         if ours:
@@ -187,12 +212,15 @@ class ClaudeCodeDriver(Driver):
                                                  *(t for t in tools if t.startswith('Web'))]),
                     '--disallowed-tools', _OWN_HANDS]
         elif tools:
-            cmd += ['--allowed-tools', ','.join([*tools, *kits])]
+            edits = any(t in tools for t in ('Edit', 'Write', 'MultiEdit', 'NotebookEdit'))
+            cmd += ['--permission-mode', 'acceptEdits' if edits else 'default']
+            free = [*(t for t in tools if t not in _FILE_TOOLS), *kits]
+            if free:
+                cmd += ['--allowed-tools', ','.join(free)]
             # The member's own Claude settings may allow more than this task does.
-            if task.get('readOnly') is not None:
-                extra = [t for t in _ALL_TOOLS.split(',') if t not in tools and t in ('Bash', 'Edit', 'Write', 'NotebookEdit')]
-                if extra:
-                    cmd += ['--disallowed-tools', ','.join(extra)]
+            extra = [t for t in _CHANGES if t not in tools]
+            if extra:
+                cmd += ['--disallowed-tools', ','.join(extra)]
             for d in (task.get('addDirs') or []):
                 cmd += ['--add-dir', d]
         else:
@@ -200,7 +228,7 @@ class ClaudeCodeDriver(Driver):
         model = (task.get('model') or '').strip()
         if model:
             cmd += ['--model', model]
-        system = (task.get('system') or '').strip()
+        system = '\n\n'.join(t for t in ((task.get('system') or '').strip(), _folder_notes(task.get('cwd'))) if t)
         if system:
             cmd += ['--append-system-prompt', system]
 

@@ -46,6 +46,7 @@ HOME = 'Home'                        # who a Home job with no coworker is
 CORE_MAX = 4000                      # characters always in the prompt
 NOTE_MAX, SKILL_MAX = 60000, 40000
 SKILLS_SHOWN = 40
+SHOWN_MAX = 20000                    # characters of a question the person is shown
 CONNECTOR_TOOLS_MAX = 12000          # characters of tool descriptions before they are looked up instead
 IDLE_S = 15 * 60
 _NAME = re.compile(r'^[a-z0-9]+(-[a-z0-9]+)*$')
@@ -681,8 +682,11 @@ class Kit(object):
         if not plan.ask:
             text, failed = self._run(plan, agent, name, 'automatic')
             return {'ok': True, 'failed': failed, 'result': text}
+        shown = plan.shown
+        if len(shown) > SHOWN_MAX:      # never a yes to something out of sight without saying so
+            shown = shown[:SHOWN_MAX] + '\n… %d more characters are not shown here. Say no to see it in smaller pieces.' % (len(shown) - SHOWN_MAX)
         entry = self._submit({'tool': 'Skills and tools', 'agent': self.who(agent)['name'], 'cwd': cwd,
-                              'summary': plan.ask, 'input': {'details': plan.shown[:20000]}})
+                              'summary': plan.ask, 'input': {'details': shown}})
         entry['lastPoll'] = time.time()
         with self._lock:
             now = time.time()
