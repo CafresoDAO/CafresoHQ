@@ -1083,6 +1083,9 @@ class Bench(object):
                 end['error'] = 'The office closed during this job, and its folder is not there any more.'
             elif not readable or gap > RESUME_WITHIN_S:
                 end['error'] = 'The office was closed during this job, so it stopped part-way. Carry on when you are ready.'
+            elif first.get('helperOf'):
+                # Whoever asked for it was waiting in the office that died, and asks again.
+                end['error'] = 'The office restarted, so this helper stopped. The job that asked for it can ask again.'
             elif record.doc['resumes'] >= RESUME_MAX:
                 end['error'] = 'The office kept closing during this job, so it was not started again by itself.'
             elif drv is None:

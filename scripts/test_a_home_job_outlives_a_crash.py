@@ -376,6 +376,17 @@ def leaving(p):
     p.open()
     check('a stopped job stays stopped', p.wait(rid)['run']['status'] == 'cancelled' and not ASKED)
 
+    print('a helper another job was waiting on')
+    rid = p.job(p.folder(), ['HANG'], access='look')
+    until(lambda: bool(ASKED))
+    p.crash()
+    log = p.state / 'runs' / (rid + '.jsonl')
+    log.write_text(log.read_text().replace('"work": true', '"work": true, "helperOf": "run_0"', 1))
+    ASKED[:] = []
+    p.open()
+    r = p.wait(rid)
+    check('is closed, not started again with nobody to tell', r['run']['status'] == 'interrupted' and not ASKED, r)
+
     print('a job that takes the office down each time')
     d = p.folder()
     rid = p.job(d, [EDIT, 'HANG'])
