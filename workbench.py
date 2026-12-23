@@ -58,6 +58,7 @@ import time
 
 import job_state
 import os_sandbox
+import os_sandbox_win
 import runs
 from drivers.base import DriverError
 from drivers.local_http import ToolsUnsupported, hang_up
@@ -648,7 +649,9 @@ _SEATBELT = '/usr/bin/sandbox-exec'      # what macOS keeps its own programs in
 
 
 def cage():
-    """Which sandbox this machine has for a command: 'linux', 'mac' or ''."""
+    """Which sandbox this machine has for a command: 'linux', 'mac', 'windows' or ''."""
+    if sys.platform == 'win32':
+        return 'windows' if os_sandbox_win.ready() else ''
     if sys.platform == 'darwin':
         return 'mac' if os.path.exists(_SEATBELT) else ''
     return '' if os_sandbox.problem() else 'linux'
@@ -660,7 +663,31 @@ def command_reach():
     if not kind:
         return 'It runs with your own access, so it can open or change anything you can.'
     return ('It runs in a sandbox: it can change this job\'s folder, and cannot open your other files. '
-            + ('It can reach public websites.' if kind == 'mac' or os_sandbox.can_go_online() else 'It has no internet.'))
+            + ('It can reach public websites.' if kind != 'linux' or os_sandbox.can_go_online() else 'It has no internet.'))
+
+
+_setting_up = threading.Lock()
+
+
+def sandbox():
+    """For the screen: whether commands are held, and whether they could be."""
+    kind = cage()
+    return {'on': bool(kind), 'canTurnOn': not kind and os_sandbox_win.supported(),
+            'canTurnOff': kind == 'windows', 'reach': command_reach()}
+
+
+def set_sandbox(on):
+    """→ (HTTP code, body). Waits while Windows asks the person."""
+    if not _setting_up.acquire(blocking=False):
+        return 409, {'error': 'Windows is already asking. Look for its question on your screen.'}
+    try:
+        if on != (cage() == 'windows'):
+            (os_sandbox_win.set_up if on else os_sandbox_win.remove)()
+        return 200, sandbox()
+    except (os_sandbox_win.SandboxError, OSError) as e:
+        return 502, {'error': 'That did not work: %s.' % e}
+    finally:
+        _setting_up.release()
 
 
 def run_shell(cmd, cwd, secs, stop, own_home, record=None):
@@ -692,15 +719,19 @@ def _run_caged(kind, cmd, cwd, secs, stop, env, own_home, record=None):
     reads = [home / d for d in _HOME_TOOLS]
     for d in map(pathlib.Path, env.get('PATH', '').split(os.pathsep)):
         # A tool folder somewhere unusual, and the lib beside it. Never the
-        # home folder itself, and never what is above it.
-        if d.is_absolute() and d != home and d not in home.parents:
+        # home folder itself, what is above it, or a whole drive.
+        if d.is_absolute() and d != home and d not in home.parents and d != d.parent:
             reads += [d] + ([d.parent / 'lib'] if d.name == 'bin' and d.parent != home else [])
-    own_home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # On Windows 0o700 would shut out the person too, for what the account makes
+    # in it; there the folders above already keep other accounts out.
+    own_home.mkdir(parents=True, exist_ok=True, mode=0o777 if kind == 'windows' else 0o700)
     if (home / '.gitconfig').is_file():
         env.setdefault('GIT_CONFIG_GLOBAL', str(home / '.gitconfig'))
     if (home / '.rustup').is_dir():
         env.setdefault('RUSTUP_HOME', str(home / '.rustup'))
     env['HOME'] = str(own_home)
+    if kind == 'windows':
+        return _run_as_guest(cmd, cwd, reads, own_home, secs, stop, env)
     argv, limit = ['/bin/sh', '-c', cmd], OUTPUT_MAX * 4
 
     def run(port=None):
@@ -761,6 +792,34 @@ def _run_seatbelt(argv, cwd, reads, own_home, port, secs, stop, env, record=None
             'reads': paths([*_MAC_SYSTEM, *reads]), 'writes': paths([cwd, own_home, tmp]),
             'net': '(allow network-outbound (remote ip "localhost:%d"))' % port if port else ''}
         return _run_open([_SEATBELT, '-p', rules, *argv], cwd, secs, stop, env, shell=False, record=record)
+
+
+def _run_as_guest(cmd, cwd, reads, own_home, secs, stop, env):
+    own_home = own_home.resolve()
+    for key, sub in (('USERPROFILE', '.'), ('APPDATA', 'AppData/Roaming'), ('LOCALAPPDATA', 'AppData/Local'),
+                     ('TEMP', 'AppData/Local/Temp'), ('TMP', 'AppData/Local/Temp')):
+        (own_home / sub).mkdir(parents=True, exist_ok=True)
+        env[key] = str(own_home / sub)
+    env['HOMEDRIVE'], env['HOMEPATH'] = os.path.splitdrive(str(own_home))
+    # The folder is the person's, not the account's, which git takes as a warning.
+    # And Windows' own secure connections refuse a limited program: git has another kind.
+    env.update(GIT_CONFIG_COUNT='2', GIT_CONFIG_KEY_0='safe.directory', GIT_CONFIG_VALUE_0='*',
+               GIT_CONFIG_KEY_1='http.sslBackend', GIT_CONFIG_VALUE_1='openssl', GCM_INTERACTIVE='never',
+               NPM_CONFIG_CACHE=str(own_home / 'AppData/Local/npm-cache'))
+    shell = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'cmd.exe')
+    spec = {'line': '"%s" /d /s /c "%s"' % (shell, cmd), 'cwd': cwd, 'home': str(own_home), 'env': env,
+            'reads': [str(p) for p in reads]}
+    with tempfile.TemporaryDirectory(prefix='cafreso-') as tmp:
+        path = os.path.join(tmp, 'job.json')
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(spec, f)
+        out = _run_open(os_sandbox_win.argv(path), cwd, secs, stop, dict(os.environ), shell=False)
+    if out[1] == os_sandbox_win.FAILED:
+        raise Refused('The sandbox could not start, so the command was not run: %s.' % out[2])
+    if 'No credentials are available in the security package' in out[2]:
+        out = (*out[:2], out[2] + "\n(Windows' own secure connections do not work in this sandbox, so its curl and "
+               "PowerShell cannot open https addresses. Node, npm, Python and git can.)", out[3])
+    return out
 
 
 _TOO_LONG = 'stopped after %d seconds without finishing'

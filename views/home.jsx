@@ -9,6 +9,7 @@ import { k, useStored } from '../app/storage.jsx';
 import { CafresoHQClient } from '../claude-client.jsx';
 import { ConnectAI, settingsForAI } from '../ui/connect.jsx';
 import { useAgentSignin } from '../ui/signin.jsx';
+import { TurnOnSandbox } from '../ui/sandbox.jsx';
 import { Modal } from '../modals/base.jsx';
 import { renderMarkdown } from './ide.jsx';
 
@@ -333,6 +334,7 @@ function Steps({ steps }) {
 
 function Ask({ ev, onAnswer }) {
   const [busy, setBusy] = useState(false), [why, setWhy] = useState(''), [err, setErr] = useState('');
+  const [reach, setReach] = useState(ev.reach);
   const say = async (decision) => {
     setBusy(true); setErr('');
     try { await api('/approvals/external/decide', { id: ev.id, decision, reason: decision === 'deny' ? why.trim() : '' }); onAnswer(); }
@@ -343,7 +345,8 @@ function Ask({ ev, onAnswer }) {
     <div className="hm-ask" role="group" aria-label="Needs your yes">
       <b>{cmd ? 'Run this command?' : `${/^@@ -0,0 /.test(ev.detail) ? 'Create' : 'Change'} ${ev.arg}?`}</b>
       {cmd ? <pre className="hm-cmd">{ev.detail}</pre> : <DiffText text={ev.detail} />}
-      {cmd && <p className="hm-dim">{ev.reach} A yes also covers this exact command again in this job.</p>}
+      {cmd && <p className="hm-dim">{reach} A yes also covers this exact command again in this job.</p>}
+      {cmd && <TurnOnSandbox onChange={s => setReach(s.reach)} />}
       <div className="hm-row">
         <button type="button" className="hm-btn primary" disabled={busy} onClick={() => say('allow')}>Yes, do it</button>
         <button type="button" className="hm-btn" disabled={busy} onClick={() => say('deny')}>No</button>
