@@ -125,7 +125,7 @@ class OpenAICompatDriver(Driver):
         # Google spells its ids "models/gemini-…" in the list and without the
         # prefix everywhere else.
         ids = [i[7:] if i.startswith('models/') else i for i in ids]
-        return [i for i in ids if not _NOT_CHAT.search(i)][:600]
+        return self._best_first([i for i in ids if not _NOT_CHAT.search(i)][:600])
 
     def detect(self, probe_version=False):
         base = self.base_url()
@@ -147,6 +147,8 @@ class OpenAICompatDriver(Driver):
                         models = self._model_ids(r)
             except Exception:
                 reachable = False
+            if models:
+                models = self._best_first(models)
         return {'installed': bool(base), 'authenticated': bool(key) if needs_key else True,
                 'auth': 'api-key' if key else ('' if needs_key else 'local-daemon'),
                 'version': 'reachable' if reachable else '', 'detail': base,
@@ -162,6 +164,11 @@ class OpenAICompatDriver(Driver):
             return [i for i in ids if 'embed' not in i.lower()][:50]
         except Exception:
             return None
+
+    def _best_first(self, ids):
+        """The order to offer models in. The first is the one a new office
+        tries, so a backend that knows better than its own list says so."""
+        return ids
 
     def configure(self, settings):
         # Base URLs and keys are env/operator-configured; nothing runtime-
@@ -584,6 +591,21 @@ class LMStudioDriver(OpenAICompatDriver):
 
     def api_key(self):
         return self._key_override or os.environ.get('LMSTUDIO_API_KEY', '').strip()
+
+    def _best_first(self, ids):
+        """/v1/models names every model on the disk, in no useful order, so the
+        first could be one this computer cannot even load. LM Studio's own list
+        says which are in memory: those lead, and the ones that cannot chat go."""
+        url = re.sub(r'/v\d+$', '', self.base_url()) + '/api/v0/models'
+        try:
+            req = urllib.request.Request(url, headers=self._headers(json_body=False))
+            with urllib.request.urlopen(req, timeout=2) as r:
+                rows = json.loads(r.read(1 << 20).decode('utf-8', 'replace')).get('data')
+            info = {m['id']: m for m in (rows or []) if isinstance(m, dict) and m.get('id')}
+        except Exception:
+            return ids      # an older LM Studio, or something else on that port
+        ids = [i for i in ids if (info.get(i) or {}).get('type') not in ('embeddings', 'embedding')]
+        return sorted(ids, key=lambda i: (info.get(i) or {}).get('state') != 'loaded')
 
 
 class OllamaDriver(OpenAICompatDriver):

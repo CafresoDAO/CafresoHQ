@@ -40,18 +40,24 @@ export function trialFailure(raw, model) {
   }
   if (/no LLM provider|no api key/i.test(t)) return `${who} has no AI model connected yet.`;
   if (/\b(402|429)\b|rate.?limit|allowance|too many requests|quota|credit/i.test(t)) return `${who} is busy or over its limit right now. Try again in a minute, or pick another option.`;
-  if (/requires more system memory|out of memory/i.test(t)) return 'That model is too big for this computer. Download a smaller one and try again.';
+  if (/requires more system memory|out of memory|insufficient system resources/i.test(t)) return 'That model is too big for this computer. Pick or download a smaller one and try again.';
+  if (/failed to load|error loading model/i.test(t)) return `${who} could not load that model. Pick another one, or load it in ${who} first.`;
   if (/^openrouter:/.test(model) && /no such model|no endpoints|data policy/i.test(t)) return 'OpenRouter has no free model open to this account. In its Settings, under Privacy, allow free models, then try again.';
   if (/no such model|model.{0,40}(not found|does not exist|not supported)|no models?\b/i.test(t)) return `${who} is running, but it has no model it can use. Download one in ${who}, then try again.`;
+  if (/^lmstudio:/.test(model)) return 'LM Studio did not answer. Check its server is still on, or pick another model.';
+  if (/^ollama:/.test(model)) return 'Ollama did not answer. Check it is open, or pick another model.';
   return `${who} did not answer. Check it is open and signed in, then try again.`;
 }
 
 /* Text a backend sends INSTEAD of an answer, over a stream that ends well. */
 const NOT_AN_ANSWER = /^\s*⚠|no LLM provider configured|API call failed|^\s*error\b/i;
 
+/* On this computer: the first question also waits for the model to load. */
+const LOCAL = /^(ollama|lmstudio):/;
+
 /* Ask one tiny question down the same road a real message takes.
    → {ok, reason, badKey}. `waitMs` keeps asking while a service is still starting. */
-export async function tryAI(model, { waitMs = 0, timeoutMs = 90000 } = {}) {
+export async function tryAI(model, { waitMs = 0, timeoutMs = LOCAL.test(model) ? 240000 : 90000 } = {}) {
   const until = Date.now() + waitMs;
   for (;;) {
     let text = '', failed = '';
@@ -82,9 +88,24 @@ export function settingsForAI(model) {
   const base = { ceoModel: 'inherit' };
   if (provider === 'ollama') return { ...base, provider, ollamaModel: name };
   if (provider === 'lmstudio') return { ...base, provider, lmstudioModel: name };
-  if (provider === 'claudecode' || provider === 'codex' || provider === 'gemini') return { ...base, provider };
+  if (provider === 'claudecode') return { ...base, provider, ...(name ? { claudecodeModel: name } : {}) };
+  if (provider === 'codex') return { ...base, provider, ...(name ? { codexModel: name } : {}) };
+  if (provider === 'gemini') return { ...base, provider };
+  if (provider === 'anthropic') return { ...base, provider, anthropicModel: name };
+  if (provider === 'google') return { ...base, provider, googleModel: name };
   if (provider === 'hermes') return { ...base, provider, hermesVerified: true };
   return { provider: 'hermes', ceoModel: model, hermesVerified: true };
+}
+
+/* The other way round: which AI the office is on, '' when none was chosen. */
+export function officeAI(s) {
+  const p = (s && s.provider) || 'hermes';
+  const name = { ollama: s.ollamaModel, lmstudio: s.lmstudioModel, claudecode: s.claudecodeModel, codex: s.codexModel,
+    anthropic: s.anthropicModel, google: s.googleModel }[p];
+  if (p === 'ollama' || p === 'lmstudio') return name ? `${p}:${name}` : '';
+  if (p !== 'hermes') return `${p}:${name || ''}`;
+  if (s.ceoModel && s.ceoModel !== 'inherit') return s.ceoModel;
+  return s.hermesVerified || s.openrouterKey ? HERMES_MODEL : '';
 }
 
 function Step({ n, children }) {
@@ -108,6 +129,7 @@ export function ConnectAI({ drivers, signinCtl, onLookAgain, onConnected, notice
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState('');      // the model being tried
   const [error, setError] = useState(notice);
+  const [chosen, setChosen] = useState({});  // local app → the model picked from its list
   const [router, setRouter] = useState({ here: false, waiting: false, url: '' });
   const [paste, setPaste] = useState(false);
   const [local, setLocal] = useState(null);  // GET /agents/connect/model
@@ -289,14 +311,20 @@ export function ConnectAI({ drivers, signinCtl, onLookAgain, onConnected, notice
     const list = models(d);
     const up = d.version === 'reachable';
     const canPull = id === 'ollama' && up && !list.length && local;
+    const model = list.includes(chosen[id]) ? chosen[id] : list[0];
     return (
       <div className="connect-row" key={id}>
         <div className="connect-row-main"><strong>{label}</strong>{' '}
-          <span>{list.length ? list[0] : up ? 'needs a model' : 'not found'}</span>
+          {list.length > 1
+            ? <select className="connect-model" aria-label={`${label} model`} value={model} disabled={!!busy}
+                      onChange={e => { setError(''); setChosen({ ...chosen, [id]: e.target.value }); }}>
+                {list.map(m => <option key={m} value={m}>{m}</option>)}
+              </select>
+            : <span>{list.length ? model : up ? 'needs a model' : id === 'lmstudio' ? 'not answering' : 'not found'}</span>}
         </div>
         {list.length
-          ? <button type="button" className="px-btn primary" disabled={!!busy} onClick={() => attempt(`${id}:${list[0]}`)}>
-              {busy === `${id}:${list[0]}` ? 'Checking…' : 'Connect'}
+          ? <button type="button" className="px-btn primary" disabled={!!busy} aria-label={`Connect ${label}`} onClick={() => attempt(`${id}:${model}`)}>
+              {busy === `${id}:${model}` ? 'Checking…' : 'Connect'}
             </button>
           : canPull
             ? (pulling
@@ -304,6 +332,10 @@ export function ConnectAI({ drivers, signinCtl, onLookAgain, onConnected, notice
                 : <button type="button" className="px-btn primary" disabled={!!busy || !local.enoughDisk} onClick={download}>
                     Download {local.pick.label} ({gb(local.pick.bytes)})</button>)
             : <Ext href={href}>{up ? 'Pick a model' : `Get ${label}`}</Ext>}
+        {id === 'lmstudio' && !list.length && (
+          <p className="connect-hint connect-wide">{up ? 'Download a chat model in LM Studio. It appears here by itself.'
+            : 'Already have it? In LM Studio, open the Developer tab and turn on "Start server". It appears here by itself.'}</p>
+        )}
         {canPull && pulling && (
           <div className="connect-wide">
             <div className="connect-bar" role="progressbar" aria-label={`Downloading ${local.pick.label}`}
@@ -354,8 +386,8 @@ export function ConnectAI({ drivers, signinCtl, onLookAgain, onConnected, notice
       </>)}
       {option('local', 'Run on this computer', 'Free and private. Large download.', '', <>
         {daemon('ollama', ollama, 'https://ollama.com/download')}
-        {lmstudio.version === 'reachable' && daemon('lmstudio', lmstudio, 'https://lmstudio.ai')}
-        {!ollama.version && !lmstudio.version && <p className="connect-hint">Install Ollama and open it. A download button appears here.</p>}
+        {!ollama.version && <p className="connect-hint connect-under">Install Ollama and open it. A download button appears here.</p>}
+        {daemon('lmstudio', lmstudio, 'https://lmstudio.ai')}
       </>)}
       <div className="connect-status" role="status" aria-live="polite">
         {busy ? `Checking ${aiName(busy)}…` : error ? <span className="connect-error">{error}</span> : null}
