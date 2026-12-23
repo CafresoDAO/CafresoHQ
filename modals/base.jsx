@@ -24,9 +24,8 @@ function ModelPicker({ value, onChange, refreshKey }) {
   const [groups, setGroups] = useStateM([]);
   const [loading, setLoading] = useStateM(true);
   const [error, setError] = useStateM(false);
-  /* `refreshKey` is a prop, and NONE of ModelPicker's three call sites
-     (hire, providers, settings) passes it — so it is permanently undefined
-     and this effect could only ever run once. The refresh affordance existed
+  /* Only Settings → Brain passes `refreshKey`. For every other call site it
+     is permanently undefined, and this effect could only ever run once. The refresh affordance existed
      in the code and could never fire. An internal nonce so the picker owns
      its own retry rather than depending on a caller that does not cooperate. */
   const [retryNonce, setRetryNonce] = useStateM(0);

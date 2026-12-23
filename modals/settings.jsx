@@ -8,6 +8,7 @@ import { isDevMode, setDevMode } from '../ui/primitives.jsx';
 import { AgentSignin, useAgentSignin } from '../ui/signin.jsx';
 /* And the install, for a row that says not found / will not start (#436). */
 import { AgentInstall, useAgentInstall } from '../ui/install.jsx';
+import { aiName, officeAI, settingsForAI, tryAI } from '../ui/connect.jsx';
 /* cleanCause, NOT snagCause. Every sentence in snagCause's table names a
    BRAIN, and nothing on this screen is one: the probe below asks the
    office's own backend which brains exist, and the modules panel talks to
@@ -256,7 +257,7 @@ function CoworkerBrainAccess({ model }) {
   );
 }
 
-function ConnectionsPanel() {
+function ConnectionsPanel({ onGo }) {
   const [drivers, setDrivers] = useStateM(null);   // null = still probing
   const [err, setErr] = useStateM('');
   /* Hoisted out of the effect so the boss can run it AGAIN. This probe is
@@ -366,7 +367,9 @@ function ConnectionsPanel() {
             ? `installed, but it ${det.probeError} — a sign-in will not fix it`
             : isDaemon
               ? (det.installed
-                  ? 'nothing answered — start it, or set it up if you have not yet'
+                  ? (id === 'lmstudio'
+                      ? 'nothing answered — set it up if you have not yet, or in LM Studio open the Developer tab and turn on “Start server”'
+                      : 'nothing answered — start it, or set it up if you have not yet')
                   : 'no address configured for it')
               : 'not found on this machine';
           return (
@@ -387,6 +390,10 @@ function ConnectionsPanel() {
                        : 'found · needs a sign-in before its first task')
                     : offText}
                 </div>
+                {live && isDaemon && (
+                  <button className="px-btn" style={{ fontSize: 9, padding: '8px 10px', marginTop: 6 }}
+                    onClick={() => onGo('brain')}>USE AS OFFICE BRAIN</button>
+                )}
                 {/* The door the sentence names (#435): the same control as the
                     front desk, under the sentence, never in the chip column. */}
                 {live && !isDaemon && !det.authenticated && (
@@ -1488,7 +1495,7 @@ function SettingsModal({ open, onClose, agents, onDismiss, onUpdateAgent, scanli
           {!terms.length && activeTab === 'account' && <AccountTab usageTokens={usageTokens} />}
           {/* managed === false, not just falsy: null means /health hasn't
               answered yet, and a managed box must never flash this panel. */}
-          {!terms.length && activeTab === 'connections' && managed === false && <ConnectionsPanel />}
+          {!terms.length && activeTab === 'connections' && managed === false && <ConnectionsPanel onGo={setTab} />}
         </div>
       </div>
     </Modal>
@@ -1521,13 +1528,39 @@ function BrainTab({ onGo, managed }) {
     return () => { live = false; };
   }, []);
   const shared = health && health.brain && health.brain.model ? health.brain : null;
+  /* No shared brain: the boss picks the office's own, from what this machine
+     has. Until 2026-12 this screen could only say "not set" — nothing in
+     Settings wrote `provider`, so a running LM Studio could be hired but
+     never made the office brain. It is switched only once it has answered. */
+  const own = shared ? '' : officeAI(cfg);
   const ready = shared ? true : C.hasUsableKey();
+  const [swap, setSwap] = useStateM(null);        // null · {model, busy} · {model, ok, text}
+  /* Back from turning LM Studio's server on: list it without reopening this. */
+  const [look, setLook] = useStateM(0);
+  useEffectM(() => {
+    const again = () => setLook(n => n + 1);
+    window.addEventListener('focus', again);
+    return () => window.removeEventListener('focus', again);
+  }, []);
+  const setOffice = async (model) => {
+    if (!model) return;
+    setTest(null); setSwap({ model, busy: true });
+    const r = await tryAI(model);
+    if (r.ok) {
+      const next = settingsForAI(model), was = C.getSettings();
+      /* A front desk pinned by hand below stays where the boss put it. */
+      if (next.ceoModel === 'inherit' && was.ceoModel !== officeAI(was)) next.ceoModel = was.ceoModel;
+      C.setSettings(next); setCfg(C.getSettings());
+    }
+    setSwap({ model, ok: r.ok, text: r.ok ? `${aiName(model)} is your office brain now.` : r.reason });
+  };
   const runTest = async () => {
     setTest('busy');
     const t0 = performance.now();
     let said = '';
     try {
       await C.stream({
+        model: own || undefined,
         system: 'Reply with one short sentence.',
         messages: [{ role: 'user', content: 'Say hello.' }],
         maxTokens: 64,
@@ -1555,12 +1588,13 @@ function BrainTab({ onGo, managed }) {
         <h4>OFFICE BRAIN</h4>
         <div className="row-knob">
           <div>
-            <div className="lbl">{shared ? 'Cafreso GPU' : 'No shared brain'}</div>
+            <div className="lbl">{shared ? 'Cafreso GPU' : own ? aiName(own) : 'No brain chosen'}</div>
             <div className="sub">
               {health === null ? 'checking…'
                 : health === false ? 'your office isn’t answering — is it still running?'
                 : shared ? `${shared.model} — included, no keys to manage`
-                : managed === false ? 'add one in Connections, or give each coworker their own in Agents'
+                : own ? own.slice(own.indexOf(':') + 1) || 'its own default model'
+                : managed === false ? 'pick one below, or give each coworker their own in Agents'
                 : 'give each coworker their own in Agents'}
             </div>
           </div>
@@ -1572,6 +1606,21 @@ function BrainTab({ onGo, managed }) {
             </span>
           )}
         </div>
+        {managed === false && health && !shared && (
+          <div className="row-knob" data-office-brain>
+            <div>
+              <div className="lbl">Use this brain</div>
+              <div className="sub" role="status" style={{ color: swap && swap.ok === false ? '#c44' : undefined }}>
+                {!swap ? 'LM Studio and Ollama are listed while they are running'
+                  : swap.busy ? `asking ${aiName(swap.model)} a question — a large model can take a few minutes to load…`
+                  : swap.text}
+              </div>
+            </div>
+            <fieldset disabled={!!(swap && swap.busy)} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, maxWidth: '100%' }}>
+              <ModelPicker value={swap && swap.busy ? swap.model : own} onChange={setOffice} refreshKey={look} />
+            </fieldset>
+          </div>
+        )}
         <div className="row-knob">
           <div>
             <div className="lbl">Test it</div>

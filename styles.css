@@ -6603,6 +6603,8 @@ body.night .connect-opt.is-open { border-color: var(--ink); }
 .connect-row > a { display: inline-flex; align-items: center; min-height: 44px; }
 .connect-row-main { flex: 1; min-width: 150px; }
 .connect-row-main strong { color: var(--ink); }
+.connect-model { max-width: 100%; min-height: 36px; margin-left: 4px; padding: 0 8px; border: 1px solid var(--ink-3); border-radius: 8px; background: var(--paper); color: var(--ink); font: 13px 'Inter', system-ui, sans-serif; }
+body.night .connect-model { background: #241d33; }
 .connect-row .frontdesk-signin { flex-basis: 100%; }
 .connect-steps { list-style: none; margin: 4px 0 12px; padding: 0; display: grid; gap: 8px; }
 .connect-steps li { display: flex; gap: 10px; align-items: baseline; }
@@ -6616,6 +6618,7 @@ body.night .connect-key input { background: #241d33; }
 .connect-bar { height: 8px; overflow: hidden; border-radius: 99px; background: var(--paper-2); }
 .connect-bar span { display: block; height: 100%; background: var(--accent-leaf); transform-origin: left; transition: transform 300ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .connect-bar span { transition: none; } }
+.connect-hint.connect-under { margin: 0 0 10px; }
 .connect-hint { margin: 10px 0 0; font-size: 12px; color: var(--ink-2); }
 .connect-status { min-height: 20px; margin-top: 4px; font-family: 'Inter'; font-size: 13px; line-height: 1.45; color: var(--ink-2); }
 .connect-error { color: var(--error); font-weight: 500; }
