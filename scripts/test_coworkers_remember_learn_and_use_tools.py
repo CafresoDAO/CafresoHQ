@@ -136,6 +136,8 @@ def small_rules():
     read = coworker_kit.read_connector
     name, spec = read('npx -y @upstash/context7-mcp')[0]
     check('a command', spec == {'command': 'npx', 'args': ['-y', '@upstash/context7-mcp'], 'env': {}} and name == 'Context7', (name, spec))
+    got = read('"/a b/run" "c d"')[0][1]
+    check('a command with spaces in it', (got['command'], got['args']) == ('/a b/run', ['c d']), got)
     name, spec = read('https://mcp.deepwiki.com/mcp', 'abc')[0]
     check('an address and a token', name == 'Deepwiki' and spec['headers'] == {'Authorization': 'Bearer abc'}, (name, spec))
     got = read('{"mcpServers": {"a": {"command": "x"}, "b": {"url": "https://b.example/mcp"}}}')

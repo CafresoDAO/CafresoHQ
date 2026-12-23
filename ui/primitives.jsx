@@ -42,6 +42,7 @@ function Ico({ kind, size=16 }) {
   /* The hiring hall: a hall with a roof and two doors — the room you walk
      into to hire from the network (views/market.jsx). */
   if (kind === 'market') return (<svg {...common}><polygon points="2,7 8,2 14,7" fill={K}/><rect x="3" y="7" width="10" height="7" fill="none" stroke={K} strokeWidth="2"/><rect x="5" y="9" width="2" height="5" fill={K}/><rect x="9" y="9" width="2" height="5" fill={K}/></svg>);
+  if (kind === 'kit') return (<svg {...common}><rect x="1" y="5" width="14" height="9" fill="none" stroke={K} strokeWidth="2"/><rect x="5" y="2" width="6" height="2" fill={K}/><rect x="7" y="8" width="2" height="3" fill={K}/></svg>);
   if (kind === 'computer') return (<svg {...common}><rect x="2" y="3" width="12" height="8" fill="none" stroke={K} strokeWidth="2"/><rect x="6" y="11" width="4" height="2" fill={K}/><rect x="4" y="13" width="8" height="1" fill={K}/></svg>);
   if (kind === 'canisters') return (<svg {...common}><rect x="3" y="2" width="10" height="3" fill="none" stroke={K} strokeWidth="1.5"/><rect x="3" y="6" width="10" height="3" fill="none" stroke={K} strokeWidth="1.5"/><rect x="3" y="10" width="10" height="3" fill="none" stroke={K} strokeWidth="1.5"/><rect x="5" y="3" width="2" height="1" fill={K}/><rect x="5" y="7" width="2" height="1" fill={K}/><rect x="5" y="11" width="2" height="1" fill={K}/></svg>);
   return null;
@@ -73,6 +74,8 @@ const ALL_NAV_ITEMS = [
      is reaching for (a coworker from the network); the room's own sign
      says HIRING HALL (VIEW_LABELS). views/market.jsx. */
   ['market', 'Network'],
+  /* Memory, skills and connectors, per coworker (views/kit.jsx). */
+  ['kit', 'Skills and tools'],
   /* What coworkers are doing on this machine (views/computer.jsx). Only where
      the office can use the machine at all; serve.py says so in the page. */
   ['computer', 'Computer'],

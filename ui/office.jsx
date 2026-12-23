@@ -220,6 +220,7 @@ function MobileTabBar({ active, setActive, onOpenSettings, onOpenInbox, onOpenSt
      reporting it is what kept a real finding from becoming three. */
   const toolItems = [
     { icon: '👥', label: 'Team',     badge: 0,                  action: () => setActive('team') },
+    { icon: '🧰', label: 'Skills and tools', badge: 0,          action: () => setActive('kit') },
     { icon: '📬', label: 'Inbox',    badge: inboxCount || 0,   action: onOpenInbox },
     { icon: '📁', label: 'Memory',   badge: 0,                  action: onOpenMemory },
     { icon: '🌅', label: 'Stand-up', badge: 0,                  action: onOpenStandup },

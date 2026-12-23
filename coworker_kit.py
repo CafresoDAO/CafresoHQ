@@ -892,7 +892,7 @@ def read_connector(text, token=''):
     text = text.strip()
     if not text:
         raise Refused('paste the connector\'s address, command or settings')
-    if text[0] in '{"':
+    if text[0] == '{' or re.match(r'"[^"]*"\s*:', text):
         try:
             doc = json.loads(text if text[0] == '{' else '{%s}' % text.rstrip(','))
         except ValueError:
@@ -919,7 +919,7 @@ def read_connector(text, token=''):
         out = [('', {'url': text, 'headers': {}})]
     else:
         try:
-            words = shlex.split(text, posix=os.name != 'nt')
+            words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] == '"' else w for w in shlex.split(text, posix=os.name != 'nt')]
         except ValueError:
             raise Refused('that command has a quote with no end')
         env = {}

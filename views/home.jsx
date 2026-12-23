@@ -229,10 +229,12 @@ function FolderPicker({ cwd, setCwd, projects, close }) {
 }
 
 /* ── The box ─────────────────────────────────────────────────────────────── */
-function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects, continuing, onStarted, seed, disabled }) {
+function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects, agents, continuing, onStarted, seed, disabled }) {
   const [text, setText] = useState('');
   const [cwd, setCwd] = useState('');
   const [access, setAccess] = useStored(k('homeAccess'), 'ask');
+  const [agentId, setAgentId] = useStored(k('homeCoworker'), '');
+  const coworker = (agents || []).find(a => a.id === agentId);
   const [busy, setBusy] = useState(false), [err, setErr] = useState('');
   const box = useRef(null);
   useEffect(() => { if (seed) { setText(seed.text); if (canUse(choice.driver, seed.access)) setAccess(seed.access); if (box.current) box.current.focus(); } }, [seed]);
@@ -248,7 +250,7 @@ function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects,
     setBusy(true); setErr('');
     try {
       const r = await api('/runs', { prompt: text.trim(), driver: choice.driver, model: choice.model, access: real,
-        ...(continuing ? { continueFrom: continuing.id } : { cwd }) });
+        ...(continuing ? { continueFrom: continuing.id } : { cwd, ...(coworker ? { agentId, agentName: coworker.name } : {}) }) });
       setText('');
       onStarted(r.id);
     } catch (e) { setErr(e.message); }
@@ -268,6 +270,14 @@ function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects,
         {!continuing && (
           <Menu label="Folder" value={cwd ? baseName(cwd) : 'New folder'} title={cwd || 'A new folder is made for this job'}>
             {close => <FolderPicker {...{ cwd, setCwd, projects, close }} />}
+          </Menu>
+        )}
+        {!continuing && (agents || []).length > 0 && (
+          <Menu label="As" value={coworker ? coworker.name : 'Anyone'} title="Whose memory, skills and connectors it uses">
+            {close => [{ id: '', name: 'Anyone' }, ...agents].map(a => (
+              <button type="button" key={a.id} aria-pressed={a.id === (coworker ? agentId : '')} className={'hm-ai' + (a.id === (coworker ? agentId : '') ? ' on' : '')}
+                onClick={() => { setAgentId(a.id); close(); }}><b>{a.name}</b><span className="hm-dim">{a.id ? a.role : 'No coworker in particular'}</span></button>
+            ))}
           </Menu>
         )}
         <Menu label="Access" value={(ACCESS.find(a => a[0] === real) || [])[1]} title="What it may do without asking">
@@ -293,11 +303,15 @@ function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects,
 /* ── One job ─────────────────────────────────────────────────────────────── */
 const DID = {
   list_files: 'Looked in', read_file: 'Read', search_files: 'Searched for', write_file: 'Wrote', edit_file: 'Edited', run_command: 'Ran',
+  recall: 'Looked back for', read_note: 'Read its note', remember: 'Will remember:', rewrite_memory: 'Tidied its memory', use_skill: 'Opened its skill', save_skill: 'Wrote the skill', find_tool: 'Looked for a tool to',
   Read: 'Read', Write: 'Wrote', Edit: 'Edited', MultiEdit: 'Edited', Glob: 'Looked for', Grep: 'Searched for', Bash: 'Ran', WebFetch: 'Opened', WebSearch: 'Searched the web for',
 };
 /* No result yet is not done yet, and may be waiting on a yes. */
 const DOING = { write_file: 'Write', edit_file: 'Edit', run_command: 'Run', Write: 'Write', Edit: 'Edit', MultiEdit: 'Edit', Bash: 'Run' };
-const verb = (s) => (s.text === undefined && DOING[s.name]) || DID[s.name] || s.name;
+const verb = (s) => {
+  const name = s.name.replace(/^mcp__cafreso-office__/, ''), [app, tool] = name.split('__');
+  return (s.text === undefined && DOING[name]) || DID[name] || (tool ? `${app}: ${tool.replace(/_/g, ' ')}` : name);
+};
 const STATUS = { running: 'Working', done: 'Done', error: 'Stopped', cancelled: 'Stopped by you', out_of_turns: 'Out of steps', interrupted: 'Interrupted' };
 const statusOf = (r) => (r.waiting ? 'Needs you' : STATUS[r.status] || r.status);
 const toneOf = (r) => (r.waiting ? 'wait' : r.status === 'running' ? 'run' : r.status === 'done' ? 'ok' : r.status === 'cancelled' ? '' : 'bad');
@@ -341,8 +355,8 @@ function Ask({ ev, onAnswer }) {
   const cmd = ev.name === 'run_command';
   return (
     <div className="hm-ask" role="group" aria-label="Needs your yes">
-      <b>{cmd ? 'Run this command?' : `${/^@@ -0,0 /.test(ev.detail) ? 'Create' : 'Change'} ${ev.arg}?`}</b>
-      {cmd ? <pre className="hm-cmd">{ev.detail}</pre> : <DiffText text={ev.detail} />}
+      <b>{cmd ? 'Run this command?' : ev.title ? ev.title + '?' : `${/^@@ -0,0 /.test(ev.detail) ? 'Create' : 'Change'} ${ev.arg}?`}</b>
+      {cmd || ev.title ? <pre className="hm-cmd">{ev.detail}</pre> : <DiffText text={ev.detail} />}
       {cmd && <p className="hm-dim">{ev.reach} A yes also covers this exact command again in this job.</p>}
       <div className="hm-row">
         <button type="button" className="hm-btn primary" disabled={busy} onClick={() => say('allow')}>Yes, do it</button>
@@ -539,7 +553,7 @@ function Connect({ refresh, onDone, prefer = '' }) {
   );
 }
 
-export function HomeView({ projects }) {
+export function HomeView({ projects, agents }) {
   const [ais, setAis] = useState([]), [looked, setLooked] = useState(false);
   const [choice, setChoice] = useStored(k('homeAI'), { driver: '', model: '' });
   const [jobs, setJobs] = useState(null);
@@ -607,7 +621,7 @@ export function HomeView({ projects }) {
   }, [jobs]);
   const onSignIn = () => setSigningIn(true);
   const connected = (driver, model) => { setSigningIn(false); if (driver) setChoice({ driver, model }); };
-  const shared = { ais, looked, choice, setChoice, refresh, onSignIn, projects };
+  const shared = { ais, looked, choice, setChoice, refresh, onSignIn, projects, agents };
   const started = (id) => { setOpen(id); load(); };
   const none = looked && (waiting || !ais.some(a => a.state.ok));
 
