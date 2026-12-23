@@ -6,7 +6,7 @@
  */
 'use strict';
 
-const { spawn, execFileSync } = require('child_process');
+const { spawn, execFile, execFileSync } = require('child_process');
 const { EventEmitter } = require('events');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -32,12 +32,12 @@ function isPortFree(port, host = '127.0.0.1') {
   });
 }
 
-function getJson(url, timeoutMs = 1500) {
+function getJson(url, timeoutMs = 1500, headers = {}) {
   return new Promise(resolve => {
-    const req = http.get(url, { timeout: timeoutMs }, res => {
+    const req = http.get(url, { timeout: timeoutMs, headers }, res => {
       let body = '';
       res.setEncoding('utf8');
-      res.on('data', c => { body += c; if (body.length > 65536) req.destroy(); });
+      res.on('data', c => { body += c; if (body.length > 4 << 20) req.destroy(); });
       res.on('end', () => {
         try { resolve({ status: res.statusCode, json: JSON.parse(body) }); }
         catch (_) { resolve({ status: res.statusCode, json: null }); }
@@ -46,6 +46,14 @@ function getJson(url, timeoutMs = 1500) {
     req.on('timeout', () => req.destroy());
     req.on('error', () => resolve(null));
   });
+}
+
+/** The office's newest jobs. Throws when it does not answer. */
+async function recentJobs(port) {
+  const key = process.env.CAFRESOHQ_API_KEY;
+  const r = await getJson(`http://127.0.0.1:${port}/runs?limit=40`, 5000, key ? { 'X-API-Key': key } : {});
+  if (!(r && r.status === 200 && r.json && Array.isArray(r.json.runs))) throw new Error('no answer');
+  return r.json.runs;
 }
 
 /** True when a CafresoHQ office (serve.py) answers on this port. Asks
@@ -72,18 +80,21 @@ async function findOfficePort({ ports = OFFICE_PORTS, free = isPortFree, office 
  * bare system PATH, not the one the member's terminal has. The office looks
  * for claude, codex, gemini, ollama and node on PATH, so without this every
  * brain the member already has reads "not installed" (the same trap the
- * LaunchAgent hit, docs/LOCAL_HQ.md). Ask the login shell, briefly. */
+ * LaunchAgent hit, docs/LOCAL_HQ.md). Ask the login shell, briefly, and
+ * without holding the app up: a shell with nvm in it takes a second or more,
+ * and the splash could not even be drawn while this waited. */
 function loginShellPath() {
-  if (IS_WIN) return '';
+  if (IS_WIN) return Promise.resolve('');
   const shell = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
-  try {
-    const out = execFileSync(shell, ['-ilc', 'printf "__CAFRESO_PATH__%s" "$PATH"'],
-      { encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] });
-    const i = out.lastIndexOf('__CAFRESO_PATH__');
-    return i >= 0 ? out.slice(i + '__CAFRESO_PATH__'.length).trim() : '';
-  } catch (_) {
-    return '';
-  }
+  return new Promise(resolve => {
+    const child = execFile(shell, ['-ilc', 'printf "__CAFRESO_PATH__%s" "$PATH"'],
+      { encoding: 'utf8', timeout: 4000, killSignal: 'SIGKILL' }, (err, out) => {
+        const i = err ? -1 : out.lastIndexOf('__CAFRESO_PATH__');
+        resolve(i >= 0 ? out.slice(i + '__CAFRESO_PATH__'.length).trim() : '');
+      });
+    child.stdin.on('error', () => {});
+    child.stdin.end(); // a shell start-up file that asks something gets no answer, not a wait
+  });
 }
 
 function buildPath({ first = [], inherited = process.env.PATH || '', shellPath = '' } = {}) {
@@ -240,18 +251,18 @@ class HermesBrain extends EventEmitter {
     if (!bin) return this.set('missing');
     this.bin = bin;
     this.set('starting');
-    this.bootstrap();
+    await this.bootstrap();
     return this.launch();
   }
 
   bootstrap() {
-    if (!this.bootstrapPy || !fs.existsSync(this.bootstrapPy)) return;
-    try {
-      execFileSync(this.pythonExe, [this.bootstrapPy],
-        { env: this.env, timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });
-    } catch (e) {
-      this.log(`[launcher] hermes bootstrap failed (continuing): ${e.message}\n`);
-    }
+    if (!this.bootstrapPy || !fs.existsSync(this.bootstrapPy)) return undefined;
+    return new Promise(resolve => {
+      execFile(this.pythonExe, [this.bootstrapPy], { env: this.env, timeout: 20000, windowsHide: true }, err => {
+        if (err) this.log(`[launcher] hermes bootstrap failed (continuing): ${err.message}\n`);
+        resolve();
+      }).stdin.end();
+    });
   }
 
   log(text) {
@@ -355,6 +366,7 @@ function repointDesktopEntry(text, appImage) {
 }
 
 module.exports = {
+  recentJobs,
   signedByATeam,
   diskImageFor,
   sha512,

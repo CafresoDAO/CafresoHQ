@@ -338,6 +338,14 @@ function TokenHUD({ tokens, budget=null, className='' }) {
 }
 
 /* ------------ Shortcut HUD ------------ */
+const MOD = /Mac|iPhone|iPad/.test((typeof navigator !== 'undefined' && navigator.platform) || '') ? '⌘' : 'Ctrl+';
+/* Kept by the desktop app's menu (electron/menu.js); a browser has its own use for them. */
+const DesktopChords = () => <>
+  <kbd>{MOD}N</kbd><span>New job</span>
+  <kbd>{MOD}1</kbd><span>Home; 2 to 5 for the next rooms</span>
+  <kbd>{MOD}J</kbd><span>Chat</span>
+  <kbd>{MOD},</kbd><span>Settings</span>
+</>;
 function ShortcutHud({ open, setOpen }) {
   return (
     <div className="shortcut-hud">
@@ -352,7 +360,7 @@ function ShortcutHud({ open, setOpen }) {
                 and got two panels. The office now has one owner for ⌘K, so
                 this row names it. Reach this panel from the floppy button
                 beside it, or from the palette's "Keyboard shortcuts". */}
-            <kbd>⌘K</kbd><span>Command palette</span>
+            <kbd>{MOD}K</kbd><span>Command palette</span>
             <kbd>H</kbd><span>Hire a coworker</span>
             <kbd>S</kbd><span>Open settings</span>
             <kbd>M</kbd><span>Memory shelf</span>
@@ -361,6 +369,7 @@ function ShortcutHud({ open, setOpen }) {
             <kbd>F</kbd><span>1:1 with CafresoHQ</span>
             <kbd>D</kbd><span>Day / night</span>
             <kbd>/</kbd><span>Focus chat</span>
+            {window.cafresoDesktop && <DesktopChords/>}
           </div>
         </div>
       )}

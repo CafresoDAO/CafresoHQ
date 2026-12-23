@@ -36,6 +36,11 @@
       "main.js",
       "launcher.js",
       "updater.js",
+      "menu.js",
+      "jobs.js",
+      "store.js",
+      "preload.js",
+      "tray/**",
       "welcome/**",
       "build/icon.png"
     ],

@@ -101,6 +101,15 @@ function edgeColorForType(type, isDark) {
 // vault doesn't fire hundreds of fetches. Scoping to a folder keeps it focused.
 const CONCEPT_NOTE_CAP = 120;
 
+/* The map is drawn by the graphics card. Where there is none to use (a virtual
+   machine, a remote desktop, a blocked driver) the engine dies on a null
+   context, and its own words ("reading 'blendFunc'") help nobody. */
+function noGraphics() {
+  let gl = null;
+  try { gl = document.createElement('canvas').getContext('webgl2'); } catch (_e) { /* none */ }
+  return gl ? '' : 'This computer’s graphics are not available to the app, so the map cannot be drawn. Everything else in the Library works.';
+}
+
 /* InfraNodus-grade WebGL graph view (sigma.js + graphology via
    window.CafresoGraphEngine). Replaced the legacy Canvas-2D renderer; its
    force simulation and path helpers came out in #425 once nothing called them.
@@ -625,7 +634,7 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
        which on a black canvas is indistinguishable from an empty library. */
     loadError && React.createElement('div', { style: { position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%,-50%)', zIndex: 60, width: 380, maxWidth: '90%', background: 'rgba(24,20,14,0.98)', border: '1px solid rgba(220,90,90,0.4)', borderRadius: 12, padding: 18, color: '#e9e2d4', font: '13px Inter, sans-serif', boxShadow: '0 18px 60px rgba(0,0,0,0.5)' } },
       React.createElement('div', { style: { fontWeight: 600, color: '#e08080', marginBottom: 8 } }, source === 'concepts' ? '⚠ Concept map failed' : '⚠ Graph failed to load'),
-      React.createElement('div', { style: { color: '#cabfa9', marginBottom: 12, lineHeight: 1.4 } }, loadError),
+      React.createElement('div', { style: { color: '#cabfa9', marginBottom: 12, lineHeight: 1.4 } }, noGraphics() || loadError),
       React.createElement('div', { style: { display: 'flex', gap: 8 } },
         React.createElement('button', { onClick: () => setReloadTick(n => n + 1), style: { ...ctrlStyle, cursor: 'pointer' } }, 'Try again'),
         React.createElement('button', { onClick: () => setLoadError(null), style: { ...ctrlStyle, cursor: 'pointer' } }, 'Close')),

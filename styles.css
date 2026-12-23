@@ -1752,9 +1752,10 @@ body.theme-coffeeshop .desk::after {
 .hr { height: 2px; background: var(--ink); opacity: 0.15; border: 0; }
 
 /* Scrollbars */
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-track { background: var(--bg-2); }
-::-webkit-scrollbar-thumb { background: var(--rule-2); border: 2px solid var(--bg-2); }
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--ink) 24%, transparent) padding-box; border: 3px solid transparent; border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--ink) 42%, transparent); }
 
 /* =======================   App shell
    ============================== */
@@ -5416,7 +5417,7 @@ body.night .gs-tag  { background: rgba(201,184,224,0.30); color: #f3e8ff; }
 /* Memory + ticker + other readables */
 body.night .memrow { background: #3a3050; color: #f3e8ff; }
 body.night .ticker { background: #3a3050; color: #f3e8ff; }
-body.night .ticker .badge { background: var(--error); color: #fff8ee; }
+body.night .ticker .badge { background: var(--error); color: #1d0d0d; }
 /* This hardcode wins over EVERY theme's own --office-ticker-bg variable —
    `body.night .ticker` (2 classes + 1 type) beats the plain `.ticker {
    background: var(--office-ticker-bg) }` base rule (1 class) regardless of
@@ -12759,7 +12760,7 @@ body.night .modal-head, body.night .modal-foot { background: #2e2840; }
 .lib-crumb { cursor: pointer; }
 .lib-crumb:hover { color: #7f6df2; }
 .lib-crumb-sep { margin: 0 6px; opacity: 0.4; font-weight: 400; }
-.lib-files-count { font-size: 11px; opacity: 0.55; white-space: nowrap; }
+.lib-files-count { font-size: 11px; opacity: 0.8; white-space: nowrap; }
 .lib-files-list { overflow-y: auto; flex: 1; padding: 6px 8px 16px; }
 .lib-file {
   display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 6px;
@@ -12772,7 +12773,7 @@ body.night .modal-head, body.night .modal-foot { background: #2e2840; }
 .lib-file-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-file-meta { font-size: 11px; opacity: 0.5; white-space: nowrap; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
 .lib-fresh { font-size: 8px; color: #7f6df2; }
-.lib-files-empty { padding: 28px 16px; font-size: 13px; opacity: 0.55; text-align: center; }
+.lib-files-empty { padding: 28px 16px; font-size: 13px; opacity: 0.8; text-align: center; }
 .lib-show-graph { position: absolute; top: 9px; right: 12px; font-size: 11px; }
 .lib-back { font-size: 11px; white-space: nowrap; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
 body.night .lib-folders, body.night .lib-file { color: #e6e1f0; }
@@ -12786,18 +12787,18 @@ body.night .lib-files-head { border-bottom-color: rgba(255,255,255,0.08); }
   display: flex; align-items: center; gap: 6px;
 }
 .obs-graph-search {
-  width: 200px; max-width: 50%; padding: 6px 10px; border-radius: 6px;
+  width: 200px; max-width: 50%; min-width: 0; flex: 0 1 auto; padding: 6px 10px; border-radius: 6px;
   font: 12px Inter, system-ui, sans-serif; color: #222;
   background: rgba(255,255,255,0.92); border: 1px solid rgba(0,0,0,0.12);
 }
 .obs-graph-search:focus { outline: none; border-color: #7f6df2; box-shadow: 0 0 0 2px rgba(127,109,242,0.25); }
 .obs-graph-btn {
-  width: 28px; height: 28px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center;
+  flex: none; width: 28px; height: 28px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center;
   font: 14px/1 Inter, system-ui, sans-serif; cursor: pointer; padding: 0;
   color: #555; background: rgba(255,255,255,0.9); border: 1px solid rgba(0,0,0,0.10);
   transition: background 120ms ease, color 120ms ease;
 }
-.obs-graph-btn:hover, .obs-graph-btn.on { color: #7f6df2; background: #fff; }
+.obs-graph-btn:hover, .obs-graph-btn.on { color: #5f4bd8; background: #fff; }
 .obs-graph-btn:focus-visible { outline: 2px solid #7f6df2; outline-offset: 1px; }
 .obs-graph-settings {
   position: absolute; top: 46px; right: 10px; z-index: 3; width: 236px;
@@ -12973,6 +12974,23 @@ body.night .rail nav a.active svg { filter: none; }
 .rail nav a.active { background: var(--accent-sun); color: #241c10; border: 0; box-shadow: none; font-weight: 600; }
 .rail nav a.rail-more { color: var(--ink-2); }
 .rail .rail-ico { width: 20px; text-align: center; flex: none; }
+.rail nav a, .rail nav a.rail-chat, .rail .door-btn { gap: 10px; }
+.rail nav a svg, .rail .door-btn svg { flex: none; }
+.rail nav a:not(.active):hover, .rail .door-btn:hover { background: var(--paper-2); }
+/* Settings sits by the person it belongs to, as one more row of the rail. */
+.rail nav { flex: 1 1 auto; }
+.rail .door-btn { justify-content: flex-start; padding: 8px 10px; background: transparent; color: var(--ink); }
+.rail.collapsed .door-btn { justify-content: center; }
+.rail .me, body.night .rail .me { border-top: 1px solid var(--rule); background: transparent; }
+.rail .me-name { font-size: var(--text-13); font-weight: 600; line-height: 1.3; }
+.rail .me .tiny { font-size: var(--text-12); letter-spacing: 0; text-transform: none; }
+.rail .brand.brand-cf-clean, body.night .rail .brand.brand-cf-clean { border: 0; box-shadow: none; background: transparent; padding: 6px 8px 10px; }
+.rail .brand.brand-cf-clean:hover, body.night .rail .brand.brand-cf-clean:hover { background: var(--paper-2); transform: none; box-shadow: none; }
+/* At night the one button that moves things forward looked like the rest. */
+body.night .px-btn.primary { background: var(--accent-sun); border-color: transparent; color: #241c10; }
+body.night .px-btn.primary:hover { background: color-mix(in srgb, var(--accent-sun) 88%, white); }
+body.night .quest-stat.is-win span, body.night .clipboard-head .title { color: #241c10; }
+body.night .sn-item.active .sn-desc { color: var(--ink-2); }
 
 .hm { display: grid; grid-template-columns: 248px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1 1 auto; min-height: 0; height: calc(100dvh - 76px);
   font: 15px/1.5 'Inter', system-ui, sans-serif; color: var(--ink); background: var(--paper); }
@@ -12984,7 +13002,7 @@ body.night .rail nav a.active svg { filter: none; }
 .hm :focus-visible { outline: 2px solid var(--accent-sun); outline-offset: 2px; }
 .hm p { margin: 0; }
 .hm-dim { color: var(--ink-2); font-size: var(--text-13); }
-.hm-err { color: var(--error); font-size: var(--text-13); }
+.hm-err { color: color-mix(in srgb, var(--error) 75%, var(--ink)); font-size: var(--text-13); }
 .hm-one { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hm-grow { flex: 1; }
 .hm-row { display: flex; align-items: center; gap: var(--sp-4); flex-wrap: wrap; }
@@ -13063,10 +13081,10 @@ body.night .rail nav a.active svg { filter: none; }
 .hm-head { display: flex; align-items: center; gap: var(--sp-5); padding: 12px 24px; border-bottom: 1px solid var(--rule); }
 .hm-back { display: none; }
 .hm-title { flex: 1; min-width: 0; }
-.hm-title h2 { font: 600 16px/1.35 'Inter', system-ui, sans-serif; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-title h1 { font: 600 16px/1.35 'Inter', system-ui, sans-serif; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hm-pill { font-size: var(--text-12); font-weight: 600; padding: 3px 10px; border-radius: var(--radius-pill); background: var(--paper-2); white-space: nowrap; }
 .hm-pill.wait { background: var(--accent-sun); color: #241c10; }
-.hm-pill.bad { color: var(--error); }
+.hm-pill.bad { color: color-mix(in srgb, var(--error) 75%, var(--ink)); }
 .hm-log { flex: 1; min-height: 0; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: var(--sp-5); }
 .hm-log > * { width: 100%; max-width: 780px; margin-inline: auto !important; box-sizing: border-box; flex: none; }
 .hm-job > .hm-box { margin: 0 auto 16px; width: calc(100% - 48px); max-width: 780px; box-sizing: border-box; }
@@ -13102,7 +13120,7 @@ body.night .rail nav a.active svg { filter: none; }
 .hm-file { display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: 36px; border: 0; border-top: 1px solid var(--rule); background: none; text-align: left; font-size: var(--text-13) !important; }
 .hm-file .hm-one { flex: 1; }
 .hm-file .add { color: color-mix(in srgb, var(--live) 60%, var(--ink)); font-variant-numeric: tabular-nums; }
-.hm-file .del { color: var(--error); font-variant-numeric: tabular-nums; }
+.hm-file .del { color: color-mix(in srgb, var(--error) 75%, var(--ink)); font-variant-numeric: tabular-nums; }
 .hm-tag { font-size: var(--text-12); color: var(--ink-2); width: 52px; flex: none; }
 
 @media (max-width: 900px) {

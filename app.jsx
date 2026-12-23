@@ -6,6 +6,7 @@ import { CafresoHQMissions } from './missions.jsx';
 import { CafresoHQModals } from './modals.jsx';
 import { CafresoHQUI, TelemetryBar } from './ui.jsx';
 import { CafresoHQViews } from './views.jsx';
+import { askHome } from './views/home.jsx';
 import { downgradeElevatedModel } from './app/agents.jsx';
 import { keepOfficeAI } from './ui/connect.jsx';
 import { brainName, emptyOfficeNote, officeHasBrain, otherBrains, withRouteOut } from './app/cast.jsx';
@@ -7433,6 +7434,38 @@ ${d.text}` : d.text,
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  /* The desktop app (electron/preload.js): its menu, tray and notifications
+     choose things here, and its window frame follows the office's colours. */
+  useEffectA(() => {
+    const desktop = window.cafresoDesktop;
+    if (!desktop) return undefined;
+    return desktop.onCommand((c) => {
+      if (c.id === 'go') goTo(c.view);
+      else if (c.id === 'new-job' || c.id === 'open-job') { askHome({ job: c.job || '' }); goTo('home'); }
+      else if (c.id === 'settings') openSettings();
+      else if (c.id === 'hire') setHireOpen(true);
+      else if (c.id === 'night') setNight(v => !v);
+      else if (c.id === 'shortcuts') setShortcutsOpen(true);
+      else if (c.id === 'palette') { if (window.cafresohqPalette) window.cafresohqPalette.open(); }
+      else if (c.id === 'restarted') {
+        setBackendProbeNonce(n => n + 1);
+        if (window.cafresohqToast) window.cafresohqToast.info('Your office stopped and was started again. Check any job that was running.');
+      }
+    });
+  }, []);
+  useEffectA(() => {
+    if (!window.cafresoDesktop) return;
+    const probe = document.createElement('i');
+    probe.style.background = 'var(--paper)';
+    document.body.appendChild(probe);
+    window.cafresoDesktop.look(getComputedStyle(probe).backgroundColor);
+    probe.remove();
+  }, [night, theme]);
+  useEffectA(() => {
+    const name = activeView === 'chat' ? 'Chat' : (NAV_ITEMS.find(n => n[0] === activeView) || [])[1];
+    document.title = name ? `${name} · CafresoHQ` : 'CafresoHQ';
+  }, [activeView]);
+
   // Shared ChatPanel — used both inline (mobile chat view) and inside the
   // floating ChatWindow (desktop). Defined here so both branches share the
   // same props without duplication.
@@ -8017,13 +8050,14 @@ ${d.text}` : d.text,
         </button>
       )}
       {!(onHome && isNarrowViewport) && <PaletteFab />}
-      <div className="main">
+      <div className="main" role="main">
         <div className="topbar">
           <div className="crumbs">
             <span><Ico kind={activeView}/></span>
             <span>HQ</span>
             <span className="sep">/</span>
-            <span style={{color:'var(--ink-2)'}}>{VIEW_LABELS[activeView] || activeView.toUpperCase()}</span>
+            {/* The page's heading, except on Home, which has its own. */}
+            <span role={onHome ? undefined : 'heading'} aria-level={onHome ? undefined : 1} style={{color:'var(--ink-2)'}}>{VIEW_LABELS[activeView] || activeView.toUpperCase()}</span>
           </div>
           <div className="status">
             {onFloor && <TokenHUD tokens={totalTokens} className="mobile-hidden" />}
@@ -8137,14 +8171,14 @@ ${d.text}` : d.text,
             {!onHome && !officeCanWork && agents.length === 0 && (
               <button className="chip chip-warn" onClick={()=>setHireOpen(true)}
                 title={emptyOfficeNote(frontDeskBrains)}
-                style={{cursor:'pointer', background:'rgba(232,169,169,0.16)', borderColor:'rgba(232,169,169,0.5)', color:'#E8A9A9'}}>
+                style={{cursor:'pointer', background:'rgba(232,169,169,0.16)', borderColor:'rgba(232,169,169,0.5)', color:'var(--ink)'}}>
                 ⚠ NOBODY HIRED
               </button>
             )}
             {!officeCanWork && agents.length > 0 && (
               <button className="chip chip-warn" onClick={()=>openSettings('keys')}
                 title="No brain is signed in yet — your coworkers are hired, but nobody can start work until you add one. Click to open Settings → Connections."
-                style={{cursor:'pointer', background:'rgba(232,169,169,0.16)', borderColor:'rgba(232,169,169,0.5)', color:'#E8A9A9'}}>
+                style={{cursor:'pointer', background:'rgba(232,169,169,0.16)', borderColor:'rgba(232,169,169,0.5)', color:'var(--ink)'}}>
                 ⚠ ADD AI KEY
               </button>
             )}
@@ -8170,7 +8204,7 @@ ${d.text}` : d.text,
               <div role="alert" style={{ display:'flex', alignItems:'center', gap:10, flexWrap:'wrap',
                 margin:'0 0 10px', padding:'9px 13px', borderRadius:10,
                 background:'rgba(245,210,93,0.12)', border:'1px solid rgba(245,210,93,0.5)',
-                color:'#F5D25D', font:'13px Inter, system-ui, sans-serif' }}>
+                color:'var(--ink)', font:'13px Inter, system-ui, sans-serif' }}>
                 {/* Same lesson the offline banner below already learned, and for
                     the same reason: this fires off ANY 401 from the API origin,
                     and on a self-hosted office most of those are an upstream the
@@ -8192,22 +8226,22 @@ ${d.text}` : d.text,
                         then try again.</>
                     : <><b>🔑 Your session expired.</b> Reopen HQ from{' '}
                         <a href="https://hq.cafreso.com/hq" target="_blank" rel="noopener noreferrer"
-                           style={{color:'#F5D25D', fontWeight:700, textDecoration:'underline'}}>hq.cafreso.com → Launch HQ</a>
+                           style={{color:'var(--ink)', fontWeight:700, textDecoration:'underline'}}>hq.cafreso.com → Launch HQ</a>
                         {' '}to sign back in — your work here is saved.</>}
                 </span>
                 <button onClick={()=>{ if (runsLocally) { setSessionExpired(false); openSettings('keys'); } else { window.location.reload(); } }}
                   style={{ cursor:'pointer', background:'rgba(245,210,93,0.16)', border:'1px solid rgba(245,210,93,0.6)',
-                    color:'#F5D25D', borderRadius:6, padding:'2px 10px', fontSize:12, fontWeight:700 }}>{runsLocally ? 'Open Connections' : 'Reload'}</button>
-                <button onClick={()=>{ setSessionExpired(false); }} title="Hide"
+                    color:'var(--ink)', borderRadius:6, padding:'2px 10px', fontSize:12, fontWeight:700 }}>{runsLocally ? 'Open Connections' : 'Reload'}</button>
+                <button onClick={()=>{ setSessionExpired(false); }} title="Hide" aria-label="Hide"
                   style={{ cursor:'pointer', background:'none', border:'1px solid rgba(245,210,93,0.4)',
-                    color:'#F5D25D', borderRadius:6, padding:'2px 8px', fontSize:12 }}>✕</button>
+                    color:'var(--ink)', borderRadius:6, padding:'2px 8px', fontSize:12 }}>✕</button>
               </div>
             )}
             {backendDown && !backendBannerHidden && (
               <div role="status" style={{ display:'flex', alignItems:'center', gap:10, flexWrap:'wrap',
                 margin:'0 0 10px', padding:'9px 13px', borderRadius:10,
                 background:'rgba(232,169,169,0.14)', border:'1px solid rgba(232,169,169,0.5)',
-                color:'#E8A9A9', font:'13px Inter, system-ui, sans-serif' }}>
+                color:'var(--ink)', font:'13px Inter, system-ui, sans-serif' }}>
                 <span style={{flex:1, minWidth:200, lineHeight:1.45}}>
                   <b>⚠ Your office is offline.</b> Chat, the Library and your projects all need it
                   running.{' '}
@@ -8220,7 +8254,7 @@ ${d.text}` : d.text,
                     ? <>Start it back up on this computer, then hit Retry.</>
                     : <>Open HQ from{' '}
                         <a href="https://hq.cafreso.com/hq" target="_blank" rel="noopener noreferrer"
-                           style={{color:'#E8A9A9', fontWeight:700, textDecoration:'underline'}}>hq.cafreso.com → Launch HQ</a>
+                           style={{color:'var(--ink)', fontWeight:700, textDecoration:'underline'}}>hq.cafreso.com → Launch HQ</a>
                         {' '}so it can reach your private office.</>}
                   <span style={{opacity:0.7}}> {window._API_BASE
                     ? `(looking for it at ${window._API_BASE})`
@@ -8233,12 +8267,12 @@ ${d.text}` : d.text,
                 </span>
                 <button onClick={()=>{ setBackendProbeNonce(n => n + 1); }} disabled={backendProbing}
                   style={{ cursor:'pointer', background:'rgba(232,169,169,0.18)', border:'1px solid rgba(232,169,169,0.6)',
-                    color:'#E8A9A9', borderRadius:6, padding:'2px 10px', fontSize:12, fontWeight:700 }}>
+                    color:'var(--ink)', borderRadius:6, padding:'2px 10px', fontSize:12, fontWeight:700 }}>
                   {backendProbing ? 'Checking…' : 'Retry'}
                 </button>
-                <button onClick={()=>{ setBackendBannerHidden(true); }} title="Hide"
+                <button onClick={()=>{ setBackendBannerHidden(true); }} title="Hide" aria-label="Hide"
                   style={{ cursor:'pointer', background:'none', border:'1px solid rgba(232,169,169,0.4)',
-                    color:'#E8A9A9', borderRadius:6, padding:'2px 8px', fontSize:12 }}>✕</button>
+                    color:'var(--ink)', borderRadius:6, padding:'2px 8px', fontSize:12 }}>✕</button>
               </div>
             )}
             {trayApprovals.length > 0 && <ApprovalTray pending={trayApprovals} onApprove={onApprove} onReject={onReject}/>}
