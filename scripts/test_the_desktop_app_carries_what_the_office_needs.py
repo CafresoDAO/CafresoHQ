@@ -164,6 +164,16 @@ const out = {};
   out.keyKept = L.hermesServerKey(home);
   out.keyMade = L.hermesServerKey(path.join(home, 'nope')).length;
   out.desktop = L.linuxDesktopEntry({ appImage: '/home/a b/Cafreso$HQ.AppImage', icon: 'cafresohq', hidden: true });
+
+  out.adhoc = L.signedByATeam('Identifier=com.cafreso.hq\nSignature=adhoc\nTeamIdentifier=not set\n');
+  out.signed = L.signedByATeam('Identifier=com.cafreso.hq\nTeamIdentifier=ABCDE12345\n');
+  out.unread = L.signedByATeam('');
+  const rel = ['mac-arm64.zip', 'mac-arm64.dmg', 'mac-x64.dmg'].map(n => (
+    { url: new URL(`https://example.test/CafresoHQ-1.2.0-${n}`), info: { sha512: 'x' } }));
+  out.dmgs = ['arm64', 'x64', 'ia32'].map(a => String((L.diskImageFor(rel, a) || {}).url || '').split('/').pop());
+  const entry = (appImage, hidden) => L.linuxDesktopEntry({ appImage, icon: 'cafresohq', hidden });
+  out.moved = [false, true].every(h =>
+    L.repointDesktopEntry(entry('/a/CafresoHQ-1.0.1.AppImage', h), '/a b/$&.AppImage') === entry('/a b/$&.AppImage', h));
   console.log(JSON.stringify(out));
 })().catch(e => { console.error(e.stack); process.exit(1); });
 """
@@ -193,6 +203,11 @@ else:
         check('a missing gateway key is made fresh on this machine', o['keyMade'] == 48)
         check('the Linux menu entry quotes the AppImage path and starts hidden at sign-in',
               'Exec="/home/a b/Cafreso\\$HQ.AppImage" --hidden %U' in o['desktop'], o['desktop'])
+        check('a Mac app updates itself only when Apple knows its maker',
+              (o['adhoc'], o['signed'], o['unread']) == (False, True, False), str(o))
+        check('each kind of Mac is offered its own disk image',
+              o['dmgs'] == ['CafresoHQ-1.2.0-mac-arm64.dmg', 'CafresoHQ-1.2.0-mac-x64.dmg', ''], str(o['dmgs']))
+        check('after an update the Linux menu entries open the new file', o['moved'])
 
 if failures:
     print(f'\n{len(failures)} FAILED')

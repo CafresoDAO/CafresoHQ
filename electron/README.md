@@ -52,6 +52,21 @@ only after it has answered a question.
    start script uses. Logs are in the `logs` folder there; the tray menu
    opens it.
 
+## Updates
+
+`updater.js` looks at the published GitHub Releases when the app opens and
+every six hours, and **Check for updates…** in the tray menu looks right away.
+
+- **Windows, Linux AppImage, signed Mac:** the update downloads in the
+  background, then the app asks once: **Restart now** or **Later** (installed
+  on the next quit; the tray menu keeps **Restart to update**).
+- **Mac without a Developer ID:** the app asks before downloading, checks the
+  disk image against the release's sha512, then closes and opens it.
+- **The .deb** does not update itself.
+
+`scripts/smoke-update.mjs` updates a real installed app to the build in
+`dist/`. The workflow runs it on every system.
+
 ## Building
 
 Installers are built by `.github/workflows/desktop-installers.yml`, one job per
@@ -88,6 +103,7 @@ machine.
   shows the system's unknown-developer step (Mac: right-click the app and
   choose Open, or System Settings, Privacy & Security, Open Anyway; Windows:
   More info, Run anyway).
-- **Updates on Mac** need a signed build; macOS refuses an update into an
-  unsigned app. Windows and Linux AppImage update without signing.
+- **Updates on Mac by themselves** need a signed build; macOS refuses to
+  replace an app that has no Developer ID. Until then the Mac app downloads
+  the new disk image and the member drags it into Applications.
 - **Linux.** AppImages need FUSE 2 (`libfuse2` on Ubuntu 22.04 and later).

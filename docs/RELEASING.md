@@ -29,9 +29,20 @@ Nothing is published.
    a **draft** release called `v1.2.0`.
 3. Open the draft on GitHub, read the notes, and press **Publish**.
 
-Only a published release reaches members. Installed apps check for one every
-six hours, download it in the background, and offer "Restart now" or install
-it on the next quit. Setting `CAFRESOHQ_NO_AUTO_UPDATE=1` turns that off.
+Only a published release reaches members. Installed apps check for one when
+they open and every six hours. Setting `CAFRESOHQ_NO_AUTO_UPDATE=1` turns that
+off.
+
+| Installed version | What the member sees |
+|---|---|
+| Windows and Linux, 1.0.0 and later | It downloads in the background, then "Restart now" or "Later" (installed on the next quit) |
+| Mac, 1.0.0 and 1.0.1 | "Ready to install", but **Restart now** does nothing: macOS refuses the update. They have to download the new version once from cafreso.com/download |
+| Mac, 1.1.0 and later, not signed | A question to download it, then they drag it into Applications |
+| Mac, signed with a Developer ID | Same as Windows and Linux |
+| `.deb` | Nothing. Install the new `.deb` |
+
+A signed Mac app only updates by itself from a version that was signed too, so
+the first signed release is still one drag.
 
 Tags with a dash (`v1.2.0-beta.1`) become pre-releases. The workflow refuses
 to overwrite a release that is already published; tag a new version instead.
@@ -39,7 +50,8 @@ to overwrite a release that is already published; tag a new version instead.
 ## Signing (add when ready)
 
 Without signing the installers still work, but Mac and Windows show an
-"unknown developer" step on first open, and Mac auto-update does not work.
+"unknown developer" step on first open, and a Mac member drags each update into
+Applications by hand.
 Each system starts signing by itself once its secrets are added in GitHub:
 Settings, Secrets and variables, Actions. The workflow only reads them.
 

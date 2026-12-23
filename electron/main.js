@@ -29,7 +29,7 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const launcher = require('./launcher');
-const { startAutoUpdate } = require('./updater');
+const { Updates } = require('./updater');
 
 // ─── State ────────────────────────────────────────────────────────────────────
 let mainWindow = null;
@@ -40,6 +40,7 @@ let brain = null;
 let port = 8787;
 let python = null;
 let welcomeWin = null;
+let updates = null;
 app.isQuitting = false;
 
 // Opened at sign-in: start the office quietly in the tray, no windows.
@@ -139,6 +140,18 @@ function writeLinuxEntry(file, hidden) {
   fs.copyFileSync(iconPath(), linuxIcon());
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, launcher.linuxDesktopEntry({ appImage: process.env.APPIMAGE, icon: 'cafresohq', hidden }));
+}
+
+/** After an update the AppImage has a new name, so the apps-menu and sign-in
+ * entries this app made would open nothing. */
+function repointLinuxEntries(appImage) {
+  for (const file of [linuxApps(), linuxAutostart()]) {
+    try {
+      const was = fs.readFileSync(file, 'utf8');
+      const now = launcher.repointDesktopEntry(was, appImage);
+      if (now !== was) fs.writeFileSync(file, now);
+    } catch (_) { /* never added */ }
+  }
 }
 
 function setOpenAtLogin(on) {
@@ -289,7 +302,7 @@ function startServer(env, logFile) {
         detail: `${tailOf(logFile, 8)}\n\nChoose Restart to open it again.`,
         buttons: ['Restart', 'Open logs', 'Quit'],
       }).then(({ response }) => {
-        if (response === 0) { app.relaunch(); quit(); }
+        if (response === 0) { relaunch(); quit(); }
         else if (response === 1) shell.openPath(logsDir());
         else quit();
       });
@@ -353,7 +366,7 @@ function rebuildTray() {
   const office = `http://localhost:${port}`;
   const knocks = port === 8787 || port === 8788;
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'CafresoHQ', enabled: false },
+    { label: `CafresoHQ ${app.getVersion()}`, enabled: false },
     { label: `Office: ${office}`, enabled: false },
     ...(knocks ? [] : [{ label: `ai.cafreso.com: type port ${port} once under Local machine`, enabled: false }]),
     { label: brain ? brain.sentence() : 'Brain: checking…', enabled: false },
@@ -365,6 +378,7 @@ function rebuildTray() {
     { type: 'separator' },
     { label: 'Restart Hermes', enabled: !!brain && brain.state !== 'unsupported', click: () => brain && brain.restart() },
     { label: 'Open logs folder', click: () => shell.openPath(logsDir()) },
+    ...(updates ? updates.menuItems() : []),
     { type: 'separator' },
     { label: 'Quit CafresoHQ', click: quit },
   ]));
@@ -377,6 +391,30 @@ function createTray() {
   tray.setToolTip('CafresoHQ');
   tray.on('double-click', showWindow);
   rebuildTray();
+}
+
+/** Stop the office and the brain, and wait until the office has let go of its
+ * port and files. An office someone else started is left alone. */
+async function stopOffice() {
+  const proc = serverProc;
+  if (brain) brain.stop();
+  if (!proc) return;
+  const gone = new Promise(resolve => proc.once('exit', resolve));
+  if (process.platform === 'win32') {
+    // Its helpers run from the folder the installer is about to replace.
+    spawn('taskkill', ['/F', '/T', '/PID', String(proc.pid)], { windowsHide: true, stdio: 'ignore' }).on('error', () => proc.kill());
+  } else {
+    proc.kill();
+  }
+  const hard = setTimeout(() => proc.kill('SIGKILL'), 5000);
+  await Promise.race([gone, new Promise(r => setTimeout(r, 8000))]);
+  clearTimeout(hard);
+}
+
+/** Open again after quitting. An AppImage's own files are gone by then, so it
+ * has to be started from the AppImage itself. */
+function relaunch() {
+  app.relaunch(process.env.APPIMAGE ? { execPath: process.env.APPIMAGE, args: [] } : undefined);
 }
 
 function quit() {
@@ -448,18 +486,34 @@ async function boot() {
         detail: `${err.message}\n\n${tailOf(officeLog)}`.trim(),
         buttons: ['Try again', 'Open logs', 'Quit'],
       });
-      if (response === 0) app.relaunch();
+      if (response === 0) relaunch();
       else if (response === 1) await shell.openPath(logsDir());
       return quit();
     }
   }
 
   createTray();
+  if (process.platform === 'linux' && process.env.APPIMAGE) repointLinuxEntries(process.env.APPIMAGE);
   // Packaged builds only: looks for a newer published GitHub Release.
-  startAutoUpdate({ getWindow: () => mainWindow });
+  updates = new Updates({
+    getWindow: () => mainWindow,
+    stopOffice,
+    relaunch,
+    onChange: rebuildTray,
+    onAppImageMoved: repointLinuxEntries,
+  });
+  updates.start();
   if (startHidden) return;
   if (!welcomeDone()) showWelcome();
   else createMainWindow();
+}
+
+// Just updated on Linux: the old version opens this one while it is still
+// closing. Give it a moment, or this copy meets its lock and leaves, or reuses
+// the old office that is about to stop.
+if (process.env.APPIMAGE_SILENT_INSTALL) {
+  delete process.env.APPIMAGE_SILENT_INSTALL;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
 }
 
 const gotLock = app.requestSingleInstanceLock();
