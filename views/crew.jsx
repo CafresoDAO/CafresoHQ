@@ -169,10 +169,10 @@ export function Board({ crew, reload, onOpen, onNew, onBack }) {
   const { today } = crew;
   const saveCap = () => { if (cap !== null && +cap !== crew.dayLimit) act('/crew/settings', { dayLimit: +cap || 0 }); setCap(null); };
   return (
-    <section className="hm-board" aria-label="Every agent">
+    <section className="hm-board" aria-label="Everyone at work">
       <header className="hm-row">
         <button type="button" className="hm-btn hm-back" onClick={onBack} aria-label="Back to all jobs">←</button>
-        <h1>Every agent</h1><span className="hm-grow" />
+        <h1>Everyone at work</h1><span className="hm-grow" />
         <label className="hm-inline">Jobs at once
           <select value={crew.limit} onChange={e => act('/crew/settings', { limit: +e.target.value })}>
             {Array.from({ length: crew.limitMax }, (_x, i) => <option key={i + 1}>{i + 1}</option>)}

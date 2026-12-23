@@ -632,7 +632,7 @@ export function HomeView({ projects }) {
       <aside className="hm-side" aria-label="Jobs">
         <button type="button" className={'hm-btn primary hm-new' + (!open ? ' on' : '')} onClick={() => setOpen('')}>+ New job</button>
         <button type="button" className={'hm-jobrow hm-every' + (open === 'board' ? ' on' : '')} aria-current={open === 'board' ? 'true' : undefined} onClick={() => setOpen('board')}>
-          <span className="hm-one"><b>Every agent</b></span>
+          <span className="hm-one"><b>Everyone</b></span>
           <span className="hm-dim">{!crew ? '' : needs ? `${needs} need${needs === 1 ? 's' : ''} you` : `${crew.now.filter(r => !r.helperOf).length} working${crew.queue.length ? `, ${crew.queue.length} waiting` : ''}`}</span>
         </button>
         <div className="hm-jobs">
