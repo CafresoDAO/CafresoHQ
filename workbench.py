@@ -373,7 +373,7 @@ def _arg_of(name, args):
     """The one line a person reads about a step."""
     if name == 'update_plan':
         return ''
-    for k in ('command', 'path', 'file_path', 'pattern', 'query', 'url', 'cmd', 'notebook_path', 'description'):
+    for k in ('command', 'path', 'file_path', 'pattern', 'query', 'name', 'text', 'url', 'cmd', 'notebook_path', 'description'):
         if isinstance(args, dict) and args.get(k):
             v = args[k]
             return ' '.join(v) if isinstance(v, list) else str(v)
@@ -750,10 +750,11 @@ class Bench(object):
     """
 
     def __init__(self, store, get_driver, allowed, home, new_approval, drop_approval, cli_tools, touch,
-                 computer=lambda agent, cwd: None):
+                 computer=lambda agent, cwd: None, kit=None, kit_for_cli=lambda agent, look: None):
         self.store, self.get_driver, self.allowed, self.home = store, get_driver, allowed, home
         self.new_approval, self.drop_approval = new_approval, drop_approval
         self.cli_tools, self.touch, self.computer = cli_tools, touch, computer
+        self.kit, self.kit_for_cli = kit, kit_for_cli       # memory, skills, connectors: coworker_kit.py
         self._lock = threading.Lock()
         self._live = {}         # id -> {stop, hold, cwd, access, partial, driver, handle}
 
@@ -814,9 +815,11 @@ class Bench(object):
                 return 409, {'error': 'Another job is changing files in that folder. Wait for it, or stop it first.'}
             rid = self.store.create()
             self._live[rid] = job
-        name = str(req.get('agentName') or '').strip()[:80] or drv.MANIFEST['displayName']
+        job['agent'] = str(req.get('agentId') or last.get('agentId') or '')[:80]
+        name = str(req.get('agentName') or (last.get('agentName') if job['agent'] else '') or '').strip()[:80] \
+            or drv.MANIFEST['displayName']
         try:
-            self.store.append(rid, 'started', work=True, agentId=str(req.get('agentId') or '')[:80], agentName=name,
+            self.store.append(rid, 'started', work=True, agentId=job['agent'], agentName=name,
                               prompt=prompt, driver=did, model=model, cwd=cwd, access=access, continues=prior,
                               maxTurns=MAX_TURNS)
             threading.Thread(target=self._run, name='job-' + rid, daemon=True,
@@ -945,6 +948,7 @@ class Bench(object):
             if job['access'] != 'look':
                 checkpoint = Checkpoint(folder, self._keep_dir(rid))
             system = SYSTEM % {'name': name, 'cwd': job['cwd'], 'access': ACCESS_TEXT[job['access']]}
+            system = '\n\n'.join(x for x in (system, self._brief(job, drv, own_loop, prompt)) if x)
             messages = self._recap(earlier) + [{'role': 'user', 'content': prompt}]
             work = self._own_loop if own_loop else self._their_loop
             work(rid, job, drv, model, system, messages, folder, checkpoint, end)
@@ -971,6 +975,34 @@ class Bench(object):
                 self._live.pop(rid, None)
         self._tidy()
 
+    def _brief(self, job, drv, own_loop, prompt):
+        """What this coworker brings along. The work goes on without it."""
+        if self.kit is None:
+            return ''
+        try:
+            return self.kit.brief(job['agent'], prompt, tools=own_loop or bool(drv.MANIFEST['capabilities'].get('mcp')))
+        except Exception as e:                                      # noqa: BLE001
+            print('[workbench] no brief: %s: %s' % (type(e).__name__, e))
+            return ''
+
+    def _kit_tools(self, job):
+        if self.kit is None:
+            return []
+        try:
+            return [{'type': 'function', 'function': {'name': t['name'], 'description': t['description'],
+                                                      'parameters': t['inputSchema']}}
+                    for t in self.kit.listing(job['agent'], job['access'] == 'look')]
+        except Exception as e:                                      # noqa: BLE001
+            print('[workbench] no kit: %s: %s' % (type(e).__name__, e))
+            return []
+
+    def _use_kit(self, job, ask, name, args):
+        text, failed = self.kit.do(name, args, job['agent'], job['access'] == 'look',
+                                   lambda question, detail: ask(name, question, detail, title=question))
+        if failed:
+            raise Refused(text)
+        return text
+
     def _step(self, rid, turn, name, args, act):
         """Log a step, do it, log what came of it. → the text for the brain."""
         if name == 'update_plan':
@@ -989,8 +1021,8 @@ class Bench(object):
         return text, ok
 
     def _asker(self, rid, job, name):
-        def ask(tool, arg, detail):
-            reach = {'reach': command_reach()} if tool == 'run_command' else {}
+        def ask(tool, arg, detail, title=''):
+            reach = {'reach': command_reach()} if tool == 'run_command' else {'title': title} if title else {}
             entry = self.new_approval({'tool': tool, 'summary': arg[:300], 'cwd': job['cwd'], 'agent': name,
                                        'sessionId': rid, 'input': {'command' if tool == 'run_command' else 'change': detail[:20000], **reach}})
             self.store.append(rid, 'approval', id=entry['id'], name=tool, arg=arg[:500], detail=detail[:20000], **reach)
@@ -1052,9 +1084,12 @@ class Bench(object):
         return box['ok']
 
     def _own_loop(self, rid, job, drv, model, system, messages, folder, checkpoint, end):
-        box = Toolbox(folder, job['access'], checkpoint, self._asker(rid, job, drv.MANIFEST['displayName']), job['stop'],
+        ask = self._asker(rid, job, drv.MANIFEST['displayName'])
+        box = Toolbox(folder, job['access'], checkpoint, ask, job['stop'],
                       pathlib.Path(self.store.root).parent / 'os-home')     # the coworkers' own, os_tools.py
-        tools = tools_for(job['access'])
+        kit = self._kit_tools(job)
+        kit_names = {t['function']['name'] for t in kit}
+        tools = tools_for(job['access']) + kit
         native = True
         msgs = [{'role': 'system', 'content': system}] + messages
         budget = 60000 if drv.MANIFEST.get('costHint') == 'free-local' else 400000
@@ -1110,7 +1145,8 @@ class Bench(object):
                     text = 'That tool call was not complete, valid JSON, so nothing was done. Send it again' \
                            + (', in smaller pieces.' if r['finish'] == 'length' else '.')
                 else:
-                    text, ok = self._step(rid, end['turns'], tname, args, lambda: box.run(tname, args))
+                    text, ok = self._step(rid, end['turns'], tname, args,
+                                          lambda: self._use_kit(job, ask, tname, args) if tname in kit_names else box.run(tname, args))
                     # The same step failing the same way is a brain going in circles.
                     key = '' if ok else tname + json.dumps(args, sort_keys=True)
                     if key:
@@ -1137,6 +1173,8 @@ class Bench(object):
             # In Cafreso Linux Codex cannot build its own sandbox. The office's
             # computer tools do its work there, and ask in the approval tray.
             task['computer'] = self.computer(drv.MANIFEST['displayName'], job['cwd'])
+        if drv.MANIFEST['capabilities'].get('mcp'):
+            task['kit'] = self.kit_for_cli(job['agent'], look)
         if len(messages) > 1:
             task['messages'] = messages
         else:

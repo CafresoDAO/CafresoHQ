@@ -43,7 +43,7 @@ class ClaudeCodeDriver(Driver):
         'authMode': 'oauth-cli',
         'models': [],   # runtime-managed; --model passes through when set
         'capabilities': {'streaming': True, 'tools': True,
-                         'artifacts': True, 'workspaces': True},
+                         'artifacts': True, 'workspaces': True, 'mcp': True},
         'costHint': 'subscription',
     }
 
@@ -176,14 +176,18 @@ class ClaudeCodeDriver(Driver):
                '--output-format', 'stream-json',
                '--verbose',
                '--input-format', 'text']
+        kit = task.get('kit')
+        ours = {**({'cafreso-computer': computer} if computer else {}), **({'cafreso-office': kit} if kit else {})}
+        if ours:
+            cmd += ['--mcp-config', json.dumps({'mcpServers': ours})]
+        kits = ['mcp__cafreso-office'] if kit else []
         if computer:
-            cmd += ['--mcp-config', json.dumps({'mcpServers': {'cafreso-computer': computer}}),
-                    '--strict-mcp-config',
-                    '--allowed-tools', ','.join(['mcp__cafreso-computer',
+            cmd += ['--strict-mcp-config',
+                    '--allowed-tools', ','.join(['mcp__cafreso-computer', *kits,
                                                  *(t for t in tools if t.startswith('Web'))]),
                     '--disallowed-tools', _OWN_HANDS]
         elif tools:
-            cmd += ['--allowed-tools', ','.join(tools)]
+            cmd += ['--allowed-tools', ','.join([*tools, *kits])]
             # The member's own Claude settings may allow more than this task does.
             if task.get('readOnly') is not None:
                 extra = [t for t in _ALL_TOOLS.split(',') if t not in tools and t in ('Bash', 'Edit', 'Write', 'NotebookEdit')]
@@ -192,7 +196,7 @@ class ClaudeCodeDriver(Driver):
             for d in (task.get('addDirs') or []):
                 cmd += ['--add-dir', d]
         else:
-            cmd += ['--disallowed-tools', _ALL_TOOLS]
+            cmd += (['--allowed-tools', ','.join(kits)] if kits else []) + ['--disallowed-tools', _ALL_TOOLS]
         model = (task.get('model') or '').strip()
         if model:
             cmd += ['--model', model]
@@ -201,7 +205,7 @@ class ClaudeCodeDriver(Driver):
             cmd += ['--append-system-prompt', system]
 
         env = dict(os.environ)
-        if computer:        # a person may take half an hour to answer
+        if ours:            # a person may take half an hour to answer
             env.setdefault('MCP_TOOL_TIMEOUT', '2400000')
         for d in reversed(_GIT_BASH_DIRS):
             if os.path.isdir(d) and d not in env.get('PATH', ''):

@@ -9,6 +9,9 @@ office checks every call, asks the person when it should, and runs it.
               CAFRESOHQ_API_KEY   if the office has one
               CAFRESOHQ_AGENT     the coworker's name, shown when asking
               CAFRESOHQ_CWD       the coworker's folder
+              CAFRESOHQ_TOOLS     'kit' for the coworker's memory, skills and
+                                  connectors (coworker_kit.py) instead
+              CAFRESOHQ_LOOK      set when the job may only look
 
 Standard library only.
 """
@@ -22,6 +25,10 @@ import urllib.parse
 import urllib.request
 
 URL = os.environ.get('CAFRESOHQ_HQ_URL', 'http://127.0.0.1:8787').rstrip('/')
+KIT = os.environ.get('CAFRESOHQ_TOOLS') == 'kit'
+AGENT, LOOK = os.environ.get('CAFRESOHQ_AGENT', ''), bool(os.environ.get('CAFRESOHQ_LOOK'))
+CALL, RESULT = ('/kit/call', '/kit/result?id=') if KIT else ('/os/call', '/os/result?id=')
+LIST = '/kit/tools?agent=%s%s' % (urllib.parse.quote(AGENT), '&look=1' if LOOK else '') if KIT else '/os/tools'
 _out = threading.Lock()
 # The office is on this machine; a proxy set for the brain must not see this.
 _handlers = [urllib.request.ProxyHandler({})]
@@ -57,8 +64,8 @@ def send(msg):
 
 def call(mid, params):
     token = (params.get('_meta') or {}).get('progressToken')
-    out = office('/os/call', {'tool': params.get('name'), 'args': params.get('arguments') or {},
-                              'agent': os.environ.get('CAFRESOHQ_AGENT', ''),
+    out = office(CALL, {'tool': params.get('name'), 'args': params.get('arguments') or {},
+                              'agent': AGENT, 'look': LOOK,
                               'cwd': os.environ.get('CAFRESOHQ_CWD', '')})
     n = 0
     while out.get('pending'):
@@ -66,7 +73,7 @@ def call(mid, params):
         if token is not None:       # keeps the brain from giving up on the wait
             send({'method': 'notifications/progress', 'params': {
                 'progressToken': token, 'progress': n, 'message': 'Waiting for the person to answer'}})
-        out = office('/os/result?id=' + urllib.parse.quote(out['pending']))
+        out = office(RESULT + urllib.parse.quote(out['pending']))
     text = out.get('result') if out.get('ok') else f'Not done: {out.get("error")}.'
     send({'id': mid, 'result': {'content': [{'type': 'text', 'text': str(text)}],
                                 'isError': not out.get('ok') or bool(out.get('failed'))}})
@@ -80,13 +87,13 @@ def handle(msg):
         send({'id': mid, 'result': {
             'protocolVersion': params.get('protocolVersion') or '2025-06-18',
             'capabilities': {'tools': {}},
-            'serverInfo': {'name': 'cafreso-computer', 'version': '1.0.0'},
-            'instructions': 'Tools for this computer. Some ask the person first; wait for the answer, and '
+            'serverInfo': {'name': 'cafreso-office' if KIT else 'cafreso-computer', 'version': '1.0.0'},
+            'instructions': ('Your memory, skills and connectors. ' if KIT else 'Tools for this computer. ') + 'Some ask the person first; wait for the answer, and '
                             'if it is no, do not look for another way to do the same thing.'}})
     elif method == 'ping':
         send({'id': mid, 'result': {}})
     elif method == 'tools/list':
-        send({'id': mid, 'result': {'tools': office('/os/tools', timeout=10).get('tools', [])}})
+        send({'id': mid, 'result': {'tools': office(LIST, timeout=30).get('tools', [])}})
     elif method == 'tools/call':
         threading.Thread(target=call, args=(mid, params), daemon=True).start()
     else:

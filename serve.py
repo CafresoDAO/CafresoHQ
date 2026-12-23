@@ -19,6 +19,7 @@ import json
 import mimetypes
 import os
 import pathlib
+import atexit
 import re
 import re as _re  # module-scope alias: three handler sites use `_re.…` and
                   # previously only worked in the container's concatenated
@@ -648,6 +649,9 @@ _KEY_PROTECTED_PREFIXES = (
     # /wrist is the whole office in one short answer for a watch: who is
     # working, on what, and what is waiting for a yes.
     '/wrist',
+    # /kit is what coworkers remember, their skills and their connectors. Adding
+    # a connector names a program to run.
+    '/kit',
     # /runs starts a coworker on a job with the office's own brain and reads
     # back everything it did.
     '/runs',
@@ -1439,6 +1443,19 @@ _RUN_TOOLS_TEXT = '\n'.join([
 ])
 
 
+# The coworker's skills, notes and connectors (coworker_kit.py), by the same kind
+# of marker. Nobody is there to say yes, so what would ask is not done.
+_KIT_MARK = _re.compile(r'\[\s*TOOLBOX\s*:\s*([^\]\n]+)\]\s*\n([\s\S]*?)\n?\[\s*/\s*TOOLBOX\s*\]', _re.I)
+
+
+def _kit_brief(agent_id):
+    try:
+        return _kit.brief(agent_id) + '\n\n' + _kit.marker_text(agent_id)
+    except Exception as e:       # a Library that is down must not stop the work
+        print('[kit] no brief: %s: %s' % (type(e).__name__, e))
+        return ''
+
+
 def _runs_ctx(agent_id):
     return _night_ctx(_night_agent_tools(agent_id) if agent_id else None, agent_id=agent_id)
 
@@ -1449,7 +1466,7 @@ def _runs_system(agent_id, agent_name):
     persona = ('You are %s, a coworker in a CafresoHQ office. You work in small, checked steps '
                'and say plainly what you did and what you could not do.') % (agent_name or 'a coworker')
     search = '  [SEARCH: <query>]         search the web' if ctx.brave_key else ''
-    parts = [persona, _RUN_TOOLS_TEXT % search]
+    parts = [persona, _RUN_TOOLS_TEXT % search, _kit_brief(agent_id)]
     try:
         mem = _nr.memory_summary(ctx)
     except Exception:
@@ -1486,12 +1503,21 @@ def _runs_finished(run):
 
 def _runs_find_tool(text):
     import night_runner as _nr
-    return _nr.find_first_tool(text)
+    hit = _nr.find_first_tool(text)
+    m = _KIT_MARK.search(_nr.mask_reasoning(text))
+    return ('TOOLBOX', m.group(1), m.group(2), m.span()) if m and (hit is None or m.start() < hit[3][0]) else hit
 
 
 def _runs_run_tool(agent_id, name, arg, body):
     import night_runner as _nr
     _runs_busy()
+    if name == 'TOOLBOX':
+        try:
+            args = json.loads((body or '').strip() or '{}', strict=False)
+        except ValueError:
+            return 'Not done: the arguments were not valid JSON.', False, None
+        text, failed = _kit.do((arg or '').strip(), args, agent_id)
+        return text, not failed, None
     result = _nr.run_tool(_runs_ctx(agent_id), name, arg, body)
     if name in ('VAULT_NEW', 'VAULT_APPEND'):
         ok = _nr.vault_write_status(result) is None
@@ -1534,6 +1560,77 @@ except Exception as _e:      # a bad run file must never stop the server booting
     print('[runs] reconcile error:', _e)
 
 
+# ── Memory, skills and connectors (coworker_kit.py) ──────────────────────────
+class _KitLibrary(object):
+    """The Library for coworker_kit, whichever backend it is on. A folder is
+    read directly; /vault/list stops at 500 files, and old notes count too."""
+
+    def _ask(self, method, path, body=None):
+        import night_runner as _nr
+        return _nr._self_call(_night_ctx(), method, path, body=body)
+
+    def _here(self):
+        return _vault_backend == 'fs' and bool(_vault_root)
+
+    def paths(self):
+        if self._here():
+            root, out = pathlib.Path(_vault_root), {}
+            for top in ('Agents', 'Skills'):
+                for d, dirs, files in os.walk(str(root / top)):
+                    dirs[:] = [x for x in dirs if not x.startswith('.')]
+                    for f in files:
+                        full = os.path.join(d, f)
+                        if not f.startswith('.') and not os.path.islink(full):
+                            try:
+                                out[os.path.relpath(full, str(root)).replace(os.sep, '/')] = os.stat(full).st_mtime_ns
+                            except OSError:
+                                pass
+            return out
+        s, raw = self._ask('GET', '/vault/list')
+        if s != 200:
+            raise OSError('the Library did not answer (%s)' % s)
+        return {f['path']: f.get('mtime') or 0 for f in json.loads(raw).get('files') or []
+                if f['path'].startswith(('Agents/', 'Skills/'))}
+
+    def read(self, path):
+        if self._here():
+            try:
+                return _vault_resolve(path).read_text('utf-8', 'replace')
+            except (FileNotFoundError, IsADirectoryError, ValueError):
+                return None
+        s, raw = self._ask('GET', '/vault/note?path=' + urllib.parse.quote(path))
+        if s == 404:
+            return None
+        if s != 200:
+            raise OSError('the Library did not answer (%s)' % s)
+        return raw.decode('utf-8', 'replace')
+
+    def write(self, path, text):
+        s, raw = self._ask('PUT', '/vault/note?mode=write&path=' + urllib.parse.quote(path), body=text)
+        if s != 200:
+            raise OSError('the Library did not take it (%s)' % s)
+
+    def delete(self, path):
+        s, raw = self._ask('DELETE', '/vault/note?path=' + urllib.parse.quote(path))
+        if s not in (200, 204, 404):
+            raise OSError('the Library did not remove it (%s)' % s)
+
+
+def _kit_roster():
+    try:
+        with open(str(_hq_memory_dir / 'agents.json'), 'r', encoding='utf-8') as f:
+            roster = json.load(f)
+        return roster if isinstance(roster, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+import coworker_kit as _coworker_kit
+_kit = _coworker_kit.Kit(_hq_state_dir, _KitLibrary(), _kit_roster, lambda n: _runs.list(n),
+                         lambda payload: _new_approval(payload), lambda aid: _withdraw_approval(aid))
+atexit.register(_kit.close)
+
+
 # ── The workbench (workbench.py) ─────────────────────────────────────────────
 # Jobs with a real folder, for any AI. Same run files, same /runs routes; the
 # approvals land in the same list as the Claude Code hook's, so a job can be
@@ -1554,7 +1651,8 @@ import workbench as _workbench
 _bench = _workbench.Bench(_runs.store, _drivers.get, _within_allowed_dirs, _work_home,
                           lambda payload: _new_approval(payload), _work_drop_approval,
                           lambda: list(_cafresohq_allowed_tools), _runs_busy,
-                          lambda agent, cwd: _computer_for_cli(agent, cwd))
+                          lambda agent, cwd: _computer_for_cli(agent, cwd),
+                          kit=_kit, kit_for_cli=lambda agent, look: _kit_for_cli(agent, look))
 
 
 # ---- Ai Cafreso Search — network worker (EXTRACTED) -------------------------
@@ -1665,6 +1763,14 @@ def _os_tools_live():
     return _os_tools if _os_tools and not _os_tools.problem() else None
 
 _OFFICE_SCHEME = 'http'     # main() makes this https when it serves TLS
+
+def _kit_for_cli(agent, look=False):
+    """How a brain with MCP reaches this coworker's skills, notes and connectors."""
+    return {'command': sys.executable,
+            'args': [os.path.join(os.path.dirname(os.path.abspath(__file__)), 'os_mcp.py')],
+            'env': {'CAFRESOHQ_HQ_URL': f'{_OFFICE_SCHEME}://127.0.0.1:{PORT}', 'CAFRESOHQ_TOOLS': 'kit',
+                    'CAFRESOHQ_AGENT': agent, 'CAFRESOHQ_LOOK': '1' if look else ''}}
+
 
 def _computer_for_cli(agent, cwd):
     """How a brain with MCP reaches the computer tools; None when they are off.
@@ -3346,6 +3452,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._approval_wait()
         if self.path == '/approvals/external/list':
             return self._approval_list()
+        if self.path == '/kit' or self.path.startswith(('/kit?', '/kit/')):
+            return self._kit_route('GET')
         if self.path == '/os/tools':
             return self._os_list()
         if self.path.startswith('/os/result'):
@@ -3688,6 +3796,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._devices_route('POST')
         if self.path == '/tools/exec':
             return self._tool_exec()
+        if self.path.startswith('/kit/'):
+            return self._kit_route('POST')
         if self.path == '/os/call':
             return self._os_call()
         if self.path in ('/os/take-back', '/os/stop'):
@@ -4638,6 +4748,50 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return self._send_json(200, {'ok': True, 'removed': sid,
                                      'existed': len(kept) != len(scheds),
                                      'stopped': was_running})
+
+    # ---- Memory, skills and connectors ------------------------------------
+    def _kit_route(self, method):
+        """coworker_kit.py.
+          GET  /kit                         everything, for the person's page
+          GET  /kit/tools?agent=[&look=1][&chat=1]   { tools }
+          GET  /kit/brief?agent=&about=[&chat=1]     { text }
+          POST /kit/call  {tool, args, agent, cwd?, look?}   as /os/call
+          GET  /kit/result?id=                       as /os/result
+          POST /kit/memory | /kit/skill | /kit/connector     the person's own changes
+        """
+        if not self._rebind_host_gate():
+            return
+        url = urllib.parse.urlparse(self.path)
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
+        what = url.path[len('/kit'):].strip('/')
+        try:
+            if method == 'GET':
+                if not what:
+                    return self._send_json(200, _kit.overview())
+                if what == 'tools':
+                    return self._send_json(200, {'tools': _kit.listing(q.get('agent', ''), bool(q.get('look')), bool(q.get('chat')))})
+                if what == 'brief':
+                    return self._send_json(200, {'text': _kit.brief(q.get('agent', ''), q.get('about', ''), chat=bool(q.get('chat')))})
+                if what == 'result':
+                    _gc_approvals()
+                    return self._send_json(200, _kit.wait(q.get('id', '')))
+                return self._send_json(404, {'error': 'not found'})
+            length = int(self.headers.get('content-length', 0) or 0)
+            if length > 2_000_000:
+                return self._send_json(413, {'ok': False, 'error': 'that is too big'})
+            body = json.loads(self.rfile.read(length).decode('utf-8') or '{}')
+            if what == 'call':
+                return self._send_json(200, _kit.call(str(body.get('tool') or ''), body.get('args') or {},
+                                                      str(body.get('agent') or ''), str(body.get('cwd') or ''), bool(body.get('look'))))
+            return self._send_json(200, {'ok': True, **_kit.person(what, body)})
+        except _coworker_kit.Refused as e:
+            said = str(e).rstrip('.')
+            return self._send_json(400, {'ok': False, 'error': said[:1].upper() + said[1:] + '.'})
+        except (ValueError, AttributeError, TypeError):
+            return self._send_json(400, {'ok': False, 'error': 'bad request'})
+        except OSError as e:
+            print('[kit] %s: %s' % (what, e))
+            return self._send_json(503, {'ok': False, 'error': 'The Library is not answering. Try again in a moment.'})
 
     # ---- Computer tools ---------------------------------------------------
     def _os_list(self):

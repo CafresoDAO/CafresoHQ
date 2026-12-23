@@ -183,6 +183,11 @@ class Driver:
       computer    dict  — {command, args, env} of the office's MCP server for
                           this machine (os_mcp.py). A driver that honors it
                           turns its runtime's own file and shell tools OFF.
+      kit         dict  — {command, args, env} of the office's MCP server for
+                          this coworker's memory, skills and connectors
+                          (coworker_kit.py). Beside whatever tools the task
+                          has. Only for a driver whose MANIFEST says
+                          capabilities.mcp.
       agentName   str   — display name, for audit lines
       limits      dict  — {'maxTokens': int} caps drivers honor best-effort
     Path/allowlist validation is the HOST's job (serve.py) — drivers trust

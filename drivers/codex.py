@@ -106,16 +106,22 @@ def sandbox_args(bin_, cwd, add_dirs=(), read_only=False):
 def computer_args(computer):
     """The office's computer tools (os_mcp.py) in place of Codex's own hands:
     the same machine, in the office's sandbox and behind the office's questions."""
-    q = json.dumps
+    return [*NO_HANDS, *server_args('cafreso-computer', computer)]
+
+
+def server_args(name, computer, required=True):
+    """One of the office's own MCP servers, for one run."""
+    def q(text):        # cmd.exe mangles double quotes; see _profile
+        return f"'{text}'" if sys.platform == 'win32' and "'" not in text else json.dumps(text)
     table = ', '.join([f'command = {q(computer["command"])}',
                        'args = [%s]' % ', '.join(map(q, computer['args'])),
                        'env = {%s}' % ', '.join(f'{k} = {q(v)}' for k, v in computer['env'].items()),
                        # Named, not written out: a command line can be read by others.
-                       'env_vars = ["CAFRESOHQ_API_KEY"]',
-                       'required = true', 'startup_timeout_sec = 30',
+                       'env_vars = [%s]' % q('CAFRESOHQ_API_KEY'),
+                       'required = true' if required else 'required = false', 'startup_timeout_sec = 30',
                        'tool_timeout_sec = 2400',       # a person may take half an hour to answer
-                       'default_tools_approval_mode = "approve"'])
-    return [*NO_HANDS, '-c', 'mcp_servers.cafreso-computer = {%s}' % table]
+                       'default_tools_approval_mode = %s' % q('approve')])
+    return ['-c', 'mcp_servers.%s = {%s}' % (name, table)]
 
 
 def _windows_left_open(*folders):
@@ -235,7 +241,7 @@ class CodexDriver(Driver):
         'authMode': 'oauth-cli',
         'models': [],   # runtime-managed; default wire model below
         'capabilities': {'streaming': True, 'tools': True,
-                         'artifacts': True, 'workspaces': True},
+                         'artifacts': True, 'workspaces': True, 'mcp': True},
         'costHint': 'subscription',
     }
     DEFAULT_MODEL = 'gpt-4.1'
@@ -354,7 +360,9 @@ class CodexDriver(Driver):
         # the cwd's own root (matching the old /codex/stream behavior).
         held = (computer_args(computer) if computer else
                 sandbox_args(bin_, cwd, task.get('addDirs') or [], bool(task.get('readOnly'))))
-        if held == NO_HANDS:
+        if task.get('kit'):
+            held = [*held, *server_args('cafreso-office', task['kit'], required=False)]
+        elif held == NO_HANDS:
             system = (system + '\n\n' + NO_HANDS_NOTE).strip()
         if system:
             prompt = system + '\n\n' + prompt
