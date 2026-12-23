@@ -113,6 +113,10 @@ dfx deploy cafresohq_ui --network ic --identity default
 
 > Machine-specific config lives in a gitignored `.env` — copy [`.env.example`](.env.example). Gateway/oracle deploy config (`GATEWAY_*`, `OCI_*`, …) moved to the **cafreso-fleet** repo with the scripts that read it.
 
+## Security
+
+Found a hole? Please report it privately: [SECURITY.md](SECURITY.md).
+
 ## Conventions
 
 - Frontend deploys use the **`default`** dfx identity (a controller), not `ic_admin`.
