@@ -250,7 +250,9 @@ def main():
         st, h = request(base + '/health')
         m = (h or {}).get('hq_state_mirror') or {}
         check('round 1: /health reports the mirror',
-              m.get('mirrored') == 3 and m.get('failed') == 0, m)
+              # 7 writes. How many merge into one upload depends on the
+              # flush timer, so a slow machine can count more than 3.
+              3 <= m.get('mirrored', 0) <= 7 and m.get('failed') == 0, m)
         # the mirror must be invisible to the vault's own listing
         st, s = request(base + '/vault/search?q=ship')
         hits = (s or {}).get('hits') or (s or {}).get('results') or []
