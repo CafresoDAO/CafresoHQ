@@ -36,9 +36,14 @@ Anything that breaks one of these is a security problem we want to hear about.
 
 ## What it does not promise
 
-- **Commands on Windows have no sandbox yet.** A command you say yes to there can
-  open and change anything you can. The question says so. On a Mac, and on Linux
-  6.2 or later, it runs in a sandbox. An office running as root has none.
+- **Commands on Windows have a sandbox only once you turn it on**, in the question or
+  in Settings. Windows asks for an administrator's yes, once. Until then a command you
+  say yes to can open and change anything you can, and the question says so. With it
+  on, a command can still read what every account on the computer may read, such as
+  another drive, and the folders of earlier jobs. Windows' own secure
+  connections (its curl, https in PowerShell, .NET, cargo) do not work in it; Node, npm,
+  Python and git do. On a Mac, and on Linux 6.2 or later,
+  the sandbox is always on. An office running as root has none.
 - **Codex on Windows** can read files outside your home folder, such as on another drive.
 - **A coworker's work is not checked for you.** It can leave a script or a setting in
   the job folder that does something when you run it later.
