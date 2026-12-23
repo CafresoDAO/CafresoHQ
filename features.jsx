@@ -1004,6 +1004,10 @@ function StandupModal({ open, onClose, agents, onArchive, onHire }) {
   const [copied, setCopied] = useSF(null);   // null | true | false — real result of the last COPY MARKDOWN click
   const [excluded, setExcluded] = useSF(new Set());
   const abortRef = useRF(null);
+  /* See the note at start(). Up here with the other hooks: below the
+     `!open` return it was a hook only an open stand-up had, and React took
+     the whole office down the moment anyone opened one. */
+  const standupRunningRef = useRF(false);
 
   /* app.jsx renders <StandupModal> unconditionally (`open` just gates the
      `return null` below) — this component instance never actually unmounts
@@ -1043,7 +1047,6 @@ function StandupModal({ open, onClose, agents, onArchive, onHire }) {
      effect above exists to prevent. Same shape as `## 388`'s stamps,
      `## 389`'s ↻ RE-SEND and `## 390`'s ▶ START on a task card; a ref is
      the only thing here that is true the instant the run begins. */
-  const standupRunningRef = useRF(false);
 
   const start = async () => {
     /* Claim SYNCHRONOUSLY, before `phase` or `participating` are read —

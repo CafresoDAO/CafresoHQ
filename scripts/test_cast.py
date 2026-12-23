@@ -449,7 +449,7 @@ console.log(JSON.stringify(R));
           'ui/chat.jsx: withHandoff stops after rung one, and on an empty '
           'floor rung one does not exist — the bubble ended at the diagnosis')
     check('...and is handed the roster, not just the candidates',
-          re.search(r'withRouteOut\([\s\S]{0,220}?agents, CafresoHQClient, agents\)', cb),
+          re.search(r'withRouteOut\([\s\S]{0,220}?otherBrains\(agents, [\s\S]{0,120}?CafresoHQClient, agents\)', cb),
           'ui/chat.jsx: the fourth argument is who is HIRED')
     check('the front door speaks in the same shape as the floor',
           'snagOpener(' in cb and 'snagSentence(' not in cb,
@@ -513,7 +513,7 @@ console.log(JSON.stringify(R));
           "app.jsx: the persisted chat row was built by hand and never "
           "named a ready coworker")
     check('...and is handed the full roster on both sides',
-          bool(re.search(r'withRouteOut\([\s\S]{0,220}?agents, CafresoHQClient, agents\)', ecb)),
+          bool(re.search(r'withRouteOut\([\s\S]{0,220}?otherBrains\(agents, [\s\S]{0,160}?CafresoHQClient, agents\)', ecb)),
           'app.jsx: the third and fourth arguments must both be the live roster')
 
     # A real LM Studio shelf turned these up falling through to the generic

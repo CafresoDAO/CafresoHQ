@@ -520,18 +520,32 @@ function OnboardingKeyStep() {
    Account → New-user guide → Reset clears it with the rest. */
 const GS_COLLAPSED_KEY = 'cafresohq:gettingStartedCollapsed';
 function gsCollapsedSeed() {
-  try { return localStorage.getItem(GS_COLLAPSED_KEY) === '1'; } catch (_e) { return false; }
+  try {
+    const kept = localStorage.getItem(GS_COLLAPSED_KEY);
+    /* On a phone the open card covers most of every screen, "Create your
+       first project" included, so there it starts as its pill. */
+    if (kept == null) return window.matchMedia('(max-width: 768px)').matches;
+    return kept === '1';
+  } catch (_e) { return false; }
 }
 function gsCollapsedStore(v) {
-  try { if (v) localStorage.setItem(GS_COLLAPSED_KEY, '1'); else localStorage.removeItem(GS_COLLAPSED_KEY); } catch (_e) {}
+  try { if (v) localStorage.setItem(GS_COLLAPSED_KEY, '1'); else localStorage.setItem(GS_COLLAPSED_KEY, '0'); } catch (_e) {}
 }
-function GettingStarted({ hasKey, hired, chatted, assigned, built, sawWork, onAddKey, onHire, onChat, onTasks, onProjects, onWatch, onDismiss, onCollapsedChange }) {
+function GettingStarted({ hasKey, hired, chatted, assigned, built, sawWork, onAddKey, onHire, onChat, onTasks, onProjects, onWatch, onDismiss, onCollapsedChange, view }) {
   const [collapsed, setCollapsedState] = useState(gsCollapsedSeed);
   const setCollapsed = (v) => {
     setCollapsedState(v);
     gsCollapsedStore(v);
     if (onCollapsedChange) onCollapsedChange(v);
   };
+  /* Going to another screen tucks it too, for the reason a followed step does:
+     the person has gone to look at that screen, not at this card. */
+  const fromView = React.useRef(view);
+  useEffect(() => {
+    if (fromView.current === view) return;
+    fromView.current = view;
+    if (!collapsed) setCollapsed(true);
+  }, [view]);
   const steps = [
     /* The hint renders under `!s.done` and nowhere else, so this sentence
        is on screen in EXACTLY the state that makes it false: it announced

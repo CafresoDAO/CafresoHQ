@@ -613,6 +613,28 @@ function handoffHint(agents, C) {
     : ` ${names} are still working, though — @mention one of them and they can pick this up.`;
 }
 
+/* Who could still pick this up: the coworkers whose brain is not the one that
+   just failed. agentBrainReady only asks whether a brain is set up, and with a
+   model on this computer it always is, so an office run entirely on LM Studio
+   answered "couldn't reach that brain" with "Vera and Kip are still working",
+   both of them on the LM Studio that had just been closed. When the program
+   itself is not answering, every model in it is out, whichever one was asked.
+   `failedModel` is the failing coworker's own model, '' for the office brain. */
+function otherBrains(agents, failedModel, C, err) {
+  const list = Array.isArray(agents) ? agents : [];
+  if (!C || !C.parseModelId || !C.getSettings) return list;
+  const gone = /econnrefused|connection refused|failed to fetch|network ?error|load failed|errno/i
+    .test(String((err && err.message) || err || ''));
+  const s = C.getSettings() || {};
+  const brainOf = (id) => {
+    const p = C.parseModelId(id) || {};
+    const provider = p.provider || s.provider || '';
+    return gone ? provider : provider + ':' + (p.model || s[provider + 'Model'] || '');
+  };
+  const failed = brainOf(failedModel);
+  return list.filter(a => a && brainOf(a.model) !== failed);
+}
+
 /* The name the boss typed that nobody answered to, said out loud.
 
    The direct thread learned this twice already — ui/chat.jsx prints
@@ -766,4 +788,4 @@ function withRouteOut(text, candidates, C, roster) {
   return out + tail;
 }
 
-export { agentBrainReady, brainName, candidateBrain, CANDIDATE_BRAINS, canDoPhrase, CAN_DO, CAN_DO_NEEDS, CAN_DO_UNLOCK, CAN_USE_OFF_TIP, CAN_USE_TIP, CAST_CLASSES, CAST_DEFAULT, EFFORT_TIP, emptyOfficeNote, grantedTools, handoffHint, memoryLabel, memoryNotes, memoryRoot, nameList, officeHasBrain, OFFICE_EFFORT_TIP, payrollLabel, poweredBy, roomStrayNote, specialtyTag, startingBrain, routeOut, statBars, withHandoff, withRouteOut };
+export { agentBrainReady, brainName, candidateBrain, CANDIDATE_BRAINS, canDoPhrase, CAN_DO, CAN_DO_NEEDS, CAN_DO_UNLOCK, CAN_USE_OFF_TIP, CAN_USE_TIP, CAST_CLASSES, CAST_DEFAULT, EFFORT_TIP, emptyOfficeNote, grantedTools, handoffHint, memoryLabel, memoryNotes, memoryRoot, nameList, otherBrains, officeHasBrain, OFFICE_EFFORT_TIP, payrollLabel, poweredBy, roomStrayNote, specialtyTag, startingBrain, routeOut, statBars, withHandoff, withRouteOut };

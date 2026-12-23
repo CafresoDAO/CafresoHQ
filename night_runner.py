@@ -39,6 +39,7 @@ from drivers.base import DriverError as _DriverError, run_task_text as _run_task
 from drivers.local_http import (GeminiDriver as _GeminiDriver,
                                 GroqDriver as _GroqDriver,
                                 LMStudioDriver as _LMStudioDriver,
+                                OllamaDriver as _OllamaDriver,
                                 OpenRouterDriver as _OpenRouterDriver)
 
 NIGHT_GRAMMAR_VERSION = 1
@@ -615,6 +616,8 @@ def _driver_for_backend(b):
 # guarantees are non-empty. The only raises reaching run_iteration's outer
 # except come from llm_call itself.
 _BRAIN_CAUSES = [
+    (re.compile(r"context (?:length|size|window)|n_keep|n_ctx|tokens to keep|prompt is too long", re.I),
+     'that model ran out of room — use a larger one'),
     (re.compile(r"no api key|api[- ]?key (?:not|isn'?t) |missing api key|unauthor|invalid bearer|\b401\b", re.I),
      "that brain isn't signed in — check Settings"),
     (re.compile(r"\b429\b|rate.?limit|too many requests", re.I),
@@ -659,6 +662,24 @@ def brain_cause(raw):
     return _clean_cause(text)
 
 
+def _office_local_ai(ctx):
+    """The office's own AI, when it is one on this computer and no key is set.
+
+    An office that runs on LM Studio or Ollama has nothing in ~/.hermes, so
+    every night shift it scheduled failed with "no provider key", while the
+    same coworker answered in chat all day. The choice is kept by the office
+    (keepOfficeAI in ui/connect.jsx); the model's name is all that is in it.
+    Returns (driver, model) or (None, '')."""
+    try:
+        status, raw = _self_call(ctx, 'GET', '/hq/state/office-ai', timeout=10)
+        kept = json.loads(raw) if status == 200 else None
+        where, _, model = str((kept or {}).get('model') or '').partition(':')
+        make = {'lmstudio': _LMStudioDriver, 'ollama': _OllamaDriver}.get(where)
+        return (make(), model) if make and model else (None, '')
+    except Exception:
+        return None, ''
+
+
 def llm_call(ctx, messages, max_tokens=MAX_ITER_TOKENS, on_token=None):
     """Non-streaming OpenAI-compatible chat completion via the driver family
     (drivers/local_http.py). Returns (text, tokens).
@@ -671,11 +692,14 @@ def llm_call(ctx, messages, max_tokens=MAX_ITER_TOKENS, on_token=None):
     keep the two in step.
     """
     b = resolve_backend(ctx.hermes_home)
-    if b is None:
+    if b is not None:
+        drv, model = _driver_for_backend(b), b.model or ''
+    else:
+        drv, model = _office_local_ai(ctx)
+    if drv is None:
         raise RuntimeError('no provider key configured (~/.hermes/.env) — '
                            'set one via Settings → BYO key before scheduling night shifts')
-    drv = _driver_for_backend(b)
-    task = {'messages': list(messages), 'model': b.model or '',
+    task = {'messages': list(messages), 'model': model,
             'limits': {'maxTokens': max_tokens}}
     last_err = None
     for attempt in range(_LLM_RETRY_MAX):

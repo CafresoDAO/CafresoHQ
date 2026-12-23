@@ -238,6 +238,9 @@ def boot(ws, url, width, height, js):
             break
         H.press_escape(ws)
         time.sleep(0.4)
+    # On a phone the card starts as its pill, which has no ✕.
+    H.evaluate(ws, "(() => { const p = document.querySelector('.gs-coach-mini'); if (p) p.click(); })()")
+    time.sleep(0.4)
     H.evaluate(ws, """(() => {
       const x = document.querySelector('.gs-coach button.gs-dismiss');
       if (x) x.click();

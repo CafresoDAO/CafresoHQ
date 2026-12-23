@@ -405,6 +405,9 @@ def measure(ws, url, width, height):
     # Same for the getting-started coach (ui/onboarding.jsx ~549): a fixed
     # first-run panel that legitimately floats over the column. Close it by
     # its own ✕ so the boxes underneath are the office's, not onboarding's.
+    # On a phone the card starts as its pill, which has no ✕.
+    evaluate(ws, "(() => { const p = document.querySelector('.gs-coach-mini'); if (p) p.click(); })()")
+    time.sleep(0.4)
     evaluate(ws, """(() => {
       const x = document.querySelector('.gs-coach button.gs-dismiss');
       if (x) x.click();

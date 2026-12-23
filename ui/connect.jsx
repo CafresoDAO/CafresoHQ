@@ -108,6 +108,34 @@ export function officeAI(s) {
   return s.hermesVerified || s.openrouterKey ? HERMES_MODEL : '';
 }
 
+/* The office's AI is the office's, not this browser's. Coworkers, chat and
+   tasks are kept by the office, but which AI answers was kept only in the page's
+   own storage, so the same office opened in a second browser, on a phone, or
+   by the desktop app after it had to step to another port, said "no brain yet"
+   with a full team at their desks. The office now keeps the choice as well: the
+   model's name only, never a key. A browser that already has an AI keeps its
+   own; one with none takes the office's. Google and Anthropic keys live in the
+   browser that holds them, so those two are not handed on. */
+export function keepOfficeAI() {
+  const C = CafresoHQClient;
+  const url = `${window._API_BASE || ''}/hq/state/office-ai`;
+  const keep = (model) => fetch(url, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }),
+  }).catch(() => {});
+  let known = officeAI(C.getSettings());
+  fetch(url).then(r => (r.ok ? r.json() : null)).then(kept => {
+    const model = (kept && typeof kept.model === 'string') ? kept.model : '';
+    if (known) { if (!model) keep(known); return; }
+    if (!model || /^(anthropic|google):/.test(model) || officeAI(C.getSettings())) return;
+    known = model;
+    C.setSettings(settingsForAI(model));
+  }).catch(() => {});
+  return C.onSettingsChange(s => {
+    const now = officeAI(s);
+    if (now !== known) { known = now; keep(now); }
+  });
+}
+
 function Step({ n, children }) {
   return <li><span className="connect-n" aria-hidden="true">{n}</span><span>{children}</span></li>;
 }

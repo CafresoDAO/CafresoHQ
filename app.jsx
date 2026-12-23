@@ -7,7 +7,8 @@ import { CafresoHQModals } from './modals.jsx';
 import { CafresoHQUI, TelemetryBar } from './ui.jsx';
 import { CafresoHQViews } from './views.jsx';
 import { downgradeElevatedModel } from './app/agents.jsx';
-import { brainName, emptyOfficeNote, officeHasBrain, withRouteOut } from './app/cast.jsx';
+import { keepOfficeAI } from './ui/connect.jsx';
+import { brainName, emptyOfficeNote, officeHasBrain, otherBrains, withRouteOut } from './app/cast.jsx';
 import { AppGlobalCommands } from './app/commands.jsx';
 import { agentFiledPath, cabinetIsEncrypted, fileDelivery, hasSubstance, officeDate, stripToolEcho } from './app/artifacts.jsx';
 import { applyStatus } from './app/worklog.jsx';
@@ -537,7 +538,7 @@ function App() {
         state.lastEscalatedFor.set(kindKey, now);
       }
       if (escalate) {
-        toast.error(`⚠ ${title}\n${detail}`, { duration: 12000 });
+        toast.error(`⚠ ${title}: ${detail}`, { duration: 12000 });
         /* And a note in the room this is ABOUT.
            Every escalation used to be filed under TEAM "so the boss sees it
            in context" — including the ones about a single coworker, raised
@@ -570,7 +571,9 @@ function App() {
              ("...or give this to someone else") with nobody named — while
              Llama sat idle at a desk two feet away. Routed through the same
              ladder as the other three now, so all four agree. */
-          text: withRouteOut(`⚠ ${title} — ${detail}`, agents, CafresoHQClient, agents)
+          text: withRouteOut(`⚠ ${title} — ${detail}`,
+              otherBrains(agents, (agents.find(a => a.id === m.toAgentId) || {}).model, CafresoHQClient, cause.message),
+              CafresoHQClient, agents)
             + ' Open 📬 INBOX → Needs attention to see it and retry.',
           thread: escThread,
         }]);
@@ -591,10 +594,12 @@ function App() {
   // Projects/Vault floating chat window — closed by default so file/note
   // editing gets the full canvas. Position and size persist as a single
   // geometry object (v2 key — the v1 layout sat under the Approvals tray).
-  // Default true now that the floating chat replaces the inline right-column
-  // — first-time users see the chat without having to find the pill.
+  // Until someone opens or closes it themselves it is open in the Office,
+  // where it replaces the old right-hand column, and tucked into its pill
+  // everywhere else: open by default it covered the first buttons a new
+  // person needs in Projects and Tasks.
   // Returning users keep whatever they last set (useStored honors persisted).
-  const [chatWinOpen, setChatWinOpen] = useStored(k('chatWinOpen'), true);
+  const [chatWinSet, setChatWinOpen] = useStored(k('chatWinOpen'), null);
   /* Expose a tiny global helper so cross-cutting code (e.g. the
      ProjectsView "TALK ↗" button) can pop the floating chat window
      without us prop-drilling setChatWinOpen through three layers. */
@@ -901,6 +906,7 @@ function App() {
      question for the CEO's own chat, the wrong one for the office. A hired
      coworker pins their own brain, so the office can be fully operational
      while this is false. See officeHasBrain in app/cast.jsx. */
+  useEffectA(() => keepOfficeAI(), []);
   const officeCanWork = useMemoA(() => hasKey || officeHasBrain(agents, CafresoHQClient), [hasKey, agents]);
   /* What the front desk found on this machine, mirrored from the one deep
      probe the office runs (modals/hire.jsx). `undefined` until it has run —
@@ -1236,6 +1242,7 @@ function App() {
   const [ceoTokens, setCeoTokens] = useStateA(0);
   const onCeoUsage = (u) => setCeoTokens(t => t + (u.total || 0));
   const [activeView, setActiveView] = useStored(k('activeView'), 'home');
+  const chatWinOpen = chatWinSet == null ? activeView === 'visual' : chatWinSet;
   /* Home arrived in 1.1. Everyone lands on it once; after that the office
      opens wherever they left it, as before. */
   const [metHome, setMetHome] = useStored(k('metHome'), false);
@@ -2753,6 +2760,15 @@ ${d.text}` : d.text,
     bossTurnRef.current = id;
     turnRunsRef.current.clear();
     return id;
+  };
+
+  /* The same turn, for the sends that never reach the chief of staff: an
+     @mention, a room, /brainstorm and a handed-over thread go straight to the
+     coworkers. None of them opened a turn, so the runs they started belonged
+     to nobody and the composer's ■ Stop aborted nothing at all. */
+  const markBossTurn = (open) => {
+    if (open) { bossTurnRef.current = 'direct-turn'; turnRunsRef.current.clear(); }
+    else if (bossTurnRef.current === 'direct-turn') { bossTurnRef.current = null; turnRunsRef.current.clear(); }
   };
 
   /* Close it out. The classification lives here rather than in the chat
@@ -7422,7 +7438,7 @@ ${d.text}` : d.text,
   // same props without duplication.
   const sharedChatPanel = (
     <ChatPanel agents={agents} chat={chat} setChat={setChat}
-      backendDown={backendDown} onStopTurn={abortTurnAgentRuns} turnEpochRef={turnEpochRef}
+      backendDown={backendDown} onStopTurn={abortTurnAgentRuns} turnEpochRef={turnEpochRef} onBossTurn={markBossTurn}
       projects={projects} meetings={meetings} setMeetings={setMeetings}
       onDelegate={onDelegate} onCeoUsage={onCeoUsage}
       onApprovalRequest={onApprovalRequest} onDispatchToAgent={dispatchToAgent}
@@ -8608,6 +8624,7 @@ ${d.text}` : d.text,
           onWatch={() => navTo('visual')}
           onDismiss={() => setGsDismissed(true)}
           onCollapsedChange={setGsCollapsed}
+          view={activeView}
         />
       )}
       {/* Just-in-time coach marks — one nudge at the moment the next step
