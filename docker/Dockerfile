@@ -102,6 +102,7 @@ COPY drivers/                 ./drivers/
 COPY night_runner.py          ./night_runner.py
 COPY runs.py                  ./runs.py
 COPY phone.py                 ./phone.py
+COPY desk.py                  ./desk.py
 COPY workbench.py             ./workbench.py
 COPY wrist.py                 ./wrist.py
 # The hiring hall's side of the container (#427): the coworker's own IC
