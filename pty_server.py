@@ -948,7 +948,12 @@ def _terminal_stream(self):
         cmd = [bin_, '--print',
                '--output-format', 'stream-json',
                '--verbose',
-               '--allowed-tools', 'Read,Glob,Grep,Bash,Edit,Write,WebFetch,WebSearch',
+               # Files in the project only, and no shell: nobody is asked here, and
+               # a command would run with everything the person can reach. The
+               # project's own terminal is the place for one. The rest is as in
+               # drivers/claude_code.py, which says why.
+               '--setting-sources', 'user', '--permission-mode', 'acceptEdits',
+               '--allowed-tools', 'WebFetch,WebSearch', '--disallowed-tools', 'Bash',
                '--add-dir', str(cwd_path),
                '--input-format', 'text']
         if model:

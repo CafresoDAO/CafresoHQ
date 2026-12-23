@@ -30,7 +30,9 @@ The working folder is the project the coworker was given, or `~/Workspace`.
 
 A command in a Home job (`workbench.py`) runs in the same cage, after its yes,
 and may reach public websites. On a Mac it runs in macOS's own sandbox, under
-the same limits. On Windows, an older Linux kernel or an office running as root
+the same limits. On Windows it runs as a limited account of its own
+(`os_sandbox_win.py`) once the person has turned that on, which takes an
+administrator's yes. Without that, or on an older Linux kernel or in an office running as root,
 there is no cage, and the question says the command has the person's own access.
 
 ## Switching it on
