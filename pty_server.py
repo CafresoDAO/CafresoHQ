@@ -962,12 +962,12 @@ def _terminal_stream(self):
             agent_env['GEMINI_API_KEY'] = byok_gemini
             agent_env.setdefault('GOOGLE_API_KEY', byok_gemini)
         # Non-interactive one-shot: `--prompt` runs once and exits, printing
-        # the answer to stdout. `--yolo` auto-approves tool calls so the
-        # agent can actually read/edit files in the project dir (parity with
-        # claude --print's fixed allowed-tools); the project cwd scopes it.
+        # the answer to stdout. It may edit files in the project, and has no
+        # shell (gemini_cli.APPROVAL says why).
         # The prompt goes in argv (not stdin) — gemini reads --prompt, so we
         # skip the stdin write below for it.
-        cmd = [bin_, '--yolo', '--prompt', prompt]
+        from drivers import gemini_cli
+        cmd = [bin_, *gemini_cli.APPROVAL, '--prompt', prompt]
         if model:
             cmd += ['--model', model]
     else:
@@ -987,22 +987,30 @@ def _terminal_stream(self):
         # 'Path' erased PATH for the codex child on macOS/Linux.
         agent_env[path_key] = path_value
         agent_env.pop('OPENAI_BASE_URL', None)
+        from drivers import codex
+        from drivers.base import DriverError
+        try:
+            held = codex.sandbox_args(bin_, str(cwd_path))
+        except DriverError as e:
+            return self._send_json(e.status, {'error': str(e)})
+        if held == codex.NO_HANDS:
+            prompt = codex.NO_HANDS_NOTE + '\n\n' + prompt
 
         if byok_codex and not agent_env.get('OPENAI_API_KEY', '').strip():
             agent_env['OPENAI_API_KEY'] = byok_codex
             cmd = [bin_, 'exec', '--json', '--skip-git-repo-check',
-                   '--sandbox', 'workspace-write', '-C', str(cwd_path),
+                   '-C', str(cwd_path), *held,
                    '-c', 'model_provider="openai"',
-                   '-c', 'approval_policy="untrusted"']
+                   '-c', 'approval_policy="never"']
             if model:
                 cmd += ['--model', model]
         else:
             # Codex → OpenAI directly (OPENAI_API_KEY); no base_url override.
             wire_model = model or 'gpt-4.1'
             cmd = [bin_, 'exec', '--json', '--skip-git-repo-check',
-                   '--sandbox', 'workspace-write', '-C', str(cwd_path),
+                   '-C', str(cwd_path), *held,
                    '-c', 'model_provider="openai"',
-                   '-c', 'approval_policy="untrusted"']
+                   '-c', 'approval_policy="never"']
             cmd += ['--model', wire_model]
 
     sys.stderr.write(
@@ -1169,7 +1177,7 @@ def _terminal_stream(self):
                           f'{stderr_text[:300] or "the CLI printed nothing"}\n', 'error')
 
     elif cli == 'gemini':
-        # Gemini CLI (`--prompt … --yolo`) prints its answer as plain text to
+        # Gemini CLI (`--prompt …`) prints its answer as plain text to
         # stdout (it may interleave a little ANSI for spinners). Stream it
         # straight through as 'text', stripping escape sequences so the chat
         # bubble stays clean. No token usage is reported by the CLI.

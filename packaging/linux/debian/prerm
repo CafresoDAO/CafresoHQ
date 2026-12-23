@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+  deb-systemd-invoke --user stop cafresohq.service >/dev/null 2>&1 || true
+fi
+command -v py3clean >/dev/null && py3clean -p cafresohq || true

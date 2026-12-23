@@ -32,7 +32,7 @@ set -e
 # ── Self-host (docker run) auto-configuration ───────────────────────────────
 # Fleet containers get a full env from fleet-manager.py: OCI vault credentials,
 # a per-principal API_SERVER_KEY, fleet mode. The self-host one-liner
-# (`docker run -d -p 8787:8787 -v cafresohq-data:/data …`) sets none of that,
+# (`docker run -d -p 127.0.0.1:8787:8787 -v cafresohq-data:/data …`) sets none of that,
 # so detect the bare run and fall back to local-friendly defaults — otherwise
 # the vault points at Object Storage it can't reach (writes hang) and the
 # Hermes gateway never starts (no API key).

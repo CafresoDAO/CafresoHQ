@@ -32,6 +32,10 @@ _KNOWN_FAILURES = (
      'Google no longer lets this kind of account use the Gemini command line. '
      'Add a Gemini key in Settings → Connections instead, or sign the command '
      'line in with a different Google account.'),
+    # An older Codex, refusing the profile drivers/codex.py holds it to.
+    (re.compile(r'FilesystemPermission|\bin `permissions`', re.I),
+     '{name} on this computer is too old to keep a coworker inside its folder. '
+     'Update it with `npm install -g @openai/codex@latest`, then try again.'),
     (re.compile(r'\bspawn\b[^\n]*\bENOENT\b', re.I),
      '{name} is installed but part of it is missing, so it cannot start. '
      'Reinstall {name} on this machine, then try again.'),
@@ -174,6 +178,11 @@ class Driver:
       cwd         str   — working dir, ALREADY validated by the host
       tools       list  — allowed tool names; empty/absent = tools disabled
       addDirs     list  — dirs the agent may touch, ALREADY validated
+      readOnly    bool  — look, change nothing. A driver that cannot promise
+                          that must refuse the task.
+      computer    dict  — {command, args, env} of the office's MCP server for
+                          this machine (os_mcp.py). A driver that honors it
+                          turns its runtime's own file and shell tools OFF.
       agentName   str   — display name, for audit lines
       limits      dict  — {'maxTokens': int} caps drivers honor best-effort
     Path/allowlist validation is the HOST's job (serve.py) — drivers trust
@@ -223,11 +232,12 @@ class DriverError(Exception):
         self.retry_after = retry_after
 
 
-def run_task_text(driver, task):
+def run_task_text(driver, task, on_token=None):
     """Run a task to completion, non-streaming: returns (text, usage) where
     usage = {'inTokens', 'outTokens'}. For callers that want an answer, not a
     stream (night_runner, future cron/search jobs). Raises DriverError when
-    the driver ends in error having produced no text."""
+    the driver ends in error having produced no text. `on_token(text)` hears
+    each piece as it arrives."""
     handle = driver.start_task(task)
     parts, usage, err = [], {'inTokens': 0, 'outTokens': 0}, None
     try:
@@ -235,6 +245,8 @@ def run_task_text(driver, task):
             k = ev['event']
             if k == 'token':
                 parts.append(ev['text'])
+                if on_token:
+                    on_token(ev['text'])
             elif k == 'usage':
                 usage = {'inTokens': ev['inTokens'], 'outTokens': ev['outTokens']}
             elif k == 'error':

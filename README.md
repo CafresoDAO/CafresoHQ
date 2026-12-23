@@ -16,8 +16,10 @@ State that *must* be trustless lives on Internet Computer canisters (identity, v
 | **SvelteKit control plane** | **a separate repo** — `../cafreso-pages` | Modern ICP-hosted app (asset canister `cafresohq_frontend`). `(pages)` routes = the consumer site; `(hq)` routes = the SaaS dashboard. Talks to the `cafresohq_keys` canister for vetKeys zero-knowledge vault encryption. It used to live in `frontend/` here; that directory was deleted in `8dbcc6f` and is **not** in this checkout. |
 | **HQ browser app** | `hq.html` + `*.jsx` (`app.jsx`, `views.jsx`, `ui.jsx`, `modals.jsx`, `missions.jsx`, …) | The agent command center. Bundled by esbuild (`scripts/build_ui_bundle.mjs`); also servable from the `cafresohq_ui` asset canister. |
 | **Backend / proxy** | `serve.py` | Stdlib HTTP server: LLM proxy, vault, PTY/terminal, approvals. Listens on `PORT` (default **8787**). |
+| **Jobs (Home)** | `workbench.py`, `views/home.jsx` | Any AI does work in a folder: the office's own tools for HTTP models, the agent's own loop for Claude Code, Codex and Gemini. Approvals, change list with diffs, undo. `POST /runs` with a `driver`. |
 | **Canisters** | `src/` + `dfx.json` | `cafresohq_keys` (vetKeys, Motoko); Phase-2 `cafresohq_state` (on-chain per-user state) on a feature branch. |
 | **Desktop** | `electron/` | The desktop app: one installer per system (Mac .dmg, Windows .exe, Linux AppImage) carrying its own Python, the built UI and, on Mac and Linux, the Hermes brain. See [`electron/README.md`](electron/README.md). |
+| **Linux package** | `packaging/linux/` | A `.deb` for Cafreso Linux, Ubuntu and Debian: each person's office starts with the computer. See [`docs/LINUX_PACKAGE.md`](docs/LINUX_PACKAGE.md). |
 | **Container image** | `docker/` | The serve.py container image (Dockerfile, entrypoint, Hermes bootstrap) used by `docker-compose.local.yml` and the fleet. |
 
 > Fleet provisioning, the Caddy gateway, Stripe oracle, and WebRTC streaming live in the separate **cafreso-fleet** repo.
@@ -93,7 +95,7 @@ the one way to widen it past the sandbox is the explicitly named
 
 **Self-hosted container**
 ```bash
-docker run -d --name cafresohq -p 8787:8787 \
+docker run -d --name cafresohq -p 127.0.0.1:8787:8787 \
   -v cafresohq-data:/data docker.io/anthonycf1/cafresoai-serve:latest
 ```
 

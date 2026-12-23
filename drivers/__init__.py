@@ -29,14 +29,16 @@ from .base import Driver, DriverError, TaskHandle   # noqa: F401 — re-export
 from .claude_code import ClaudeCodeDriver
 from .codex import CodexDriver
 from .gemini_cli import GeminiCliDriver
-from .local_http import (GeminiDriver, GroqDriver, LMStudioDriver,
-                         OllamaDriver, OpenRouterDriver)
+from .local_http import (AnthropicDriver, CustomDriver, GeminiDriver,
+                         GroqDriver, LMStudioDriver, OllamaDriver,
+                         OpenAIDriver, OpenRouterDriver)
 from .hermes import HermesDriver
 
 DRIVERS = {}
 for _drv in (ClaudeCodeDriver(), CodexDriver(), GeminiCliDriver(),
              LMStudioDriver(), OllamaDriver(), OpenRouterDriver(),
-             GroqDriver(), GeminiDriver(), HermesDriver()):
+             GroqDriver(), GeminiDriver(), OpenAIDriver(), AnthropicDriver(),
+             CustomDriver(), HermesDriver()):
     DRIVERS[_drv.MANIFEST['id']] = _drv
 
 def get(driver_id):

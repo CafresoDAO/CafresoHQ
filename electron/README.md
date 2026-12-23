@@ -64,7 +64,7 @@ On your own machine, for that machine's system:
 
 ```
 cd electron
-npm ci
+npm ci                # Node 22.12 or newer
 npm run dist:mac      # or dist:win, dist:linux
 ```
 
@@ -73,7 +73,8 @@ the files listed in `app-files.json` into `app-files/`, downloads a
 [python-build-standalone](https://github.com/astral-sh/python-build-standalone)
 Python, checks it against that release's SHA256SUMS, and installs
 `requirements-desktop.txt` into it. `scripts/smoke-office.mjs` then starts the
-staged office with that Python and checks it answers.
+staged office with that Python and checks it answers. After packaging,
+`scripts/smoke-app.mjs` opens the built app and checks its first window appears.
 
 `npm start` runs the app from this checkout with the Python already on your
 machine.

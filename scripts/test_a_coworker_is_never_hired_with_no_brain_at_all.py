@@ -275,8 +275,14 @@ def on_a_real_first_run():
                    'the app to mount and the boot splash to clear')
         # With no AI on the machine the first thing asked for is one. Skipping
         # that and clicking an empty desk is how a boss reaches the book.
-        T.wait_for(ws, "!!document.querySelector('.connect-ai')", 30,
-                   'the connect step to open by itself on a first run')
+        # Home asks in the page itself, and lays no sheet over anything.
+        T.wait_for(ws, "!!document.querySelector('.hm .connect-ai')", 30,
+                   'Home to offer the connect step on a first run')
+        check('Home asks for an AI without a sheet', not T.evaluate(ws, "!!document.querySelector('.modal')"))
+        T.evaluate(ws, "(() => { [...document.querySelectorAll('.rail nav a')]"
+                       ".find(a => /Office/.test(a.textContent)).click(); return 1; })()")
+        T.wait_for(ws, "!!document.querySelector('.modal .connect-ai')", 30,
+                   'the connect step to open by itself on a first visit to the office')
         check('a first run with no AI asks for one before offering anybody',
               not T.evaluate(ws, "!!document.querySelector('.hire-board, .welcome-crew')"))
         T.evaluate(ws, "(() => { [...document.querySelectorAll('button')]"

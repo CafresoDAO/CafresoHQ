@@ -132,9 +132,11 @@ def main():
     # sailed through it — a shelf pinned to "still probing" forever keeps
     # every template's hardcoded model and looks exactly like the defect.
     shelf = re.search(r'^\s*const shelfBrain = (.+);$', hire, re.M)
+    found = re.search(r'^\s*const foundAI = (.+);$', hire, re.M)
     check('the hire shelf resolves a brain from the driver probe',
-          shelf and 'candidateBrain(readyIds)' in shelf.group(1),
-          [shelf.group(1) if shelf else None,
+          shelf and 'foundAI' in shelf.group(1) and found
+          and 'startingBrain(readyIds, ' in found.group(1),
+          [shelf.group(1) if shelf else None, found.group(1) if found else None,
            '— the whole ticket: the chip used to be a pure function of a '
            'hardcoded template field, so no probe result could change it'])
     # ...and the null survives the trip. Moving the fallback out of

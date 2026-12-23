@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=CafresoHQ
+Comment=One office where all your AIs work together
+Exec=/usr/bin/cafresohq open
+Icon=cafresohq
+Terminal=false
+Categories=Office;Development;
+Keywords=AI;agents;office;Cafreso;

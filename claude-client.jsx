@@ -228,7 +228,7 @@ const CLAUDECODE_MODELS = [
 const CAFRESOHQ_MODELS = CLAUDECODE_MODELS;
 
 /* Gemini CLI elevated agent (drivers/gemini_cli.py) — one-shot
-   `gemini --yolo --prompt` runs under the user's own Google sign-in.
+   `gemini --prompt` runs under the user's own Google sign-in.
    Models are what the CLI accepts via --model. */
 const GEMINI_CLI_MODELS = [
   'gemini-2.5-pro',
@@ -398,6 +398,9 @@ function hasUsableKey(s) {
     case 'gemini':      // Gemini CLI, Groq, Gemini-API and a per-agent-pinned OpenRouter
     case 'groq':        // coworker (modals/hire.jsx's FRONT_DESK cloud cards) are only ever
     case 'gemini-api':  // offered once the server reports det.authenticated — nothing left
+    case 'openai':
+    case 'anthropic-api':
+    case 'custom':
     case 'openrouter': return true;  // to check client-side. 'openrouter' HERE is always the
                         // per-agent model prefix, never the global Brain selector (it has no
                         // "openrouter" option), so this can't shadow the s.openrouterKey
@@ -1458,7 +1461,7 @@ async function streamAgentContract(driver, label, { system, messages, model, max
    back to whatever provider the user picked in Settings. */
 function parseModelId(id) {
   if (!id) return { provider: null, model: null };
-  for (const p of ['hermes:', 'anthropic:', 'lmstudio:', 'ollama:', 'claudecode:', 'cafresohq:', 'codex:', 'google:', 'openrouter:', 'groq:', 'gemini-api:', 'gemini:']) {
+  for (const p of ['hermes:', 'anthropic:', 'lmstudio:', 'ollama:', 'claudecode:', 'cafresohq:', 'codex:', 'google:', 'openrouter:', 'groq:', 'gemini-api:', 'gemini:', 'openai:', 'anthropic-api:', 'custom:']) {
     if (id.startsWith(p)) return { provider: p.slice(0, -1), model: id.slice(p.length) };
   }
   return { provider: null, model: id };
@@ -1507,6 +1510,9 @@ async function stream(opts) {
   if (provider === 'openrouter') return streamAgentContract('openrouter', 'OpenRouter', next);
   if (provider === 'groq')       return streamAgentContract('groq', 'Groq', next);
   if (provider === 'gemini-api') return streamAgentContract('gemini-api', 'Gemini', next);
+  if (provider === 'openai')     return streamAgentContract('openai', 'OpenAI', next);
+  if (provider === 'anthropic-api') return streamAgentContract('anthropic-api', 'Claude', next);
+  if (provider === 'custom')     return streamAgentContract('custom', 'Your AI', next);
   if (provider === 'gemini')     return streamAgentContract('gemini', 'Gemini', next);
   return streamLMStudio(next);
 }
@@ -1912,6 +1918,17 @@ async function localModelOptions() {
           options: [{ id: `${id}:${model}`, label: tagTier(model, model) }],
         });
       }
+    }
+    /* Connected on Home. No model of theirs is named here: each is asked what
+       it has, because a name typed into this file goes stale. */
+    const NEWER = { openai: 'OpenAI', 'anthropic-api': 'Claude (API key)', custom: 'Another AI' };
+    for (const id of Object.keys(NEWER)) {
+      const det = cloudDriver(id);
+      if (!det || !det.authenticated) continue;
+      const r = await fetch(_API_BASE + '/agent/models?driver=' + id);
+      const models = r.ok ? ((await r.json()).models || []) : [];
+      if (models.length) groups.push({ label: NEWER[id], provider: id,
+        options: models.slice(0, 60).map(m => ({ id: `${id}:${m}`, label: tagTier(m, m) })) });
     }
   } catch (_e) {}
 
@@ -3010,6 +3027,63 @@ async function toolExec(tool, arg, { body = '', signal, cwd, meta } = {}) {
   return j.result;
 }
 
+/* Computer tools (docs/COMPUTER_TOOLS.md). The list is what the office will
+   really do on this machine: [] when they are off or the machine cannot
+   sandbox them, and then coworkers keep the older FILE_ and BASH tools. */
+let _computerTools = null;
+async function computerTools() {
+  if (_computerTools && Date.now() - _computerTools.at < 60000) return _computerTools.list;
+  let list = [];
+  try {
+    const r = await fetch(_API_BASE + '/os/tools', { cache: 'no-store' });
+    if (r.ok) list = (await r.json()).tools || [];
+  } catch (_e) { /* an older office, or none answering */ }
+  _computerTools = { at: Date.now(), list };
+  return list;
+}
+
+/* One computer tool, start to finish. When the person has to say yes, the
+   office answers `pending` and this waits. If this stops asking, the office
+   withdraws the request, so nothing runs for a coworker who has gone. */
+async function computerCall(tool, args, { agent, cwd, signal, meta } = {}) {
+  const read = async (r) => {
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) throw new Error(j.error || 'the office did not answer');
+    return j;
+  };
+  let j = await read(await fetch(_API_BASE + '/os/call', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ tool, args, agent, cwd }),
+    signal,
+  }));
+  while (j.pending) {
+    j = await read(await fetch(_API_BASE + '/os/result?id=' + encodeURIComponent(j.pending),
+                               { cache: 'no-store', signal }));
+  }
+  if (meta) { meta.failed = !!j.failed; meta.view = j.view || ''; }
+  return j.result;
+}
+
+/* The Computer page (views/computer.jsx): what coworkers did on the machine,
+   and the person's own two switches. */
+async function _computerAsk(path, body) {
+  const r = await fetch(_API_BASE + '/os/' + path, body
+    ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
+    : { cache: 'no-store' });
+  const j = await r.json().catch(() => ({}));
+  if (!j.ok) throw new Error(j.error || 'the office did not answer');
+  return j;
+}
+const computerDesk = () => _computerAsk('desk');
+const computerView = async (id) => (await _computerAsk('view?id=' + encodeURIComponent(id))).view;
+const computerTakeBack = (agent) => _computerAsk('take-back', { agent });
+const computerStop = (id) => _computerAsk('stop', { id });
+async function computerPicture(id) {
+  const r = await fetch(_API_BASE + '/os/view/picture?id=' + encodeURIComponent(id), { cache: 'no-store' });
+  return r.ok ? r.blob() : null;
+}
+
 /* Clone a GitHub repo into the first allowed dir.
    url can be 'owner/repo' or a full https URL.
    Returns { path, name, url } on success. */
@@ -3306,7 +3380,7 @@ const CafresoHQClient = {
   hermesExportConfig, hermesImportConfig,
   connectStatus, connectStart, agentsStatus, agentsInstall, agentDrivers, streamAgentContract,
   agentLogin, agentLoginStatus, agentLoginInput, agentLoginCancel, agentLogout,
-  cafresohqStatus, codexStatus, toolExec, cloneRepo, fsUpload, fsMkdir, fsRename, fsDelete, fsReadText, fsStat, fsCollect, publishSite, publishFile, fileSharePage, sharePage,
+  cafresohqStatus, codexStatus, toolExec, computerTools, computerCall, computerDesk, computerView, computerTakeBack, computerStop, computerPicture, cloneRepo, fsUpload, fsMkdir, fsRename, fsDelete, fsReadText, fsStat, fsCollect, publishSite, publishFile, fileSharePage, sharePage,
   ANTHROPIC_MODELS, CLAUDECODE_MODELS, CAFRESOHQ_MODELS, CODEX_MODELS, GEMINI_MODELS, HERMES_MODELS,
 };
 

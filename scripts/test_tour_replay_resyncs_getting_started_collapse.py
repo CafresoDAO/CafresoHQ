@@ -110,7 +110,7 @@ def main():
     if mount_expr.endswith('&&'):
         mount_expr = mount_expr[:-2].strip()
 
-    coach_marker = '{!tourOpen && coachMark && !(!gsDismissed && !gsCollapsed) && ('
+    coach_marker = '{!tourOpen && coachMark && !onHome && !(!gsDismissed && !gsCollapsed) && ('
     check('found the coach-mark visibility guard, unchanged',
           coach_marker in app,
           'app.jsx: this exact guard is what the fix leans on staying put')
@@ -174,7 +174,7 @@ def main():
         # firstRunQuiet: the first-run welcome's hold on the checklist
         # (app.jsx) — over by the time anyone can replay the tour.
         state = {'gsDismissed': False, 'tourOpen': False, 'gsCollapsed': False,
-                 'firstRunQuiet': False}
+                 'firstRunQuiet': False, 'onHome': False}
 
         def child_mounted():
             return js_bool_eval(mount_expr, state)
@@ -207,6 +207,7 @@ def main():
         checklist_expanded_on_screen = child_mounted() and not child_collapsed
         coach_pill_shown = js_bool_eval(coach_expr, {
             'tourOpen': state['tourOpen'],
+            'onHome': False,             # Home shows neither of the two
             'coachMark': True,           # a real pending nudge, e.g. 'chat'
             'gsDismissed': state['gsDismissed'],
             'gsCollapsed': state['gsCollapsed'],

@@ -110,6 +110,16 @@ function candidateBrain(ready) {
   return null;
 }
 
+/* The AI a new office opens on. Cafreso Linux's setup asks the boss before the
+   office is ever on screen, and leaves the answer in the office's state as
+   `first-brain`. A stated choice beats the order above; one that is not ready
+   yet returns null, so the connect step opens for it instead of the crew
+   being hired onto something the boss did not pick. */
+function startingBrain(ready, picked) {
+  if (!CANDIDATE_BRAINS.some(b => b.id === picked)) return candidateBrain(ready);
+  return (ready || []).includes(picked) ? candidateBrain([picked]) : null;
+}
+
 function poweredBy(agent) {
   const m = String((agent && agent.model) || '').toLowerCase().trim();
   if (!m) return null;
@@ -756,4 +766,4 @@ function withRouteOut(text, candidates, C, roster) {
   return out + tail;
 }
 
-export { agentBrainReady, brainName, candidateBrain, CANDIDATE_BRAINS, canDoPhrase, CAN_DO, CAN_DO_NEEDS, CAN_DO_UNLOCK, CAN_USE_OFF_TIP, CAN_USE_TIP, CAST_CLASSES, CAST_DEFAULT, EFFORT_TIP, emptyOfficeNote, grantedTools, handoffHint, memoryLabel, memoryNotes, memoryRoot, nameList, officeHasBrain, OFFICE_EFFORT_TIP, payrollLabel, poweredBy, roomStrayNote, specialtyTag, routeOut, statBars, withHandoff, withRouteOut };
+export { agentBrainReady, brainName, candidateBrain, CANDIDATE_BRAINS, canDoPhrase, CAN_DO, CAN_DO_NEEDS, CAN_DO_UNLOCK, CAN_USE_OFF_TIP, CAN_USE_TIP, CAST_CLASSES, CAST_DEFAULT, EFFORT_TIP, emptyOfficeNote, grantedTools, handoffHint, memoryLabel, memoryNotes, memoryRoot, nameList, officeHasBrain, OFFICE_EFFORT_TIP, payrollLabel, poweredBy, roomStrayNote, specialtyTag, startingBrain, routeOut, statBars, withHandoff, withRouteOut };

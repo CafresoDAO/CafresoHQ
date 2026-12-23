@@ -1,7 +1,7 @@
 import { CafresoHQClient } from '../claude-client.jsx';
 import { HQ } from '../hq-runtime.jsx';
 import { Sprite } from '../sprites.jsx';
-import { brainName, candidateBrain, canDoPhrase, poweredBy, specialtyTag, statBars } from '../app/cast.jsx';
+import { brainName, canDoPhrase, poweredBy, specialtyTag, startingBrain, statBars } from '../app/cast.jsx';
 import { Modal, ModelPicker, loadTemplates, saveTemplates } from './base.jsx';
 import { visibleToolsCatalog } from './settings.jsx';
 import { AgentSignin, useAgentSignin } from '../ui/signin.jsx';
@@ -440,9 +440,21 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
      — CLI version spawns + local-daemon liveness), [] = nothing found. */
   const [driverList, setDriverList] = useStateM(null);
 
+  /* The AI picked before the office opened (Cafreso Linux's setup), '' if none.
+     Read before the first detection lands, so the welcome never flashes a
+     different one. */
+  const firstBrain = useRefM('');
+
   const driversAlive = useRefM(true);
   const loadDrivers = async (quiet) => {
     if (!quiet) setDriverList(null);
+    if (!quiet && welcome) {
+      try {
+        const r = await fetch(`${window._API_BASE || ''}/hq/state/first-brain`);
+        const saved = r.ok ? await r.json() : null;
+        firstBrain.current = String((saved && saved.driver) || '');
+      } catch (_e) { /* no choice was made */ }
+    }
     try {
       const d = await (CafresoHQClient.agentDrivers
         ? CafresoHQClient.agentDrivers(true) : Promise.resolve({ drivers: [] }));
@@ -511,11 +523,12 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
      the one this machine was found to have. A found one is asked a question
      while the boss reads the welcome; if it cannot answer, the connect step
      comes up saying so, instead of two new hires who fail their first job. */
-  const foundAI = probing ? undefined : realModel(candidateBrain(readyIds), driverList);
+  const welcoming = open && welcome && !showAll;
+  const firstPick = welcoming ? firstBrain.current : '';
+  const foundAI = probing ? undefined : realModel(startingBrain(readyIds, firstPick), driverList);
   const [chosenAI, setChosenAI] = useStateM('');
   const [connecting, setConnecting] = useStateM(false);
   const [aiCheck, setAiCheck] = useStateM({ model: '', state: '', reason: '' });
-  const welcoming = open && welcome && !showAll;
   useEffectM(() => {
     if (!welcoming || chosenAI || !foundAI || aiCheck.model === foundAI) return;
     setAiCheck({ model: foundAI, state: 'asking', reason: '' });
@@ -586,7 +599,7 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
      the early return — see candidateBrain in cast.jsx for what this is
      fixing, and candidateReady for why the rule is stricter than "has a
      desk card". */
-  const shelfBrain = probing ? undefined : (chosenAI || realModel(candidateBrain(readyIds), driverList));
+  const shelfBrain = probing ? undefined : (chosenAI || foundAI);
 
   const candidates = (HQ.OPENSWARM_ROSTER || [])
     .filter(t => !t.parked && !hiredNames.has(t.name.toLowerCase()))
@@ -774,7 +787,7 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
         }
       >
         <ConnectAI drivers={driverList} signinCtl={signinCtl} onLookAgain={() => loadDrivers(true)}
-                   notice={foundFailed ? aiCheck.reason : ''}
+                   notice={foundFailed ? aiCheck.reason : ''} prefer={firstPick}
                    onConnected={(m) => { setChosenAI(m); setConnecting(false); }} />
       </Modal>
     );

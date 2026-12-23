@@ -611,6 +611,8 @@ _RUNTIME_ENV = _detect_runtime()
 import connect_routes
 import exporters
 import fs_routes
+import os_root
+import os_tools
 import pty_server
 pty_server._client_path = _client_path
 exporters._vault_root = lambda: _vault_root
@@ -634,16 +636,23 @@ pty_server._RUNTIME_ENV = _RUNTIME_ENV
 # exposure (the terminal PTY is effectively RCE). Static UI + /health stay open
 # so the app shell can bootstrap.
 CAFRESOHQ_API_KEY = os.environ.get('CAFRESOHQ_API_KEY', '').strip()
+# What the hosted gateway sends in X-Hq-Gateway to prove a request came through
+# it (see _from_gateway). Set by fleet-manager; never set on a member's computer.
+CAFRESOHQ_GATEWAY_SECRET = os.environ.get('CAFRESOHQ_GATEWAY_SECRET', '').strip()
 _KEY_PROTECTED_PREFIXES = (
     '/vault', '/hermes', '/terminal', '/cafresohq', '/codex', '/claudecode',
     '/agents', '/hq/', '/hq-state', '/spawn', '/graph/publish', '/approvals',
     '/browser', '/missions',
+    # /os is a coworker's hands on this computer: files, commands, packages.
+    '/os/',
     # /wrist is the whole office in one short answer for a watch: who is
     # working, on what, and what is waiting for a yes.
     '/wrist',
     # /runs starts a coworker on a job with the office's own brain and reads
     # back everything it did.
     '/runs',
+    # /devices makes and removes the keys phones use to reach this office.
+    '/devices',
     # /marketplace/worker/* switches the network coworker on and off and
     # points it at a canister — a stranger who can reach it can put this
     # office to work for other people's jobs (and stop it working for you).
@@ -1463,6 +1472,18 @@ def _runs_ask(agent_id, messages, max_tokens):
     return _nr.llm_call(_runs_ctx(agent_id), messages, max_tokens=max_tokens)
 
 
+def _runs_ask_live(agent_id, messages, max_tokens, on_token):
+    import night_runner as _nr
+    _runs_busy()
+    return _nr.llm_call(_runs_ctx(agent_id), messages, max_tokens=max_tokens, on_token=on_token)
+
+
+def _runs_finished(run):
+    # Stopping a job is the boss's own doing, and needs no alert.
+    if run['status'] != 'cancelled':
+        _alerts.tell('done' if run['status'] == 'done' else 'stuck', run['agentName'], run['id'])
+
+
 def _runs_find_tool(text):
     import night_runner as _nr
     return _nr.find_first_tool(text)
@@ -1497,13 +1518,43 @@ def _runs_error(e):
     return _nr.brain_cause(e)
 
 
+# Phones: who is paired, and where their alerts go. CAFRESOHQ_PUSH_URL is the
+# relay that holds Apple's sending key; with none set, alerts are off.
+import phone as _phone
+_devices = _phone.Devices(_hq_state_dir / 'devices.json')
+_alerts = _phone.Alerts(_devices, os.environ.get('CAFRESOHQ_PUSH_URL', ''))
+
 import runs as _runs_mod
 _runs = _runs_mod.Engine(_runs_mod.Store(_hq_state_dir / 'runs'), _runs_system, _runs_ask,
-                         _runs_find_tool, _runs_run_tool, check=_runs_check, error_text=_runs_error)
+                         _runs_find_tool, _runs_run_tool, check=_runs_check, error_text=_runs_error,
+                         ask_live=_runs_ask_live, on_finish=_runs_finished)
 try:
     _runs.reconcile()
 except Exception as _e:      # a bad run file must never stop the server booting
     print('[runs] reconcile error:', _e)
+
+
+# ── The workbench (workbench.py) ─────────────────────────────────────────────
+# Jobs with a real folder, for any AI. Same run files, same /runs routes; the
+# approvals land in the same list as the Claude Code hook's, so a job can be
+# answered from the tray, the bell or the watch as well as from its own page.
+def _work_home():
+    return os.path.join(_cafresohq_allowed_dirs[0], 'CafresoHQ') if _cafresohq_allowed_dirs else ''
+
+
+def _work_drop_approval(aid):
+    with _approvals_lock:
+        e = _approvals_pending.pop(aid, None)
+        if e and e['decision'] is None:
+            e['decision'], e['reason'] = 'deny', 'the job no longer needs an answer'
+            _remember_resolution(e, expired=True)
+
+
+import workbench as _workbench
+_bench = _workbench.Bench(_runs.store, _drivers.get, _within_allowed_dirs, _work_home,
+                          lambda payload: _new_approval(payload), _work_drop_approval,
+                          lambda: list(_cafresohq_allowed_tools), _runs_busy,
+                          lambda agent, cwd: _computer_for_cli(agent, cwd))
 
 
 # ---- Ai Cafreso Search — network worker (EXTRACTED) -------------------------
@@ -1577,21 +1628,53 @@ def _new_approval(payload: dict) -> dict:
     }
     with _approvals_lock:
         _approvals_pending[aid] = entry
+    _alerts.tell('needs_you', entry['agent'])
     return entry
 
 def _gc_approvals():
     """Drop entries older than TTL with no decision — terminal probably went away."""
     now = time.time()
     with _approvals_lock:
+        # A computer tool runs only while its coworker is still waiting for it,
+        # so a request whose coworker has gone would be a stamp on nothing.
+        gone = {k for k, e in _approvals_pending.items()
+                if e['decision'] is None and now - e.get('lastPoll', now) > 90}
         stale = [k for k, e in _approvals_pending.items()
-                 if e['decision'] is None and now - e['ts'] > _APPROVAL_TTL_SEC]
+                 if k in gone or (e['decision'] is None and now - e['ts'] > _APPROVAL_TTL_SEC)]
         for k in stale:
             e = _approvals_pending.pop(k, None)
             if e:
                 e['decision'] = 'deny'
-                e['reason'] = 'expired (no human present)'
+                e['reason'] = ('the coworker stopped waiting for this' if k in gone
+                               else 'expired (no human present)')
                 _remember_resolution(e, expired=True)
                 e['event'].set()
+
+
+# ---- Computer tools (os_tools.py; docs/COMPUTER_TOOLS.md) --------------------
+def _withdraw_approval(aid):
+    with _approvals_lock:
+        _approvals_pending.pop(aid, None)
+
+_os_tools = os_tools.OsTools(
+    _cafresohq_allowed_dirs, _hq_state_dir, os.path.dirname(os.path.abspath(__file__)),
+    _new_approval, _withdraw_approval, os_root.Door(), lambda: [PORT]) if os_tools.switched_on() else None
+
+def _os_tools_live():
+    """The computer tools when they are on AND this machine can hold them."""
+    return _os_tools if _os_tools and not _os_tools.problem() else None
+
+_OFFICE_SCHEME = 'http'     # main() makes this https when it serves TLS
+
+def _computer_for_cli(agent, cwd):
+    """How a brain with MCP reaches the computer tools; None when they are off.
+    No key in here: this ends up on a command line. os_mcp.py inherits it."""
+    if not _os_tools_live():
+        return None
+    return {'command': sys.executable,
+            'args': [os.path.join(os.path.dirname(os.path.abspath(__file__)), 'os_mcp.py')],
+            'env': {'CAFRESOHQ_HQ_URL': f'{_OFFICE_SCHEME}://127.0.0.1:{PORT}',
+                    'CAFRESOHQ_AGENT': agent, 'CAFRESOHQ_CWD': cwd or ''}}
 
 
 # Vault config: env vars at startup, can be re-set at runtime via POST /vault/configure.
@@ -3052,9 +3135,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         (for WebSocket handshakes). Public paths (static UI, /health, /idle) are
         exempt.
 
-        If the gateway (Caddy) has authenticated the user, it injects X-Hq-Principal
-        (or X-User-Principal). We trust this if present.
-        
+        A hosted office sits behind the gateway (Caddy), which signs the member
+        in and names them in X-Hq-Principal. That header is believed only as
+        _from_gateway describes; anyone can type one.
+
         With no key configured the protected prefixes are restricted to LOOPBACK
         callers rather than opened to everyone. These routes are RCE- and
         write-equivalent (/tools/exec runs a shell, /terminal spawns a PTY), so
@@ -3066,10 +3150,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if not path.startswith(_KEY_PROTECTED_PREFIXES):
             return True
             
-        # Trust fleet gateway authentication
-        if self.headers.get('X-Hq-Principal') or self.headers.get('X-User-Principal'):
+        if self._from_gateway():
             return True
-            
+
         if not CAFRESOHQ_API_KEY:
             try:
                 peer = (self.client_address[0] or '').strip()
@@ -3090,6 +3173,28 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 supplied = ''
         import hmac as _hmac
         return bool(supplied) and _hmac.compare_digest(str(supplied), CAFRESOHQ_API_KEY)
+
+    def _from_gateway(self):
+        """True when the hosted gateway vouches for this request.
+
+        Never true for an office on a member's own computer: there is no gateway
+        there, so the header can only have been typed by the caller. The Docker
+        image is built with the hosted mode set, so the mode alone proves
+        nothing; USER_PRINCIPAL is given only to a real hosted office.
+
+        The gateway proves itself with CAFRESOHQ_GATEWAY_SECRET in X-Hq-Gateway.
+        Hosted offices made before that secret existed have none, and for those
+        the header must at least name the member the office belongs to."""
+        if _fleet_mode not in ('oci-fleet', 'fleet') or not _fleet_user_principal:
+            return False
+        import hmac as _hmac
+        said = (self.headers.get('X-Hq-Principal') or '').strip()
+        if not _hmac.compare_digest(said.encode(), _fleet_user_principal.encode()):
+            return False
+        if not CAFRESOHQ_GATEWAY_SECRET:
+            return True
+        proof = (self.headers.get('X-Hq-Gateway') or '').strip()
+        return _hmac.compare_digest(proof.encode(), CAFRESOHQ_GATEWAY_SECRET.encode())
 
     def _site_sandbox_ok(self):
         """True when the keyless /fs/site preview may use the relaxed local-mode
@@ -3136,6 +3241,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._runs_route('GET')
         if self.path.split('?', 1)[0] == '/wrist':
             return self._wrist()
+        if self.path == '/devices':
+            return self._devices_route('GET')
         if self.path in ('/gap/status', '/news/status'):
             return self._cron_status_proxy()
         if self.path.startswith('/brave/'):
@@ -3180,6 +3287,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._agents_status()
         if self.path.split('?')[0] == '/agent/drivers':
             return self._agent_drivers()
+        if self.path.split('?')[0] == '/agent/models':
+            return self._agent_models()
         # `## 320.`: the whole /terminal family, gated ahead of dispatch for
         # the same reason the /fs family below it is. Only ONE of these six
         # ever looked at where the request came from — /terminal/nonce, and it
@@ -3237,6 +3346,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._approval_wait()
         if self.path == '/approvals/external/list':
             return self._approval_list()
+        if self.path == '/os/tools':
+            return self._os_list()
+        if self.path.startswith('/os/result'):
+            return self._os_result()
+        if self.path == '/os/desk' or self.path.startswith('/os/view'):
+            return self._os_look()
         if self.path.startswith('/bundle/'):
             return self._serve_bundle()
         _p0 = self.path.split('?', 1)[0]
@@ -3368,6 +3483,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             with open(os.path.join(os.getcwd(), 'hq.html'), encoding='utf-8') as fh:
                 html = fh.read()
             html = html.replace('<!--HQ_SCRIPTS-->', self._hq_manifest_tags())
+            if _os_tools_live():        # puts Computer on the rail (ui/primitives.jsx)
+                html = html.replace('</head>', '<meta name="cafreso-computer" content="1">\n</head>', 1)
             # A stale bundle is invisible from the browser and looks exactly
             # like a fix that did not work — the corrected .jsx is even
             # served correctly over HTTP, because nothing loads it. Said
@@ -3544,6 +3661,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._codex_configure()
         if self.path == '/agent/stream':
             return self._agent_stream()
+        if self.path == '/agent/key':
+            return self._agent_key()
         if self.path == '/claudecode/stream':
             return self._claudecode_stream()
         if self.path == '/cafresohq/stream':
@@ -3565,8 +3684,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._missions_schedule()
         if self.path == '/runs' or self.path.startswith('/runs/'):
             return self._runs_route('POST')
+        if self.path.startswith('/devices/'):
+            return self._devices_route('POST')
         if self.path == '/tools/exec':
             return self._tool_exec()
+        if self.path == '/os/call':
+            return self._os_call()
+        if self.path in ('/os/take-back', '/os/stop'):
+            return self._os_person()
         # #318: the mutation half of the family. These four ARE in
         # _KEY_PROTECTED_PREFIXES, but with no CAFRESOHQ_API_KEY configured
         # that gate degrades to "loopback peers only" — which a rebound page
@@ -3624,6 +3749,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._vault('DELETE')
         if self.path.startswith('/missions/scheduled/'):
             return self._missions_delete()
+        if self.path.startswith('/devices/'):
+            return self._devices_route('DELETE')
         self.send_error(405)
 
     def do_OPTIONS(self):
@@ -3698,7 +3825,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             }
         return self._send_json(200, {
             'status':           'ok',
-            'version':          '1.0.0',
+            'version':          '1.1.0',
             # apiVersion: integer contract between the (canister-served) UI and
             # this API. Bump on a BREAKING endpoint change; the UI min-checks it
             # so a freshly-deployed UI degrades gracefully against an older
@@ -3772,6 +3899,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         falls inside an allowed dir and exists, else the first allowed dir.
         (Shared by every agent stream route — was duplicated per-route.)"""
         cwd = _cafresohq_allowed_dirs[0] if _cafresohq_allowed_dirs else None
+        # A new computer may not have the folder yet (~/Documents), and an agent
+        # started in a folder that is not there dies as "did not answer".
+        if cwd and not pathlib.Path(cwd).is_dir():
+            try:
+                pathlib.Path(cwd).mkdir(parents=True, exist_ok=True)
+            except OSError:
+                cwd = None
         req_cwd = (body.get('cwd') or '').strip()
         if req_cwd:
             try:
@@ -3828,6 +3962,74 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             out.append(d)
         return self._send_json(200, {'drivers': out})
 
+    def _agent_models(self):
+        """GET /agent/models?driver=<id> → {models, default}. [] means this
+        backend would not say, not that it has none."""
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        drv = _drivers.get((q.get('driver') or [''])[0])
+        if drv is None:
+            return self._send_json(400, {'error': 'unknown driver'})
+        ids = drv.list_models() if hasattr(drv, 'list_models') else []
+        return self._send_json(200, {'models': ids, 'default': getattr(drv, 'DEFAULT_MODEL', '')})
+
+    # Where each cloud AI's key is kept. Not the providers' own variable names
+    # for OpenAI and Anthropic: see OpenAIDriver.
+    _AGENT_KEYS = {'openrouter': 'OPENROUTER_API_KEY', 'groq': 'GROQ_API_KEY', 'gemini-api': 'GOOGLE_API_KEY',
+                   'openai': 'CAFRESOHQ_OPENAI_KEY', 'anthropic-api': 'CAFRESOHQ_ANTHROPIC_KEY',
+                   'custom': 'CAFRESOHQ_CUSTOM_KEY'}
+
+    def _agent_key(self):
+        """POST /agent/key {driver, key, baseUrl?} — save one AI's key (or, with
+        an empty key, forget it). Changes nothing about any other AI, and never
+        sends a key back. `reachable` says whether the AI accepted it."""
+        try:
+            length = int(self.headers.get('content-length', 0) or 0)
+            body = json.loads(self.rfile.read(min(length, 65536)).decode('utf-8') or '{}')
+        except (ValueError, UnicodeDecodeError):
+            body = None
+        if not isinstance(body, dict):
+            return self._send_json(400, {'error': 'bad json'})
+        did = str(body.get('driver') or '')
+        env = self._AGENT_KEYS.get(did)
+        key = str(body.get('key') or '').strip()
+        if not env:
+            return self._send_json(400, {'error': 'That AI does not take a key.'})
+        if key and not re.fullmatch(r'[\x21-\x7e]{8,512}', key):
+            return self._send_json(400, {'error': 'That does not look like a key. Copy the whole thing and paste it again.'})
+        if did == 'custom':
+            url = str(body.get('baseUrl') or '').strip().rstrip('/')
+            if url:
+                ok = self._custom_ai_url_ok(url)
+                if not ok:
+                    return self._send_json(400, {'error': 'Use an https address, or an http one on this computer or network. '
+                                                          'It usually ends in /v1.'})
+            _drivers.hermes.save_office_key('CAFRESOHQ_CUSTOM_URL', url)
+        _drivers.hermes.save_office_key(env, key)
+        if not key:
+            os.environ.pop(env, None)      # a key Hermes's own set-up exported
+        elif os.environ.get(env):
+            os.environ[env] = key
+        d = _drivers.get(did).detect(probe_version=True)
+        return self._send_json(200, {'ok': True, 'authenticated': d['authenticated'],
+                                     'reachable': d['version'] == 'reachable'})
+
+    @staticmethod
+    def _custom_ai_url_ok(url):
+        """https to a real host name: a rebound name cannot answer for the
+        certificate, so it cannot be turned on this machine's own network. Plain
+        http only where _validate_local_base_url already allows it."""
+        if _validate_local_base_url(url)[0]:
+            return True
+        try:
+            p = urllib.parse.urlsplit(url)
+            port = p.port
+        except ValueError:
+            return False
+        return bool(p.scheme == 'https' and not p.username and not p.password and not p.query and not p.fragment
+                    and port in (None, 443, 8443) and len(url) <= 300
+                    and re.fullmatch(r'(?=.{4,253}$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}', (p.hostname or '').lower())
+                    and re.fullmatch(r'(/[\w\-.]+)*/?', p.path or '') and '..' not in p.path)
+
     def _agent_stream(self):
         """POST /agent/stream — the contract-native task route.
         Body: {driver?, prompt|messages, system?, model?, cwd?, tools?,
@@ -3863,6 +4065,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     'tools requested but CAFRESOHQ_ALLOWED_DIRS/TOOLS not configured'})
             task['tools'] = list(_cafresohq_allowed_tools)
             task['addDirs'] = list(_cafresohq_allowed_dirs)
+            task['computer'] = _computer_for_cli(task['agentName'], task['cwd'])
         try:
             handle = drv.start_task(task)
         except _DriverError as e:
@@ -4132,7 +4335,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                        maxTokens?, continueFrom? } -> 202 { id }
           GET  /runs[?limit=N]       { runs: [summary, newest first], running: [ids] }
           GET  /runs/<id>[?after=N]  { run: summary, events: [those after N] }
+          GET  /runs/<id>/stream[?after=N]   the same events as they happen, as
+                                     text/event-stream, plus {type:'typing', turn,
+                                     text} for the reply being written. Ends with
+                                     the run.
           POST /runs/<id>/cancel     { ok }
+
+        A body that names a `driver` (or continues a job that had one) is a
+        workbench job instead: any AI, in a folder. See workbench.py.
+
+          POST /runs                 { prompt, driver, model?, cwd?, access?,
+                                       continueFrom? } -> 202 { id, cwd }
+          GET  /runs/<id>            also { partial }: words still arriving
+          GET  /runs/<id>/changes    { files: [{path, status, diff}], undone }
+          POST /runs/<id>/undo       { restored, kept }
         """
         url = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(url.query)
@@ -4145,12 +4361,24 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return default
 
         if method == 'GET' and not parts:
-            return self._send_json(200, {'runs': _runs.list(num('limit', 50)), 'running': _runs.running()})
+            return self._send_json(200, {'runs': _runs.list(num('limit', 50)),
+                                         'running': _runs.running() + _bench.running()})
         if method == 'GET' and len(parts) == 1:
             try:
-                return self._send_json(200, _runs.get(parts[0], num('after', -1)))
+                return self._send_json(200, dict(_runs.get(parts[0], num('after', -1)),
+                                                 partial=_bench.partial(parts[0])))
             except KeyError:
                 return self._send_json(404, {'error': 'There is no run with that id.'})
+        if method == 'GET' and len(parts) == 2 and parts[1] == 'changes':
+            # File contents, so the same Host gate as the /fs reads.
+            if not self._rebind_host_gate():
+                return
+            try:
+                return self._send_json(200, _bench.changes(parts[0]))
+            except KeyError:
+                return self._send_json(404, {'error': 'There is no run with that id.'})
+        if method == 'GET' and len(parts) == 2 and parts[1] == 'stream':
+            return self._runs_stream(parts[0], num('after', -1))
         if method == 'POST' and not parts:
             length = int(self.headers.get('content-length', 0) or 0)
             try:
@@ -4159,14 +4387,93 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._send_json(400, {'error': 'bad json'})
             if not isinstance(req, dict):
                 return self._send_json(400, {'error': 'bad json'})
-            code, body = _runs.start(req)
+            work = bool(req.get('driver'))
+            if not work and req.get('continueFrom'):
+                try:
+                    first = _runs.store.events(str(req['continueFrom']))[:1]
+                    work = bool(first and first[0].get('work'))
+                except KeyError:
+                    pass
+            code, body = (_bench if work else _runs).start(req)
+            return self._send_json(code, body)
+        if method == 'POST' and len(parts) == 2 and parts[1] == 'undo':
+            try:
+                code, body = _bench.undo(parts[0])
+            except KeyError:
+                return self._send_json(404, {'error': 'There is no run with that id.'})
             return self._send_json(code, body)
         if method == 'POST' and len(parts) == 2 and parts[1] == 'cancel':
             try:
                 _runs.store.events(parts[0])
             except KeyError:
                 return self._send_json(404, {'error': 'There is no run with that id.'})
-            return self._send_json(200, {'ok': _runs.cancel(parts[0])})
+            return self._send_json(200, {'ok': _bench.cancel(parts[0]) or _runs.cancel(parts[0])})
+        return self._send_json(404, {'error': 'not found'})
+
+    def _runs_stream(self, rid, after):
+        try:
+            _runs.store.events(rid, after)
+        except KeyError:
+            return self._send_json(404, {'error': 'There is no run with that id.'})
+        try:
+            self.send_response(200)
+            self.send_header('content-type', 'text/event-stream')
+            self.send_header('x-accel-buffering', 'no')
+            self.end_headers()
+            for ev in _runs.follow(rid, after):
+                self.wfile.write(b': still here\n\n' if ev is None else
+                                 b'data: ' + json.dumps(ev, ensure_ascii=False).encode('utf-8') + b'\n\n')
+                self.wfile.flush()
+        except OSError:
+            pass      # whoever was reading has gone; the run carries on
+
+    def _devices_route(self, method):
+        """The phones that may reach this office (phone.py).
+
+          GET    /devices        { devices: [{id, name, createdAt, lastSeen, alerts}], alerts }
+          POST   /devices/pair   { link, code, expiresAt, addresses }; opens the phone door
+          POST   /devices/push   { token, owner, sandbox }: where to send this phone's alerts
+          DELETE /devices/push   { owner }: no more alerts for it
+          DELETE /devices/<id>   take a phone off the list
+        """
+        name = self.path[len('/devices'):].strip('/')
+        body = {}
+        if method != 'GET':
+            try:
+                length = max(0, min(_phone.BODY_MAX, int(self.headers.get('content-length', 0) or 0)))
+                body = json.loads(self.rfile.read(length).decode('utf-8')) if length else {}
+            except ValueError:
+                return self._send_json(400, {'error': 'bad json'})
+            if not isinstance(body, dict):
+                return self._send_json(400, {'error': 'bad json'})
+        if method == 'GET' and not name:
+            return self._send_json(200, {'devices': _devices.list(), 'alerts': _alerts.on})
+        if name == 'push':
+            # A paired phone speaks only for itself. A hosted office's app names itself.
+            owner = getattr(self, 'device', None)
+            owner = owner['id'] if owner else body.get('owner')
+            if method == 'DELETE':
+                _devices.drop_push(owner=str(owner or ''))
+                return self._send_json(200, {'ok': True})
+            if not _devices.set_push(owner, body.get('token'), body.get('sandbox') is True):
+                return self._send_json(400, {'error': 'That is not an address for alerts.'})
+            return self._send_json(200, {'ok': True, 'alerts': _alerts.on})
+        if method == 'POST' and name == 'pair':
+            try:
+                port, fingerprint = _open_phone_door()
+            except _PhoneDoorError as e:
+                return self._send_json(409, {'error': str(e)})
+            addresses = _phone_addresses(port)
+            if not addresses:
+                return self._send_json(409, {'error': 'This computer is not on a network. Join the same Wi-Fi as your phone, then try again.'})
+            code, until = _devices.new_code()
+            return self._send_json(200, {
+                'link': _phone.link(addresses, code, fingerprint, socket.gethostname().split('.')[0]),
+                'code': code, 'expiresAt': until, 'addresses': addresses})
+        if method == 'DELETE' and name:
+            if not _devices.remove(name):
+                return self._send_json(404, {'error': 'That phone is not on the list.'})
+            return self._send_json(200, {'ok': True})
         return self._send_json(404, {'error': 'not found'})
 
     def _missions_scheduled_get(self):
@@ -4332,6 +4639,78 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                      'existed': len(kept) != len(scheds),
                                      'stopped': was_running})
 
+    # ---- Computer tools ---------------------------------------------------
+    def _os_list(self):
+        why = _os_tools.problem() if _os_tools else 'computer tools are switched off'
+        return self._send_json(200, {'enabled': not why, 'reason': why,
+                                     'tools': [] if why else _os_tools.listing()})
+
+    def _os_call(self):
+        """Body: {tool, args, agent?, cwd?}. Answers {ok, result, failed}, or
+        {ok, pending: id} while the person decides: then GET /os/result?id=."""
+        length = int(self.headers.get('content-length', 0) or 0)
+        if length > 8_000_000:
+            return self._send_json(413, {'ok': False, 'error': 'that is too big'})
+        try:
+            body = json.loads(self.rfile.read(length).decode('utf-8') or '{}')
+            tool, args = body.get('tool'), body.get('args') or {}
+        except (ValueError, AttributeError):
+            return self._send_json(400, {'ok': False, 'error': 'bad json'})
+        if not _os_tools:
+            return self._send_json(503, {'ok': False, 'error': 'computer tools are switched off'})
+        return self._send_json(200, _os_tools.call(
+            str(tool or ''), args, body.get('agent') or '', str(body.get('cwd') or '')))
+
+    def _os_result(self):
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        if not _os_tools:
+            return self._send_json(503, {'ok': False, 'error': 'computer tools are switched off'})
+        _gc_approvals()
+        _os_tools.forget_stale()
+        return self._send_json(200, _os_tools.wait(qs.get('id', [''])[0]))
+
+    def _os_look(self):
+        """The Computer page. GET /os/desk is the overview, /os/view?id= one
+        record in full, and /os/view/picture?id= the picture it is about."""
+        url = urllib.parse.urlparse(self.path)
+        if not _os_tools_live():
+            return self._send_json(200, {'ok': False, 'error': _os_tools.problem() if _os_tools
+                                         else 'computer tools are switched off'})
+        if url.path == '/os/desk':
+            return self._send_json(200, {'ok': True, **_os_tools.desk()})
+        vid = urllib.parse.parse_qs(url.query).get('id', [''])[0]
+        if url.path == '/os/view/picture':
+            found = _os_tools.picture(vid)
+            if not found:
+                return self._send_json(404, {'ok': False, 'error': 'there is no picture there'})
+            self.send_response(200)
+            self.send_header('Content-Type', found[0])
+            self.send_header('Content-Length', str(len(found[1])))
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            return self.wfile.write(found[1])
+        view = _os_tools.view(vid) if url.path == '/os/view' else None
+        return self._send_json(200 if view else 404, {'ok': True, 'view': view} if view else
+                               {'ok': False, 'error': 'that record is no longer kept'})
+
+    def _os_person(self):
+        """The person's own two switches: {agent} loses full control, or {id}
+        stops. Both only ever take something away from a coworker."""
+        try:
+            body = json.loads(self.rfile.read(min(int(self.headers.get('content-length', 0) or 0), 10000)) or b'{}')
+            if not _os_tools_live():
+                raise os_tools.Refused('computer tools are switched off')
+            if self.path == '/os/take-back':
+                _os_tools.take_back(str(body.get('agent') or ''))
+            else:
+                _os_tools.stop_kept(body.get('id'))
+        except (ValueError, AttributeError):
+            return self._send_json(400, {'ok': False, 'error': 'bad json'})
+        except (os_tools.Refused, os_tools.SandboxError, OSError) as e:
+            return self._send_json(200, {'ok': False, 'error': str(e)})
+        return self._send_json(200, {'ok': True})
+
     def _tool_exec(self):
         """Execute a bracket-format tool call dispatched by the frontend.
         Body: {tool, arg, body?}
@@ -4395,7 +4774,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             p = pathlib.Path(raw)
             if not p.is_absolute():
                 p = pathlib.Path(tool_cwd) / p
-            return self._validate_path(str(p))
+            p = self._validate_path(str(p))
+            if _os_tools_live():
+                # These older tools must not open what the computer tools keep
+                # shut, such as the sign-ins in the home folder.
+                try:
+                    _os_tools.path(str(p), tool_cwd)
+                except os_tools.Refused as e:
+                    raise PermissionError(str(e))
+            return p
 
         # Some tools fail WITHOUT raising: a missing file or a path that
         # isn't a directory are ordinary answers to an ordinary question, so
@@ -4441,6 +4828,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 result = f'Wrote {len(content)} chars → {p}'
 
             elif tool == 'BASH':
+                if _os_tools_live():
+                    return self._send_json(403, {'ok': False,
+                        'error': 'commands go through the computer tools on this machine: [COMPUTER: run_command]'})
                 if 'Bash' not in _cafresohq_allowed_tools:
                     return self._send_json(403, {'ok': False,
                         'error': 'Bash not in CAFRESOHQ_ALLOWED_TOOLS — add it to enable shell access'})
@@ -5288,6 +5678,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             'When you intend to perform an action with side effects, first emit '
             '[NEEDS_APPROVAL: <one-line description>] and stop until the boss replies.'
         )
+        cwd = self._agent_task_cwd(body)
+        computer = _computer_for_cli(agent, cwd)
+        if computer:
+            guard = (
+                f'You are {agent}, an HQ coworker with computer access. Use the cafreso-computer tools '
+                'for files, commands, programs, packages and settings on this machine. The tools that '
+                'need the person\'s yes ask for it themselves: call them and wait. If the answer is no, '
+                'stop and say so.')
         model = (body.get('model') or '').strip()
 
         # Audit: log every elevated invocation server-side so there's a
@@ -5299,7 +5697,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             'messages':  body.get('messages') or [],
             'system':    guard + ('\n\n' + system if system else ''),
             'model':     model,
-            'cwd':       self._agent_task_cwd(body),
+            'cwd':       cwd,
+            'computer':  computer,
             'tools':     list(_cafresohq_allowed_tools),
             'addDirs':   list(_cafresohq_allowed_dirs),
             'agentName': agent,
@@ -7640,7 +8039,41 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         sys.stderr.write(f'{self.address_string()} - {line}\n')
 
 
+def _loopback_peer_uid(peer, table='/proc/net/tcp'):
+    """The account that owns the other end of a loopback connection, or None.
+
+    `peer` is the (address, port) accept() returned. The kernel lists every
+    TCP socket with its owner; the caller's row is the one whose LOCAL end is
+    our peer. A socket its owner has already closed is listed as uid 0, so 0
+    never means "root is calling" here and must not be trusted as such."""
+    want = '%08X:%04X' % (struct.unpack('=I', socket.inet_aton(peer[0]))[0], peer[1])
+    try:
+        with open(table, encoding='ascii') as f:
+            next(f, None)
+            for line in f:
+                col = line.split()
+                if col[1] == want:
+                    return int(col[7])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+# On a computer with several accounts, 127.0.0.1 is not "me": every account can
+# connect to it, and the loopback rule in _api_key_ok would hand them this
+# person's files and terminal. The Linux package (packaging/linux), which gives
+# each account its own always-on office, sets this so an office only answers
+# the account it runs as.
+_SAME_USER_ONLY = (sys.platform.startswith('linux') and
+                   os.environ.get('CAFRESOHQ_SAME_USER_ONLY', '').strip() == '1')
+
+
 class ThreadedServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    def verify_request(self, request, client_address):
+        if _SAME_USER_ONLY and client_address[0].startswith('127.'):
+            return _loopback_peer_uid(client_address) == os.getuid()
+        return True
+
     allow_reuse_address = True
     daemon_threads = True
     # #419: TCPServer's stdlib default is a 5-connection accept backlog — fine
@@ -7728,6 +8161,143 @@ def _local_ip():
         return None
 
 
+class PhoneHandler(Handler):
+    """The phone door: the same office through a much smaller opening. Every
+    call needs a paired phone's key, and only the routes in phone.may exist."""
+    timeout = 40        # a phone that goes quiet mid-call does not hold a thread
+
+    def _enter(self, method):
+        self.device = None
+        path = self.path.split('?', 1)[0]
+        if self.headers.get('Origin'):
+            # The app sends none; a web page always does, and none belongs here.
+            self._send_json(403, {'error': 'not allowed'})
+            return False
+        try:
+            too_big = int(self.headers.get('content-length', 0) or 0) > _phone.BODY_MAX
+        except ValueError:
+            too_big = True
+        if too_big:
+            self._send_json(413, {'error': 'That is too long.'})
+            return False
+        if method == 'GET' and path == '/health':
+            self._send_json(200, {'status': 'ok', 'apiVersion': API_VERSION})
+            return False
+        if method == 'POST' and path == '/devices/claim':
+            self._claim()
+            return False
+        self.device = _devices.check(self.headers.get(_phone.HEADER, ''))
+        if not self.device:
+            self._send_json(401, {'error': 'This phone is not paired with the office.'})
+            return False
+        if not _phone.may(method, self.path):
+            self._send_json(404, {'error': 'not found'})
+            return False
+        return True
+
+    def _claim(self):
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get('content-length', 0) or 0)).decode('utf-8'))
+            got = _devices.claim(body.get('code'), body.get('name'))
+        except (ValueError, AttributeError):
+            return self._send_json(400, {'error': 'bad json'})
+        if not got:
+            return self._send_json(403, {'error': 'That code has expired or was already used.'})
+        return self._send_json(200, got)
+
+    # `_enter` has already asked for more than these do.
+    def _api_key_ok(self):
+        return True
+
+    def _host_gate_ok(self):
+        return True
+
+    def _state_change_gate(self):
+        return True
+
+    def do_GET(self):
+        if self._enter('GET'):
+            super().do_GET()
+
+    def do_POST(self):
+        if self._enter('POST'):
+            super().do_POST()
+
+    def do_DELETE(self):
+        if self._enter('DELETE'):
+            if self.path == '/devices/me':
+                self.path = '/devices/' + self.device['id']
+            super().do_DELETE()
+
+    def _shut(self):
+        self._send_json(404, {'error': 'not found'})
+
+    do_HEAD = do_PUT = do_OPTIONS = _shut
+
+
+class _PhoneDoorError(Exception):
+    """Why a phone cannot be paired here, as a sentence."""
+
+
+_phone_door = {'server': None, 'fingerprint': ''}
+_phone_door_lock = threading.Lock()
+
+
+def _phone_addresses(port):
+    """Where a phone can find this computer. On a Mac its .local name comes
+    first, because that still works after the router hands out a new address."""
+    hosts = []
+    name = socket.gethostname()
+    if name.endswith('.local') and _re.match(r'^[A-Za-z0-9.-]+$', name):
+        hosts.append(name)
+    ip = _local_ip()
+    if ip and not ip.startswith('127.'):
+        hosts.append(ip)
+    return ['https://%s:%d' % (h, port) for h in hosts]
+
+
+def _open_phone_door():
+    """Open the phone door if it is not open. Returns (port, fingerprint)."""
+    if _fleet_mode in ('oci-fleet', 'fleet'):
+        raise _PhoneDoorError('This office is hosted. Open the app and choose Sign in instead.')
+    if _RUNTIME_ENV != 'local':
+        raise _PhoneDoorError('Pairing works when the office runs directly on your computer, not in a container.')
+    with _phone_door_lock:
+        if _phone_door['server']:
+            return _phone_door['server'].server_address[1], _phone_door['fingerprint']
+        tls = _hq_state_dir / 'tls'
+        cert, key = tls / 'phone.pem', tls / 'phone-key.pem'
+        # Never replaced once made: paired phones know this one certificate.
+        if not (cert.is_file() and key.is_file()):
+            tls.mkdir(parents=True, exist_ok=True)
+            if not _self_signed_pair(cert, key, ['cafresohq.local'], days=3650):
+                raise _PhoneDoorError('This computer has no tool to make a secure connection. '
+                                      'Install openssl, then try again.')
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(str(cert), str(key))
+        fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest()
+        first = _devices.port or int(os.environ.get('CAFRESOHQ_PHONE_PORT') or 8790)
+        httpd = None
+        for port in range(first, min(first + 10, 65536)):
+            try:
+                httpd = ThreadedServer(('', port), PhoneHandler)
+                break
+            except OSError:
+                continue
+        if httpd is None:
+            raise _PhoneDoorError('Ports %d to %d are all in use on this computer. '
+                                  'Close another program, then try again.' % (first, first + 9))
+        # The handshake waits for the call's own thread. Done here it would let
+        # one silent visitor hold up everybody.
+        httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=False)
+        threading.Thread(target=httpd.serve_forever, name='phone-door', daemon=True).start()
+        _phone_door.update(server=httpd, fingerprint=fingerprint)
+        _devices.port = httpd.server_address[1]
+        print('  📱 Phone door open on port %d' % httpd.server_address[1], flush=True)
+        return httpd.server_address[1], fingerprint
+
+
 def _ensure_local_tls(state_dir, lan_ip='', allow_selfsigned=True):
     """Provision a localhost TLS cert+key so a LOCAL run can serve HTTPS.
 
@@ -7802,7 +8372,18 @@ def _ensure_local_tls(state_dir, lan_ip='', allow_selfsigned=True):
         # than degrade to an unreachable self-signed TLS-only server.
         return None, None, False
 
-    # ── Tier 2a: openssl self-signed ──────────────────────────────────────────
+    # ── Tier 2: self-signed ───────────────────────────────────────────────────
+    if _self_signed_pair(cert, key, hosts):
+        return str(cert), str(key), False
+
+    sys.stderr.write('[tls] no cert tool available (mkcert/openssl/cryptography) '
+                     '— staying on HTTP\n')
+    return None, None, False
+
+
+def _self_signed_pair(cert, key, hosts, days=825):
+    """Write a self-signed cert and key for `hosts`. False when no tool here can."""
+    # ── openssl ───────────────────────────────────────────────────────────────
     openssl = shutil.which('openssl')
     if openssl:
         try:
@@ -7811,19 +8392,20 @@ def _ensure_local_tls(state_dir, lan_ip='', allow_selfsigned=True):
                 for h in hosts)
             r = subprocess.run(
                 [openssl, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-                 '-keyout', str(key), '-out', str(cert), '-days', '825',
+                 '-keyout', str(key), '-out', str(cert), '-days', str(days),
                  '-subj', '/CN=localhost', '-addext', san],
                 capture_output=True, text=True, timeout=60,
             )
             if r.returncode == 0 and cert.is_file() and key.is_file():
                 sys.stderr.write('[tls] generated a self-signed cert via openssl '
                                  '(browser will warn until trusted)\n')
-                return str(cert), str(key), False
+                os.chmod(key, 0o600)
+                return True
             sys.stderr.write(f'[tls] openssl failed: {(r.stderr or r.stdout)[:200]}\n')
         except (subprocess.SubprocessError, OSError) as e:
             sys.stderr.write(f'[tls] openssl error: {e}\n')
 
-    # ── Tier 2b: pure-Python self-signed via cryptography ─────────────────────
+    # ── the cryptography library ──────────────────────────────────────────────
     try:
         from cryptography import x509
         from cryptography.x509.oid import NameOID
@@ -7859,15 +8441,13 @@ def _ensure_local_tls(state_dir, lan_ip='', allow_selfsigned=True):
             serialization.NoEncryption()))
         sys.stderr.write('[tls] generated a self-signed cert via cryptography '
                          '(browser will warn until trusted)\n')
-        return str(cert), str(key), False
+        os.chmod(key, 0o600)
+        return True
     except ImportError:
         pass
     except Exception as e:
         sys.stderr.write(f'[tls] cryptography generation failed: {e}\n')
-
-    sys.stderr.write('[tls] no cert tool available (mkcert/openssl/cryptography) '
-                     '— staying on HTTP\n')
-    return None, None, False
+    return False
 
 
 if __name__ == '__main__':
@@ -7927,6 +8507,7 @@ if __name__ == '__main__':
                      pathlib.Path(_tls_cert).is_file() and
                      pathlib.Path(_tls_key).is_file())
     _scheme   = 'https' if _tls_on else 'http'
+    _OFFICE_SCHEME = _scheme
     # Night-shift runner self-calls loop back over the live scheme/port.
     _night_base_url[0] = '%s://127.0.0.1:%d' % (_scheme, PORT)
 
@@ -7962,6 +8543,11 @@ if __name__ == '__main__':
             print(f'  🔒 TLS enabled  cert={_tls_cert}'
                   + ('  (browser-trusted)' if _tls_trusted else '  (self-signed)'))
 
+        if _devices.list():
+            try:
+                _open_phone_door()
+            except _PhoneDoorError as e:
+                print('  ⚠  paired phones cannot connect: %s' % e)
         lan = _local_ip()
         print(f'CafresoHQ -> {_scheme}://localhost:{PORT}/hq.html')
         _stale = _ui_bundle_stale()
@@ -8015,4 +8601,7 @@ if __name__ == '__main__':
         else:
             print('  /codex/stream     DISABLED (codex not found or CAFRESOHQ_ALLOWED_DIRS not set)')
         print('  /approvals/external  Claude Code PreToolUse hook bridge')
+        if _os_tools:
+            print('  /os/*              COMPUTER TOOLS · '
+                  + (_os_tools.problem() and f'off: {_os_tools.problem()}' or 'on, in the sandbox'))
         httpd.serve_forever()

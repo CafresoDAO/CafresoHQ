@@ -96,12 +96,23 @@ layer, usage metering, and the approval flow consume **only** this stream.
 |---|---|---|
 | `claude-code` | cli | `_claudecode_stream`, `_cafresohq_stream` (tools-enabled variant becomes a task option, not a separate route) |
 | `codex` | cli | `_codex_stream` + its bespoke JSON parsing |
-| `gemini-cli` | cli | ✅ shipped 2026-08-11 as `drivers/gemini_cli.py` — one-shot `--yolo --prompt` spawn, contract events from day one; serve.py's detection + auth probe delegate to it |
+| `gemini-cli` | cli | ✅ shipped 2026-08-11 as `drivers/gemini_cli.py` — one-shot `--prompt` spawn, edits only, no shell, contract events from day one; serve.py's detection + auth probe delegate to it |
 | `hermes` | http | `/hermes/*` proxy + gateway lifecycle + config/env management, all private to the driver |
 | `ollama` / `lmstudio` | http | the `ROUTES` relay entries, wrapped to emit contract events |
 | `openrouter` | http | `night_runner`'s HTTP client, promoted out of the scheduler into a shared driver both night missions and live tasks use |
+| `openai` / `anthropic-api` / `custom` | http | shipped 2026-12 in `drivers/local_http.py` — a key (or any OpenAI-compatible address) pasted on Home; Claude goes through Anthropic's OpenAI-compatible endpoint, which Anthropic describes as mainly for testing and comparison |
 | `trial-brain` | http | managed default brain (operator-config gated), same contract |
 | `marketplace` | remote | **hall built 2026-09-11, driver still future** — the on-chain job queue, escrow, résumé and the container-side worker exist (§6, `AGENT_MARKETPLACE.md`); a network coworker as a floor sprite needs the browser-driven driver described in §6 |
+
+### Working in a folder
+
+`workbench.py` is the one consumer that gives every driver real work. HTTP
+drivers expose `converse()` (one streamed turn, with tools) and the office runs
+the loop: files, search, commands, a plan, approvals. A model with no tool
+support is asked for the same calls as text. CLI drivers keep their own loop;
+the office checks the folder before and after, so the change list and Undo do
+not depend on what the agent says it did. A driver that cannot be held to
+`readOnly` must refuse it.
 
 ## 3. Detection-driven defaults
 

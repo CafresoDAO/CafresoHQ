@@ -10,6 +10,7 @@ them). Each carries its own Python, so members install nothing first.
 | Mac, Intel | `CafresoHQ-<ver>-mac-x64.dmg` |
 | Windows | `CafresoHQ-<ver>-win-x64.exe` |
 | Linux | `CafresoHQ-<ver>-linux-x86_64.AppImage` |
+| Cafreso Linux, Ubuntu, Debian | `cafresohq_<ver>_all.deb` ([LINUX_PACKAGE.md](LINUX_PACKAGE.md)) |
 
 The `.zip`, `.blockmap` and `latest*.yml` files on the release are for the
 in-app updater. Leave them there.
@@ -24,7 +25,7 @@ Nothing is published.
 
 1. Tag trunk with the version and push the tag:
    `git tag v1.2.0 && git push origin v1.2.0`
-2. The workflow builds all four, checks each bundled office starts, and makes
+2. The workflow builds them all, checks each bundled office starts, and makes
    a **draft** release called `v1.2.0`.
 3. Open the draft on GitHub, read the notes, and press **Publish**.
 

@@ -119,6 +119,7 @@ function hexToRgb(hex) {
 const { TaskBoard } = CafresoHQV2;
 
 const VIEW_LABELS = {
+  home:      'HOME',
   visual:    'AGENT OFFICE',
   tasks:     'TASKS',
   market:    'HIRING HALL',
@@ -136,6 +137,7 @@ const VIEW_LABELS = {
   projects:  'WORKSPACE',
   terminal:  'TERMINAL',
   canisters: 'CANISTERS',
+  computer:  'COMPUTER',
 };
 
 /* ---------------- Tasks (full board with filter + search) ---------------- */

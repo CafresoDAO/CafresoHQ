@@ -125,6 +125,12 @@ class Store(object):
             evs = self._read(rid)
         return [e for e in evs if e.get('n', -1) > after]
 
+    def has_after(self, rid, after):
+        """Whether there may be events after `after`, without reading the file."""
+        with self._lock:
+            n = self._count.get(rid)
+        return n is None or n - 1 > after
+
     def ids(self):
         try:
             names = os.listdir(self.root)
@@ -143,7 +149,17 @@ def summarize(rid, evs):
     last = evs[-1] if evs and evs[-1].get('type') == 'finished' else None
     turns = sum(1 for e in evs if e.get('type') == 'reply')
     tokens = sum(int(e.get('tokens') or 0) for e in evs if e.get('type') == 'reply')
+    if last and last.get('tokens'):
+        tokens = last['tokens']        # a command-line agent reports one total, at the end
+    work = {}
+    if first.get('work'):    # a workbench job (workbench.py)
+        answered = {e.get('id') for e in evs if e.get('type') == 'approval_done'}
+        work = {'kind': 'work', 'waiting': not last and any(
+                    e.get('type') == 'approval' and e.get('id') not in answered for e in evs),
+                'changes': (last or {}).get('changes') or [], 'partial': bool((last or {}).get('partial'))}
+        work.update({k: first.get(k) or '' for k in ('driver', 'model', 'cwd', 'access')})
     return {
+        **work,
         'id': rid,
         'agentId': first.get('agentId', ''),
         'agentName': first.get('agentName', ''),
@@ -194,9 +210,13 @@ class Engine(object):
     find_tool(text) -> (name, arg, body) or None
     run_tool(agent_id, name, arg, body) -> (result text, ok, wrote path or None)
     check(replies, writes) -> a warning sentence or '' (claims the log does not back)
+    ask_live(agent_id, messages, max_tokens, on_token) -> as `ask`, telling on_token
+        each piece of the reply as it is written. Optional.
+    on_finish(summary) is told about each run that ends. Optional.
     """
 
-    def __init__(self, store, system_for, ask, find_tool, run_tool, check=None, error_text=None):
+    def __init__(self, store, system_for, ask, find_tool, run_tool, check=None, error_text=None,
+                 ask_live=None, on_finish=None):
         self.store = store
         self.system_for = system_for
         self.ask = ask
@@ -204,6 +224,11 @@ class Engine(object):
         self.run_tool = run_tool
         self.check = check or (lambda replies, writes: '')
         self.error_text = error_text or (lambda e: str(e)[:300])
+        self.ask_live = ask_live
+        self.on_finish = on_finish
+        self._news = threading.Condition()
+        self._ticks = 0           # goes up whenever a follower may have something new
+        self._drafts = {}         # id -> [turn, pieces of the reply being written]
         self._lock = threading.Lock()
         self._live = {}           # id -> threading.Event (set = stop asked)
         self._closed = set()      # ids whose 'finished' line is already written
@@ -225,6 +250,68 @@ class Engine(object):
                                   writes=[], warning='')
                 closed.append(rid)
         return closed
+
+    def _tick(self):
+        with self._news:
+            self._ticks += 1
+            self._news.notify_all()
+
+    def _log(self, rid, kind, **data):
+        if kind in ('reply', 'finished'):
+            with self._news:
+                self._drafts.pop(rid, None)
+        self.store.append(rid, kind, **data)
+        self._tick()
+
+    def _typing(self, rid, turn, piece):
+        with self._news:
+            if rid in self._closed:
+                return
+            draft = self._drafts.get(rid)
+            if draft is None or draft[0] != turn:
+                draft = self._drafts[rid] = [turn, []]
+            draft[1].append(piece)
+        self._tick()
+
+    def follow(self, rid, after=-1, beat=15.0):
+        """What happens in a run, as it happens, until it ends. Yields the log's
+        events after `after`; {'type': 'typing', 'turn', 'text'} for each new part
+        of the reply being written (with 'reset' on the first one this follower
+        gets, which holds everything so far); and None when nothing has happened
+        for `beat` seconds, so the caller can check its line is still open."""
+        self.store.events(rid, after)       # KeyError when there is no such run
+        turn, told, replied = 0, 0, 0
+        while True:
+            with self._news:
+                tick = self._ticks
+                draft = self._drafts.get(rid)
+                d_turn, pieces = (draft[0], draft[1][:]) if draft else (0, [])
+            live = rid in self._live
+            if self.store.has_after(rid, after):
+                for e in self.store.events(rid, after):
+                    after = e.get('n', after)
+                    if e.get('type') == 'reply':
+                        replied = e.get('turn') or replied
+                    yield e
+                    if e.get('type') == 'finished':
+                        return
+            if not live:
+                return
+            # A draft read just before its reply was logged is old news.
+            if d_turn > replied:
+                fresh = d_turn != turn
+                if fresh:
+                    turn, told = d_turn, 0
+                if len(pieces) > told:
+                    ev = {'type': 'typing', 'turn': turn, 'text': ''.join(pieces[told:])}
+                    if fresh:
+                        ev['reset'] = True
+                    told = len(pieces)
+                    yield ev
+            with self._news:
+                quiet = self._ticks == tick and not self._news.wait_for(lambda: self._ticks != tick, beat)
+            if quiet:
+                yield None
 
     def running(self):
         with self._lock:
@@ -259,8 +346,8 @@ class Engine(object):
             rid = self.store.create()
             stop = threading.Event()
             self._live[rid] = stop
-        self.store.append(rid, 'started', agentId=agent_id, agentName=agent_name, prompt=prompt,
-                          maxTurns=max_turns, maxTokens=max_tokens, continues=continues)
+        self._log(rid, 'started', agentId=agent_id, agentName=agent_name, prompt=prompt,
+                  maxTurns=max_turns, maxTokens=max_tokens, continues=continues)
         t = threading.Thread(target=self._run, name='run-' + rid, daemon=True,
                              args=(rid, stop, agent_id, agent_name, prompt, prior, max_turns, max_tokens))
         t.start()
@@ -285,10 +372,15 @@ class Engine(object):
                 return False
             self._closed.add(rid)
         try:
-            self.store.append(rid, 'finished', **fields)
+            self._log(rid, 'finished', **fields)
         finally:
             with self._lock:
                 self._live.pop(rid, None)
+        if self.on_finish:
+            try:
+                self.on_finish(self.store.summary(rid))
+            except Exception:                                       # noqa: BLE001
+                pass
         return True
 
     def _run(self, rid, stop, agent_id, agent_name, prompt, prior, max_turns, max_tokens):
@@ -302,7 +394,11 @@ class Engine(object):
                 if stop.is_set():
                     status = 'cancelled'
                     break
-                text, used = self.ask(agent_id, messages, max_tokens)
+                if self.ask_live:
+                    text, used = self.ask_live(agent_id, messages, max_tokens,
+                                               lambda piece, turn=turns + 1: self._typing(rid, turn, piece))
+                else:
+                    text, used = self.ask(agent_id, messages, max_tokens)
                 if stop.is_set():
                     # Stopped while the brain was answering: the run is already
                     # closed, and this answer is not part of it.
@@ -311,7 +407,7 @@ class Engine(object):
                 turns += 1
                 tokens += int(used or 0)
                 replies.append(text or '')
-                self.store.append(rid, 'reply', turn=turns, text=text or '', tokens=int(used or 0))
+                self._log(rid, 'reply', turn=turns, text=text or '', tokens=int(used or 0))
                 hit = self.find_tool(text or '')
                 if not hit:
                     status, summary = 'done', (text or '').strip()[-600:]
@@ -320,12 +416,12 @@ class Engine(object):
                     status = 'cancelled'
                     break
                 name, arg, body = hit[0], hit[1], hit[2]
-                self.store.append(rid, 'tool', turn=turns, name=name, arg=(arg or '').strip()[:500])
+                self._log(rid, 'tool', turn=turns, name=name, arg=(arg or '').strip()[:500])
                 result, ok, wrote = self.run_tool(agent_id, name, arg, body)
                 result = str(result or '')[:RESULT_MAX]
                 if wrote:
                     writes.append({'name': name, 'path': wrote, 'at': _now()})
-                self.store.append(rid, 'tool_result', turn=turns, name=name, text=result, ok=bool(ok))
+                self._log(rid, 'tool_result', turn=turns, name=name, text=result, ok=bool(ok))
                 messages.append({'role': 'assistant', 'content': text or ''})
                 messages.append({'role': 'user', 'content': tool_turn(name, result)})
             if status == 'out_of_turns':

@@ -100,7 +100,7 @@ VIEWPORTS = [(375, 812), (375, 667), (320, 568), (667, 375)]
 
 # Every primary mobile tab. The Tools drawer is left out on purpose: it is a
 # legitimately modal overlay, and everything it covers is covered by design.
-TABS = [('chat', 'Chat'), ('visual', 'Office'), ('team', 'Team'),
+TABS = [('chat', 'Chat'), ('visual', 'Office'), ('home', 'Home'),
         ('vault', 'Library'), ('projects', 'Projects')]
 
 

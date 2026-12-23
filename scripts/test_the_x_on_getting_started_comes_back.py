@@ -252,6 +252,13 @@ def storage_flag(ws):
     })()""")
 
 
+def to_office(ws):
+    """The checklist belongs to the office floor; a phone opens on Home."""
+    wait_for(ws, "!!document.querySelector('.hm-box, .office-wrap')", 30, 'Home or the office to open')
+    evaluate(ws, "(() => { [...document.querySelectorAll('.rail nav a, .mtab')]"
+                 ".filter(a => /Office/i.test(a.textContent)).forEach(a => a.click()); return 1; })()")
+
+
 def boot(ws, url, first=True):
     w, h = VIEWPORT
     ws.call('Emulation.setDeviceMetricsOverride', {
@@ -327,13 +334,14 @@ def main():
 
         try:
             boot(ws, url)
+            to_office(ws)
             # A fresh office with a brain opens the starter-crew welcome
             # first, and holds the checklist back while it is up (app.jsx
             # firstRunQuiet). Closing it without hiring is stepping out of
             # the guided path, which is exactly when the checklist returns.
-            wait_for(ws, "!!document.querySelector('.gs-coach, .welcome-crew, .connect-ai')", 30,
-                     'the Getting Started checklist or the welcome to appear')
-            evaluate(ws, "(() => { if (!document.querySelector('.welcome-crew, .connect-ai')) return 0;"
+            wait_for(ws, "!!document.querySelector('.welcome-crew, .modal .connect-ai')", 30,
+                     'the welcome to appear')
+            evaluate(ws, "(() => { if (!document.querySelector('.welcome-crew, .modal .connect-ai')) return 0;"
                          " const b = [...document.querySelectorAll('button')]"
                          ".find(x => /CLOSE/i.test(x.textContent || ''));"
                          " if (b) b.click(); return 1; })()")
@@ -375,6 +383,8 @@ def main():
             # The one-way half: a reload does not undo it.
             boot(ws, url, first=False)
             time.sleep(2.0)
+            to_office(ws)
+            time.sleep(0.5)
             back = evaluate(ws, "!!document.querySelector('.gs-coach')")
             check('a reload does NOT bring it back (this is the trap)',
                   back is False or back == False, back)
