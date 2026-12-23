@@ -17,6 +17,7 @@
     "runs.py",
     "phone.py",
     "workbench.py",
+    "job_state.py",
     "wrist.py",
     "ic_agent.py",
     "market_worker.py",
