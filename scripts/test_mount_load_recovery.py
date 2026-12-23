@@ -22,8 +22,8 @@ list. §3.3 says the top of this list belongs to what the boss already has;
 in fallback it belongs to three services they must go and buy. The only
 signal was a `title` tooltip, which does not exist on touch.
 
-Worse, its `refreshKey` prop is passed by NONE of its three call sites (hire,
-providers, settings), so the refresh affordance existed in the code and could
+Worse, its `refreshKey` prop was passed by NONE of its call sites (since 2026-12
+only Settings → Brain passes it), so the refresh affordance existed in the code and could
 never fire. Both now own an internal nonce instead of depending on a caller
 that does not cooperate.
 
@@ -99,7 +99,7 @@ def main():
           'modals/base.jsx: knowing the list is wrong is only half an answer')
     check('...that the effect actually watches',
           re.search(r'\}, \[refreshKey, retryNonce\]\)', base) is not None,
-          'modals/base.jsx: refreshKey alone could never fire — no call site passes it')
+          'modals/base.jsx: refreshKey alone cannot fire for the call sites that do not pass it')
     check('...and that reports progress while probing',
           re.search(r'disabled=\{loading\}', base) is not None,
           'modals/base.jsx: this probe took >3s live; a button that looks inert for '
@@ -113,7 +113,7 @@ def main():
         for m in re.finditer(r'<ModelPicker\b[^>]*>', f.read_text(encoding='utf-8', errors='replace')):
             callers.append((f.name, 'refreshKey' in m.group(0)))
     check('ModelPicker has call sites, and the internal nonce is what saves them',
-          len(callers) >= 3 and not any(passes for _n, passes in callers),
+          len(callers) >= 3 and not all(passes for _n, passes in callers),
           f'{callers!r} — if a caller starts passing refreshKey that is fine, but the '
           'internal nonce must remain, because the others still do not')
 
