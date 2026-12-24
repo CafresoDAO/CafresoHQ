@@ -516,7 +516,9 @@ class Toolbox(object):
         if name in self.extra:
             return self.extra[name](args)
         if name not in {t['function']['name'] for t in tools_for(self.access)}:
-            raise Refused('There is no tool called %s here.' % (name or '(unnamed)'))
+            have = [t['function']['name'] for t in tools_for(self.access)] + list(self.extra)
+            raise Refused('There is no tool called %s here. There are: %s. If the job is finished, say in plain '
+                          'words what you did.' % (name or '(unnamed)', ', '.join(have)))
         return getattr(self, '_' + name)(args)
 
     def _list_files(self, a):
@@ -893,12 +895,36 @@ def text_protocol(tools):
 _BLOCK = re.compile(r'```(?:tool|tool_call|json)?\s*(?=\{\s*"(?:tool|name)")|<tool_call>\s*(?=\{)|<\|tool_call\|>\s*(?=\{)')
 
 
+_BARE = re.compile(r'^[ \t]*(?=\{\s*")', re.M)
+
+
+def _bare_call(text):
+    """A small model's call with no fence or tag around it, as the last thing it
+    wrote: {"name": "serve", "parameters": {"path": "index.html"}}. Llama 3.1 8B
+    ended a member's first job that way, and it was shown as the answer. Only
+    an object that is a call and nothing else counts, so an answer that is
+    JSON stays an answer."""
+    for m in _BARE.finditer(text):
+        try:
+            doc, end = json.JSONDecoder(strict=False).raw_decode(text[m.end():])
+        except ValueError:
+            continue
+        if text[m.end() + end:].strip(' \t\r\n;`'):
+            continue
+        name = doc.get('tool') or doc.get('name')
+        args = [doc[k] for k in ('args', 'arguments', 'parameters') if k in doc]
+        if isinstance(name, str) and len(args) == 1 and isinstance(args[0], dict) \
+                and not set(doc) - {'tool', 'name', 'args', 'arguments', 'parameters', 'type', 'id'}:
+            return [(name, args[0])], text[:m.start()]
+    return [], text
+
+
 def calls_in_text(text):
     """A tool call written out as text: our own block, or the <tool_call> tag
     several open models fall back to. → ([(name, args)], the words before it)"""
     m = _BLOCK.search(text or '')
     if not m:
-        return [], text
+        return _bare_call(text or '')
     try:
         doc, _end = json.JSONDecoder(strict=False).raw_decode(text[m.end():])
     except ValueError:
@@ -1481,7 +1507,7 @@ class Bench(object):
             msgs.append(msg)
             record.say(m=msg, **more)
         budget = 60000 if drv.MANIFEST.get('costHint') == 'free-local' else 400000
-        repeats, silent = {}, 0
+        repeats, silent, made_up, wrote = {}, 0, 0, False
         while end['turns'] < MAX_TURNS:
             if job['stop'].is_set():
                 return
@@ -1512,6 +1538,15 @@ class Bench(object):
             if not calls:
                 found, words = calls_in_text(r['text'])
                 calls = [(None, n, a) for n, a in found]
+                # A small model can go on asking for tools nobody has. When the
+                # files are written, that is a job without a summary, not a failure.
+                known = {t['function']['name'] for t in tools}
+                made_up = made_up + 1 if calls and calls[0][1] and calls[0][1] not in known else 0
+                if made_up > 2:
+                    if not wrote:
+                        raise DriverError('It kept asking for tools that do not exist. Try another AI.')
+                    calls, words = [], 'The files are written, but the AI did not say what it did.'
+                    end['warning'] = 'The AI did not finish with a summary. Check the files before you use them.'
             self.store.append(rid, 'reply', turn=end['turns'], text=words.strip(), tokens=used,
                               inTokens=r['inTokens'], outTokens=r['outTokens'], cost=cost)
             job['partial'] = []
@@ -1541,6 +1576,7 @@ class Bench(object):
                            + (', in smaller pieces.' if r['finish'] == 'length' else '.')
                 else:
                     text, ok = self._step(rid, end['turns'], tname, args, lambda: box.run(tname, args), n)
+                    wrote = wrote or (ok and tname in ('write_file', 'edit_file'))
                     # The same step failing the same way is a brain going in circles.
                     key = '' if ok else tname + json.dumps(args, sort_keys=True)
                     if key:
