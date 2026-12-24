@@ -127,7 +127,7 @@ class Library(object):
         """{path: (changed, size)} of every file, hidden ones and links left out."""
         with self._lock:
             at, seen = self._seen
-            if not fresh and time.time() - at < 1.0:
+            if not fresh and time.time() - at < 0.5:
                 return seen
         out, root = {}, self._root
         cut = len(root.rstrip('/\\')) + 1

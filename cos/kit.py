@@ -206,7 +206,7 @@ def brief_report(kernel, coworker, job='', about='', project='', budget=BRIEF_BU
         budget = int(budget)
     except (TypeError, ValueError):
         budget = BRIEF_BUDGET
-    budget = max(400, min(budget, 60000))
+    budget = max(600, min(budget, 60000))
     room = [budget - _LEFT_ROOM]
     who, paths = _who(K, coworker), K.lib.paths()
     name = who['name'] or files.HOME

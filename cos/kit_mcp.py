@@ -14,6 +14,7 @@ is not; both have the same shape:
 A connector program is started without the office's own keys in its
 environment. Standard library only.
 """
+import ipaddress
 import json
 import os
 import queue
@@ -43,13 +44,24 @@ class _Refused(Exception):
         self.code = code
 
 
+def _nearby(host):
+    """On this computer or this network, where plain http is ordinary."""
+    if host == 'localhost' or host.endswith('.localhost') or host.endswith('.local'):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_loopback or ip.is_private
+
+
 def check_url(url):
     p = urllib.parse.urlsplit(url)
-    host = (p.hostname or '').lower()
-    if p.scheme not in ('http', 'https') or not host:
-        raise ConnectorError('That is not an address a connector can be at.')
-    if p.scheme == 'http' and host not in ('127.0.0.1', 'localhost', '::1'):
-        raise ConnectorError('That address is not protected (http). Only a connector on this computer may be reached that way.')
+    if p.scheme not in ('http', 'https') or not p.hostname or p.username or p.password:
+        raise ConnectorError('That is not an address a connector can live at.')
+    if p.scheme == 'http' and not _nearby(p.hostname):
+        raise ConnectorError('Use an https address, so what your coworkers send cannot be read on the way.')
+    return url
 
 
 def connect(spec, cwd=None):

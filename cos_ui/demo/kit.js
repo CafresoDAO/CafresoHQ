@@ -34,7 +34,7 @@ const memory = {
   'coworker:Vera': {
     core: '- The weekly note goes out on Friday morning. Three sections: shipped, learned, next.\n- Quote sources with a link and the date read.',
     notes: {
-      'notes/reader-questions.md': ['# Reader questions\n\n2026-12-19\nTwo readers asked how rooms differ from containers. Answer it in the next note.', 5 * day],
+      'notes/reader-questions.md': ['# Reader questions\n\n2026-12-19\nTwo readers asked how a room differs from a rented cloud computer. Answer it in the next note.', 5 * day],
       'notes/style.md': ['# Style\n\n2026-11-30\nSecond person, short paragraphs, no exclamation marks.', 24 * day],
     },
   },

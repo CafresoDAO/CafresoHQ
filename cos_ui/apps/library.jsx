@@ -536,7 +536,7 @@ function ConnectorCard({ c, d, reload, open }) {
         <Row gap={3}>
           <span className="library-mark"><PlugIcon /></span>
           <Grow><div className="library-name">{c.name}</div>
-            <Hint>{c.kind === 'address' ? 'At ' : 'A program on this computer: '}{c.where}{c.has_token ? ' · its token is kept on this computer and is never shown' : ''}</Hint></Grow>
+            <Hint>{c.kind === 'address' ? (c.where === 'this computer' ? 'On ' : 'At ') : 'A program on this computer: '}{c.where}{c.has_token ? ' · its token is kept on this computer and is never shown' : ''}</Hint></Grow>
           <Toggle label={`${c.name} is switched on`} checked={c.on} disabled={busy} onChange={e => act('switch', { on: e.target.checked }, e.target.checked ? 'Switched on' : 'Switched off')} />
         </Row>
         {c.problem ? <Banner tone="bad" action={<Button small disabled={busy} onClick={() => act('check', {}, 'It answers again')}>Try it again</Button>}>{c.problem}</Banner> : null}

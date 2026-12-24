@@ -152,7 +152,8 @@ def secrets_of(spec):
 def where_of(spec):
     """Where a connector is, in a few words, with nothing secret in it."""
     if spec.get('url'):
-        return urllib.parse.urlsplit(spec['url']).hostname or 'an address'
+        host = urllib.parse.urlsplit(spec['url']).hostname or 'an address'
+        return 'this computer' if host in ('127.0.0.1', 'localhost', '::1') else host
     named = [a for a in spec.get('args') or [] if not a.startswith('-') and a not in ('run', 'exec', 'dlx', 'x') and '=' not in a]
     prog = os.path.basename(str(spec.get('command') or 'a program'))
     return ('%s %s' % (prog, os.path.basename(named[0].rstrip('/\\')) or named[0])) if named else prog
