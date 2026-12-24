@@ -176,7 +176,7 @@ function Plans({ data, os, onNew, focus }) {
         return (
           <Card key={p.id} className="work-plan" style={focus === p.id ? { borderColor: 'var(--accent)' } : undefined}>
             <Row gap={3} wrap>
-              <Grow><strong style={{ fontSize: 'var(--t-lg)' }}>{p.title}</strong>
+              <Grow style={{ flexBasis: 180 }}><strong style={{ fontSize: 'var(--t-lg)' }}>{p.title}</strong>
                 <Hint>{[p.project, p.says, p.cost.amount ? money(p.cost.amount) : ''].filter(Boolean).join(' · ')}</Hint></Grow>
               <StatePill state={p.state} />
               {!over ? <Button small kind="danger" disabled={busy} onClick={() => run(() => api.post(`/cos/work/plans/${p.id}/stop`), 'The plan is stopped')}>Stop this plan</Button> : null}
@@ -463,7 +463,7 @@ function Everyone({ params, os }) {
               <Hint>{d.limits.day.amount ? `of ${money(d.limits.day.amount, d.limits.day.currency)}` : 'No limit for the day is set'}</Hint></Row>
             {d.limits.day.amount ? <Meter value={d.limits.spent_today.amount} max={d.limits.day.amount} label="Spent of today's limit" /> : null}</div>
         </div>
-        <Tabs value={tab} onChange={setTab} tabs={[['lanes', 'By coworker'], ['board', 'Board'], ['plans', `Plans${d.plans.length ? ` (${d.plans.length})` : ''}`], ['finished', 'Finished today']]} />
+        <div className="work-tabs"><Tabs value={tab} onChange={setTab} tabs={[['lanes', 'By coworker'], ['board', 'Board'], ['plans', `Plans${d.plans.length ? ` (${d.plans.length})` : ''}`], ['finished', 'Finished today']]} /></div>
         {tab === 'lanes' ? <Lanes data={d} os={os} onNew={(who) => setSheet({ kind: 'job', who: typeof who === 'string' ? who : '' })} /> : null}
         {tab === 'board' ? <Board data={d} os={os} /> : null}
         {tab === 'plans' ? <Plans data={d} os={os} onNew={() => setSheet({ kind: 'plan' })} focus={params} /> : null}

@@ -162,6 +162,11 @@ class Brain(object):
     def first_turns(self, word):
         return len([a for a in self.asked if a['turn'] == 0 and word in a['task']])
 
+    def began(self, name):
+        # How many times a job to write this file was begun. A later step is
+        # told what the earlier ones did, so only its own (last) order counts.
+        return len([a for a in self.asked if a['turn'] == 0 and (re.findall(r'write (\S+)', a['task']) or [''])[-1] == name])
+
 
 # ── stand-ins for the pieces other workers own (docs/os/CONTRACTS.md) ────────
 ROOMS = r'''
@@ -638,8 +643,8 @@ def killed_in_the_middle(p):
     check('the step that was cut off says it carried on', len(p.told(jobs['b'], 'job.recovered')) == 1, p.told(jobs['b'], 'job.'))
     for key, word in (('a', 'gathered.txt'), ('b', 'draft.txt'), ('c', 'polished.txt')):
         check('step %s started once, in both offices together' % key,
-              len(p.told(jobs[key], 'job.started')) == 1 and len(p.told(jobs[key], 'job.done')) == 1 and A.first_turns(word) == 1,
-              (len(p.told(jobs[key], 'job.started')), len(p.told(jobs[key], 'job.done')), A.first_turns(word)))
+              len(p.told(jobs[key], 'job.started')) == 1 and len(p.told(jobs[key], 'job.done')) == 1 and A.began(word) == 1,
+              (len(p.told(jobs[key], 'job.started')), len(p.told(jobs[key], 'job.done')), A.began(word)))
     check('and each step is one run', all(len(p.book()['jobs'][j]['runs']) == 1 for j in jobs.values()))
 
     print('an office killed at the moment a job was starting')

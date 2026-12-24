@@ -61,6 +61,10 @@
 .work-after label { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; }
 .work-two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3); }
 
+/* Boxes that clip or scroll sideways keep their own height when the page is tall. */
+.work-tabs, .work-top, .work-lanes, .work-board, .work-plan, .work-graph, .work-feed, .work-facts { flex-shrink: 0; }
+.work-tabs { max-width: 100%; }
+
 @media (max-width: 720px) {
   .work-lane { grid-template-columns: 1fr; gap: var(--s-3); }
   .work-lane-jobs { grid-template-columns: 1fr; }
@@ -73,4 +77,5 @@
   .work-stepper button { width: 44px; height: 44px; }
   .work-job { min-height: 44px; }
   .work-after label { min-height: 44px; }
+  .work-tabs .c-tabs button { min-height: 44px; }
 }
