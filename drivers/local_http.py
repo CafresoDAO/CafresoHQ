@@ -19,6 +19,7 @@ import re
 import socket
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error,
@@ -136,6 +137,25 @@ class OpenAICompatDriver(Driver):
     def __init__(self, base_url='', api_key=''):
         self._base_override = (base_url or '').rstrip('/')
         self._key_override = api_key or ''
+
+    REACH_TIMEOUT = 10        # but a computer that is switched off never answers at all
+
+    def _reach(self, base):
+        """For an AI on this computer or the next one: is anything there? A
+        machine that is off gives no refusal, and the long read window above
+        would sit out the system's own two minutes before saying so."""
+        if self.MANIFEST.get('authMode') != 'local-daemon':
+            return      # a cloud service, which may only be reachable through a proxy
+        url = urllib.parse.urlsplit(base)
+        if url.scheme in urllib.request.getproxies() and not urllib.request.proxy_bypass(url.netloc):
+            return
+        try:
+            socket.create_connection((url.hostname, url.port or (443 if url.scheme == 'https' else 80)),
+                                     timeout=self.REACH_TIMEOUT).close()
+        except TimeoutError:
+            raise
+        except OSError:
+            pass        # a refusal is quick, and the request itself hears it too
 
     # ── subclass surface ────────────────────────────────────────────────────
     def base_url(self):
@@ -290,6 +310,7 @@ class OpenAICompatDriver(Driver):
                 base + '/chat/completions', data=json.dumps(b).encode('utf-8'),
                 method='POST', headers=self._headers()), timeout=self.CONNECT_TIMEOUT)
         try:
+            self._reach(base)
             try:
                 resp = ask(body)
             except urllib.error.HTTPError as e:
@@ -502,6 +523,7 @@ class OpenAICompatDriver(Driver):
             req = urllib.request.Request(base + '/chat/completions', data=json.dumps(body).encode('utf-8'),
                                          method='POST', headers=self._headers())
             try:
+                self._reach(base)
                 return urllib.request.urlopen(req, timeout=self.CONNECT_TIMEOUT)
             except urllib.error.HTTPError as e:
                 try:
@@ -704,7 +726,11 @@ class LMStudioDriver(OpenAICompatDriver):
     def _best_first(self, ids):
         """/v1/models names every model on the disk, in no useful order, so the
         first could be one this computer cannot even load. LM Studio's own list
-        says which are in memory: those lead, and the ones that cannot chat go."""
+        says which are in memory: those lead, and the ones that cannot chat go.
+        Ahead of them all is the model whoever set up this office chose
+        (LMSTUDIO_MODEL, as on Cafreso Linux): what happens to be in memory
+        changes, and Home would start a job on whichever came first."""
+        chosen = os.environ.get('LMSTUDIO_MODEL', '').strip()
         url = re.sub(r'/v\d+$', '', self.base_url()) + '/api/v0/models'
         try:
             req = urllib.request.Request(url, headers=self._headers(json_body=False))
@@ -712,9 +738,9 @@ class LMStudioDriver(OpenAICompatDriver):
                 rows = json.loads(r.read(1 << 20).decode('utf-8', 'replace')).get('data')
             info = {m['id']: m for m in (rows or []) if isinstance(m, dict) and m.get('id')}
         except Exception:
-            return ids      # an older LM Studio, or something else on that port
+            info = {}       # an older LM Studio, or something else on that port
         ids = [i for i in ids if (info.get(i) or {}).get('type') not in ('embeddings', 'embedding')]
-        return sorted(ids, key=lambda i: (info.get(i) or {}).get('state') != 'loaded')
+        return sorted(ids, key=lambda i: (i != chosen, (info.get(i) or {}).get('state') != 'loaded'))
 
 
 class OllamaDriver(OpenAICompatDriver):

@@ -52,6 +52,7 @@ def brace_lift(src, opener):
 HARNESS = r'''
 const calls = [];
 let hitsState = %s;
+const HIT_LIMIT = 50;
 const hits = hitsState, hitQ = %s;
 const setHits = (v) => { calls.push(['set', v]); };
 const _bridge = %s;
