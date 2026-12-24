@@ -845,7 +845,7 @@ def _run_open(cmd, cwd, secs, stop, env, shell=True, record=None):
         cmd, env, extra = on_windows.for_a_command(cmd, env)
     with tempfile.TemporaryFile() as out:
         try:
-            p = subprocess.Popen(cmd, shell=shell, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+            p = subprocess.Popen(cmd, shell=shell and os.name != 'nt', cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                  stdout=out, stderr=subprocess.STDOUT, **extra)
         except OSError as e:
             raise Refused('That command could not start: %s' % e)

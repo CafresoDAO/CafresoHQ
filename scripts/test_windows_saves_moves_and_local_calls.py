@@ -144,6 +144,9 @@ if WIN:
         check('a command prints any alphabet', code == 0 and 'Ünï 日本 é' in text, text)
         note, code, text, _ = run('%s -c "print(chr(233)); raise SystemExit(7)"' % subprocess.list2cmdline([sys.executable]))
         check('its exit code and words come back', code == 7 and 'é' in text, (code, text))
+        note, code, text, _ = run('echo "a & b" & echo c^&d! | findstr c & echo %OS% > "x y.txt" & type "x y.txt" & exit /b 3')
+        check('quotes, pipes and signs mean what they did',
+              code == 3 and [t.strip() for t in text.split('\n')][:3] == ['"a & b"', 'c&d!', 'Windows_NT'], (code, text))
         began = time.monotonic()
         run('start /b "" %s later.py' % subprocess.list2cmdline([sys.executable]))
         time.sleep(max(0, 5 - (time.monotonic() - began)))

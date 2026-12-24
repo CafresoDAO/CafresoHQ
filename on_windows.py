@@ -96,8 +96,14 @@ _SUSPENDED, _NO_WINDOW, _NEW_GROUP = 0x4, 0x08000000, 0x200
 
 def for_a_command(cmd, env):
     """→ the command line, environment and Popen options to start it with. It
-    does not run until keep_together() has it."""
-    return ('chcp 65001 >nul & ' + cmd, dict({'PYTHONIOENCODING': 'utf-8'}, **env),
+    does not run until keep_together() has it.
+
+    cmd.exe looks at its console's alphabet once, when it starts. So one sets it
+    and a second runs the command, which reaches it through a variable: written
+    into the first one's line, its & and | would be taken there."""
+    shell = os.environ.get('COMSPEC') or r'C:\Windows\System32\cmd.exe'
+    return ('"%s" /d /v:on /s /c "chcp 65001 >nul & "%s" /s /c !CAFRESO_COMMAND!"' % (shell, shell),
+            dict({'PYTHONIOENCODING': 'utf-8'}, **env, CAFRESO_COMMAND='"%s"' % cmd),
             {'creationflags': _SUSPENDED | _NO_WINDOW | _NEW_GROUP})
 
 
