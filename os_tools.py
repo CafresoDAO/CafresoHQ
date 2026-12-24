@@ -29,6 +29,7 @@ that loosens anything. Every call is written to <state>/os-audit.jsonl.
 
 Standard library only.
 """
+import configparser
 import hashlib
 import json
 import os
@@ -154,6 +155,10 @@ TOOLS = {
              timeout_seconds={'type': 'integer', 'minimum': 1, 'maximum': 900})),
     'background': ('root', True, 'Programs left running with keep_running: list them, read what one printed, or stop one.',
         _obj(('action',), action=_s('Which', enum=['list', 'log', 'stop']), id=_s('Which program, for log and stop'))),
+    'open_on_desktop': ('programs', False,
+        'Open something on the person\'s own Linux desktop, on their screen: an installed app by name, a document or '
+        'picture by path, a folder, or a web page by url. Give one of the three. Always asks the person first.',
+        _obj(app=_s('The app\'s name, such as Files'), path=_s(_PATH), url=_s('Starts with http:// or https://'))),
     'show_person': ('files', True,
         'Put a file, a picture or a web page (such as http://localhost:3000 that you are serving) in front of the '
         'person in CafresoHQ, so they can see what you are talking about. Give a path or a url.',
@@ -167,7 +172,24 @@ TOOLS = {
              token=_s('For balance. icp: a name such as CF or ckBTC, or a ledger id. Ethereum networks: the '
                       'token contract. Leave out for the network\'s own coin.'))),
 }
+_WEB_PAGE = re.compile(r'https?://[^\s/@\\]+(/\S*)?', re.I)
 _NEEDS_DESKTOP = ('run_as_root', 'background')
+# Opened by the person's own apps, so nothing a program could hide in: no web
+# pages, scripts, launchers or archives.
+_OPENABLE = frozenset(('.txt', '.md', '.csv', '.log', '.pdf', '.png', '.jpg', '.jpeg', '.gif', '.webp',
+                       '.docx', '.xlsx', '.pptx', '.odt', '.ods', '.odp', '.mp3', '.wav', '.ogg', '.mp4', '.webm'))
+_APP_FOLDERS = ('/usr/local/share/applications', '/usr/share/applications')
+# What an app needs from the office's surroundings. The office's keys are not on it.
+_FOR_APPS = re.compile(r'(HOME|USER|LOGNAME|PATH|SHELL|LANG|LC_\w+|TZ|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|'
+                       r'DBUS_SESSION_BUS_ADDRESS|XDG_\w+|PULSE_\w+|DESKTOP_SESSION|RUSTUP_HOME)')
+# Worth telling a coworker about when they are here.
+_KITS = (('Languages and build tools', ('python3', 'uv', 'node', 'npm', 'rustc', 'cargo', 'gcc', 'make', 'cmake',
+                                       'go', 'java', 'mvn', 'mise', 'gdb', 'shellcheck')),
+         ('Everyday tools', ('git', 'gh', 'jq', 'rg', 'fd', 'curl', 'ffmpeg', 'sqlite3', 'psql', 'zip', '7z',
+                            'pandoc')),
+         ('Internet Computer', ('cafreso', 'dfx', 'icp', 'mops', 'ic-wasm')),
+         ('Ethereum and Bitcoin', ('forge', 'cast', 'anvil', 'bitcoind')))
+_RUST = '/opt/rust/rustup'      # where Cafreso Linux keeps the compiler every account shares
 _PICTURES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp'}
 _CHAIN_KITS = {'dfx': 'Internet Computer', 'forge': 'Ethereum contracts', 'anvil': 'a local Ethereum chain',
                'bitcoind': 'a local Bitcoin chain'}
@@ -208,6 +230,59 @@ def switched_on(environ=os.environ):
     if raw:
         return raw in ('1', 'true', 'yes', 'on')
     return sys.platform == 'linux' and os.path.exists('/etc/cafreso-release')
+
+
+def _words(path):
+    """A KEY="value" file, as a dict. {} when it is not there."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            return {k: v.strip('"') for k, v in (ln.strip().split('=', 1) for ln in f if '=' in ln)}
+    except (OSError, ValueError):
+        return {}
+
+
+def machine():
+    """What this computer is, in a few words: 'Cafreso Linux 0.0.3 (Ubuntu 24.04.1 LTS)'."""
+    system = _words('/etc/os-release').get('PRETTY_NAME') or 'Linux'
+    ours = _words('/etc/cafreso-release')
+    return f'Cafreso Linux {ours.get("VERSION", "")}'.strip() + f' ({system})' if ours else system
+
+
+def _command_path():
+    """The system folders on the office's PATH: all a coworker's command gets."""
+    return [d for d in os.environ.get('PATH', '').split(':')
+            if d.startswith(('/usr/', '/bin', '/sbin', '/opt/'))] or ['/usr/bin', '/bin']
+
+
+def installed():
+    """One line for each kind of tool that is on this computer."""
+    where = ':'.join(_command_path())
+    rows = [(what, [n for n in names if shutil.which(n, path=where)]) for what, names in _KITS]
+    return [f'{what}: {", ".join(names)}' for what, names in rows if names]
+
+
+def desktop_apps(folders=_APP_FOLDERS):
+    """{name: launcher file} of the apps in the person's menu. The first folder wins,
+    as it does on the desktop, also when it hides an app."""
+    seen, out = set(), {}
+    for folder in folders:
+        for f in sorted(pathlib.Path(folder).glob('*.desktop')):
+            if f.name in seen:
+                continue
+            seen.add(f.name)
+            read = configparser.RawConfigParser(strict=False, delimiters=('=',))
+            read.optionxform = str
+            try:
+                read.read_string(f.read_text('utf-8'))
+                e = read['Desktop Entry']
+            except (OSError, ValueError, KeyError, configparser.Error):
+                continue
+            # Settings pages, and the desktop's own entries such as Log Out, are not apps to work in.
+            hidden = any(e.get(k, '').lower() == 'true' for k in ('NoDisplay', 'Hidden', 'Terminal')) or \
+                {'settings', 'x-xfce-toplevel'} & set(e.get('Categories', '').lower().split(';'))
+            if e.get('Type') == 'Application' and e.get('Name') and not hidden:
+                out.setdefault(e['Name'], str(f))
+    return out
 
 
 def _size(n):
@@ -270,11 +345,60 @@ class OsTools:
         out = []
         desktop = self._full_control()
         for name, (group, looks, text, schema) in TOOLS.items():
-            if self._rule(group) != 'off' and (desktop or name not in _NEEDS_DESKTOP):
+            if self._rule(group) != 'off' and (desktop or name not in _NEEDS_DESKTOP) \
+                    and (name != 'open_on_desktop' or self._screen()):
                 out.append({'name': name, 'description': text, 'inputSchema': schema,
                             'annotations': {'readOnlyHint': looks,
                                             'destructiveHint': not looks}})
         return out
+
+    @staticmethod
+    def _screen():
+        """Is the office on the person's own desktop, where it can open things?"""
+        return bool(os.environ.get('DISPLAY') and shutil.which('gio'))
+
+    def about(self, agent=''):
+        """What a coworker with these tools is told about the computer it has. Only
+        what is true of this machine now; the tools' own descriptions say the rest."""
+        have = {t['name'] for t in self.listing()}
+        ours = os.path.exists('/etc/cafreso-release')
+        out = [f'YOUR COMPUTER: the person gave you the use of a real computer, {machine()}'
+               + (', a whole Linux desktop of their own.' if ours else '.')
+               + ' When a job needs a file, a calculation, a script, a build or a test, do it here and report what '
+                 'really happened. Do not say you have no computer, and do not hand the person commands to run '
+                 'that you can run yourself.']
+        kits = installed() if 'run_command' in have else []
+        if kits:
+            out.append('- Already installed. ' + '. '.join(kits) + '.')
+        if 'run_command' in have:
+            out.append('- run_command works in your folder at once, in a sandbox: no internet unless you set online, '
+                       'no localhost, no sudo, and nothing keeps running after it ends.')
+        if 'install_package' in have:
+            out.append('- Something missing? install_package adds npm and pip packages for you.')
+        if 'run_as_root' in have:
+            out.append('- FULL CONTROL: ' + (
+                'the person has said yes to you, so run_as_root works without asking.'
+                if agent and agent in self._trusted() and self._rule('root') == 'normal' else
+                'run_as_root is there when a job needs it. The person is asked first, so just call it and wait.')
+                + ' Use it for apt, for localhost, and for servers and local chains that must keep running.'
+                + (' What apt installs is lost when the desktop is rebuilt; the home folder stays.' if ours else ''))
+        elif 'run_command' in have:
+            out.append('- There is no root for you here, so sudo, apt and servers that keep running will not work. '
+                       'If a job cannot be done without them, say so.')
+        if 'open_on_desktop' in have:
+            names = list(desktop_apps())
+            out.append('- open_on_desktop opens an app, a document or a page on the person\'s screen.'
+                       + (f' Apps: {", ".join(names[:20])}.' if names else ''))
+        if 'show_person' in have:
+            out.append('- show_person puts your result in front of the person in CafresoHQ.')
+        out.append('- Hidden folders in the home folder are closed to you: they hold sign-ins and keys. '
+                   'system_info tells you the memory, the disk space and your working folder.')
+        return '\n'.join(out)
+
+    def for_jobs(self):
+        """The same for a job on Home, which has its own tools (workbench.py)."""
+        return f'\nThis computer is {machine()}. Already installed, for your commands: ' \
+               + ('; '.join(installed()) or 'the usual Linux tools') + '.'
 
     # ── Full control ────────────────────────────────────────────────────────
     def _full_control(self):
@@ -721,13 +845,13 @@ class OsTools:
 
     def _run_caged(self, ws, command, timeout, hosts=None, online=False, env=None):
         own = self._own_home()
-        system = [d for d in os.environ.get('PATH', '').split(':')
-                  if d.startswith(('/usr/', '/bin', '/sbin', '/opt/'))]
         full = {'HOME': str(own), 'LANG': 'C.UTF-8', 'TERM': 'dumb', 'USER': 'coworker',
-                'PATH': ':'.join([f'{own}/.npm-global/bin', f'{own}/.local/bin',
-                                  *(system or ['/usr/bin', '/bin'])]),
+                'PATH': ':'.join([f'{own}/.npm-global/bin', f'{own}/.local/bin', f'{own}/go/bin', f'{own}/.cargo/bin',
+                                  *_command_path()]),
                 'GIT_AUTHOR_NAME': 'CafresoHQ coworker', 'GIT_AUTHOR_EMAIL': 'coworker@localhost',
                 'GIT_COMMITTER_NAME': 'CafresoHQ coworker', 'GIT_COMMITTER_EMAIL': 'coworker@localhost',
+                # An office started as a service has not read the desktop's profile.
+                **({'RUSTUP_HOME': _RUST} if os.path.isdir(_RUST) else {}),
                 **{k: os.environ[k] for k in ('TZ', 'RUSTUP_HOME', 'JAVA_HOME') if k in os.environ},
                 **(env or {})}
         argv = ['/bin/bash', '-c', command]
@@ -843,11 +967,48 @@ class OsTools:
     def _do_show_person(self, ws, path='', url='', note=''):
         if bool(path) == bool(url):
             raise Refused('give a path or a url, one of the two')
-        if url and not re.fullmatch(r'https?://[^\s/@\\]+(/\S*)?', url.strip(), re.I):
+        if url and not _WEB_PAGE.fullmatch(url.strip()):
             raise Refused('the url should be a plain web address')
         if path and not self.path(path, ws).is_file():
             raise Refused('there is no file there')
         return Plan(lambda: 'The person can open it now, on the Computer page in CafresoHQ.')
+
+    def _do_open_on_desktop(self, ws, app='', path='', url=''):
+        if sum(map(bool, (app, path, url))) != 1:
+            raise Refused('give an app, a path or a url, one of the three')
+        if not self._screen():
+            raise Refused('this office cannot reach a desktop to open things on. show_person works')
+        if app:
+            apps = desktop_apps()
+            found = next((n for n in apps if n.lower() == app.strip().lower()), None)
+            if not found:
+                raise Refused(f'there is no app called {app[:60]!r}. There are: {", ".join(apps) or "none"}')
+            what, argv = found, ['gio', 'launch', apps[found]]
+        elif url:
+            what = url.strip()
+            if not _WEB_PAGE.fullmatch(what):
+                raise Refused('the url should be a plain web address')
+            argv = ['gio', 'open', what]
+        else:
+            p = self.path(path, ws)
+            if not p.is_dir() and not (p.is_file() and p.suffix.lower() in _OPENABLE):
+                raise Refused('only folders, documents, pictures, sound and video that exist can be opened that way')
+            what, argv = self._tilde(p), ['gio', 'open', str(p)]
+
+        def run():
+            if path and self.path(path, ws) != p:
+                raise Refused('that path leads somewhere else now')
+            try:
+                r = subprocess.run(argv, env={k: v for k, v in os.environ.items() if _FOR_APPS.fullmatch(k)},
+                                   cwd=self.home, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=20, start_new_session=True)
+            except subprocess.TimeoutExpired:
+                return f'{what} is still opening.'
+            except OSError:
+                raise Refused('the desktop did not answer')
+            return (f'Opened {what} on the person\'s desktop.', False) if not r.returncode \
+                else (f'The desktop could not open {what}.', True)
+        return Plan(run, 'opens on your screen', f'Open {what[:120]}', {'open': what})
 
     def _do_blockchain_lookup(self, ws, network, what, address, token=''):
         def run():
@@ -911,17 +1072,7 @@ class OsTools:
 
     def _do_system_info(self, ws):
         def run():
-            info = {}
-            try:
-                with open('/etc/os-release') as f:
-                    info['System'] = dict(ln.rstrip().split('=', 1) for ln in f if '=' in ln)['PRETTY_NAME'].strip('"')
-            except (OSError, KeyError):
-                pass
-            try:
-                with open('/etc/cafreso-release') as f:
-                    info['Cafreso Linux'] = ' '.join(f.read().split())
-            except OSError:
-                pass
+            info = {'System': machine()}
             with open('/proc/meminfo') as f:
                 mem = {k: int(v.split()[0]) * 1024 for k, v in (ln.split(':') for ln in f)}
             disk = shutil.disk_usage(ws)

@@ -12,6 +12,7 @@ Vault proxy:  /vault/*              read/write Markdown notes under a configured
 root directory. Root set via CAFRESOHQ_VAULT env or POST /vault/configure.
 """
 import base64
+import bisect
 import hashlib
 import http.client
 import http.server
@@ -651,6 +652,8 @@ _KEY_PROTECTED_PREFIXES = (
     # /runs starts a coworker on a job with the office's own brain and reads
     # back everything it did.
     '/runs',
+    # /crew is what starts by itself: the queue, repeating jobs, the limits.
+    '/crew',
     # /devices makes and removes the keys phones use to reach this office.
     '/devices',
     # /marketplace/worker/* switches the network coworker on and off and
@@ -1555,6 +1558,13 @@ _bench = _workbench.Bench(_runs.store, _drivers.get, _within_allowed_dirs, _work
                           lambda payload: _new_approval(payload), _work_drop_approval,
                           lambda: list(_cafresohq_allowed_tools), _runs_busy,
                           lambda agent, cwd: _computer_for_cli(agent, cwd))
+_bench.machine = lambda agent='': '' if not _os_tools_live() else \
+    _os_tools.about(agent) if agent else _os_tools.for_jobs()
+
+# Many jobs at once, jobs that wait or repeat, agents that hand work on (crew.py).
+import crew as _crew_mod
+_crew = _crew_mod.Crew(_hq_state_dir, _bench, _runs, lambda: list(_drivers.DRIVERS.values()), _runs_busy,
+                       lambda kind, name, rid: _alerts.tell(kind, name, rid))
 
 
 # ---- Ai Cafreso Search — network worker (EXTRACTED) -------------------------
@@ -1625,6 +1635,7 @@ def _new_approval(payload: dict) -> dict:
         'decision': None,           # 'allow' | 'deny' | None
         'reason': '',
         'event': threading.Event(),
+        'ttl': payload.get('ttl') or _APPROVAL_TTL_SEC,
     }
     with _approvals_lock:
         _approvals_pending[aid] = entry
@@ -1640,7 +1651,7 @@ def _gc_approvals():
         gone = {k for k, e in _approvals_pending.items()
                 if e['decision'] is None and now - e.get('lastPoll', now) > 90}
         stale = [k for k, e in _approvals_pending.items()
-                 if k in gone or (e['decision'] is None and now - e['ts'] > _APPROVAL_TTL_SEC)]
+                 if k in gone or (e['decision'] is None and now - e['ts'] > e.get('ttl', _APPROVAL_TTL_SEC))]
         for k in stale:
             e = _approvals_pending.pop(k, None)
             if e:
@@ -1675,6 +1686,20 @@ def _computer_for_cli(agent, cwd):
             'args': [os.path.join(os.path.dirname(os.path.abspath(__file__)), 'os_mcp.py')],
             'env': {'CAFRESOHQ_HQ_URL': f'{_OFFICE_SCHEME}://127.0.0.1:{PORT}',
                     'CAFRESOHQ_AGENT': agent, 'CAFRESOHQ_CWD': cwd or ''}}
+
+
+def _computer_guard(agent, computer):
+    """What the office tells a command-line brain about its hands, before the
+    coworker's own brief."""
+    if computer:
+        return (f'You are {agent}, an HQ coworker with computer access. Use the cafreso-computer tools '
+                'for files, commands, programs, packages and settings on this machine. The tools that '
+                'need the person\'s yes ask for it themselves: call them and wait. If the answer is no, '
+                'stop and say so.')
+    return (f'You are {agent}, an elevated HQ agent with computer access. '
+            f'You are restricted to these directories: {", ".join(_cafresohq_allowed_dirs)}. '
+            'When you intend to perform an action with side effects, first emit '
+            '[NEEDS_APPROVAL: <one-line description>] and stop until the boss replies.')
 
 
 # Vault config: env vars at startup, can be re-set at runtime via POST /vault/configure.
@@ -2037,14 +2062,23 @@ def _fold_accents(s: str):
     character and drop the combining marks (category Mn); the map is what
     lets the snippet come from the ORIGINAL text, accents intact, instead
     of showing the reader a folded copy of their own note."""
+    # Plain ASCII folds one to one, so it goes through in whole runs: a search
+    # reads every note, and one character at a time took 2.6s over 5,000.
+    if s.isascii():
+        return s.lower(), range(len(s))
     out, idx = [], []
-    for i, c in enumerate(s):
-        for ch in unicodedata.normalize('NFD', c):
+    for m in re.finditer(r'[\x00-\x7f]+|[^\x00-\x7f]', s):
+        i, run = m.start(), m.group()
+        if run.isascii():
+            out.append(run.lower())
+            idx.extend(range(i, m.end()))
+            continue
+        for ch in unicodedata.normalize('NFD', run):
             if unicodedata.category(ch) == 'Mn':
                 continue
-            for lc in ch.lower():       # a few lowerings expand (e.g. 'İ')
-                out.append(lc)
-                idx.append(i)
+            low = ch.lower()            # a few lowerings expand (e.g. 'İ')
+            out.append(low)
+            idx.extend([i] * len(low))
     return ''.join(out), idx
 
 
@@ -2090,6 +2124,10 @@ def _vault_search_hit(rel: str, text: str, ql: str, query: str):
         return None
     ftext, tmap = _fold_accents(text)
     fstem, _ = _fold_accents(stem)
+    # The snippet comes from the note, not from the `---` settings block on top
+    # of it, unless the block is the only place the word is.
+    top = re.match(r'---\r?\n.*?\n---[ \t]*(?:\r?\n|$)', text, re.S)
+    body = bisect.bisect_left(tmap, top.end()) if top else 0
     score = 0
     snip_idx, snip_len = -1, 0
     for fq in tokens:
@@ -2099,17 +2137,41 @@ def _vault_search_hit(rel: str, text: str, ql: str, query: str):
             return None  # AND: every word has to show up somewhere
         score += (3 if title_hit else 0) + count
         if count:
-            idx = ftext.find(fq)
-            if snip_idx == -1 or idx < snip_idx:
+            idx = ftext.find(fq, body)
+            if idx < 0:
+                idx = ftext.find(fq)
+            if snip_idx == -1 or (idx < body, idx) < (snip_idx < body, snip_idx):
                 snip_idx, snip_len = idx, len(fq)
     snippet = ''
     if snip_idx >= 0:
         o_start = tmap[snip_idx]
         o_end = tmap[snip_idx + snip_len - 1] + 1
-        s = max(0, o_start - 60)
+        s = max(top.end() if top and snip_idx >= body else 0, o_start - 60)
         e = min(len(text), o_end + 60)
         snippet = ('…' if s > 0 else '') + text[s:e].replace('\n', ' ').strip() + ('…' if e < len(text) else '')
     return {'path': rel, 'title': stem, 'score': score, 'snippet': snippet}
+
+
+def _vault_rank(hits: list, query: str) -> list:
+    """Best first. A note NAMED what was typed comes before notes that merely
+    say those words more often: in a full Library, "budget" listed ten long
+    notes that mention budgets and never the one called Budget. Then the most
+    matches, then by path so the same search always answers in one order."""
+    words = [w for w in (_fold_accents(x)[0] for x in query.split()) if w]
+    phrase = ' '.join(words)
+
+    def key(h):
+        name = _fold_accents(h['title'])[0]
+        near = (0 if name == phrase else 1 if phrase in name
+                else 2 if all(w in name for w in words) else 3)
+        return (near, -h['score'], h['path'])
+    return sorted(hits, key=key)
+
+
+# How many files one listing carries. It was 500 with nothing saying so: the
+# Library showed the newest 500 as "All notes", a map click on any other note
+# did nothing, and a coworker whose notes were older was told it had none.
+_VAULT_LIST_MAX = 20000
 
 
 def _oci_vault_search(query: str, ql: str, limit: int) -> dict:
@@ -2119,11 +2181,9 @@ def _oci_vault_search(query: str, ql: str, limit: int) -> dict:
     the exact same _vault_search_hit the fs arm uses."""
     cli = _oci_object_client()
     prefix = (_oci_vault_prefix.rstrip('/') + '/') if _oci_vault_prefix else ''
-    resp = cli.list_objects(
-        _oci_vault_namespace, _oci_vault_bucket,
-        prefix=prefix, fields='name', limit=1000)
     hits = []
-    for obj in resp.data.objects:
+    for obj in kg_builder.oci_list_all(
+            cli, _oci_vault_namespace, _oci_vault_bucket, prefix, 'name'):
         rel = obj.name[len(prefix):] if prefix else obj.name
         if not rel or rel.endswith('/'):
             continue
@@ -2143,8 +2203,7 @@ def _oci_vault_search(query: str, ql: str, limit: int) -> dict:
         hit = _vault_search_hit(rel, content.decode('utf-8', 'replace'), ql, query)
         if hit:
             hits.append(hit)
-    hits.sort(key=lambda h: h['score'], reverse=True)
-    return {'hits': hits[:limit], 'total': len(hits)}
+    return {'hits': _vault_rank(hits, query)[:limit], 'total': len(hits)}
 
 
 # Types a browser can safely render in place. Everything else — decks,
@@ -3239,6 +3298,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._missions_runs()
         if self.path == '/runs' or self.path.startswith('/runs?') or self.path.startswith('/runs/'):
             return self._runs_route('GET')
+        if self.path.split('?')[0] == '/crew':
+            return self._crew_route('GET')
         if self.path.split('?', 1)[0] == '/wrist':
             return self._wrist()
         if self.path == '/devices':
@@ -3346,7 +3407,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._approval_wait()
         if self.path == '/approvals/external/list':
             return self._approval_list()
-        if self.path == '/os/tools':
+        if self.path.split('?', 1)[0] == '/os/tools':
             return self._os_list()
         if self.path.startswith('/os/result'):
             return self._os_result()
@@ -3484,7 +3545,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 html = fh.read()
             html = html.replace('<!--HQ_SCRIPTS-->', self._hq_manifest_tags())
             if _os_tools_live():        # puts Computer on the rail (ui/primitives.jsx)
-                html = html.replace('</head>', '<meta name="cafreso-computer" content="1">\n</head>', 1)
+                ours = 'Cafreso Linux' if os.path.exists('/etc/cafreso-release') else '1'
+                html = html.replace('</head>', f'<meta name="cafreso-computer" content="{ours}">\n</head>', 1)
             # A stale bundle is invisible from the browser and looks exactly
             # like a fix that did not work — the corrected .jsx is even
             # served correctly over HTTP, because nothing loads it. Said
@@ -3684,6 +3746,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._missions_schedule()
         if self.path == '/runs' or self.path.startswith('/runs/'):
             return self._runs_route('POST')
+        if self.path.startswith('/crew/'):
+            return self._crew_route('POST')
         if self.path.startswith('/devices/'):
             return self._devices_route('POST')
         if self.path == '/tools/exec':
@@ -3749,6 +3813,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._vault('DELETE')
         if self.path.startswith('/missions/scheduled/'):
             return self._missions_delete()
+        if self.path.startswith('/crew/'):
+            return self._crew_route('DELETE')
         if self.path.startswith('/devices/'):
             return self._devices_route('DELETE')
         self.send_error(405)
@@ -4346,9 +4412,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
           POST /runs                 { prompt, driver, model?, cwd?, access?,
                                        continueFrom? } -> 202 { id, cwd }
+                                     With queue: true it waits its turn instead of
+                                     being refused -> 202 { queued, reason }, and
+                                     may carry startAt, until, tz, commands.
           GET  /runs/<id>            also { partial }: words still arriving
           GET  /runs/<id>/changes    { files: [{path, status, diff}], undone }
           POST /runs/<id>/undo       { restored, kept }
+          GET  /runs/sandbox         { on, canTurnOn, canTurnOff, reach }: what holds
+                                     a command here
+          POST /runs/sandbox         { on } -> the same. Windows asks the person
+                                     for an administrator's yes, and this waits.
         """
         url = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(url.query)
@@ -4363,6 +4436,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if method == 'GET' and not parts:
             return self._send_json(200, {'runs': _runs.list(num('limit', 50)),
                                          'running': _runs.running() + _bench.running()})
+        if parts == ['sandbox']:
+            if method == 'GET':
+                return self._send_json(200, _workbench.sandbox())
+            if isinstance(self, PhoneHandler):
+                return self._send_json(403, {'error': 'Do this on the computer itself. It asks for your yes there.'})
+            if not self._rebind_host_gate():
+                return
+            try:
+                length = int(self.headers.get('content-length', 0) or 0)
+                on = json.loads(self.rfile.read(length).decode('utf-8'))['on'] is True
+            except Exception:
+                return self._send_json(400, {'error': 'bad json'})
+            code, body = _workbench.set_sandbox(on)
+            return self._send_json(code, body)
         if method == 'GET' and len(parts) == 1:
             try:
                 return self._send_json(200, dict(_runs.get(parts[0], num('after', -1)),
@@ -4394,7 +4481,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     work = bool(first and first[0].get('work'))
                 except KeyError:
                     pass
-            code, body = (_bench if work else _runs).start(req)
+            if work and req.get('queue'):
+                code, body = _crew.submit(req)
+            else:
+                code, body = (_bench if work else _runs).start(req)
             return self._send_json(code, body)
         if method == 'POST' and len(parts) == 2 and parts[1] == 'undo':
             try:
@@ -4409,6 +4499,51 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._send_json(404, {'error': 'There is no run with that id.'})
             return self._send_json(200, {'ok': _bench.cancel(parts[0]) or _runs.cancel(parts[0])})
         return self._send_json(404, {'error': 'not found'})
+
+    def _crew_route(self, method):
+        try:
+            return self._crew_answer(method)
+        except RuntimeError as e:
+            print('[crew] %s' % e, flush=True)
+            return self._send_json(500, {'error': 'The office cannot read its list of waiting and repeating jobs '
+                                                  '(crew.json in its state folder).'})
+
+    def _crew_answer(self, method):
+        """The queue, repeating jobs and the board (crew.py).
+
+          GET    /crew                          { now, queue, schedules, limit, dayLimit, today }
+          POST   /crew/settings                 { limit?, dayLimit? }
+          POST   /crew/queue/<id>/start|first|remove
+          POST   /crew/schedules                { id?, prompt, driver, model?, cwd?, access,
+                                                  cron, tz?, until?, commands?, catchUp?, enabled? }
+          POST   /crew/schedules/<id>/run       start it now
+          DELETE /crew/schedules/<id>
+        """
+        parts = [p for p in self.path.split('?')[0].split('/') if p][1:]
+        if method == 'GET':
+            return self._send_json(200, _crew.view()) if not parts else self._send_json(404, {'error': 'not found'})
+        if method == 'DELETE':
+            code, body = _crew.drop_schedule(parts[1]) if len(parts) == 2 and parts[0] == 'schedules' \
+                else (404, {'error': 'not found'})
+            return self._send_json(code, body)
+        try:
+            length = int(self.headers.get('content-length', 0) or 0)
+            req = json.loads(self.rfile.read(length).decode('utf-8')) if length else {}
+        except ValueError:
+            req = None
+        if not isinstance(req, dict):
+            return self._send_json(400, {'error': 'bad json'})
+        if parts == ['settings']:
+            code, body = _crew.settings(req)
+        elif parts == ['schedules']:
+            code, body = _crew.save_schedule(req)
+        elif len(parts) == 3 and parts[0] == 'schedules' and parts[2] == 'run':
+            code, body = _crew.run_schedule(parts[1])
+        elif len(parts) == 3 and parts[0] == 'queue':
+            code, body = _crew.change(parts[1], parts[2])
+        else:
+            code, body = 404, {'error': 'not found'}
+        return self._send_json(code, body)
 
     def _runs_stream(self, rid, after):
         try:
@@ -4641,8 +4776,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     # ---- Computer tools ---------------------------------------------------
     def _os_list(self):
+        """GET /os/tools?agent=: the tools, and in `about` what that coworker
+        should know about the computer it has."""
         why = _os_tools.problem() if _os_tools else 'computer tools are switched off'
+        agent = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get('agent', [''])[0][:60]
         return self._send_json(200, {'enabled': not why, 'reason': why,
+                                     'machine': '' if why else os_tools.machine(),
+                                     'about': '' if why else _os_tools.about(agent),
                                      'tools': [] if why else _os_tools.listing()})
 
     def _os_call(self):
@@ -5672,20 +5812,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # elevated agent must know it runs under HQ's authority and where its
         # boundaries are. Both allowlists come from server-side env, NOT from
         # the request body.
-        guard = (
-            f'You are {agent}, an elevated HQ agent with computer access. '
-            f'You are restricted to these directories: {", ".join(_cafresohq_allowed_dirs)}. '
-            'When you intend to perform an action with side effects, first emit '
-            '[NEEDS_APPROVAL: <one-line description>] and stop until the boss replies.'
-        )
         cwd = self._agent_task_cwd(body)
         computer = _computer_for_cli(agent, cwd)
-        if computer:
-            guard = (
-                f'You are {agent}, an HQ coworker with computer access. Use the cafreso-computer tools '
-                'for files, commands, programs, packages and settings on this machine. The tools that '
-                'need the person\'s yes ask for it themselves: call them and wait. If the answer is no, '
-                'stop and say so.')
+        guard = _computer_guard(agent, computer)
         model = (body.get('model') or '').strip()
 
         # Audit: log every elevated invocation server-side so there's a
@@ -5759,23 +5888,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         agent = (body.get('agentName') or body.get('agent') or 'elevated-agent').strip()[:60]
         system = (body.get('system') or '').strip()
         model = (body.get('model') or '').strip()
-        # Guard-rail note is HOST policy, same wording as /cafresohq/stream.
-        guard = (
-            f'You are {agent}, an elevated HQ agent with computer access. '
-            f'You are restricted to these directories: {", ".join(_cafresohq_allowed_dirs)}. '
-            'When you intend to perform an action with side effects, first emit '
-            '[NEEDS_APPROVAL: <one-line description>] and stop until the boss replies.'
-        )
+        # The same hands and the same HOST policy as /cafresohq/stream. In Cafreso
+        # Linux Codex cannot build its own sandbox, so without the computer tools
+        # a hired Codex could do nothing there.
+        cwd = self._agent_task_cwd(body)
+        computer = _computer_for_cli(agent, cwd)
+        guard = _computer_guard(agent, computer)
 
         sys.stderr.write(f'[codex] stream: agent={agent} model={model or "(default)"} '
                          f'dirs={_cafresohq_allowed_dirs}\n')
 
-        cwd = self._agent_task_cwd(body)
         task = {
             'messages':  body.get('messages') or [],
             'system':    guard + ('\n\n' + system if system else ''),
             'model':     model,
             'cwd':       cwd,
+            'computer':  computer,
             # Extra roots beyond the -C dir (old behavior: dirs[1:]).
             'addDirs':   list(_cafresohq_allowed_dirs[1:]),
             'agentName': agent,
@@ -6610,18 +6738,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path == '/vault/list' and method == 'GET':
             if _vault_backend == 'rest':
                 try:
-                    return self._send_json(200, {'files': _rest_list_all()[:500]})
+                    files = _rest_list_all()
+                    return self._send_json(200, {'files': files[:_VAULT_LIST_MAX],
+                                                 'total': len(files)})
                 except Exception as e:
                     return self._send_json(502, {'error': f'obsidian: {e}'})
             if _vault_backend == 'oci':
                 try:
                     cli = _oci_object_client()
                     prefix = (_oci_vault_prefix.rstrip('/') + '/') if _oci_vault_prefix else ''
-                    resp = cli.list_objects(
-                        _oci_vault_namespace, _oci_vault_bucket,
-                        prefix=prefix, fields='name,size,timeModified', limit=1000)
                     files = []
-                    for obj in resp.data.objects:
+                    for obj in kg_builder.oci_list_all(
+                            cli, _oci_vault_namespace, _oci_vault_bucket,
+                            prefix, 'name,size,timeModified'):
                         rel = obj.name[len(prefix):]  # strip user prefix
                         if not rel or rel.endswith('/'):
                             continue
@@ -6633,7 +6762,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                             except Exception: pass
                         files.append(_vault_entry(rel, mtime, obj.size or 0))
                     files.sort(key=lambda f: f['mtime'], reverse=True)
-                    return self._send_json(200, {'files': files[:500]})
+                    return self._send_json(200, {'files': files[:_VAULT_LIST_MAX],
+                                                 'total': len(files)})
                 except Exception as e:
                     return self._send_json(502, {'error': f'oci: {e}'})
             root = pathlib.Path(_vault_root).resolve()
@@ -6646,23 +6776,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # the front door and the Library showed two folders and nothing
             # else. §3.6 calls this surface the cabinet; a cabinet that hides
             # what you put in it is not one.
-            for p in root.rglob('*'):
-                if not p.is_file():
-                    continue
-                try:
-                    parts = p.relative_to(root).parts
-                except ValueError:
-                    continue
-                if any(part.startswith('.') for part in parts):
-                    continue
-                try:
-                    st = p.stat()
-                except OSError:
-                    continue
-                files.append(_vault_entry('/'.join(parts),
-                                          int(st.st_mtime * 1000), st.st_size))
+            for rel, st in kg_builder.vault_walk(root):
+                files.append(_vault_entry(rel, int(st.st_mtime * 1000), st.st_size))
             files.sort(key=lambda f: f['mtime'], reverse=True)
-            return self._send_json(200, {'files': files[:500]})
+            return self._send_json(200, {'files': files[:_VAULT_LIST_MAX],
+                                                 'total': len(files)})
 
         # ---------- Read ----------
         if path == '/vault/note' and method == 'GET':
@@ -6793,6 +6911,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             mode = qs.get('mode', ['write'])[0]
             length = int(self.headers.get('content-length', 0) or 0)
             body = self.rfile.read(length).decode('utf-8') if length else ''
+            if not rel.strip().strip('/\\'):
+                return self._send_json(400, {'error': 'that note has no name'})
             # Before any backend: a dotted path would be filed and then
             # never listed again, on every backend this door has. Refused
             # here so the boss, a coworker's VAULT_* tool and the night
@@ -7241,7 +7361,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # ---------- Search ----------
         if path == '/vault/search' and method == 'GET':
             query = qs.get('q', [''])[0].strip()
-            limit = int(qs.get('limit', ['10'])[0])
+            try:
+                limit = max(1, int(qs.get('limit', ['10'])[0]))
+            except ValueError:
+                limit = 10
             if not query:
                 return self._send_json(400, {'error': 'missing q'})
             ql = query.lower()
@@ -7273,15 +7396,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # "vendor" returned `vendor-summary.html`, and the file tree in the
             # same pane said no such file existed. One set now, shared with
             # /vault/list and /vault/file, so the two rooms agree.
-            for p in root.rglob('*'):
-                if not p.is_file():
-                    continue
-                try:
-                    rel = str(p.relative_to(root)).replace('\\', '/')
-                except ValueError:
-                    continue
-                if any(part.startswith('.') for part in p.relative_to(root).parts):
-                    continue
+            for rel, _st in kg_builder.vault_walk(root):
+                p = root / rel
                 if p.suffix.lower() not in _VAULT_TEXT_EXT:
                     # A deck's bytes can't be read, but its NAME can be
                     # found — searching "q3" must surface q3-deck.pptx, or
@@ -7298,8 +7414,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 hit = _vault_search_hit(rel, text, ql, query)
                 if hit:
                     hits.append(hit)
-            hits.sort(key=lambda h: h['score'], reverse=True)
-            return self._send_json(200, {'hits': hits[:limit], 'total': len(hits)})
+            return self._send_json(200, {'hits': _vault_rank(hits, query)[:limit],
+                                         'total': len(hits)})
 
         # ---------- Graph (nodes + wikilink edges) ----------
         if path == '/vault/graph' and method == 'GET':
@@ -8106,7 +8222,7 @@ def _ui_sources(root=None):
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in skip and not d.startswith('.')]
         for fn in filenames:
-            if fn.endswith('.jsx') or fn in ('graph-engine.js', 'analytics.worker.js'):
+            if fn.endswith('.jsx') or fn in ('graph-engine.js', 'graph-canvas.js', 'analytics.worker.js'):
                 out.append(os.path.join(dirpath, fn))
     return out
 
@@ -8174,7 +8290,8 @@ class PhoneHandler(Handler):
             self._send_json(403, {'error': 'not allowed'})
             return False
         try:
-            too_big = int(self.headers.get('content-length', 0) or 0) > _phone.BODY_MAX
+            # Below zero would mean "read until I hang up", from someone with no key.
+            too_big = not 0 <= int(self.headers.get('content-length', 0) or 0) <= _phone.BODY_MAX
         except ValueError:
             too_big = True
         if too_big:
@@ -8604,4 +8721,17 @@ if __name__ == '__main__':
         if _os_tools:
             print('  /os/*              COMPUTER TOOLS · '
                   + (_os_tools.problem() and f'off: {_os_tools.problem()}' or 'on, in the sandbox'))
-        httpd.serve_forever()
+        # Quitting is not the end of a Home job: its programs are ended here, and
+        # the next office picks it up. A signal lands on this thread, inside
+        # serve_forever.
+        def _asked_to_leave(*_a):
+            raise SystemExit(0)
+        signal.signal(signal.SIGTERM, _asked_to_leave)
+        _bench.recover()
+        _crew.begin()          # after recover: those jobs have their places back first
+        try:
+            httpd.serve_forever()
+        except (SystemExit, KeyboardInterrupt):
+            _bench.shutdown()
+            sys.stdout.flush()
+            os._exit(0)      # as before: no waiting on whatever else was going

@@ -5,7 +5,7 @@
   "description": "CafresoHQ — your own office, on your own machine",
   "main": "main.js",
   "author": "Cafreso",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "scripts": {
     "start": "electron .",
     "prepare-app": "node scripts/prepare.mjs",

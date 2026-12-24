@@ -7449,7 +7449,7 @@ ${d.text}` : d.text,
       else if (c.id === 'palette') { if (window.cafresohqPalette) window.cafresohqPalette.open(); }
       else if (c.id === 'restarted') {
         setBackendProbeNonce(n => n + 1);
-        if (window.cafresohqToast) window.cafresohqToast.info('Your office stopped and was started again. Check any job that was running.');
+        if (window.cafresohqToast) window.cafresohqToast.info('Your office stopped and was started again. Jobs that were running pick up where they were.');
       }
     });
   }, []);

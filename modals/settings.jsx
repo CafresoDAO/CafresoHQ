@@ -2,12 +2,13 @@ import { CafresoHQChain, CafresoHQClient } from '../claude-client.jsx';
 import { HQ } from '../hq-runtime.jsx';
 import { Sprite } from '../sprites.jsx';
 import { Modal, ModelPicker } from './base.jsx';
-import { isDevMode, setDevMode } from '../ui/primitives.jsx';
+import { computerGrantWords, isDevMode, setDevMode } from '../ui/primitives.jsx';
 /* The sign-in control the front desk uses (#434), mounted here too (#435):
    a row that says "needs a sign-in" must be where the sign-in happens. */
 import { AgentSignin, useAgentSignin } from '../ui/signin.jsx';
 /* And the install, for a row that says not found / will not start (#436). */
 import { AgentInstall, useAgentInstall } from '../ui/install.jsx';
+import { SandboxPanel } from '../ui/sandbox.jsx';
 import { aiName, officeAI, settingsForAI, tryAI } from '../ui/connect.jsx';
 /* cleanCause, NOT snagCause. Every sentence in snagCause's table names a
    BRAIN, and nothing on this screen is one: the probe below asks the
@@ -1398,7 +1399,9 @@ function SettingsModal({ open, onClose, agents, onDismiss, onUpdateAgent, scanli
                         if (!sel.elevated) {
                           if (!(await window.hqConfirm(
                             `Grant ${sel.name} COMPUTER ACCESS?\n\n` +
-                            `They will be backed by an elevated CafresoHQ session that can read/write files and run shell commands on this machine. ` +
+                            (computerGrantWords()
+                              ? `They get ${computerGrantWords()} `
+                              : `They will be able to read/write files and run shell commands on this machine. `) +
                             `Teammates can still send them DMs — each handoff is noted in the Team thread — missions require explicit authorization, and every tool call is logged.\n\n` +
                             `Continue?`, { danger: true, okLabel: 'Grant access' }
                           ))) return;
@@ -2057,6 +2060,7 @@ function AccountTab({ usageTokens = 0 }) {
         {note && <div className="hint" style={{marginTop:8}}>{note}</div>}
       </div>
       {health && !managed && <PhonePanel />}
+      {health && !managed && <SandboxPanel />}
       <div className="cb-panel">
         <h4>OFFICE BACKUP</h4>
         <div className="row-knob">

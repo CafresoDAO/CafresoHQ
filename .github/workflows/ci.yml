@@ -50,7 +50,7 @@ jobs:
         run: python3 scripts/check_bundle.py
 
       - name: Byte-compile the Python entrypoints
-        run: python3 -m compileall -q serve.py night_runner.py runs.py workbench.py wrist.py claude_approval_hook.py
+        run: python3 -m compileall -q serve.py night_runner.py runs.py job_state.py workbench.py crew.py prices.py wrist.py claude_approval_hook.py
 
   tests:
     runs-on: ubuntu-latest
@@ -109,3 +109,22 @@ jobs:
         env:
           DFX_VERSION: "0.24.3"
         run: python3 scripts/run_tests.py
+
+  # The Windows sandbox makes a real account and tries to get out of it, so it
+  # needs a real Windows machine and an administrator. This one is thrown away.
+  windows-sandbox:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Try to get out of the sandbox
+        env:
+          PYTHONUTF8: "1"
+        run: python scripts/test_windows_commands_run_as_a_limited_account.py

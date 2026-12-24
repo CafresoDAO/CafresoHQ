@@ -81,7 +81,19 @@ const ALL_NAV_ITEMS = [
   ['terminal', 'Terminal'],
   ['canisters', 'Canisters'],
 ];
-const hasComputer = () => typeof document !== 'undefined' && !!(document.querySelector && document.querySelector('meta[name="cafreso-computer"]'));
+const computerMeta = () => (typeof document !== 'undefined' && document.querySelector && document.querySelector('meta[name="cafreso-computer"]')) || null;
+const hasComputer = () => !!computerMeta();
+/* What giving a coworker computer access really gives, for the switch, the hire
+   form and their questions. '' where the office has no computer tools, and there
+   the older wording is the true one. */
+const computerGrantWords = () => {
+  const m = computerMeta();
+  if (!m) return '';
+  return `the use of ${m.content === 'Cafreso Linux' ? 'your whole Cafreso Linux computer' : 'this whole computer'}: `
+    + 'your files, commands, building and testing software, and installing packages. '
+    + 'They ask you before they change anything outside their own folder, use the internet from a command, install or delete. '
+    + 'Sign-ins and other hidden folders in your home folder stay closed.';
+};
 
 /* Developer mode (Settings → Appearance → Developer tools). Terminal and
    Canisters are builder tools — a shell inside your office's container and
@@ -616,4 +628,4 @@ function Tabs({
 
 const ToastCtx = React.createContext(null);
 
-export { Btn, Card, Checkbox, DEV_ONLY_VIEWS, Field, Ico, MORE_VIEWS, NAV_ITEMS, SearchField, Select, Tabs, TextArea, TextField, ToastCtx, Toggle, VocabCtx, getVocab, isDevMode, setDevMode, useVocab };
+export { Btn, Card, Checkbox, DEV_ONLY_VIEWS, Field, Ico, MORE_VIEWS, NAV_ITEMS, SearchField, Select, Tabs, TextArea, TextField, ToastCtx, Toggle, VocabCtx, getVocab, computerGrantWords, isDevMode, setDevMode, useVocab };

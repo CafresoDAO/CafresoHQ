@@ -2201,7 +2201,9 @@ async function vaultSearch(query, { limit = 10 } = {}) {
     throw new Error(j.error || `HTTP ${r.status}`);
   }
   const j = await r.json();
-  return j.hits || [];
+  const hits = j.hits || [];
+  hits.total = j.total;   // how many matched, when more did than came back
+  return hits;
 }
 async function vaultProbe() {
   try {
@@ -3074,6 +3076,16 @@ async function computerTools() {
   return list;
 }
 
+/* What this coworker should know about the computer it has, in the office's own
+   words (OsTools.about). Not kept: full control can be given or taken back
+   between two jobs. '' when there are no computer tools. */
+async function computerAbout(agent) {
+  try {
+    const r = await fetch(_API_BASE + '/os/tools?agent=' + encodeURIComponent(agent || ''), { cache: 'no-store' });
+    return (r.ok && (await r.json()).about) || '';
+  } catch (_e) { return ''; }
+}
+
 /* One computer tool, start to finish. When the person has to say yes, the
    office answers `pending` and this waits. If this stops asking, the office
    withdraws the request, so nothing runs for a coworker who has gone. */
@@ -3412,7 +3424,7 @@ const CafresoHQClient = {
   hermesExportConfig, hermesImportConfig,
   connectStatus, connectStart, agentsStatus, agentsInstall, agentDrivers, streamAgentContract,
   agentLogin, agentLoginStatus, agentLoginInput, agentLoginCancel, agentLogout,
-  cafresohqStatus, codexStatus, toolExec, computerTools, computerCall, computerDesk, computerView, computerTakeBack, computerStop, computerPicture, cloneRepo, fsUpload, fsMkdir, fsRename, fsDelete, fsReadText, fsStat, fsCollect, publishSite, publishFile, fileSharePage, sharePage,
+  cafresohqStatus, codexStatus, toolExec, computerTools, computerAbout, computerCall, computerDesk, computerView, computerTakeBack, computerStop, computerPicture, cloneRepo, fsUpload, fsMkdir, fsRename, fsDelete, fsReadText, fsStat, fsCollect, publishSite, publishFile, fileSharePage, sharePage,
   ANTHROPIC_MODELS, CLAUDECODE_MODELS, CAFRESOHQ_MODELS, CODEX_MODELS, GEMINI_MODELS, HERMES_MODELS,
 };
 

@@ -1,11 +1,12 @@
 import { CafresoHQClient } from '../claude-client.jsx';
 import { HQ } from '../hq-runtime.jsx';
 import { Sprite } from '../sprites.jsx';
-import { brainName, canDoPhrase, poweredBy, specialtyTag, startingBrain, statBars } from '../app/cast.jsx';
+import { brainName, canDoPhrase, memoryRoot, poweredBy, specialtyTag, startingBrain, statBars } from '../app/cast.jsx';
 import { Modal, ModelPicker, loadTemplates, saveTemplates } from './base.jsx';
 import { visibleToolsCatalog } from './settings.jsx';
 import { AgentSignin, useAgentSignin } from '../ui/signin.jsx';
 import { ConnectAI, aiName, settingsForAI, tryAI } from '../ui/connect.jsx';
+import { computerGrantWords } from '../ui/primitives.jsx';
 const { useState: useStateM, useEffect: useEffectM, useRef: useRefM } = React;
 
 /* Every tile on the job-postings board was a bare <div onClick>: reachable
@@ -152,6 +153,18 @@ function hireNeedsNote(name, currentAgents, model) {
       + 'and hand-offs all go to the first match, and two rows sharing one '
       + 'name share one LET GO button. Give this hire a different name in the '
       + 'NAME box above.';
+  }
+  /* Two different names can still come out as one private notebook folder:
+     José and Josè are both Agents/Jos_, and would read each other's notes.
+     Case-folded, because Mac and Windows folders are. (typeof: the suites
+     above run this function on its own.) */
+  const folder = typeof memoryRoot === 'function'
+    ? (who) => memoryRoot({ name: String(who).trim() }).toLowerCase() : null;
+  const shares = folder && (currentAgents || []).find(a => a && a.name && folder(a.name) === folder(typed));
+  if (shares) {
+    return `${typed} would share a private notebook with ${shares.name}, because `
+      + 'their names look the same once accents and symbols are left out. '
+      + 'Change this name a little in the NAME box above.';
   }
   if (!String(model == null ? '' : model).trim()) {
     return `${typed} has no brain yet, so they would sit at their desk unable `
@@ -681,9 +694,11 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
 
   const hireDetected = async (c) => {
     if (c.elevated && !(await window.hqConfirm(
-      `${c.name} works with computer access — reading and writing files and ` +
-      `running commands on this machine. Every action is logged and pauses ` +
-      `for your approval. Bring them aboard?`,
+      computerGrantWords()
+        ? `${c.name} gets ${computerGrantWords()} Bring them aboard?`
+        : `${c.name} works with computer access — reading and writing files and ` +
+          `running commands on this machine. Every action is logged and pauses ` +
+          `for your approval. Bring them aboard?`,
       { okLabel: `Hire ${c.name}` }))) return;
     onHire({
       id: c.id, name: c.name, role: c.role, color: c.color,
@@ -705,11 +720,13 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
     if (hireNeedsNote(name, currentAgents, model)) return;
     if (elevated && !(await window.hqConfirm(
       `Hire ${name.trim()} with COMPUTER ACCESS?\n\n` +
-      `This agent will be backed by an elevated CafresoHQ session that can read/write files and run shell commands on this machine.\n\n` +
+      (computerGrantWords()
+        ? `They get ${computerGrantWords()}\n\n`
+        : `They will be able to read/write files and run shell commands on this machine.\n\n`) +
       `· Reachable by teammate DMs — each handoff is noted in the Team thread.\n` +
       `· Research missions are blocked unless you explicitly authorize unattended access.\n` +
       `· Every tool call they make will be logged to Receipts.\n` +
-      `· Their actions will pause for your approval before executing.\n\n` +
+      (computerGrantWords() ? '\n' : `· Their actions will pause for your approval before executing.\n\n`) +
       `Continue?`, { danger: true, okLabel: 'Hire' }
     ))) return;
     onHire({
@@ -1135,7 +1152,9 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
                 <span>
                   <b style={{color: elevated ? '#c44' : 'inherit'}}>🛡 FILE & SHELL ACCESS</b><br/>
                   <span className="hint" style={{display:'block',marginTop:2}}>
-                    Backed by a CafresoHQ session with file and shell access on this machine. Reachable by teammate DMs (each handoff noted in Team), missions opt-in, every action logged.
+                    {computerGrantWords()
+                      ? `Gives them ${computerGrantWords()}`
+                      : 'Backed by a CafresoHQ session with file and shell access on this machine.'} Reachable by teammate DMs (each handoff noted in Team), missions opt-in, every action logged.
                   </span>
                 </span>
               </label>

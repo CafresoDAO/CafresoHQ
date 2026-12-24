@@ -65,7 +65,8 @@ only after it has answered a question.
   the office is in front. Clicking it opens that job. The computer does not
   fall asleep while a job works. Both have a switch in the menu.
 - **Closing and quitting.** Closing the window keeps the office in the tray.
-  Quitting with a job running asks first.
+  Quitting with a job running asks first. Opened again within 10 minutes, the
+  office takes the job up where it was.
 - **Window** (`store.js`). Opens where it was, unless that screen is gone.
 - **An office that stops** is started again behind the open window, up to three
   times in ten minutes; after that the app asks.

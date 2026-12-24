@@ -79,6 +79,20 @@ out.mid = { ...w.counts, line: countsLine(w.counts) };
 w.look([run('a', 'done'), run('b', 'cancelled'), run('quick', 'error'), run('ancient', 'done', { startedAt: 5 })]);
 w.look([run('a', 'done')]);
 out.news = news; out.after = w.counts;
+let clock = 1000;
+const night = new JobsWatch({ list: async () => [], now: () => clock }), told = [];
+night.on('over', r => told.push(r.id));
+const until = { via: { kind: 'shift', until: 9e6 } };
+night.look([run('n1', 'running', until), run('h', 'running', { helperOf: 'n1' })]);
+out.helpers = night.counts.running;
+night.look([run('n1', 'done', until), run('h', 'done', { helperOf: 'n1' })]);
+night.look([run('n2', 'running', { ...until, continues: 'n1' }), run('n1', 'done', until)]);
+clock += 60000;
+night.look([run('n2', 'done', { ...until, continues: 'n1' }), run('n1', 'done', until)]);
+out.early = [...told];
+clock += 60000;
+night.look([run('n2', 'done', { ...until, continues: 'n1' }), run('n1', 'done', until)]);
+out.shift = told;
 out.words = [
   noticeFor('over', run('x', 'done', { prompt: 'Fix it\nplease', changes: [1, 2] })),
   noticeFor('needs', run('x', 'running')),
@@ -107,6 +121,9 @@ else:
     if got:
         check('a yes that is needed is said once; what ended is said; the old, the stopped and the ancient are not',
               got['news'] == ['needs a', 'over a', 'over quick'], str(got['news']))
+        check('a helper is part of the job that asked for it', got['helpers'] == 1, str(got['helpers']))
+        check('a night shift is news once, when its last round is over',
+              got['early'] == [] and got['shift'] == ['n2'], str((got['early'], got['shift'])))
         check('the tray counts who works and who waits',
               got['mid'] == {'running': 2, 'waiting': 1, 'line': '1 job working, 1 needs you'}, str(got['mid']))
         check('and goes back to nothing', got['after'] == {'running': 0, 'waiting': 0})

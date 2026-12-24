@@ -514,10 +514,11 @@ def _python_paths():
 
 
 def run(argv, cwd, ro=(), rw=(), env=None, timeout=60, port=None, stdin=b'',
-        limit=20000, stop=None):
+        limit=20000, stop=None, record=None):
     """Run argv in a cage. Returns {rc, out, timedOut, cut}. stdout and stderr
     come back together, the middle cut out past `limit` bytes. Setting
-    `stop`, a threading.Event, ends it early, as if its time were up. Raises
+    `stop`, a threading.Event, ends it early, as if its time were up. `record`
+    (job_state.Record) is told while it runs. Raises
     SandboxError, with nothing run, when the cage cannot be built."""
     why = problem()
     if why:
@@ -539,6 +540,8 @@ def run(argv, cwd, ro=(), rw=(), env=None, timeout=60, port=None, stdin=b'',
             pass_fds=(spec_r, status_w), env={'LC_ALL': 'C.UTF-8'}, cwd='/')
         os.close(spec_r), os.close(status_w)
         spec_r = status_w = -1
+        if record is not None:
+            record.started(proc.pid)
 
         def feed():
             nonlocal spec_w
@@ -597,6 +600,8 @@ def run(argv, cwd, ro=(), rw=(), env=None, timeout=60, port=None, stdin=b'',
                 except OSError:
                     pass
         shutil.rmtree(tmp, ignore_errors=True)
+        if record is not None and proc is not None:
+            record.ended(proc.pid)
 
 
 def file_op(op, ro=(), rw=(), timeout=30, **args):

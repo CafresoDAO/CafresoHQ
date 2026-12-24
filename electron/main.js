@@ -557,7 +557,7 @@ async function quitUnlessBusy() {
   const { response } = await dialog.showMessageBox({
     type: 'question', title: 'CafresoHQ',
     message: n === 1 ? 'A job is still running. Quit anyway?' : `${n} jobs are still running. Quit anyway?`,
-    detail: `Quitting stops ${n === 1 ? 'it' : 'them'}. To keep working in the background, close the window instead.`,
+    detail: `Quitting stops ${n === 1 ? 'it' : 'them'} part-way. Open CafresoHQ again within 10 minutes and the work picks up by itself; later, press Carry on in the job. To keep working in the background, close the window instead.`,
     buttons: ['Quit', 'Keep running'], defaultId: 1, cancelId: 1,
   });
   askingToQuit = false;

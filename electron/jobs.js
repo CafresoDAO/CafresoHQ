@@ -11,6 +11,7 @@ const { EventEmitter } = require('events');
 
 const BUSY_MS = 2000;
 const QUIET_MS = 6000;
+const NEXT_ROUND_MS = 30000;
 
 const stateOf = run => (run.status === 'running' ? (run.waiting ? 'waiting' : 'running') : 'over');
 
@@ -18,6 +19,8 @@ const stateOf = run => (run.status === 'running' ? (run.waiting ? 'waiting' : 'r
  * Events:
  *   'needs'  (run)               a job is waiting for a yes or no
  *   'over'   (run)               a job ended by itself (not stopped by the person)
+ *                                A night shift is many jobs in a row, each going on
+ *                                from the last: only the end of the row is news.
  *   'counts' ({running,waiting}) running counts the waiting ones too
  */
 class JobsWatch extends EventEmitter {
@@ -27,6 +30,7 @@ class JobsWatch extends EventEmitter {
     this.now = now;
     this.since = now();
     this.known = null;         // id -> state, null until the first look
+    this.held = new Map();     // id -> {run, until}: a round that may have a next one
     this.counts = { running: 0, waiting: 0 };
     this.timer = null;
     this.stopped = false;
@@ -44,7 +48,9 @@ class JobsWatch extends EventEmitter {
     if (this.timer.unref) this.timer.unref();
   }
 
-  look(runs) {
+  look(all) {
+    // Helpers belong to the job that asked for them, which is in the list too.
+    const runs = all.filter(r => !r.helperOf);
     const next = new Map(runs.map(r => [r.id, stateOf(r)]));
     if (this.known) {
       for (const run of runs) {
@@ -53,8 +59,14 @@ class JobsWatch extends EventEmitter {
         // Never seen and already over: news only if it began while watching.
         if (was === undefined && is === 'over' && !(run.startedAt >= this.since)) continue;
         if (is === 'waiting') this.emit('needs', run);
-        else if (is === 'over' && run.status !== 'cancelled') this.emit('over', run);
+        else if (is === 'over' && run.status !== 'cancelled') this.ended(run);
       }
+    }
+    for (const [id, { run, until }] of this.held) {
+      const next = runs.some(r => r.continues === id);
+      if (!next && this.now() < until) continue;
+      this.held.delete(id);
+      if (!next) this.emit('over', run);
     }
     this.known = next;
     const states = [...next.values()];
@@ -63,6 +75,12 @@ class JobsWatch extends EventEmitter {
       this.counts = counts;
       this.emit('counts', counts);
     }
+  }
+
+  ended(run) {
+    const more = run.via && run.via.until > this.now() && ['done', 'out_of_turns'].includes(run.status);
+    if (more) this.held.set(run.id, { run, until: this.now() + NEXT_ROUND_MS });
+    else this.emit('over', run);
   }
 }
 
