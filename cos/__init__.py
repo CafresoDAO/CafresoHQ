@@ -70,6 +70,11 @@ class Raw(object):
         self.status, self.ctype, self.data, self.headers = status, ctype, data, headers or {}
 
 
+# A route that answered on the connection itself (a WebSocket, a long download)
+# returns this, and the kernel sends nothing more. Use req.handler for that.
+HANDLED = object()
+
+
 class Problem(Exception):
     """A refusal the person can read. `raise Problem('That room has gone.', 404)`"""
 
@@ -167,6 +172,8 @@ class Kernel(object):
             if not isinstance(body, dict):
                 return _send(handler, 400, {'ok': False, 'error': 'That request could not be read.'})
         status, answer = self.call(method, path, query, body, handler)
+        if answer is HANDLED:
+            return None
         if isinstance(answer, Stream):
             return _send_stream(handler, answer)
         if isinstance(answer, Raw):
@@ -190,7 +197,7 @@ class Kernel(object):
             except Exception:
                 traceback.print_exc()
                 return 500, {'ok': False, 'error': 'Something went wrong in the office. Nothing was changed.'}
-            if isinstance(out, (Stream, Raw)):
+            if out is HANDLED or isinstance(out, (Stream, Raw)):
                 return 200, out
             if isinstance(out, tuple):
                 status, out = out

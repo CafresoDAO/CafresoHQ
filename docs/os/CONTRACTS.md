@@ -51,7 +51,7 @@ def mount(kernel):
 def shutdown(kernel): ...                                            # optional
 ```
 
-- A route returns a dict (sent as JSON with `ok: true`), `(status, dict)`, `cos.Stream(generator)` for live events, or `cos.Raw(status, content_type, bytes)`.
+- A route returns a dict (sent as JSON with `ok: true`), `(status, dict)`, `cos.Stream(generator)` for live events, `cos.Raw(status, content_type, bytes)`, or `cos.HANDLED` after answering on `req.handler` itself (a WebSocket).
 - To refuse, `raise cos.Problem('That room has gone.', 404)`. The sentence is shown to the person as is. No ids, paths to source, ports or exception text.
 - `kernel.folder('rooms')` is your state folder. `kernel.emit(kind, text, coworker=, job=, room=, **data)` tells the bus. `kernel.piece('doors')` gets another piece or `None`: every piece must work when another is missing.
 - `kernel.office` lends what the old office has: `bench` (workbench.Bench), `crew` (crew.Crew), `runs`, `drivers`, `new_approval`, `drop_approval`, `tell(kind, name, run_id)`, `allowed_dirs()`, `within_allowed(path)`, `os_tools()`, `port()`, `root`. Any may be `None` in a test.
@@ -105,6 +105,8 @@ rooms.changes(kernel, room_id) -> {'files': [{'path', 'kind'}], 'diff': str}
 rooms.keep(kernel, room_id, stop=None) -> Decision        # asks the `keep` door itself
 rooms.throw_away(kernel, room_id)
 rooms.screen(kernel, room_id) -> {'kind': 'vnc'|'none', 'host', 'port'} or None
+rooms.pause(kernel, room_id); rooms.resume(kernel, room_id)     # freeze and thaw everything running in it
+rooms.get(kernel, room_id) -> room dict or None; rooms.all(kernel) -> [room dict]
 
 brains.pick(kernel, coworker='', want=None) -> {'driver', 'model', 'label'}  # first healthy in the person's order
 brains.next_after(kernel, brain) -> the fallback, or None
@@ -119,6 +121,26 @@ kit.remember(kernel, coworker, note, shared=False)
 
 watch.record(kernel, room_id, seconds=20) -> path of a short recording, or None
 machine.capacity(kernel) -> {'rooms_max': int, 'memory_free_mb': int, 'cpus': int, 'gpu': bool, 'kind': str}
+```
+
+### Routes other pieces' apps call
+
+```
+GET  /cos/work                 -> { jobs: [job], coworkers: [{name, role, state, job, brain}], waiting: [job],
+                                    plans: [plan], limits: {at_once, day: money, spent_today: money} }
+POST /cos/work/jobs            { prompt, coworker?, brain?, project?, room?: bool (default true), after?: job id }
+                               -> { job }
+POST /cos/work/jobs/<id>/stop | /again | /hand-over { to }
+POST /cos/work/stop-everything
+GET  /cos/rooms                -> { rooms: [room], can: {kind, why} }
+GET  /cos/rooms/<id>           -> { room, changes }
+POST /cos/rooms/<id>/keep | /throw-away | /rewind { point } | /save { label }
+      (a press in the app IS the person's yes for keep; rooms.keep() called from a job asks the door)
+GET  /cos/watch/<room>         -> { screen: bool, mode: 'watching'|'driving', by, text: [recent lines] }
+POST /cos/watch/<room>/take-over | /hand-back
+GET  /cos/brains               -> { brains: [{id, label, kind, state, speed, why}], order: [id] }
+GET  /cos/trust                -> { limits, standing: [...], protection: {...}, checks: [...] }
+GET  /cos/machine              -> { kind, name, memory, disk, cpus, gpu, rooms_max, checks: [...] }
 ```
 
 ## Frontend
