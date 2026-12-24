@@ -12,7 +12,7 @@ const ICONS = { file: '📄', folder: '📁', command: '⌨️', page: '🌐', c
 const KIND_WORDS = { file: 'File', folder: 'Folder', command: 'Command', page: 'Web page', chain: 'Blockchain', other: 'Computer' };
 const VERBS = {
   read_file: 'read', write_file: 'wrote', edit_file: 'changed', list_folder: 'opened', search_files: 'searched',
-  run_command: 'ran', run_as_root: 'ran as root', show_person: 'wants to show you', blockchain_lookup: 'looked up',
+  run_command: 'ran', run_as_root: 'ran as root', show_person: 'wants to show you', open_on_desktop: 'opened on the desktop', blockchain_lookup: 'looked up',
 };
 const pickedFromHash = () => ((/^#computer\/([0-9a-f]{16})$/.exec(window.location.hash) || [])[1] || '');
 const clock = (at) => new Date(at * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });

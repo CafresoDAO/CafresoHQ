@@ -79,6 +79,7 @@ PULSE_SLACK_S = 5                # how far a job's pulse may trail what it reall
 READ_MAX = 24000                 # characters of one file handed to the brain at once
 OUTPUT_MAX = 12000               # characters of a command's output kept
 SCRATCH = 'cafreso-job-'         # the empty folder a command-line agent on an "ask" job starts in
+WORDS_FIRST_S = 0.2              # what an agent said before a step comes another way, and may be just behind it
 HAND_WAIT_S = 20                 # how long one request for a tool's answer is held open
 KEEP_FILES_FOR = 100             # newest jobs whose originals are kept for undo
 HISTORY_JOBS = 8                 # earlier jobs a follow-up is told about
@@ -969,6 +970,7 @@ class _Hands(object):
         text, ok = 'The job is over.', False
         try:
             with self._one:
+                time.sleep(WORDS_FIRST_S)
                 if not self.box.stop.is_set():
                     if isinstance(args, dict):
                         self.flush()
@@ -1012,6 +1014,7 @@ class Bench(object):
         self.store, self.get_driver, self.allowed, self.home = store, get_driver, allowed, home
         self.new_approval, self.drop_approval = new_approval, drop_approval
         self.cli_tools, self.touch, self.computer, self.hands = cli_tools, touch, computer, hands
+        self.machine = lambda agent='': ''      # what a job is told about the computer; the office sets it
         self._lock = threading.Lock()
         self._live = {}         # id -> {stop, hold, cwd, access, partial, waiting, record, over, driver, handle}
         self.closing = False    # this office is quitting; the next one has the jobs
@@ -1515,6 +1518,8 @@ class Bench(object):
     def _own_loop(self, rid, job, drv, model, system, messages, folder, checkpoint, end, so_far):
         box = self._toolbox(rid, job, drv, folder, checkpoint, so_far)
         tools = tools_for(job['access'])
+        if job['access'] != 'look':
+            system += self.machine()
         native = True
         msgs = [{'role': 'system', 'content': system}] + messages
         record, talk = job['record'], job['record'].talk() if so_far else []
@@ -1608,10 +1613,12 @@ class Bench(object):
         names = [t for t in self.cli_tools() if t != 'Bash' and (not look or t in ('Read', 'Glob', 'Grep'))]
         task = {'system': system, 'model': model, 'cwd': job['cwd'], 'tools': names, 'addDirs': [job['cwd']],
                 'readOnly': look, 'agentName': drv.MANIFEST['displayName']}
-        if drv.MANIFEST['id'] == 'codex' and not look:
+        if drv.MANIFEST['id'] == 'codex' and job['access'] == 'auto':
             # In Cafreso Linux Codex cannot build its own sandbox. The office's
             # computer tools do its work there, and ask in the approval tray.
             task['computer'] = self.computer(drv.MANIFEST['displayName'], job['cwd'])
+            if task['computer']:
+                task['system'] += '\n' + self.machine(drv.MANIFEST['displayName'])
         if so_far:
             messages = messages + [
                 {'role': 'assistant', 'content': _last_words(so_far)[-4000:] + _steps_of(so_far)},
@@ -1651,7 +1658,7 @@ class Bench(object):
                 scratch = os.path.realpath(tempfile.mkdtemp(prefix=SCRATCH))
                 job['record'].scratch(scratch)
                 task.update(cwd=scratch, addDirs=[], hands=way, tools=[t for t in names if t.startswith('Web')],
-                            system=system + HANDS_TEXT % {'server': HANDS, 'tools': ', '.join(sorted(hands.names))})
+                            system=system + self.machine() + HANDS_TEXT % {'server': HANDS, 'tools': ', '.join(sorted(hands.names))})
             handle = drv.start_task(task)
             job['driver'], job['handle'] = drv, handle
             pid = getattr(handle.proc, 'pid', None)

@@ -153,7 +153,7 @@ def model(seen):
             ours = [t for t in offered if 'write_file' in str(t)]
             if not ours:                # a side question (a title, a route), not the job
                 return self.answer(who, None, 'ok', asked)
-            seen.append({'offered': offered, 'back': back})
+            seen.append({'offered': offered, 'back': back, 'asked': json.dumps(asked)})
             n = len(back)
             if n == 0:
                 name, args = own_shell[who]
@@ -272,7 +272,7 @@ def one(who, base, real=''):
     with socket.create_server(('127.0.0.1', 0)) as s:
         port = s.getsockname()[1]
     env = {n: v for n, v in os.environ.items() if not n.lower().endswith('_proxy') and not n.startswith(('CLAUDE', 'ANTHROPIC', 'GEMINI', 'GOOGLE', 'CODEX', 'OPENAI', 'MCP_'))}
-    env.update(PORT=str(port), HOME=str(home), CODEX_HOME=str(home / '.codex'), CAFRESOHQ_OS_TOOLS='0', CAFRESOHQ_BIND='127.0.0.1',
+    env.update(PORT=str(port), HOME=str(home), CODEX_HOME=str(home / '.codex'), CAFRESOHQ_OS_TOOLS=str(int(sys.platform == 'linux')), CAFRESOHQ_BIND='127.0.0.1',
                CAFRESOHQ_ALLOWED_DIRS=str(home / 'Documents'), CAFRESOHQ_HQ_STATE_DIR=str(base / 'state'), CAFRESOHQ_API_KEY='OFFICE-KEY',
                CAFRESOHQ_AUTO_TLS='0', GAP_CRON='0', NEWS_CRON='0', TOPICS_CRON='0', SAID=str(base / 'said'), WHO=who, REAL=real, MODEL=url,
                CAFRESOHQ_HQ_URL='http://127.0.0.1:%d' % port, ANTHROPIC_BASE_URL=url, ANTHROPIC_API_KEY='none', OPENAI_API_KEY='none',
@@ -360,6 +360,13 @@ def one(who, base, real=''):
         note('it starts away from the job\'s folder', job not in [pathlib.Path(said[0]['cwd']), *pathlib.Path(said[0]['cwd']).parents], said[0])
         note('and that empty folder is gone after', not os.path.exists(said[0]['cwd']))
         note('the office\'s key is nowhere in its settings', 'OFFICE-KEY' not in json.dumps(said))
+        # Where the computer tools are on too: told of the machine, not of tools it does not have here.
+        brief = seen[0]['asked'] if real and seen else '' if who == 'codex' else json.dumps(said[0]['args'])
+        if brief:
+            note('it hears what is installed only where the computer tools are on',
+                 ('This computer is' in brief) == bool(http_('/os/tools').get('enabled')), brief)
+        note('it is not told of the other computer tools', 'cafreso-computer' not in brief + json.dumps(said)
+             and 'YOUR COMPUTER' not in brief, brief)
         if real:
             told = json.dumps([s['back'] for s in seen])
             note('its own shell did nothing', not (marks / 'own-shell').exists() and len(seen) > 1 and seen[1]['back'], seen[1:2])

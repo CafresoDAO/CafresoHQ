@@ -241,6 +241,8 @@ class ClaudeCodeDriver(Driver):
         env = dict(os.environ)
         if computer:        # a person may take half an hour to answer
             env.setdefault('MCP_TOOL_TIMEOUT', '2400000')
+            # These are its only hands: load them, rather than leave them to be looked for.
+            env.setdefault('ENABLE_TOOL_SEARCH', 'false')
         if hands:
             env.update(MCP_TOOL_TIMEOUT=str(HANDS_WAIT_MS), ENABLE_TOOL_SEARCH='false',
                        # The person's own claude_approval_hook.py steps aside:
