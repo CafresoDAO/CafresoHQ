@@ -5188,7 +5188,7 @@ body.night .focus-overlay { background: linear-gradient(180deg, #2a2340 0%, #1e1
   box-shadow: 4px 4px 0 0 var(--ink);
 }
 .focus-composer textarea {
-  flex: 1; height: 50px; resize: none;
+  flex: 1; min-width: 0; height: 50px; resize: none;
   border: 2px solid var(--ink); padding: 10px;
   font-family: 'VT323'; font-size: 20px;
 }
@@ -8087,7 +8087,6 @@ body.night .bn-item.active { background: rgba(0,212,181,0.15); color: var(--acce
    ───────────────────────────────────────────────────────────────────────── */
 .mobile-tabbar { display: none; }
 .mobile-swipe-indicator { display: none; }
-.mobile-approvals-fab { display: none; }
 
 @media (max-width: 768px) {
   /* Reveal the bottom tab bar */
@@ -8609,11 +8608,13 @@ body.night .bn-item.active { background: rgba(0,212,181,0.15); color: var(--acce
     transform: none !important;
     bottom: calc(138px + env(safe-area-inset-bottom, 0px)) !important;
     border-radius: 14px !important;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    padding: 12px !important;
+    padding: 6px 6px 6px 14px !important;
   }
-  .coach-mark > span { flex: 1 1 100%; }
+  /* Text beside its button, not above it: half the height over the page. */
+  .coach-mark > span { flex: 1 1 0; min-width: 0; }
+  .coach-mark > button { flex: none; }
+  /* Memory's own box sits right here at the bottom of the page. */
+  .app:has(.view-memory) .gs-coach-mini { display: none; }
 
   /* Topbar: hide token HUD and crumb on mobile — tab bar already shows view name */
   .token-hud { display: none; }
@@ -9465,37 +9466,6 @@ body:not(.night) .ide-minimap-thumb {
     max-height: 40vh;
     overflow-y: auto;
   }
-  .mobile-approvals-fab {
-    position: fixed;
-    bottom: calc(80px + env(safe-area-inset-bottom));
-    right: 12px;
-    z-index: 160;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    background: var(--error, #c96060);
-    color: #fff;
-    border: 2px solid var(--ink);
-    border-radius: 24px;
-    padding: 8px 14px;
-    font-family: 'Press Start 2P', monospace;
-    font-size: 9px;
-    cursor: pointer;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-    animation: pulse-approval 1.5s ease infinite;
-  }
-  .maf-count {
-    background: #fff;
-    color: var(--error, #c96060);
-    border-radius: 50%;
-    width: 20px; height: 20px;
-    display: grid; place-items: center;
-    font-size: 10px; font-weight: bold;
-  }
-  @keyframes pulse-approval {
-    0%, 100% { transform: scale(1); }
-    50% { transform: scale(1.05); }
-  }
 }
 
 /* Kanban board: horizontal scroll strip with snap on all mobile widths */
@@ -9521,7 +9491,9 @@ body:not(.night) .ide-minimap-thumb {
 /* 2-column grids → single column on phones */
 @media (max-width: 640px) {
   .form-grid,
-  .control-board { grid-template-columns: 1fr !important; }
+  /* minmax(0,…): a plain 1fr is as wide as its longest line, which pushed
+     Settings past the right edge of the sheet. */
+  .control-board { grid-template-columns: minmax(0, 1fr) !important; }
 
   /* Tool permission grid: single column, bigger tap area */
   .tool-grid { grid-template-columns: 1fr !important; }
@@ -12521,6 +12493,8 @@ body.theme-pro .hq-dock {
   color: var(--ink-2); font-weight: 600; letter-spacing: 0.05em;
   padding: 4px 11px;
 }
+.topbar .chip-warn { color: #9b2c1c; background: rgb(201 80 60 / 0.12); border-color: rgb(201 80 60 / 0.5); }
+body.night .topbar .chip-warn { color: #f3b7ae; background: rgb(232 169 169 / 0.16); }
 .topbar .token-hud {
   font-family: 'Inter', system-ui, sans-serif;
   font-size: 11px; font-weight: 700; letter-spacing: 0.02em;
@@ -12875,7 +12849,7 @@ body.night .vault-backlinks-pane a, body.night .vault-backlinks-list > * > :firs
      matters for the rooms the tab bar does not list. */
 @media (max-width: 768px) {
   .view-terminal, .ws-root, .view-canisters { box-sizing: border-box; }
-  .view-tasks, .view-market { padding-left: 12px !important; padding-right: 12px !important; box-sizing: border-box; }
+  .view-tasks, .view-market, .view-memory, .view-team { padding-left: 12px !important; padding-right: 12px !important; box-sizing: border-box; }
   .view-canisters { padding: 16px 12px; }
   .view-market .section-title, .view-tasks .section-title { flex-wrap: wrap; row-gap: 4px; }
   .view-tasks .view-toolbar, .view-tasks .tasks-toolbar { flex-wrap: wrap; row-gap: 8px; }
@@ -13171,6 +13145,167 @@ body.night .rail nav a.active svg { filter: none; }
 /* The Tasks, Memory and Office headings ran flush into the left edge on a
    computer; every other page already has this margin. */
 @media (min-width: 769px) {
-  .view-tasks, .view-memory { padding: 16px 18px; box-sizing: border-box; }
+  .view-tasks, .view-memory, .view-market, .view-team { padding: 16px 18px; box-sizing: border-box; }
   .office-wrap > .section-title { padding: 10px 14px 0; }
 }
+/* ═════════════════════════════════════════════════════════════════════════
+   PHONE POLISH (≤768px) — a native-app look for the phone shell.
+   Groundwork for the App Store app: the same rules apply inside a WKWebView
+   wrapper, so what looks right in mobile Safari here looks right there.
+   Kept in one block at the end so it reads as a skin over the measured
+   phone layout above: it changes colour, type, radius and chrome, and moves
+   nothing those geometry suites pin, except where a note below says so.
+   ═════════════════════════════════════════════════════════════════════════ */
+@media (max-width: 768px) {
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  /* No rubber-band of the whole shell: the tab bar and top bar stay put and
+     only the view underneath scrolls, like a native app. */
+  html, body { overscroll-behavior-y: none; }
+  body { -webkit-tap-highlight-color: transparent; }
+  /* Chrome is not text. A long press on a tab used to select its label and
+     raise the iOS copy menu. */
+  .mobile-tabbar, .topbar, .mobile-drawer, .thread-tabs, .composer .actions {
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  }
+
+  /* Every text field 16px or more, or iOS zooms the page on focus. The
+     shell rule above already says 16px, but more specific rules (Library
+     search, Settings fields) brought several back to 12px. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  textarea, select { font-size: max(16px, 1em) !important; }
+
+  /* ── Tab bar: frosted, hairline edge, tinted active tab ─────────────── */
+  .mobile-tabbar {
+    background: color-mix(in srgb, var(--paper) 84%, transparent);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    backdrop-filter: saturate(180%) blur(20px);
+    border-top: 0.5px solid color-mix(in srgb, var(--ink) 22%, transparent);
+    box-shadow: none;
+  }
+  /* The page dots sat 8px ABOVE the bar, over the last line of every view,
+     and told nobody anything the highlighted tab did not. Swipe still works. */
+  .mobile-swipe-indicator { display: none; }
+  .mtab {
+    color: var(--ink-3);
+    border-radius: 14px;
+    transition: color .15s ease, transform .12s ease;
+  }
+  .mtab:active { background: transparent; transform: scale(0.94); }
+  .mtab-ico {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 52px; height: 30px; border-radius: 999px;
+    font-size: 21px;
+    filter: grayscale(0.9) opacity(0.62);
+    transition: filter .15s ease, background-color .15s ease;
+  }
+  .mtab.active { color: var(--ink); }
+  .mtab.active .mtab-ico {
+    transform: none;
+    filter: none;
+    background: color-mix(in srgb, var(--accent-sun, #F5D25D) 28%, transparent);
+  }
+  .mtab-label {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-size: 10.5px; font-weight: 600;
+    letter-spacing: 0; text-transform: none;
+  }
+
+  /* ── Top bar: one line, title + status + bell ───────────────────────── */
+  .topbar .crumbs {
+    font-size: 15px; font-weight: 700; letter-spacing: -0.01em;
+    text-transform: none;
+  }
+  .topbar .status-pinned .chip {
+    border-radius: 999px;
+    padding: 5px 10px;
+    font-size: 10px;
+    letter-spacing: 0.04em;
+    min-height: 30px;
+  }
+  /* The bell is fixed at right:118px to leave room for the receipts pill,
+     and the pinned row reserves 152px for both. A new office has no
+     receipts, so the bell floated mid-bar and the reserve pushed the
+     ⚠ NOBODY HIRED chip onto a second line on four of the five tabs. With
+     no pill on the page the bell takes the corner and the reserve shrinks
+     to the bell alone; the moment a pill is drawn the old rules return. */
+  .app:not(:has(.receipt-tray)) .topbar-activity { right: 10px; }
+  .app:not(:has(.receipt-tray)) .topbar .status-pinned { padding-right: 52px; }
+  .topbar-activity > .oc-notif-bell { transform: none; }
+  .oc-notif-bell {
+    width: 36px; height: 36px; min-width: 36px; min-height: 36px;
+    padding: 0; justify-content: center;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
+    background: color-mix(in srgb, var(--paper) 70%, transparent);
+    font-size: 17px;
+  }
+  .oc-notif-bell:hover { transform: none; }
+  .oc-notif-bell:active { transform: scale(0.92); }
+  .oc-notif-bell .oc-notif-badge {
+    top: -3px; right: -3px;
+    font-family: 'Inter', system-ui, sans-serif; font-weight: 700;
+    font-size: 10px; padding: 2px 5px; border-width: 1px;
+  }
+
+  /* ── Chat: Direct / Team / Research as a segmented control ──────────── */
+  .mobile-chat-view .thread-tabs {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    padding: 6px 10px 8px;
+    gap: 4px;
+  }
+  .mobile-chat-view .thread-tab {
+    flex: 1 0 auto;
+    max-width: none;
+    min-height: 36px;
+    border: 0;
+    border-radius: 10px;
+    font-size: 12px;
+    letter-spacing: 0;
+    /* The strip sits on the monitor's cream foot in both themes, so the
+       ink is the brand coffee, not the theme's --ink (pale at night). */
+    color: var(--brand-coffee-2);
+    background: color-mix(in srgb, var(--brand-coffee) 8%, transparent);
+    margin: 0;
+  }
+  .mobile-chat-view .thread-tab.active {
+    background: var(--accent-sun, #F5D25D);
+    color: #262313;
+    border: 0;
+    margin: 0;
+  }
+
+  /* ── Tools drawer: a real iOS sheet ─────────────────────────────────── */
+  .mobile-drawer {
+    border-top: 0;
+    border-radius: 20px 20px 0 0;
+    box-shadow: 0 -10px 40px rgba(0,0,0,0.35);
+  }
+  .mobile-drawer-item {
+    border-radius: 16px;
+  }
+
+  /* ── Command palette button: a sideways phone only ──────────────────── */
+  /* Portrait phones reach the palette from Tools → Search. The floating
+     button wore the Tools tab's own 🛠️ and sat on the chat composer's
+     avatar and the floor's first desk label. On a sideways phone it is
+     inside the tab bar's left end (see the max-height:460px rule) and
+     stays. */
+}
+@media (max-width: 768px) {
+  /* ── Approvals ──────────────────────────────────────────────────────── */
+  /* width:100% from the desktop tray, plus 8px either side, cut the right
+     edge off the screen. What is asked goes above, the two answers below. */
+  .approval-tray { width: auto; margin: 0; }
+  .ap-row { flex-wrap: wrap; }
+  .ap-row > :first-child { flex: 1 1 100%; min-width: 0; }
+  .ap-title, .ap-sub { overflow-wrap: anywhere; }
+  /* In Chat it hangs from the top, or it hides the message box. */
+  .app:has(.mobile-chat-view) .approval-tray { top: 62px; bottom: auto; }
+}
+@media (max-width: 768px) and (min-height: 461px) {
+  .palette-fab { display: none; }
+  /* …so the chat and Terminal boxes no longer start 54-62px in to clear it. */
+  .mobile-chat-view .composer textarea { padding-left: 12px; }
+  .term-composer { padding-left: 12px !important; }

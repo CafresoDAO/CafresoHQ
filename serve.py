@@ -4354,7 +4354,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             roster = []
         _gc_approvals()
         with _approvals_lock:
-            asks = [{'id': e['id'], 'tool': e['tool'], 'agent': e['agent'], 'summary': e['summary']}
+            asks = [{'id': e['id'], 'tool': e['tool'], 'agent': e['agent'], 'summary': e['summary'], 'input': e['input']}
                     for e in _approvals_pending.values() if e['decision'] is None]
         return self._send_json(200, _wrist_mod.creatures(
             roster if isinstance(roster, list) else [], _runs.list(200), asks, time.time()))
@@ -6284,7 +6284,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         with _approvals_lock:
             entry = _approvals_pending.get(aid)
         if not entry:
-            return self._send_json(404, {'error': 'unknown approval id'})
+            return self._send_json(404, {'error': 'That was already answered, or it waited too long.'})
         # Block this thread until decision or timeout. ThreadingMixIn means
         # other requests keep flowing while we wait.
         decided = entry['event'].wait(timeout=wait_s)
@@ -6332,7 +6332,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         with _approvals_lock:
             entry = _approvals_pending.get(aid)
             if not entry:
-                return self._send_json(404, {'error': 'unknown approval id'})
+                return self._send_json(404, {'error': 'That was already answered, or it waited too long.'})
             if entry['decision'] is not None:
                 return self._send_json(409, {'error': 'already decided'})
             entry['decision'] = decision

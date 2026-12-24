@@ -4,6 +4,13 @@ import { Sprite } from '../sprites.jsx';
 import { attachVisit, snagCause, snagOpener, snagSentence } from '../app/floor.jsx';
 import { otherBrains, roomStrayNote, withHandoff, withRouteOut } from '../app/cast.jsx';
 import { CafresoHQClient } from '../claude-client.jsx';
+/* Phone composer hint: keep "Message Nova…", drop the "(… ↵ send)" tail. */
+function phonePlaceholder(text, isPhone) {
+  if (!isPhone || typeof text !== 'string') return text;
+  const cut = text.indexOf(' (');
+  return cut > 0 ? text.slice(0, cut) : text;
+}
+
 const { useState, useEffect, useLayoutEffect, useRef, useMemo, createContext, useContext } = React;
 const THREADS = [
   { id: 'direct',   label: 'DIRECT',   icon: '📞', desc: 'You & CafresoHQ' },
@@ -1725,13 +1732,17 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
              because the office had just said, in its own voice, "Handed off
              to Nova. Talk to them directly" — and then labelled the box you
              talk to them in with somebody else's name. */
-          placeholder={handoffAgent
+          /* On a phone the parenthetical is keyboard advice ("↵ send") for a
+             device whose keyboard has no such key, and it wrapped the box to
+             two lines at 393px. The person-or-room half is the part that
+             matters, so a phone keeps that and drops the hints. */
+          placeholder={phonePlaceholder(handoffAgent
             ? `Message ${handoffAgent.name}… (say "back to CafresoHQ" to return · ↵ send)`
             : activeRoom && activeRoom.participants.length
               ? `Message ${activeRoom.participants.length === 1
                   ? activeRoom.participants[0].name
                   : `all ${activeRoom.participants.length} in ${activeRoom.name}`}… (@ mention to narrow · ↵ send)`
-              : 'Message CafresoHQ… (@ mention · ↵ send · /brainstorm for team)'}
+              : 'Message CafresoHQ… (@ mention · ↵ send · /brainstorm for team)', _isMobileChat)}
           value={input}
           onChange={onInputChange}
           onKeyDown={onKey}

@@ -1331,11 +1331,11 @@ function App() {
        before any chat, and "say hi and brief them" to a boss who just did
        exactly that reads as if the office missed it. */
     if (hired && !chatted && !assigned && !seen.chat)
-      return { k: 'chat', text: 'Your first hire is at their desk — say hi and brief them.', cta: 'Open chat', act: () => goTo('chat') };
+      return { k: 'chat', text: 'Your first hire is at their desk — say hi and brief them.', cta: 'Open chat', at: 'chat', act: () => goTo('chat') };
     if (chatted && !assigned && !seen.task)
-      return { k: 'task', text: 'Give them something real: drop a task on their desk.', cta: 'Open tasks', act: () => goTo('tasks') };
+      return { k: 'task', text: 'Give them something real: drop a task on their desk.', cta: 'Open tasks', at: 'tasks', act: () => goTo('tasks') };
     if (assigned && !sawWork && !seen.watch)
-      return { k: 'watch', text: 'Work is in flight — watch the desk light up.', cta: 'Open office', act: () => goTo('visual') };
+      return { k: 'watch', text: 'Work is in flight — watch the desk light up.', cta: 'Open office', at: 'visual', act: () => goTo('visual') };
     return null;
     /* `taskDelegated`, not `tasks` — the body no longer reads `tasks`
        directly, and a deps list that names a value the body doesn't use
@@ -6726,7 +6726,7 @@ ${d.text}` : d.text,
                    copies into the audit trail, so it outlives the row. */
                 title: approvalTitle(p.tool, p.summary, p.input),
                 by: p.agent || 'claude-code',
-                kind: p.tool === 'This computer' ? 'this computer' : 'claude-code · tool use',
+                kind: p.tool === 'This computer' ? 'this computer' : p.agent === 'claude-code' ? 'claude-code · tool use' : 'a job on Home',
                 elevated: true,           // red border + "agent waiting" treatment
                 external: true,
                 cwd: p.cwd,
@@ -7365,7 +7365,7 @@ ${d.text}` : d.text,
       const last = new Date(lastStandup || 0);
       const sameDay = last.toDateString() === now.toDateString();
       if (!sameDay && agents.length > 0 && !standupOpen) {
-        say('🌅 End-of-day stand-up ready (press U)', 'STAND-UP');
+        say(window.matchMedia('(max-width: 768px)').matches ? '🌅 End-of-day stand-up ready (Tools → Stand-up)' : '🌅 End-of-day stand-up ready (press U)', 'STAND-UP');
         setLastStandup(Date.now()); // suppress repeat-toasts within the same day
       }
     };
@@ -8004,18 +8004,6 @@ ${d.text}` : d.text,
           meetingCount={meetings.length}
         />
       ) : null}
-      {/* Mobile floating approvals badge — always visible when pending */}
-      {trayApprovals.length > 0 && isNarrowViewport && (
-        <button className="mobile-approvals-fab" onClick={() => {
-          // Scroll to top of view-area where the ApprovalTray lives
-          const va = document.querySelector('.view-area');
-          if (va) va.scrollTo({ top: 0, behavior: 'smooth' });
-        }}>
-          <span>🔔</span>
-          <span className="maf-count">{trayApprovals.length}</span>
-          <span className="maf-label">APPROVAL{trayApprovals.length > 1 ? 'S' : ''}</span>
-        </button>
-      )}
       {!(onHome && isNarrowViewport) && <PaletteFab />}
       <div className="main">
         <div className="topbar">
@@ -8137,14 +8125,14 @@ ${d.text}` : d.text,
             {!onHome && !officeCanWork && agents.length === 0 && (
               <button className="chip chip-warn" onClick={()=>setHireOpen(true)}
                 title={emptyOfficeNote(frontDeskBrains)}
-                style={{cursor:'pointer', background:'rgba(232,169,169,0.16)', borderColor:'rgba(232,169,169,0.5)', color:'#E8A9A9'}}>
+                style={{cursor:'pointer'}}>
                 ⚠ NOBODY HIRED
               </button>
             )}
             {!officeCanWork && agents.length > 0 && (
               <button className="chip chip-warn" onClick={()=>openSettings('keys')}
                 title="No brain is signed in yet — your coworkers are hired, but nobody can start work until you add one. Click to open Settings → Connections."
-                style={{cursor:'pointer', background:'rgba(232,169,169,0.16)', borderColor:'rgba(232,169,169,0.5)', color:'#E8A9A9'}}>
+                style={{cursor:'pointer'}}>
                 ⚠ ADD AI KEY
               </button>
             )}
@@ -8659,7 +8647,11 @@ ${d.text}` : d.text,
           checklist is expanded, full stop. The class still carries the
           mobile geometry (see styles.css) for the collapsed-pill-vs-pill
           case; these inline styles are the shape wherever it renders. */}
-      {!tourOpen && coachMark && !onHome && !(!gsDismissed && !gsCollapsed) && (
+      {/* Not on the view it points at: on a phone "say hi" sat on the message
+          box, next to a button that opened the chat already on screen. A
+          phone has no spare corner on any page but the office floor, so there
+          it hangs only over the floor. */}
+      {!tourOpen && coachMark && !onHome && (desktopMode || (isNarrowViewport ? activeView === 'visual' : activeView !== coachMark.at)) && !(!gsDismissed && !gsCollapsed) && (
         <div className="coach-mark" style={{
           position: 'fixed', bottom: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 45,
           display: 'flex', alignItems: 'center', gap: 10,
@@ -8749,8 +8741,8 @@ ${d.text}` : d.text,
             {
               id: 'palette',
               title: 'Tools & command palette',
-              body: 'Tap 🛠️ for the Tools drawer (Inbox, Memory, Stand-up, Settings…) or the corner button for the command palette — search any action, view, or coworker.',
-              target: '.palette-fab',
+              body: 'Tap 🛠️ Tools for the drawer (Search, Inbox, Memory, Stand-up, Settings…). Search opens the command palette — find any action, view, or coworker.',
+              target: '.mtab-tools',
             },
             {
               id: 'hire',

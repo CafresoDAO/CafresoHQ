@@ -219,6 +219,12 @@ function MobileTabBar({ active, setActive, onOpenSettings, onOpenInbox, onOpenSt
      floor's task rail carries a visible "Board →". Checking that before
      reporting it is what kept a real finding from becoming three. */
   const toolItems = [
+    /* The command palette's phone door. It used to be a floating 🛠️ button
+       (.palette-fab) with the same icon as this tab, parked over the chat
+       composer's avatar and the floor's first desk label. Search is the
+       first thing in the drawer instead, and the floating button is now
+       only drawn on a sideways phone, where it lives inside the tab bar. */
+    { icon: '🔍', label: 'Search',   badge: 0,                  action: () => window.cafresohqPalette && window.cafresohqPalette.open() },
     { icon: '👥', label: 'Team',     badge: 0,                  action: () => setActive('team') },
     { icon: '📬', label: 'Inbox',    badge: inboxCount || 0,   action: onOpenInbox },
     { icon: '📁', label: 'Memory',   badge: 0,                  action: onOpenMemory },
@@ -269,12 +275,13 @@ function MobileTabBar({ active, setActive, onOpenSettings, onOpenInbox, onOpenSt
             key={k}
             className={'mtab' + (active === k ? ' active' : '')}
             onClick={() => setActive(k)}
+            aria-current={active === k ? 'page' : undefined}
           >
             <span className="mtab-ico" aria-hidden="true">{icon}</span>
             <span className="mtab-label">{label}</span>
           </button>
         ))}
-        <button className={'mtab' + (drawerOpen ? ' active' : '')} onClick={() => setDrawerOpen(v => !v)}>
+        <button className={'mtab mtab-tools' + (drawerOpen ? ' active' : '')} onClick={() => setDrawerOpen(v => !v)} aria-expanded={drawerOpen}>
           <span className="mtab-ico" aria-hidden="true">🛠️</span>
           <span className="mtab-label">Tools</span>
         </button>

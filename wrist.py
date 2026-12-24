@@ -17,9 +17,12 @@ Each coworker also has a room number (`unit`) and a `place` in the building,
 and the answer says what the team filed in the Library today.
 """
 
+import re
+
 HOUR = 3600
 DAY = 24 * HOUR
 LINE_MAX = 90
+ASK_MAX = 400
 LOOKS = ('cafresohq', 'rose', 'teal', 'sun', 'leaf', 'sky', 'mint', 'blush', 'lavender', 'marketplace')
 BAD = ('error', 'interrupted', 'out_of_turns')
 WHY_BAD = {
@@ -29,9 +32,33 @@ WHY_BAD = {
 }
 
 
-def _line(text):
+def _line(text, most=LINE_MAX):
     text = ' '.join(str(text or '').split())
-    return text if len(text) <= LINE_MAX else text[:LINE_MAX - 1].rstrip() + '…'
+    return text if len(text) <= most else text[:most - 1].rstrip() + '…'
+
+
+def _plain(text):
+    return re.sub('[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]', lambda m: '\\u%04x' % ord(m.group()), str(text))
+
+
+def _asking(ask):
+    """What a yes would allow. A job on Home names only the file or the command,
+    and "index.html" alone does not say what would happen to it. A command is
+    given in full, or says that it goes on: nobody should say yes to half of one."""
+    tool, said = str(ask.get('tool') or ''), ask.get('summary') or ''
+    if tool == 'run_command':
+        given = ask.get('input')
+        command = str((given.get('command') if isinstance(given, dict) else '') or said).strip()
+        # A new line starts another command, and a character that reorders text
+        # can make one look like another. Both are shown, never swallowed.
+        command = _line(re.sub(r'\s*\n\s*', ' ⏎ ', _plain(command)), 100000)
+        if len(command) > ASK_MAX:
+            return 'Run: ' + command[:ASK_MAX].rstrip() + '… (this command goes on: read all of it on the computer)'
+        return 'Run: ' + command
+    said = _plain(said)
+    if tool in ('write_file', 'edit_file'):
+        return _line('%s %s' % ('Write' if tool == 'write_file' else 'Change', said), ASK_MAX)
+    return _line(said or tool or 'Wants to do something', ASK_MAX)
 
 
 def _secs(t):
@@ -67,7 +94,7 @@ def creature(agent, runs, approvals, now):
         'asks': [{
             'id': str(a.get('id') or ''),
             'tool': str(a.get('tool') or ''),
-            'summary': _line(a.get('summary') or a.get('tool') or 'Wants to do something'),
+            'summary': _asking(a),
         } for a in asks][:5],
     }
     if asks:
