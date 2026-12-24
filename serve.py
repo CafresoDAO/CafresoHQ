@@ -8149,6 +8149,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     _LOG_SECRET_RE = _re.compile(
         r'([?&](?:k|key|token|api_key|nonce)=)[^&\s"]+', _re.IGNORECASE)
 
+    # Off when a person is reading the terminal: the page asks for something every
+    # few seconds, and the office's address scrolled away. Failures still show.
+    log_every_request = True
+
+    def log_request(self, code='-', size='-'):
+        if self.log_every_request or str(getattr(code, 'value', code))[:1] not in ('1', '2', '3'):
+            super().log_request(code, size)
+
     def log_message(self, fmt, *args):
         line = self._LOG_SECRET_RE.sub(r'\1<redacted>', fmt % args)
         sys.stderr.write(f'{self.address_string()} - {line}\n')
@@ -8711,25 +8719,34 @@ if __name__ == '__main__':
             print('  ⚠  ' + _ui_stale_sentence(_stale), flush=True)
         if lan and _bind_host not in ('127.0.0.1', 'localhost', '::1'):
             print(f'  📱 Mobile / LAN  -> {_scheme}://{lan}:{PORT}/hq.html')
+        # A person who started the office in a terminal needs its address, not its
+        # wiring: "DISABLED" on a healthy first run reads as a fault. The wiring
+        # goes to logs and pipes as before, or here with CAFRESOHQ_DETAILS=1.
+        _show_details = (not _is_local_run or not sys.stdout.isatty()
+                         or os.environ.get('CAFRESOHQ_DETAILS') == '1')
+        _detail = print if _show_details else (lambda *_a, **_k: None)
+        Handler.log_every_request = _show_details
+        if not _show_details:
+            print('  Leave this window open while you use it. Ctrl+C stops the office.')
         if _tls_on and _local_deploy:
             if _tls_trusted:
-                print('  ✅ Trusted HTTPS — this HQ can load embedded inside '
-                      'https://hq.cafreso.com')
+                _detail('  ✅ Trusted HTTPS — this HQ can load embedded inside '
+                        'https://hq.cafreso.com')
             else:
-                print('  ⚠  Self-signed HTTPS. For the seamless embed in '
-                      'hq.cafreso.com, install mkcert (https://github.com/FiloSottile/mkcert) '
-                      'and restart — or open https://localhost:%d/hq.html once and '
-                      'trust the cert.' % PORT)
+                _detail('  ⚠  Self-signed HTTPS. For the seamless embed in '
+                        'hq.cafreso.com, install mkcert (https://github.com/FiloSottile/mkcert) '
+                        'and restart — or open https://localhost:%d/hq.html once and '
+                        'trust the cert.' % PORT)
         elif not _tls_on:
-            print('  💡 Set CAFRESOHQ_TLS_CERT + CAFRESOHQ_TLS_KEY (or install mkcert) '
-                  'for HTTPS — enables the hq.cafreso.com embed + iOS service worker')
+            _detail('  💡 Set CAFRESOHQ_TLS_CERT + CAFRESOHQ_TLS_KEY (or install mkcert) '
+                    'for HTTPS — enables the hq.cafreso.com embed + iOS service worker')
         for prefix, (h, p) in ROUTES.items():
-            print(f'  proxy {prefix}* -> {h}:{p}/*')
+            _detail(f'  proxy {prefix}* -> {h}:{p}/*')
         if _cafresohq_allowed_dirs:
-            print(f'  /cafresohq/stream  ELEVATED · tools={",".join(_cafresohq_allowed_tools)}'
-                  f' · dirs={_cafresohq_allowed_dirs}')
+            _detail(f'  /cafresohq/stream  ELEVATED · tools={",".join(_cafresohq_allowed_tools)}'
+                    f' · dirs={_cafresohq_allowed_dirs}')
         else:
-            print('  /cafresohq/stream  DISABLED (set CAFRESOHQ_ALLOWED_DIRS to enable)')
+            _detail('  /cafresohq/stream  DISABLED (set CAFRESOHQ_ALLOWED_DIRS to enable)')
         # #318: the banner used to describe only /cafresohq/stream, so an
         # operator who emptied CAFRESOHQ_ALLOWED_DIRS read "DISABLED" and
         # believed the whole filesystem surface was shut — while the /fs
@@ -8740,19 +8757,19 @@ if __name__ == '__main__':
                   'CAFRESOHQ_ALLOWED_DIRS_UNRESTRICTED is set; any readable '
                   'path on this host is served')
         elif _cafresohq_allowed_dirs:
-            print(f'  /fs/* reads        sandboxed to {_cafresohq_allowed_dirs}')
+            _detail(f'  /fs/* reads        sandboxed to {_cafresohq_allowed_dirs}')
         else:
-            print('  /fs/* reads        DISABLED (CAFRESOHQ_ALLOWED_DIRS is '
-                  'empty — every path is refused)')
+            _detail('  /fs/* reads        DISABLED (CAFRESOHQ_ALLOWED_DIRS is '
+                    'empty — every path is refused)')
         _codex_found = _drivers.get('codex').resolve()
         if _codex_found and _cafresohq_allowed_dirs:
-            print(f'  /codex/stream     CODEX · dirs={_cafresohq_allowed_dirs}')
+            _detail(f'  /codex/stream     CODEX · dirs={_cafresohq_allowed_dirs}')
         else:
-            print('  /codex/stream     DISABLED (codex not found or CAFRESOHQ_ALLOWED_DIRS not set)')
-        print('  /approvals/external  Claude Code PreToolUse hook bridge')
+            _detail('  /codex/stream     DISABLED (codex not found or CAFRESOHQ_ALLOWED_DIRS not set)')
+        _detail('  /approvals/external  Claude Code PreToolUse hook bridge')
         if _os_tools:
-            print('  /os/*              COMPUTER TOOLS · '
-                  + (_os_tools.problem() and f'off: {_os_tools.problem()}' or 'on, in the sandbox'))
+            _detail('  /os/*              COMPUTER TOOLS · '
+                    + (_os_tools.problem() and f'off: {_os_tools.problem()}' or 'on, in the sandbox'))
         # Quitting is not the end of a Home job: its programs are ended here, and
         # the next office picks it up. A signal lands on this thread, inside
         # serve_forever.
