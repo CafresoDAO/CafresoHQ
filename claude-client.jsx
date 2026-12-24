@@ -3110,9 +3110,25 @@ async function computerCall(tool, args, { agent, cwd, signal, meta } = {}) {
     body: JSON.stringify({ tool, args, agent, cwd }),
     signal,
   }));
-  while (j.pending) {
-    j = await read(await fetch(_API_BASE + '/os/result?id=' + encodeURIComponent(j.pending),
-                               { cache: 'no-store', signal }));
+  /* The wait can be long, and the line can drop in the middle of it: the page
+     is being reloaded, or the office restarted. That says nothing about the
+     work, which used to be written down as "That didn't work — Failed to fetch"
+     beside a yes that had made the file. So ask again first. A page on its way
+     out never gets that far, and records nothing. */
+  for (let drops = 0; j.pending;) {
+    const id = j.pending;
+    let r;
+    try {
+      r = await fetch(_API_BASE + '/os/result?id=' + encodeURIComponent(id), { cache: 'no-store', signal });
+    } catch (e) {
+      if ((signal && signal.aborted) || (e && e.name === 'AbortError')) throw e;
+      if (++drops > 5) throw new Error('the office stopped answering while this waited. It may or may not have been done, so look before doing it again');
+      await new Promise(done => setTimeout(done, 1000));
+      continue;
+    }
+    if (drops && !r.ok) throw new Error('the line to the office dropped while this waited. It may or may not have been done, so look before doing it again');
+    j = await read(r);
+    drops = 0;
   }
   if (meta) { meta.failed = !!j.failed; meta.view = j.view || ''; }
   return j.result;

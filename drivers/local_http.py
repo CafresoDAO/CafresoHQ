@@ -19,6 +19,7 @@ import re
 import socket
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error,
@@ -116,6 +117,25 @@ class OpenAICompatDriver(Driver):
     def __init__(self, base_url='', api_key=''):
         self._base_override = (base_url or '').rstrip('/')
         self._key_override = api_key or ''
+
+    REACH_TIMEOUT = 10        # but a computer that is switched off never answers at all
+
+    def _reach(self, base):
+        """For an AI on this computer or the next one: is anything there? A
+        machine that is off gives no refusal, and the long read window above
+        would sit out the system's own two minutes before saying so."""
+        if self.MANIFEST.get('authMode') != 'local-daemon':
+            return      # a cloud service, which may only be reachable through a proxy
+        url = urllib.parse.urlsplit(base)
+        if url.scheme in urllib.request.getproxies() and not urllib.request.proxy_bypass(url.netloc):
+            return
+        try:
+            socket.create_connection((url.hostname, url.port or (443 if url.scheme == 'https' else 80)),
+                                     timeout=self.REACH_TIMEOUT).close()
+        except TimeoutError:
+            raise
+        except OSError:
+            pass        # a refusal is quick, and the request itself hears it too
 
     # ── subclass surface ────────────────────────────────────────────────────
     def base_url(self):
@@ -239,6 +259,7 @@ class OpenAICompatDriver(Driver):
                                      data=json.dumps(body).encode('utf-8'),
                                      method='POST', headers=self._headers())
         try:
+            self._reach(base)
             resp = urllib.request.urlopen(req, timeout=self.CONNECT_TIMEOUT)
         except urllib.error.HTTPError as e:
             # #411: the body goes to the LOG, never to the boss. See the note
@@ -439,6 +460,7 @@ class OpenAICompatDriver(Driver):
             req = urllib.request.Request(base + '/chat/completions', data=json.dumps(body).encode('utf-8'),
                                          method='POST', headers=self._headers())
             try:
+                self._reach(base)
                 return urllib.request.urlopen(req, timeout=self.CONNECT_TIMEOUT)
             except urllib.error.HTTPError as e:
                 try:
