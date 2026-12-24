@@ -273,10 +273,10 @@ P'''
     check('everything is written down', all(w in log for w in ('"automatic"', '"approved"', '"declined"', '"refused"', '"Mika"')))
 
     print('a real office, over HTTP and MCP')
-    offered = len(os_tools.TOOLS) - len(os_tools._NEEDS_DESKTOP)     # no desktop helper here
+    offered = len(os_tools.TOOLS) - len(os_tools._NEEDS_DESKTOP) - 1     # no desktop helper here, and no screen
     with socket.create_server(('127.0.0.1', 0)) as s:
         oport = s.getsockname()[1]
-    env = {**os.environ, 'PORT': str(oport), 'CAFRESOHQ_OS_TOOLS': '1', 'CAFRESOHQ_ALLOWED_DIRS': str(home),
+    env = {**{k: v for k, v in os.environ.items() if k != 'DISPLAY'}, 'PORT': str(oport), 'CAFRESOHQ_OS_TOOLS': '1', 'CAFRESOHQ_ALLOWED_DIRS': str(home),
            'CAFRESOHQ_HQ_STATE_DIR': str(state / 'hq-state'), 'CAFRESOHQ_BIND': '127.0.0.1', 'CAFRESOHQ_ROOT_SOCKET': str(base / 'none.sock'),
            'CAFRESOHQ_AUTO_TLS': '0', 'GAP_CRON': '0', 'NEWS_CRON': '0', 'TOPICS_CRON': '0'}
     logf = open(base / 'office.log', 'w')

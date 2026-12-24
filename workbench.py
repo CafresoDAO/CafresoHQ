@@ -939,6 +939,7 @@ class Bench(object):
         self.new_approval, self.drop_approval = new_approval, drop_approval
         self.cli_tools, self.touch, self.computer = cli_tools, touch, computer
         self.kit, self.kit_for_cli = kit, kit_for_cli       # memory, skills, connectors: coworker_kit.py
+        self.machine = lambda agent='': ''      # what a job is told about the computer; the office sets it
         self._lock = threading.Lock()
         self._live = {}         # id -> {stop, hold, cwd, access, partial, waiting, record, over, driver, handle}
         self.closing = False    # this office is quitting; the next one has the jobs
@@ -1445,6 +1446,8 @@ class Bench(object):
         kit = self._kit_tools(job)
         kit_names = {t['function']['name'] for t in kit}
         tools = tools_for(job['access']) + kit
+        if job['access'] != 'look':
+            system += self.machine()
         native = True
         msgs = [{'role': 'system', 'content': system}] + messages
         record, talk = job['record'], job['record'].talk() if so_far else []
@@ -1543,6 +1546,8 @@ class Bench(object):
             # In Cafreso Linux Codex cannot build its own sandbox. The office's
             # computer tools do its work there, and ask in the approval tray.
             task['computer'] = self.computer(drv.MANIFEST['displayName'], job['cwd'])
+            if task['computer']:
+                task['system'] += '\n' + self.machine(drv.MANIFEST['displayName'])
         if drv.MANIFEST['capabilities'].get('mcp'):
             task['kit'] = self.kit_for_cli(job['agent'], look)
         if so_far:

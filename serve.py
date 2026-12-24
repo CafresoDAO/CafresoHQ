@@ -1653,6 +1653,8 @@ _bench = _workbench.Bench(_runs.store, _drivers.get, _within_allowed_dirs, _work
                           lambda: list(_cafresohq_allowed_tools), _runs_busy,
                           lambda agent, cwd: _computer_for_cli(agent, cwd),
                           kit=_kit, kit_for_cli=lambda agent, look: _kit_for_cli(agent, look))
+_bench.machine = lambda agent='': '' if not _os_tools_live() else \
+    _os_tools.about(agent) if agent else _os_tools.for_jobs()
 
 
 # ---- Ai Cafreso Search — network worker (EXTRACTED) -------------------------
@@ -1782,6 +1784,20 @@ def _computer_for_cli(agent, cwd):
             'args': [os.path.join(os.path.dirname(os.path.abspath(__file__)), 'os_mcp.py')],
             'env': {'CAFRESOHQ_HQ_URL': f'{_OFFICE_SCHEME}://127.0.0.1:{PORT}',
                     'CAFRESOHQ_AGENT': agent, 'CAFRESOHQ_CWD': cwd or ''}}
+
+
+def _computer_guard(agent, computer):
+    """What the office tells a command-line brain about its hands, before the
+    coworker's own brief."""
+    if computer:
+        return (f'You are {agent}, an HQ coworker with computer access. Use the cafreso-computer tools '
+                'for files, commands, programs, packages and settings on this machine. The tools that '
+                'need the person\'s yes ask for it themselves: call them and wait. If the answer is no, '
+                'stop and say so.')
+    return (f'You are {agent}, an elevated HQ agent with computer access. '
+            f'You are restricted to these directories: {", ".join(_cafresohq_allowed_dirs)}. '
+            'When you intend to perform an action with side effects, first emit '
+            '[NEEDS_APPROVAL: <one-line description>] and stop until the boss replies.')
 
 
 # Vault config: env vars at startup, can be re-set at runtime via POST /vault/configure.
@@ -3455,7 +3471,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._approval_list()
         if self.path == '/kit' or self.path.startswith(('/kit?', '/kit/')):
             return self._kit_route('GET')
-        if self.path == '/os/tools':
+        if self.path.split('?', 1)[0] == '/os/tools':
             return self._os_list()
         if self.path.startswith('/os/result'):
             return self._os_result()
@@ -3593,7 +3609,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 html = fh.read()
             html = html.replace('<!--HQ_SCRIPTS-->', self._hq_manifest_tags())
             if _os_tools_live():        # puts Computer on the rail (ui/primitives.jsx)
-                html = html.replace('</head>', '<meta name="cafreso-computer" content="1">\n</head>', 1)
+                ours = 'Cafreso Linux' if os.path.exists('/etc/cafreso-release') else '1'
+                html = html.replace('</head>', f'<meta name="cafreso-computer" content="{ours}">\n</head>', 1)
             # A stale bundle is invisible from the browser and looks exactly
             # like a fix that did not work — the corrected .jsx is even
             # served correctly over HTTP, because nothing loads it. Said
@@ -4814,8 +4831,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     # ---- Computer tools ---------------------------------------------------
     def _os_list(self):
+        """GET /os/tools?agent=: the tools, and in `about` what that coworker
+        should know about the computer it has."""
         why = _os_tools.problem() if _os_tools else 'computer tools are switched off'
+        agent = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get('agent', [''])[0][:60]
         return self._send_json(200, {'enabled': not why, 'reason': why,
+                                     'machine': '' if why else os_tools.machine(),
+                                     'about': '' if why else _os_tools.about(agent),
                                      'tools': [] if why else _os_tools.listing()})
 
     def _os_call(self):
@@ -5845,20 +5867,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # elevated agent must know it runs under HQ's authority and where its
         # boundaries are. Both allowlists come from server-side env, NOT from
         # the request body.
-        guard = (
-            f'You are {agent}, an elevated HQ agent with computer access. '
-            f'You are restricted to these directories: {", ".join(_cafresohq_allowed_dirs)}. '
-            'When you intend to perform an action with side effects, first emit '
-            '[NEEDS_APPROVAL: <one-line description>] and stop until the boss replies.'
-        )
         cwd = self._agent_task_cwd(body)
         computer = _computer_for_cli(agent, cwd)
-        if computer:
-            guard = (
-                f'You are {agent}, an HQ coworker with computer access. Use the cafreso-computer tools '
-                'for files, commands, programs, packages and settings on this machine. The tools that '
-                'need the person\'s yes ask for it themselves: call them and wait. If the answer is no, '
-                'stop and say so.')
+        guard = _computer_guard(agent, computer)
         model = (body.get('model') or '').strip()
 
         # Audit: log every elevated invocation server-side so there's a
@@ -5932,23 +5943,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         agent = (body.get('agentName') or body.get('agent') or 'elevated-agent').strip()[:60]
         system = (body.get('system') or '').strip()
         model = (body.get('model') or '').strip()
-        # Guard-rail note is HOST policy, same wording as /cafresohq/stream.
-        guard = (
-            f'You are {agent}, an elevated HQ agent with computer access. '
-            f'You are restricted to these directories: {", ".join(_cafresohq_allowed_dirs)}. '
-            'When you intend to perform an action with side effects, first emit '
-            '[NEEDS_APPROVAL: <one-line description>] and stop until the boss replies.'
-        )
+        # The same hands and the same HOST policy as /cafresohq/stream. In Cafreso
+        # Linux Codex cannot build its own sandbox, so without the computer tools
+        # a hired Codex could do nothing there.
+        cwd = self._agent_task_cwd(body)
+        computer = _computer_for_cli(agent, cwd)
+        guard = _computer_guard(agent, computer)
 
         sys.stderr.write(f'[codex] stream: agent={agent} model={model or "(default)"} '
                          f'dirs={_cafresohq_allowed_dirs}\n')
 
-        cwd = self._agent_task_cwd(body)
         task = {
             'messages':  body.get('messages') or [],
             'system':    guard + ('\n\n' + system if system else ''),
             'model':     model,
             'cwd':       cwd,
+            'computer':  computer,
             # Extra roots beyond the -C dir (old behavior: dirs[1:]).
             'addDirs':   list(_cafresohq_allowed_dirs[1:]),
             'agentName': agent,
