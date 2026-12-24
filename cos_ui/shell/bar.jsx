@@ -50,7 +50,7 @@ const score = (c, words, q) => {
   return title.includes(q) ? 2 : 1;
 };
 
-export function CommandBar({ os, wm, onClose, startText = '', onTray }) {
+export function CommandBar({ os, wm, onClose, startText = '', onTray, onKeys }) {
   const [q, setQ] = useState(startText);
   const [at, setAt] = useState(0);
   const [stage, setStage] = useState('find');           // find | give
@@ -89,9 +89,10 @@ export function CommandBar({ os, wm, onClose, startText = '', onTray }) {
     const dark = document.documentElement.dataset.theme === 'dark';
     out.push({ id: 'theme', title: dark ? 'Turn the lights on' : 'Turn the lights down', hint: 'Look', iconEl: <SunIcon />, words: 'dark light theme night', run: () => os.setTheme(dark ? 'light' : 'dark') });
     if (os.theme !== 'auto') out.push({ id: 'theme:auto', title: 'Let the lights follow this computer', hint: 'Look', iconEl: <SunIcon />, quiet: true, words: 'dark light theme auto', run: () => os.setTheme('auto') });
+    if (!os.phone && onKeys) out.push({ id: 'keys', title: 'Show the keyboard shortcuts', hint: 'Help', quiet: true, words: 'keys help how windows snap', run: onKeys });
     out.push({ id: 'tray', title: 'Open notifications', hint: 'Office', quiet: true, words: 'history happened bell', run: onTray });
     return out;
-  }, [os, wm, onTray]);
+  }, [os, wm, onTray, onKeys]);
 
   const text = q.trim();
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);

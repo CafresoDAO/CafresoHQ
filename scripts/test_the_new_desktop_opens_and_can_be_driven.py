@@ -19,6 +19,9 @@ then walks three pages with Playwright:
       before anything is sent, and Enter sends what was chosen
   the clickable preview at /cos.html?demo
     · a door card answered Yes disappears, everywhere at once
+    · notifications are offered only after the first card, and asked of the
+      browser only when the person presses Tell me (the browser's own pop-up
+      cannot be seen from a test, so a recorder stands in for it)
     · the command bar turns the lights down, and the page really is dark
     · at phone width there is a tab bar of five apps and More, one app at a
       time, and every tab is big enough for a thumb
@@ -67,6 +70,14 @@ const watch = (p, into) => {
   p.on('console', m => { if (m.type() === 'error') into.push(m.text()); });
   p.on('pageerror', e => into.push('page: ' + e.message));
 };
+/* The browser's own notifications cannot be seen from a test, so the page gets
+   a recorder in their place: what was asked for, and what would have popped up. */
+const recorder = (permission, hidden) => `
+  window.__asked = 0; window.__raised = [];
+  window.Notification = class { constructor(title, o) { window.__raised.push([title, o && o.body]); } close() {}
+    static get permission() { return window.__perm; } static requestPermission() { window.__asked++; window.__perm = 'granted'; return Promise.resolve('granted'); } };
+  window.__perm = '${permission}';
+  if (${hidden}) Object.defineProperty(document, 'hidden', { get: () => true });`;
 (async () => {
   const b = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
 
@@ -77,6 +88,7 @@ const watch = (p, into) => {
     const p = await c.newPage();
     p.setDefaultTimeout(15000);
     watch(p, errors);
+    await p.addInitScript(recorder('default', false));
     await p.goto(base + '/os');
     await p.waitForSelector('.sh-dock');
     await p.waitForSelector('.home-ask textarea');
@@ -87,6 +99,8 @@ const watch = (p, into) => {
     r.how = await p.locator('.home-how li').allInnerTexts();
     r.calm = await p.locator('.home-calm').first().innerText();
     r.dockApps = await p.locator('.sh-dock [data-app]').count();
+    r.offer = await p.locator('.home :text("Want to be told")').count();
+    r.asked = await p.evaluate(() => window.__asked);
 
     await p.click('.sh-dock [data-app=rooms]');
     await p.click('.sh-dock [data-app=work]');
@@ -189,6 +203,7 @@ const watch = (p, into) => {
     const p = await c.newPage();
     p.setDefaultTimeout(15000);
     watch(p, errors);
+    await p.addInitScript(recorder('granted', true));
     const job = { id: 'job_1', title: 'New pricing page', coworker: 'Mara', brain: 'Claude Code', state: 'working', room: 'room_aaaaaaaaaaaa', started: Date.now() / 1000 - 300, ended: 0, cost: { amount: 0.4, currency: 'USD' }, steps: 12, needs: '' };
     await p.route('**/cos/about', async route => {
       const j = await (await route.fetch()).json();
@@ -215,6 +230,7 @@ const watch = (p, into) => {
     await p.waitForSelector('.sh-toast.asks');
     w.doorNote = await p.locator('.sh-toast.asks').innerText();
     w.doorNotes = await p.locator('.sh-toast.asks').count();
+    w.raised = await p.evaluate(() => window.__raised);
     w.crewAsks = await p.locator('.sh-crew-one').evaluateAll(els => els.map(e => e.getAttribute('aria-label')));
     await p.click('.sh-toast.asks .sh-toast-body');
     await p.waitForSelector('.sh-tray .sh-door');
@@ -263,9 +279,15 @@ const watch = (p, into) => {
     watch(p, errors);
     const asked = [];
     p.on('request', q => { const u = new URL(q.url()); if (u.pathname.startsWith('/cos/') || u.pathname.startsWith('/approvals')) asked.push(u.pathname); });
+    await p.addInitScript(recorder('default', false));
     await p.goto(base + '/cos.html?demo');
     await p.waitForSelector('.home .sh-door');
     await p.waitForTimeout(600);
+    d.offer = await p.locator('.home :text("Want to be told")').count();
+    d.askedBefore = await p.evaluate(() => window.__asked);
+    await p.click('.home button:has-text("Tell me")');
+    await p.waitForFunction(() => !document.querySelector('.home .c-banner.info'));
+    d.askedAfter = await p.evaluate(() => window.__asked);
     d.preview = await p.locator('.sh-top :text("Preview")').count();
     d.doors = await p.locator('.home .sh-door').count();
     d.bell = await p.locator('.sh-bell b').innerText();
@@ -406,6 +428,7 @@ def main():
     how = ' '.join(r.get('how') or [])
     check('rooms and doors are explained in three short steps', len(r.get('how') or []) == 3 and 'room' in how and 'door' in how and 'your yes' in how, r.get('how'))
     check('with nothing waiting, Home says so calmly', 'Nothing is waiting' in (r.get('calm') or ''), r.get('calm'))
+    check('with no card yet, nobody is asked about notifications', r.get('offer') == 0 and r.get('asked') == 0, (r.get('offer'), r.get('asked')))
     check('the dock holds the apps', (r.get('dockApps') or 0) >= 8, r.get('dockApps'))
     check('apps open as windows, the newest in front', r.get('windows') == 2 and r.get('front') == 'work' and r.get('address') == '#work', (r.get('windows'), r.get('front'), r.get('address')))
     check('a window drags by its title bar and keeps its size', r.get('dragged') == [120, 60, 0], r.get('dragged'))
@@ -426,6 +449,7 @@ def main():
     check('the dock shows who is working', any('Mara is working on New pricing page' in (x or '') for x in w.get('crew') or []), w.get('crew'))
     check('the top bar counts them and says what was spent today', '1 working' in (w.get('status') or '') and '$0.40 today' in (w.get('status') or ''), w.get('status'))
     check('a card that arrives while you watch raises one note that names who asks', w.get('doorNotes') == 1 and 'Mara needs your yes' in (w.get('doorNote') or '') and 'Keep 3 changed files' in (w.get('doorNote') or ''), w.get('doorNote'))
+    check('with the page in the background and the person\'s leave, it is raised as a notification once', w.get('raised') == [['Mara needs your yes', 'Keep 3 changed files in Website']], w.get('raised'))
     check('the dock shows who is asking', any('Mara needs your yes: Keep 3 changed files' in (x or '') for x in w.get('crewAsks') or []), w.get('crewAsks'))
     check('the top bar says someone needs you', 'needs you' in (w.get('needs') or ''), w.get('needs'))
     check('Yes sends the person\'s own answer for exactly that card', w.get('answered') == {'id': 'ce_77', 'decision': 'allow'}, w.get('answered'))
@@ -442,6 +466,7 @@ def main():
     check('nothing in the console', d.get('errors') == [], d.get('errors'))
     check('it is marked Preview, and nothing leaves the page', d.get('preview') == 1 and d.get('leftThePage') == [], d.get('leftThePage'))
     check('door cards wait on Home, counted on the bell and in the tab title', (d.get('doors') or 0) >= 1 and d.get('bell') == str(d.get('doors')) and d.get('title') == '(%s) CafresoHQ' % d.get('doors'), (d.get('doors'), d.get('bell'), d.get('title')))
+    check('after the first card the person is offered notifications, and the browser is asked only when they press Tell me', d.get('offer') == 1 and d.get('askedBefore') == 0 and d.get('askedAfter') == 1, (d.get('offer'), d.get('askedBefore'), d.get('askedAfter')))
     check('a door card answered Yes disappears', d.get('doorsAfter') == (d.get('doors') or 0) - 1 and d.get('goneFromHome'), (d.get('doors'), d.get('doorsAfter')))
     check('it is gone from the bell and the notification centre too, and the yes is written down', d.get('bellAfter') == str(d.get('doorsAfter')) and d.get('trayDoors') == d.get('doorsAfter') and d.get('said'), (d.get('bellAfter'), d.get('trayDoors'), d.get('said')))
     check('the command bar finds "lights down" and runs it', d.get('themeBefore') == 'light' and 'Turn the lights down' in (d.get('found') or '') and d.get('theme') == 'dark', (d.get('themeBefore'), d.get('found'), d.get('theme')))

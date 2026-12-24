@@ -12,6 +12,12 @@ const FROM_EVENT = {
 const BUSY = { working: 0, asks: 0, waiting: 1, paused: 1 };
 const isMoney = (m) => m && typeof m.amount === 'number';
 
+/* Jobs that wait on the person without a door card of their own. */
+export function jobsThatAsk(work, doors) {
+  const carded = new Set(doors.map(d => d.job).filter(Boolean));
+  return ((work && work.jobs) || []).filter(j => j.state === 'asks' && !carded.has(j.id));
+}
+
 /* Everyone the office knows about, busiest first:
    [{ name, role, state, job, title, brain, room }] */
 export function peopleOf(work, events, doors) {
@@ -68,14 +74,13 @@ export function useOffice({ events, doors, about }) {
 
   return useMemo(() => {
     const people = peopleOf(work, events, doors);
-    const asking = new Set(doors.map(d => d.job).filter(Boolean));
     const jobs = (work && work.jobs) || [];
     const limits = (trust && trust.limits) || (work && work.limits) || null;
     return {
       work, people,
       working: work ? jobs.filter(j => j.state === 'working').length : people.filter(p => p.state === 'working').length,
       waiting: work ? ((work.waiting || []).length || jobs.filter(j => j.state === 'waiting').length) : 0,
-      needs: doors.length + jobs.filter(j => j.state === 'asks' && !asking.has(j.id)).length,
+      needs: doors.length + jobsThatAsk(work, doors).length,
       spent: limits && isMoney(limits.spent_today) ? limits.spent_today : null,
       dayLimit: limits && isMoney(limits.day) && limits.day.amount > 0 ? limits.day : null,
     };

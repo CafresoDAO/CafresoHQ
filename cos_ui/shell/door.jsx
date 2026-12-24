@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { Button, Avatar, Pill, Row, Grow, Hint, ago, money } from '../design/ui.jsx';
 import { DoorKindIcon } from './icons.jsx';
+import { appById } from '../kernel/apps.js';
+import { jobsThatAsk } from './office.js';
 
 /* kind -> [what it is called, what a yes does, what the yes button says] */
 export const DOOR_WORDS = {
@@ -40,5 +42,26 @@ export function DoorCard({ door, os }) {
         <Button small kind="primary" disabled={!!busy} onClick={() => go(true)}>{busy === 'yes' ? 'Saying yes…' : yes}</Button>
       </Row>
     </article>
+  );
+}
+
+/* Everything that waits for the person: the door cards, then any job that
+   says it needs them and has no card of its own. Null when nothing waits. */
+export function NeedsYou({ os }) {
+  const jobs = jobsThatAsk(os.work, os.doors);
+  if (!os.doors.length && !jobs.length) return null;
+  return (
+    <div className="sh-needs">
+      {os.doors.map(d => <DoorCard key={d.id} door={d} os={os} />)}
+      {jobs.map(j => (
+        <article key={j.id} className="sh-door slim" aria-label={(j.coworker || 'A coworker') + ' needs you'}>
+          <Row gap={2}>
+            <Avatar name={j.coworker || '?'} size={28} />
+            <Grow><strong>{j.coworker || 'A coworker'}</strong> <span className="c-hint">needs you</span><div className="sh-door-job">{j.needs || j.title}</div></Grow>
+            {appById('work') ? <Button small kind="primary" onClick={() => os.open('work', j.id)}>Open it</Button> : null}
+          </Row>
+        </article>
+      ))}
+    </div>
   );
 }

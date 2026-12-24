@@ -5,7 +5,7 @@ import { useRef, useState } from 'react';
 import { registerApp, dockApps, appById } from '../kernel/apps.js';
 import { useLoad } from '../kernel/os.jsx';
 import { Card, Button, Stack, Row, Grow, Label, Hint, Avatar, StatePill, Pill, Banner, ago } from '../design/ui.jsx';
-import { DoorCard, GiveOptions, AlertOffer, sayState } from '../shell/shell.jsx';
+import { NeedsYou, GiveOptions, AlertOffer, sayState } from '../shell/shell.jsx';
 import { stored, store } from '../shell/store.js';
 import { TalkIcon, RoomIcon, DoorIcon, SendIcon, CloseIcon } from '../shell/icons.jsx';
 import './home.css';
@@ -31,9 +31,10 @@ function Home({ os }) {
   const noAI = !!brains.data && Array.isArray(brains.data.brains) && brains.data.brains.length === 0;
   const can = os.has('runtime');
   const cards = dockApps().filter(a => a.summary);
+  const needs = os.doors.length + jobs.filter(j => j.state === 'asks' && !os.doors.some(d => d.job === j.id)).length;
 
   const say = fresh ? 'Your office is ready. Say what should get done, and a coworker takes it from there.'
-    : [working ? count(working, 'coworker is working', 'coworkers are working') : '', os.doors.length ? count(os.doors.length, 'thing waits for your yes', 'things wait for your yes') : '']
+    : [working ? count(working, 'coworker is working', 'coworkers are working') : '', needs ? count(needs, 'thing waits for your yes', 'things wait for your yes') : '']
       .filter(Boolean).join(', and ').replace(/^(.)/, c => c.toUpperCase()).replace(/(.)$/, '$1.') || 'All quiet. Say what should get done.';
 
   const send = async () => {
@@ -87,10 +88,10 @@ function Home({ os }) {
         <div className="home-cols">
           <Stack gap={5} className="home-main">
             <section>
-              <Row gap={2} className="home-head"><Label>Needs your yes</Label>{os.doors.length ? <Pill tone="asks">{os.doors.length}</Pill> : null}</Row>
+              <Row gap={2} className="home-head"><Label>Needs your yes</Label>{needs ? <Pill tone="asks">{needs}</Pill> : null}</Row>
               <AlertOffer os={os} />
-              {os.doors.length
-                ? <Stack gap={3}>{os.doors.map(d => <DoorCard key={d.id} door={d} os={os} />)}</Stack>
+              {needs
+                ? <NeedsYou os={os} />
                 : <div className="home-calm"><DoorIcon size={18} /> Nothing is waiting. When a coworker wants to let something out of its room, the card shows up here.</div>}
             </section>
             <section>

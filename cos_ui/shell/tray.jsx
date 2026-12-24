@@ -5,7 +5,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Avatar, Row, Grow, Hint, Label, Banner, clock } from '../design/ui.jsx';
 import { appById } from '../kernel/apps.js';
-import { DoorCard } from './door.jsx';
+import { NeedsYou } from './door.jsx';
+import { jobsThatAsk } from './office.js';
 import { stored, store } from './store.js';
 import { CloseIcon } from './icons.jsx';
 
@@ -108,8 +109,8 @@ export function Tray({ os, notes, onClose }) {
       <div className="sh-tray-body">
         <AlertOffer os={os} />
         <Label>Needs you</Label>
-        {os.doors.length
-          ? os.doors.map(d => <DoorCard key={d.id} door={d} os={os} />)
+        {os.doors.length || jobsThatAsk(os.work, os.doors).length
+          ? <NeedsYou os={os} />
           : <div className="sh-calm">Nothing is waiting for your yes.</div>}
         {days.length ? days.map(d => (
           <div key={d.day} className="sh-day">

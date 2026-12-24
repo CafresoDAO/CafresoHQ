@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { OSContext, useMedia, api } from '../kernel/os.jsx';
 import { appById, onAppsChanged } from '../kernel/apps.js';
-import { Pill, money } from '../design/ui.jsx';
+import { Pill, Sheet, Button, money } from '../design/ui.jsx';
 import { stored, store } from './store.js';
 import { useWindows, Desk } from './windows.jsx';
 import { useOffice } from './office.js';
@@ -15,7 +15,7 @@ import { Tray, Toasts, useToasts, useAlerts, placeOf } from './tray.jsx';
 import { BellIcon, SearchIcon, TileIcon, SunIcon, MoonIcon, AutoIcon, Mark } from './icons.jsx';
 import './shell.css';
 
-export { DoorCard, DOOR_WORDS } from './door.jsx';
+export { DoorCard, DOOR_WORDS, NeedsYou } from './door.jsx';
 export { GiveOptions } from './bar.jsx';
 export { AlertOffer } from './tray.jsx';
 export { sayState } from './dock.jsx';
@@ -75,7 +75,7 @@ export function Shell() {
     return () => { gone = true; clearTimeout(again); stop(); };
   }, [loadDoors, pushToast, alerts.tell]);
   useEffect(() => { if (doors.length) alerts.seen(); }, [doors.length, alerts.seen]);
-  useEffect(() => { document.title = (doors.length ? '(' + doors.length + ') ' : '') + 'CafresoHQ'; }, [doors.length]);
+  
 
   const open = useCallback((id, params = '') => { if (appById(id)) { wm.open(id, params); setSheet(null); } }, [wm.open]);
   const close = wm.close;
@@ -109,6 +109,7 @@ export function Shell() {
   }, [sheet]);
 
   const office = useOffice({ events, doors, about });
+  useEffect(() => { document.title = (office.needs ? '(' + office.needs + ') ' : '') + 'CafresoHQ'; }, [office.needs]);
   const os = useMemo(() => ({
     open, close, notify, events, doors, answer, about, phone, theme, setTheme, demo: api.DEMO,
     has: (piece) => (about.pieces || []).includes(piece),
@@ -168,8 +169,8 @@ export function Shell() {
           {!phone && wm.wins.length > 1 ? <button className="sh-tool" onClick={() => tile()} aria-label="Tile the open windows side by side" data-tip="Tile windows"><TileIcon /></button> : null}
           {!phone ? <ThemeButton theme={theme} setTheme={setTheme} /> : null}
           <button className="sh-tool sh-bell" onClick={() => setSheet(s => (s === 'tray' ? null : 'tray'))} aria-expanded={sheet === 'tray'}
-                  aria-label={doors.length ? doors.length + ' waiting for your yes. Open notifications' : 'Notifications'} data-tip="Notifications">
-            <BellIcon />{doors.length ? <b>{doors.length}</b> : null}
+                  aria-label={office.needs ? office.needs + ' waiting for you. Open notifications' : 'Notifications'} data-tip="Notifications">
+            <BellIcon />{office.needs ? <b>{office.needs}</b> : null}
           </button>
           {!phone ? <Clock /> : null}
           </div>
@@ -181,7 +182,8 @@ export function Shell() {
         {sheet === 'tray' ? <Tray os={os} notes={notes} onClose={() => setSheet(null)} /> : null}
         {sheet === 'launcher' ? <Launcher os={os} wm={wm} onClose={() => setSheet(null)} /> : null}
         {sheet === 'more' ? <MoreSheet os={os} onClose={() => setSheet(null)} onBar={() => openBar()} /> : null}
-        {sheet === 'bar' ? <CommandBar os={os} wm={wm} startText={barText} onClose={() => setSheet(null)} onTray={openTray} /> : null}
+        {sheet === 'bar' ? <CommandBar os={os} wm={wm} startText={barText} onClose={() => setSheet(s => (s === 'bar' ? null : s))} onTray={openTray} onKeys={() => setSheet('keys')} /> : null}
+        {sheet === 'keys' ? <Keys onClose={() => setSheet(null)} /> : null}
         {switching !== null ? <Switcher wm={wm} at={switching} /> : null}
         <Toasts toasts={toasts} drop={dropToast} onMore={openTray} onOpen={(t) => (t.tray ? openTray() : t.app ? open(t.app, t.place) : null)} />
       </div>
@@ -202,6 +204,26 @@ function Status({ os, office, reached, broken, phone }) {
   if (!phone && broken.length) chips.push(<span key="b" className="sh-chip stopped" role="status" title="Close CafresoHQ and open it again to try once more.">{broken.map(b => PIECE_WORDS[b] || 'A part').join(', ')} did not start</span>);
   if (!chips.length && !phone && reached) chips.push(<span key="q" className="sh-chip quiet">All quiet</span>);
   return <div className="sh-status">{chips}</div>;
+}
+
+const KEYS = [
+  [[MAC ? '⌘' : 'Ctrl', 'K'], 'Ask for anything: give a job to a coworker, open an app, run a command'],
+  [['Ctrl', '`'], 'Go to the window behind. Keep Ctrl down and press ` again to go further'],
+  [['Ctrl', 'Alt', '←'], 'Put this window on the left half'],
+  [['Ctrl', 'Alt', '→'], 'Put this window on the right half'],
+  [['Ctrl', 'Alt', '↑'], 'Fill the desk with this window'],
+  [['Ctrl', 'Alt', '↓'], 'Make it smaller again, or put it away in the dock'],
+  [['Esc'], 'Close whatever is on top'],
+];
+function Keys({ onClose }) {
+  return (
+    <Sheet title="Keyboard" onClose={onClose} actions={<Button kind="primary" onClick={onClose}>Done</Button>}>
+      <div className="sh-keys">
+        {KEYS.map(([keys, what]) => <div key={what}><span>{keys.map(k => <kbd key={k}>{k}</kbd>)}</span><p>{what}</p></div>)}
+        <p className="c-hint">With the mouse: drag a window by its title bar, push it against an edge or a corner to snap it there, and double-click the bar to fill the desk.</p>
+      </div>
+    </Sheet>
+  );
 }
 
 const THEME_NEXT = { light: 'dark', dark: 'auto', auto: 'light' };
