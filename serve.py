@@ -12,6 +12,7 @@ Vault proxy:  /vault/*              read/write Markdown notes under a configured
 root directory. Root set via CAFRESOHQ_VAULT env or POST /vault/configure.
 """
 import base64
+import gzip
 import hashlib
 import http.client
 import http.server
@@ -2061,15 +2062,21 @@ def _fold_accents(s: str):
     character and drop the combining marks (category Mn); the map is what
     lets the snippet come from the ORIGINAL text, accents intact, instead
     of showing the reader a folded copy of their own note."""
-    out, idx = [], []
-    for i, c in enumerate(s):
+    if s.isascii():                     # most notes, and nothing to fold
+        return s.lower(), range(len(s))
+    # A note uses few distinct characters, so fold each one once. A few
+    # lowerings expand (e.g. 'İ'), hence a string per character.
+    table = {}
+    for c in set(s):
+        table[c] = ''
         for ch in unicodedata.normalize('NFD', c):
             if unicodedata.category(ch) == 'Mn':
                 continue
-            for lc in ch.lower():       # a few lowerings expand (e.g. 'İ')
-                out.append(lc)
-                idx.append(i)
-    return ''.join(out), idx
+            table[c] += ch.lower()
+    folded = s.translate({ord(c): f for c, f in table.items()})
+    if all(len(f) == 1 for f in table.values()):
+        return folded, range(len(s))
+    return folded, [i for i, c in enumerate(s) for _ in table[c]]
 
 
 def _vault_search_hit(rel: str, text: str, ql: str, query: str):
@@ -3086,6 +3093,20 @@ def _page_fetch_cause(exc) -> str:
     return 'the office could not reach it'
 
 
+# The page's own files (Handler._send_static).
+_HASHED_NAME = re.compile(r'-[0-9a-f]{10}\.(js|css)$')     # build_ui_bundle.mjs, writeHashed
+_STATIC_TEXT = ('text/', 'application/javascript', 'application/json', 'application/manifest', 'image/svg')
+_PACKED = {}         # content hash -> gzipped bytes
+
+
+def _packed(digest, data):
+    if digest not in _PACKED:
+        if len(_PACKED) > 40:      # a few builds' worth; only --watch gets here
+            _PACKED.clear()
+        _PACKED[digest] = gzip.compress(data, 6, mtime=0)
+    return _PACKED[digest]
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     # HTTP/1.0 + Connection: close gives us read-until-close streaming,
     # which is exactly what SSE needs without fighting chunked encoding.
@@ -3096,12 +3117,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     # /terminal/pty upgrade handler.
     _WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
+    _keep = ''       # this answer's Cache-Control, when it may be kept
+
     def end_headers(self):
-        # Disable caching for local-dev iteration so HTML/JSX edits land on
-        # next reload without browser caching tripping us up.
-        self.send_header('Cache-Control', 'no-store, must-revalidate')
-        self.send_header('Pragma', 'no-cache')
-        self.send_header('Expires', '0')
+        # Nothing is kept by the browser unless _send_static said so: answers
+        # here are the office's current state, and the page itself names the
+        # build to load.
+        if self._keep:
+            self.send_header('Cache-Control', self._keep)
+        else:
+            self.send_header('Cache-Control', 'no-store, must-revalidate')
+            self.send_header('Pragma', 'no-cache')
+            self.send_header('Expires', '0')
         # CORS — only ALLOWLISTED app origins (the SvelteKit frontend + canister
         # UI shell, see _app_origins) get credentialed cross-origin access. Any
         # other origin gets a credential-less '*' (a browser cannot send cookies
@@ -3144,7 +3171,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                          'Content-Type, Authorization, X-User-Principal, X-Hq-Principal, X-API-Key, '
                          'anthropic-version, x-api-key, X-Vault-Format, X-Brave-Key')
         self.send_header('Access-Control-Max-Age', '86400')
-        self.send_header('Vary', 'Origin')
+        self.send_header('Vary', 'Origin, Accept-Encoding' if self._keep else 'Origin')
         super().end_headers()
 
     def _route(self):
@@ -3403,7 +3430,48 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # private key + vault under hq-state/ and the .py source. Gate it.
         if not self._static_path_allowed(_p0):
             return self.send_error(404, 'Not found')
+        full = self.translate_path(self.path)
+        if os.path.isfile(full) and not _p0.endswith('/'):
+            return self._send_static(full, self.guess_type(full))
         return super().do_GET()
+
+    def _send_static(self, full, ctype, forever=False):
+        """A file of the page itself, compressed, and kept by the browser.
+
+        `forever` is for names that carry their content's hash. Every other
+        file is asked about again on each load and answered with a bodyless 304
+        while it is the same. "The same" is judged by content, not by date: an
+        update can bring a file with an older date than the one it replaces."""
+        try:
+            with open(full, 'rb') as fh:
+                data = fh.read()
+        except OSError:
+            return self.send_error(404)
+        digest = hashlib.sha256(data).hexdigest()[:32]
+        etag = 'W/"%s"' % digest
+        keep = 'public, max-age=31536000, immutable' if forever else 'no-cache'
+        if etag in [t.strip() for t in self.headers.get('If-None-Match', '').split(',')]:
+            self.send_response(304)
+            self.send_header('ETag', etag)
+            self._keep = keep
+            self.end_headers()
+            return
+        takes = [t.strip().lower() for t in self.headers.get('Accept-Encoding', '').split(',')]
+        packed = len(data) > 1400 and 'gzip' in takes and ctype.startswith(_STATIC_TEXT)
+        if packed:
+            data = _packed(digest, data)
+        self.send_response(200)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('ETag', etag)
+        if packed:
+            self.send_header('Content-Encoding', 'gzip')
+        self._keep = keep
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except Exception:
+            pass
 
     # Static assets that legitimately live at the web root; everything else
     # under cwd (state dir, TLS key, vault, source) is off-limits to the
@@ -3457,7 +3525,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     # STALENESS. hq.html loads dist-ui/, built by scripts/build_ui_bundle.mjs,
     # and this server never rebuilds it. So editing a .jsx and reloading the
     # page exercises the LAST build, silently: the corrected file is served
-    # correctly over HTTP with Cache-Control: no-store, and nothing loads it.
+    # correctly over HTTP, never from the browser's cache, and nothing loads it.
     # Measured 2026-08-14 — a fix verified in the browser reported the old
     # behaviour for eight tool calls before anyone thought to check the
     # manifest's mtime.
@@ -3561,16 +3629,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         ctype = ('application/javascript' if full.endswith('.js')
                  else 'text/css' if full.endswith('.css')
                  else 'application/octet-stream')
-        with open(full, 'rb') as fh:
-            data = fh.read()
-        self.send_response(200)
-        self.send_header('Content-Type', ctype + '; charset=utf-8')
-        self.send_header('Content-Length', str(len(data)))
-        self.end_headers()
-        try:
-            self.wfile.write(data)
-        except Exception:
-            pass
+        self._send_static(full, ctype + '; charset=utf-8', forever=bool(_HASHED_NAME.search(rel)))
 
     # --- Public shareable graphs (Phase 2) ------------------------------------
     # Publish exports a laid-out snapshot (positions + community + betweenness) and
@@ -3584,30 +3643,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return d
 
     def _serve_cwd_file(self, name, ctype):
-        try:
-            with open(os.path.join(os.getcwd(), name), 'rb') as fh:
-                data = fh.read()
-        except Exception:
-            return self.send_error(404)
-        self.send_response(200)
-        self.send_header('Content-Type', ctype)
-        self.send_header('Content-Length', str(len(data)))
-        self.end_headers()
-        try: self.wfile.write(data)
-        except Exception: pass
+        self._send_static(os.path.join(os.getcwd(), name), ctype)
 
     def _serve_dist_file(self, name, ctype):
-        full = os.path.normpath(os.path.join(os.getcwd(), 'dist-ui', name))
-        if not os.path.isfile(full):
-            return self.send_error(404)
-        with open(full, 'rb') as fh:
-            data = fh.read()
-        self.send_response(200)
-        self.send_header('Content-Type', ctype)
-        self.send_header('Content-Length', str(len(data)))
-        self.end_headers()
-        try: self.wfile.write(data)
-        except Exception: pass
+        self._send_static(os.path.normpath(os.path.join(os.getcwd(), 'dist-ui', name)), ctype)
 
     def _graph_snapshot(self, slug):
         import re as _re
