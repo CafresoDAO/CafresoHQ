@@ -781,8 +781,8 @@ function App() {
       setFirstRunQuiet(true);
       setTimeout(() => {
         /* Faster than us: the boss already opened the hire sheet from an
-           empty desk. Leave the board they asked for alone. */
-        if (cancelled || hireOpenRef.current || firstRunAgentsRef.current.length > 0) { setFirstRunQuiet(false); return; }
+           empty desk, and may have closed it. Leave them to it. */
+        if (cancelled || hireSeenRef.current || firstRunAgentsRef.current.length > 0) { setFirstRunQuiet(false); return; }
         setHireWelcome(true); setHireOpen(true);
       }, 1600);
     /* The wait is for the roster to be read at start-up. Someone who came
@@ -879,7 +879,9 @@ function App() {
     return () => ch.close();
   }, []);
   const [hireOpen, setHireOpen] = useStateA(false);
-  const hireOpenRef = useRefA(false); hireOpenRef.current = hireOpen;
+  /* They have been in the hire sheet: a welcome that comes late (a slow start)
+     must not open over them, nor pop up again just after they closed it. */
+  const hireSeenRef = useRefA(false); if (hireOpen) hireSeenRef.current = true;
   /* The coworker being offered a first assignment (null = sheet closed).
      Set by onHire on a genuinely first hire — see OFFICE_AS_INTERFACE §3.4. */
   const [starterFor, setStarterFor] = useStateA(null);
