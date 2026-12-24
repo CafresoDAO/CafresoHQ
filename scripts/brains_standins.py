@@ -23,8 +23,12 @@ import http.server
 import json
 import os
 import socket
+import subprocess
+import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 
 
 class StandIn(object):
@@ -203,3 +207,66 @@ def clean_env(**extra):
     env['NO_PROXY'] = env['no_proxy'] = '127.0.0.1,localhost'
     env.update({k: str(v) for k, v in extra.items()})
     return env
+
+
+# A real office: serve.py from `root`, with its own home, keys and state under `tmp`.
+class Office(object):
+    def __init__(self, root, tmp, **env):
+        self.root, self.tmp, self.port = root, tmp, free_port()
+        self.base = 'http://127.0.0.1:%d' % self.port
+        self.env = clean_env(HOME=tmp / 'home', HERMES_HOME=tmp / 'hermes', CAFRESOHQ_HQ_STATE_DIR=tmp / 'state',
+                             PORT=self.port, **env)
+        self.log = open(str(tmp / 'office.log'), 'ab')
+        self.proc = None
+
+    def start(self):
+        (self.tmp / 'home').mkdir(exist_ok=True)
+        self.proc = subprocess.Popen([sys.executable, 'serve.py'], cwd=str(self.root), env=self.env, stdout=self.log, stderr=self.log)
+        for _ in range(100):
+            try:
+                self.get('/cos/about')
+                return self
+            except Exception:
+                time.sleep(0.2)
+        raise RuntimeError('the office did not start: ' + (self.tmp / 'office.log').read_text()[-1500:])
+
+    def stop(self):
+        if self.proc is not None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+            self.proc = None
+
+    def call(self, method, path, body=None, timeout=120):
+        req = urllib.request.Request(self.base + path, method=method, headers={'content-type': 'application/json'},
+                                     data=json.dumps(body).encode() if body is not None else None)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(req, timeout=timeout) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b'{}')
+
+    def get(self, path):
+        return self.call('GET', path)[1]
+
+    def post(self, path, body=None):
+        return self.call('POST', path, body or {})[1]
+
+    def brain(self, bid):
+        d = self.get('/cos/brains')
+        return next(b for b in d['brains'] + d['more'] if b['id'] == bid)
+
+    def wait(self, what, fn, seconds=30):
+        end = time.time() + seconds
+        while time.time() < end:
+            got = fn()
+            if got:
+                return got
+            time.sleep(0.25)
+        return None
+
+    def events(self, kind='brain.'):
+        return self.get('/cos/events/recent?limit=2000&kinds=' + kind)['events']

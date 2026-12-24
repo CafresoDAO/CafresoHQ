@@ -32,7 +32,7 @@ import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'scripts'))
-from brains_standins import StandIn, clean_env, free_port   # noqa: E402
+from brains_standins import Office, StandIn   # noqa: E402
 
 FAILS = []
 KEY = 'sk-or-standin-5f3c9a7712ab44d0'
@@ -43,68 +43,6 @@ def check(name, cond, detail=''):
     print(('  ok   ' if cond else '  FAIL ') + name + ('' if cond else '   ' + str(detail)[:700]))
     if not cond:
         FAILS.append(name)
-
-
-class Office(object):
-    def __init__(self, tmp, **env):
-        self.tmp, self.port = tmp, free_port()
-        self.base = 'http://127.0.0.1:%d' % self.port
-        self.env = clean_env(HOME=tmp / 'home', HERMES_HOME=tmp / 'hermes', CAFRESOHQ_HQ_STATE_DIR=tmp / 'state',
-                             PORT=self.port, **env)
-        self.log = open(str(tmp / 'office.log'), 'ab')
-        self.proc = None
-
-    def start(self):
-        (self.tmp / 'home').mkdir(exist_ok=True)
-        self.proc = subprocess.Popen([sys.executable, 'serve.py'], cwd=str(ROOT), env=self.env, stdout=self.log, stderr=self.log)
-        for _ in range(100):
-            try:
-                self.get('/cos/about')
-                return self
-            except Exception:
-                time.sleep(0.2)
-        raise RuntimeError('the office did not start: ' + (self.tmp / 'office.log').read_text()[-1500:])
-
-    def stop(self):
-        if self.proc is not None:
-            self.proc.terminate()
-            try:
-                self.proc.wait(10)
-            except subprocess.TimeoutExpired:
-                self.proc.kill()
-            self.proc = None
-
-    def call(self, method, path, body=None, timeout=120):
-        req = urllib.request.Request(self.base + path, method=method, headers={'content-type': 'application/json'},
-                                     data=json.dumps(body).encode() if body is not None else None)
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        try:
-            with opener.open(req, timeout=timeout) as r:
-                return r.status, json.loads(r.read())
-        except urllib.error.HTTPError as e:
-            return e.code, json.loads(e.read() or b'{}')
-
-    def get(self, path):
-        return self.call('GET', path)[1]
-
-    def post(self, path, body=None):
-        return self.call('POST', path, body or {})[1]
-
-    def brain(self, bid):
-        d = self.get('/cos/brains')
-        return next(b for b in d['brains'] + d['more'] if b['id'] == bid)
-
-    def wait(self, what, fn, seconds=30):
-        end = time.time() + seconds
-        while time.time() < end:
-            got = fn()
-            if got:
-                return got
-            time.sleep(0.25)
-        return None
-
-    def events(self, kind='brain.'):
-        return self.get('/cos/events/recent?limit=2000&kinds=' + kind)['events']
 
 
 def step_of(brain, sid):
@@ -128,7 +66,7 @@ def main():
     paid = StandIn('healthy', key=KEY, prefix='/api/v1', models=('acme/big-one', 'acme/free-one:free'),
                    prices={'acme/big-one': (3e-6, 15e-6), 'acme/free-one:free': (0, 0)}, holds=200000).start()
     other = StandIn('mute', models=('house-ai',)).start()
-    office = Office(tmp, CAFRESOHQ_LMSTUDIO_URL=lm.url, CAFRESOHQ_OLLAMA_URL=ol.url, CAFRESO_BRAIN_URL=gpu.url,
+    office = Office(ROOT, tmp, CAFRESOHQ_LMSTUDIO_URL=lm.url, CAFRESOHQ_OLLAMA_URL=ol.url, CAFRESO_BRAIN_URL=gpu.url,
                     CAFRESOHQ_OPENROUTER_URL=paid.root, CAFRESOHQ_BRAINS_PACE='0.01', CAFRESOHQ_BRAINS_FIRST='5',
                     CAFRESOHQ_BRAINS_TOTAL='8', CAFRESOHQ_BRAINS_LOOK='3')
     fake_app = None

@@ -459,8 +459,8 @@ def _settle(kernel, entry, how, got, depth, quiet):
                 rec['state'] = 'ready'
             rec['why'] = failed['text'] if failed else _ready_words(entry, rec, how)
         after = rec['state']
-        if after == 'ready':
-            rec['rest_until'] = 0
+        if after == 'ready' and depth == 'full':
+            rec['rest_until'] = 0           # only a real answer ends a rest; a look proves too little
             rec['rest_n'] = 0
         came_back = after == 'ready' and before in ('down', 'setup', 'limited') and rec.get('was_ready')
         went_down = was_usable and after != 'ready'
