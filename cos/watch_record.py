@@ -35,7 +35,8 @@ def encoder():
             have = subprocess.run([exe, '-hide_banner', '-encoders'], capture_output=True, text=True, timeout=20).stdout
         except (OSError, subprocess.SubprocessError):
             have = ''
-        if 'libx264' in have:
+        want = os.environ.get('CAFRESOHQ_WATCH_FILM_FORMAT', '')      # 'webm' for browsers that cannot play mp4
+        if 'libx264' in have and want != 'webm':
             out = ('mp4', ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '30', '-pix_fmt', 'yuv420p',
                            '-movflags', '+faststart'])
         elif 'libvpx' in have:

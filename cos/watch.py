@@ -434,7 +434,7 @@ class Watch(object):
                 'by': d['by'] if d else '', 'since': d['since'] if d else 0,
                 'paused': bool(d), 'away': bool(d and d.get('away')),
                 'elsewhere': bool(d and d['viewer'] != viewer),
-                'last': [{'kind': l['kind'], 'text': l['text'], 'at': l['at']} for l in self.recent(rid, 8)],
+                'last': [{'id': l['id'], 'kind': l['kind'], 'text': l['text'], 'at': l['at']} for l in self.recent(rid, 8)],
                 'recordings': len(self.recordings(rid)) if os.path.isdir(os.path.join(self.dir, rid)) else 0}
 
     def wall(self, req):

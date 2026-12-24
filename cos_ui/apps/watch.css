@@ -1,0 +1,83 @@
+/* Watch. Tokens only (cos_ui/design/tokens.css). */
+.watch-wall { display: grid; gap: var(--s-4); grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); align-items: start; }
+.watch-tile { display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-3); }
+.watch-tile.paused { border-color: color-mix(in srgb, var(--asks) 45%, var(--line)); }
+.watch-tile.driving { border-color: var(--accent); box-shadow: var(--focus); }
+.watch-tile-view { position: relative; aspect-ratio: 16 / 10; border-radius: var(--r-md); overflow: hidden; background: var(--quiet-soft); border: 1px solid var(--line); }
+.watch-tile-view .watch-feed { position: absolute; inset: 0; border: 0; border-radius: 0; }
+.watch-last { color: var(--ink-2); font-size: var(--t-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1.45em; }
+.watch-name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* a room's screen */
+.watch-screen { position: relative; width: 100%; height: 100%; display: grid; place-items: center; background: var(--quiet-soft); overflow: hidden; }
+.watch-screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; outline: none; }
+.watch-screen.driving canvas { cursor: crosshair; }
+.watch-screen-note { position: absolute; inset: auto var(--s-3) var(--s-3) var(--s-3); display: flex; justify-content: center; pointer-events: none; }
+.watch-screen-note > span { background: var(--paper-3); color: var(--ink-2); border: 1px solid var(--line); border-radius: var(--r-pill); padding: 2px var(--s-3); font-size: var(--t-sm); box-shadow: var(--shadow-1); }
+.watch-screen-wait { position: absolute; inset: 0; display: grid; place-items: center; gap: var(--s-2); color: var(--ink-2); text-align: center; padding: var(--s-4); background: color-mix(in srgb, var(--quiet-soft) 80%, transparent); }
+
+/* the focused room */
+.watch-focus { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.watch-head { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--line); }
+.watch-who { display: flex; align-items: center; gap: var(--s-3); flex: 1 1 220px; min-width: 0; }
+.watch-acts { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+.watch-mode { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; padding: var(--s-2) var(--s-4); background: var(--quiet-soft); color: var(--ink-2); font-size: var(--t-sm); }
+.watch-mode strong { color: var(--ink); font-size: var(--t-md); }
+.watch-mode.driving { background: var(--accent-soft); color: var(--ink); }
+.watch-mode.driving strong { color: var(--accent); }
+.watch-mode.paused { background: var(--asks-soft); color: var(--ink); }
+.watch-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 380px); }
+.watch-body.textonly { grid-template-columns: minmax(0, 1fr); }
+.watch-stage { min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: var(--s-3); gap: var(--s-2); }
+.watch-frame { flex: 1; min-height: 0; border-radius: var(--r-md); overflow: hidden; border: 2px solid var(--line); transition: border-color var(--med) var(--ease), box-shadow var(--med) var(--ease); }
+.watch-frame.driving { border-color: var(--accent); box-shadow: var(--focus); }
+.watch-side { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); }
+.watch-body.textonly .watch-side { border-left: 0; }
+.watch-side-head { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--line); }
+.watch-type { display: flex; gap: var(--s-2); padding: var(--s-2) var(--s-3); border-top: 1px solid var(--line); }
+.watch-tabs { padding: var(--s-2) var(--s-3) 0; }
+.watch-strip { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-4); border-top: 1px solid var(--line); overflow-x: auto; flex: none; }
+.watch-strip .c-btn svg { width: 14px; height: 14px; }
+
+/* the feed: what the coworker is doing, line by line */
+.watch-feed { flex: 1; min-height: 0; overflow: auto; padding: var(--s-3); background: var(--paper-3); font: var(--t-sm)/1.5 var(--mono); color: var(--ink-2); display: flex; flex-direction: column; gap: 1px; }
+.watch-feed.small { font-size: var(--t-xs); padding: var(--s-2); overflow: hidden; justify-content: flex-end; }
+.watch-line { white-space: pre-wrap; overflow-wrap: anywhere; animation: watch-in var(--med) var(--ease); }
+.watch-feed.small .watch-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
+.watch-line.command { color: var(--ink); font-weight: 600; margin-top: var(--s-2); }
+.watch-line.command::before { content: '$ '; color: var(--working); }
+.watch-line.file { color: var(--chain); }
+.watch-line.file::before { content: '· '; }
+.watch-line.said { font-family: var(--font); color: var(--ink); margin-top: var(--s-2); }
+.watch-line.note { font-family: var(--font); color: var(--ink-3); margin-top: var(--s-2); }
+.watch-line.asks { font-family: var(--font); color: var(--asks); font-weight: 600; margin-top: var(--s-2); }
+.watch-line.you { font-family: var(--font); color: var(--accent); font-weight: 600; margin-top: var(--s-2); }
+.watch-line.byyou.command::before { color: var(--accent); }
+.watch-caret { display: inline-block; width: 7px; height: 1em; vertical-align: text-bottom; background: var(--working); animation: watch-blink 1.1s steps(2) infinite; }
+@keyframes watch-in { from { opacity: 0; transform: translateY(3px); } }
+@keyframes watch-blink { 50% { opacity: 0; } }
+
+/* recordings */
+.watch-recs { display: grid; gap: var(--s-3); grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.watch-rec { display: flex; flex-direction: column; gap: var(--s-2); }
+.watch-rec-thumb { aspect-ratio: 16 / 10; border-radius: var(--r-md); overflow: hidden; background: var(--quiet-soft); border: 1px solid var(--line); display: grid; place-items: center; color: var(--ink-3); position: relative; }
+.watch-rec-thumb video, .watch-rec-thumb canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
+.watch-play { position: absolute; width: 48px; height: 48px; border-radius: 50%; background: var(--paper-3); color: var(--accent); display: grid; place-items: center; box-shadow: var(--shadow-2); }
+.watch-player { width: 100%; max-height: 60vh; border-radius: var(--r-md); background: var(--quiet-soft); display: block; }
+.watch-replay { height: min(50vh, 420px); border: 1px solid var(--line); border-radius: var(--r-md); display: flex; }
+.watch-bar { height: 4px; border-radius: var(--r-pill); background: var(--quiet-soft); overflow: hidden; }
+.watch-bar > i { display: block; height: 100%; background: var(--accent); transition: width var(--med) linear; }
+
+@media (max-width: 720px) {
+  .watch-wall { grid-template-columns: 1fr; }
+  .watch-body { grid-template-columns: 1fr; }
+  .watch-body .watch-stage.hide, .watch-body .watch-side.hide { display: none; }
+  .watch-side { border-left: 0; }
+  .watch-head { padding: var(--s-2) var(--s-3); }
+  .watch-who { flex-basis: 100%; gap: var(--s-2); }
+  .watch-acts { flex: 1 1 100%; }
+  .watch-acts .c-btn { flex: 1; }
+  .watch-mode { padding: var(--s-2) var(--s-3); }
+  .watch-stage { padding: var(--s-2); }
+}
+@media (prefers-reduced-motion: reduce) { .watch-line, .watch-caret { animation: none; } }
