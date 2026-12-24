@@ -183,8 +183,10 @@ _APP_FOLDERS = ('/usr/local/share/applications', '/usr/share/applications')
 _FOR_APPS = re.compile(r'(HOME|USER|LOGNAME|PATH|SHELL|LANG|LC_\w+|TZ|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|'
                        r'DBUS_SESSION_BUS_ADDRESS|XDG_\w+|PULSE_\w+|DESKTOP_SESSION|RUSTUP_HOME)')
 # Worth telling a coworker about when they are here.
-_KITS = (('Languages and build tools', ('python3', 'node', 'npm', 'rustc', 'cargo', 'gcc', 'make', 'go', 'java')),
-         ('Everyday tools', ('git', 'jq', 'rg', 'curl', 'ffmpeg', 'sqlite3', 'pandoc')),
+_KITS = (('Languages and build tools', ('python3', 'uv', 'node', 'npm', 'rustc', 'cargo', 'gcc', 'make', 'cmake',
+                                       'go', 'java', 'mvn', 'mise', 'gdb', 'shellcheck')),
+         ('Everyday tools', ('git', 'gh', 'jq', 'rg', 'fd', 'curl', 'ffmpeg', 'sqlite3', 'psql', 'zip', '7z',
+                            'pandoc')),
          ('Internet Computer', ('cafreso', 'dfx', 'icp', 'mops', 'ic-wasm')),
          ('Ethereum and Bitcoin', ('forge', 'cast', 'anvil', 'bitcoind')))
 _RUST = '/opt/rust/rustup'      # where Cafreso Linux keeps the compiler every account shares
@@ -844,7 +846,7 @@ class OsTools:
     def _run_caged(self, ws, command, timeout, hosts=None, online=False, env=None):
         own = self._own_home()
         full = {'HOME': str(own), 'LANG': 'C.UTF-8', 'TERM': 'dumb', 'USER': 'coworker',
-                'PATH': ':'.join([f'{own}/.npm-global/bin', f'{own}/.local/bin',
+                'PATH': ':'.join([f'{own}/.npm-global/bin', f'{own}/.local/bin', f'{own}/go/bin', f'{own}/.cargo/bin',
                                   *_command_path()]),
                 'GIT_AUTHOR_NAME': 'CafresoHQ coworker', 'GIT_AUTHOR_EMAIL': 'coworker@localhost',
                 'GIT_COMMITTER_NAME': 'CafresoHQ coworker', 'GIT_COMMITTER_EMAIL': 'coworker@localhost',
