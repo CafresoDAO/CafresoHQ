@@ -84,21 +84,57 @@ def only_four(address, timeout=None, *a, **kw):
 
 listener = socket.create_server(('127.0.0.1', 0))
 port = listener.getsockname()[1]
-knock = on_windows.knock_quickly(only_four)
+knock = on_windows.knock_quickly(only_four, listening=lambda p: (True, False))
 s = knock(('localhost', port), 30)
-check('localhost asks 127.0.0.1 first', [d for d, _ in asked] == ['127.0.0.1'], asked)
+check('localhost asks the door with somebody behind it, with all the time given', asked == [('127.0.0.1', 30)], asked)
 check('and the caller keeps the time it asked for', s.gettimeout() == 30, s.gettimeout())
 s.close()
+if WIN:
+    check('Windows lists who is listening', on_windows._listening(port) == (True, False), on_windows._listening(port))
 listener.close()
+if WIN:
+    check('and that nobody is', on_windows._listening(port) == (False, False), on_windows._listening(port))
 asked.clear()
 began = time.monotonic()
 try:
-    knock(('localhost', port), 30)
+    on_windows.knock_quickly(only_four, listening=lambda p: (False, False))(('localhost', port), 30)
     said = ''
 except ConnectionRefusedError as e:
     said = str(e)
 check('a closed door here is found closed in about a second', 'Connection refused' in said and time.monotonic() - began < 1.5, said)
 check('having tried both ways in', [d for d, _ in asked] == ['127.0.0.1', '::1'], asked)
+tried = []
+on_windows.knock_quickly(lambda a, t: tried.append(a[0]) or socket.socket(), listening=lambda p: (False, True))(('localhost', 1), 9)
+check('a program on the IPv6 door only is asked there first', tried == ['::1'], tried)
+
+
+class Busy(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        time.sleep(0.02)
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, *a):
+        pass
+
+
+busy = http.server.HTTPServer(('127.0.0.1', 0), Busy)       # one at a time, five waiting
+threading.Thread(target=busy.serve_forever, daemon=True).start()
+if WIN:
+    fast, turned_away = on_windows.knock_quickly(socket.create_connection), []
+
+    def visit():
+        try:
+            with fast(('localhost', busy.server_port), 20) as c:
+                c.sendall(b'GET / HTTP/1.0\r\n\r\n')
+                c.recv(100)
+        except OSError as e:
+            turned_away.append(e)
+    crowd = [threading.Thread(target=visit) for _ in range(10)]
+    [t.start() for t in crowd]
+    [t.join() for t in crowd]
+    check('a busy program here is waited for', not turned_away, turned_away)
+busy.shutdown()
 seen = []
 on_windows.knock_quickly(lambda *a, **kw: seen.append(a) or 'line')(('127.evil.example', 443), 9)
 on_windows.knock_quickly(lambda *a, **kw: seen.append(a) or 'line')(('openrouter.ai', 443), 9)
@@ -240,25 +276,37 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         code, said = ask(port, 'POST', '/vault/rename', {'from': 'meeting.md', 'to': 'Meeting.md'})
         check('a note can be given a capital', code == 200 and 'Meeting.md' in os.listdir(vault), (code, said, os.listdir(vault)))
 
+        (vault / 'drawer').mkdir()
+        (vault / 'drawer' / 'n.md').write_text('n')
+        code, said = ask(port, 'POST', '/vault/rename', {'from': 'drawer', 'to': 'Drawer'})
+        check('and so can a drawer', code == 200 and 'Drawer' in os.listdir(vault), (code, said, os.listdir(vault)))
+
         codes = []
 
         def save(n):
             for i in range(25):
                 codes.append(ask(port, 'PUT', '/hq/state/tasks', [{'id': 't%d-%d' % (n, i)}])[0])
-        threads = [threading.Thread(target=save, args=(n,)) for n in range(6)]
+
+        def look():
+            for _ in range(50):
+                codes.append(ask(port, 'GET', '/hq/state/tasks')[0])
+        ask(port, 'PUT', '/hq/state/tasks', [])
+        threads = [threading.Thread(target=save, args=(n,)) for n in range(6)] + [threading.Thread(target=look) for _ in range(2)]
         [t.start() for t in threads]
         [t.join() for t in threads]
         lost = sum(c != 200 for c in codes)
-        check('150 saves from six tabs at once are all kept', len(codes) == 150 and not lost, '%d lost of %d' % (lost, len(codes)))
+        check('150 saves from six tabs, with two reading, are all answered', len(codes) == 250 and not lost, '%d lost of %d' % (lost, len(codes)))
 
         second = subprocess.Popen([sys.executable, str(ROOT / 'serve.py')], cwd=str(ROOT),
-                                  env=dict(env, CAFRESOHQ_HQ_STATE_DIR=str(tmp / 'state2')), stdout=log, stderr=log)
+                                  env=dict(env, CAFRESOHQ_HQ_STATE_DIR=str(tmp / 'state2')), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True, encoding='utf-8', errors='replace')
         try:
-            ended = second.wait(20)
+            words = second.communicate(timeout=20)[0]
         except subprocess.TimeoutExpired:
-            ended = None
             second.kill()
-        check('a second office cannot open on the same port', ended not in (0, None), ended)
+            words = second.communicate()[0] + ' (still running)'
+        check('a second office on the same port stops and says why', second.returncode == 1 and 'port %d is in use' % port in words
+              and 'Traceback' not in words, words[-600:])
     finally:
         office.terminate()
         office.wait(20)

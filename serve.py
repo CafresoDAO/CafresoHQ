@@ -12,6 +12,7 @@ Vault proxy:  /vault/*              read/write Markdown notes under a configured
 root directory. Root set via CAFRESOHQ_VAULT env or POST /vault/configure.
 """
 import base64
+import errno
 import hashlib
 import http.client
 import http.server
@@ -6401,7 +6402,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 # memory read (#142) — likewise guard against a non-list body.
                 return self._send_json(200, None)
             try:
-                data = filepath.read_text(encoding='utf-8')
+                data = on_windows.read_text(filepath)
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')
                 self.end_headers()
@@ -7148,7 +7149,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 for name in (typed, typed + '.md'):
                     if name.lower() == d_path.name.lower():
                         d_path = d_path.with_name(name)
-            if s_path.is_dir() and (d_path == s_path
+            # As text: to Windows "drawer" and "Drawer" are the same path.
+            if s_path.is_dir() and (str(d_path) == str(s_path)
                                     or s_path in d_path.parents):
                 # refuse before mkdir plants the target INSIDE the source
                 # and os.replace fails halfway
@@ -7156,7 +7158,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     400, {'error': 'cannot move a folder into itself'})
             try:
                 d_path.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(str(s_path), str(d_path))
+                # On Windows only rename can move a folder to its own name.
+                (os.rename if s_path.is_dir() else os.replace)(str(s_path), str(d_path))
             except Exception as e:
                 sys.stderr.write('[vault] POST /vault/rename %s: %s\n' % (src, e))
                 return self._send_json(500, {'error': 'that note could not be moved — '
@@ -8643,7 +8646,14 @@ if __name__ == '__main__':
                          name='hq-restore', daemon=True).start()
     else:
         _hq_restore_done.set()
-    with ThreadedServer((_bind_host, PORT), Handler) as httpd:
+    try:
+        _server = ThreadedServer((_bind_host, PORT), Handler)
+    except OSError as e:
+        if e.errno not in (errno.EADDRINUSE, 10048, 10013):     # the last two are Windows' own
+            raise
+        sys.exit(f'CafresoHQ did not start: port {PORT} is in use, perhaps by an office that is already '
+                 f'open. Open http://localhost:{PORT}/hq.html, or set PORT to another number.')
+    with _server as httpd:
         if _tls_on:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.load_cert_chain(_tls_cert, _tls_key)

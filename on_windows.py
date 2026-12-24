@@ -11,8 +11,9 @@ a second.
 Calling a program on this computer. "localhost" is tried as ::1 first, and
 Windows spends two seconds on a door nobody is behind before it says so. LM
 Studio and Ollama listen on 127.0.0.1 only, so every call to them waited two
-seconds. 127.0.0.1 now goes first, and a door on this computer that has not
-opened in half a second is taken as closed.
+seconds. Windows can say at once which ports have a program behind them, so that
+door goes first and is given all the time asked for: a busy program is slow to
+open. Only a door with nobody listed behind it is given up on in half a second.
 
 Sharing a port. SO_REUSEADDR on Windows lets a second program take a port that is
 in use, and one of the two then never hears a request. `own_the_port` asks for
@@ -32,25 +33,34 @@ import sys
 import time
 
 WIN = sys.platform == 'win32'
-KNOCK_S = 0.5               # a program on this computer answers in milliseconds
+KNOCK_S = 0.5               # for a port nobody is listed behind
 PATIENCE_S = 1.0
 _HELD = (5, 32, 33)         # access denied, in use by another program, locked
 
 
-def again_if_held(move, patience=PATIENCE_S):
-    """`move` (os.replace or os.rename), tried again while the file is held."""
-    def moved(src, dst, **kw):
+def again_if_held(act, patience=PATIENCE_S):
+    """`act`, tried again while Windows says the file is held. Opening a file
+    gives no Windows number with the refusal, so none counts as held too."""
+    def acted(*args, **kw):
         until = time.monotonic() + patience
         wait = 0.005
         while True:
             try:
-                return move(src, dst, **kw)
+                return act(*args, **kw)
             except PermissionError as e:
-                if getattr(e, 'winerror', None) not in _HELD or time.monotonic() + wait > until:
+                if getattr(e, 'winerror', None) not in (None, *_HELD) or time.monotonic() + wait > until:
                     raise
             time.sleep(wait * random.uniform(0.5, 1.5))
             wait = min(wait * 2, 0.1)
-    return moved
+    return acted
+
+
+def read_text(path):
+    """A file another thread may be replacing at this moment."""
+    def read():
+        with open(path, encoding='utf-8') as f:
+            return f.read()
+    return (again_if_held(read) if WIN else read)()
 
 
 def _doors(host):
@@ -63,7 +73,24 @@ def _doors(host):
     return None
 
 
-def knock_quickly(connect):
+def _listening(port):
+    """→ (someone listens on this port over IPv4, over IPv6), as Windows lists them."""
+    import ctypes
+    table = ctypes.WinDLL('iphlpapi').GetExtendedTcpTable
+    found = []
+    for family, row, at in ((socket.AF_INET, 24, 8), (socket.AF_INET6, 56, 20)):
+        size, buf = ctypes.c_ulong(0), None
+        for _ in range(5):              # it can grow between asking its size and reading it
+            if table(buf, ctypes.byref(size), 0, int(family), 3, 0) != 122:
+                break
+            buf = ctypes.create_string_buffer(size.value + 1024)
+            size.value = len(buf)
+        rows = int.from_bytes(buf.raw[:4], 'little') if buf else 0
+        found.append(any(int.from_bytes(buf.raw[4 + n * row + at:][:2], 'big') == port for n in range(rows)))
+    return tuple(found)
+
+
+def knock_quickly(connect, listening=_listening):
     """socket.create_connection that does not wait at a closed door here."""
     default = socket.getdefaulttimeout
 
@@ -72,10 +99,20 @@ def knock_quickly(connect):
         if not doors:
             return connect(address, timeout, *args, **kw)
         asked = default() if timeout is socket._GLOBAL_DEFAULT_TIMEOUT else timeout
-        for door in doors:
+        try:
+            four, six = listening(int(address[1]))
+        except (OSError, ValueError, AttributeError):
+            four = six = True
+        if six and not four:            # may be a program that takes both on its IPv6 door
+            doors = doors[::-1]
+        quick = KNOCK_S if asked is None else min(asked, KNOCK_S)
+        for n, door in enumerate(doors):
+            patient = (four or six) and n == 0
             try:
-                s = connect((door, address[1]), KNOCK_S if asked is None else min(asked, KNOCK_S), *args, **kw)
+                s = connect((door, address[1]), asked if patient else quick, *args, **kw)
             except OSError:
+                if patient and len(doors) == 1:
+                    raise
                 continue
             s.settimeout(asked)
             return s
