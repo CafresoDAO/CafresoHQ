@@ -969,6 +969,43 @@ class Bench(object):
             j = self._live.get(rid)
             return ''.join(j['partial'])[-8000:] if j else ''
 
+    def follow(self, rid, after=-1, beat=15.0, every=0.3):
+        """A job as it happens, until it ends, told the way runs.Runs.follow tells
+        a chat run: the log's events after `after`, `typing` for the reply being
+        written, and None after `beat` quiet seconds. The phone listens to this."""
+        replied = max([e.get('turn') or 0 for e in self.store.events(rid) if e.get('type') == 'reply'
+                       and e.get('n', -1) <= after] or [0])       # KeyError when there is no such run
+        draft, told, spoke = None, 0, time.monotonic()
+        while True:
+            with self._lock:             # both read before the log is
+                job = self._live.get(rid)
+                words = job['partial'] if job else []
+                pieces = words[:]
+            fresh = self.store.events(rid, after) if self.store.has_after(rid, after) else []
+            for e in fresh:
+                after = e.get('n', after)
+                if e.get('type') == 'reply':
+                    replied = e.get('turn') or replied
+                yield e
+                if e.get('type') == 'finished':
+                    return
+            if fresh:
+                spoke = time.monotonic()
+                continue                 # a draft read before its reply was logged is old news
+            if not job:
+                return
+            if len(pieces) > (told if words is draft else 0):
+                ev = {'type': 'typing', 'turn': replied + 1}
+                if words is not draft:
+                    draft, told, ev['reset'] = words, 0, True
+                ev['text'] = ''.join(pieces[told:])
+                told, spoke = len(pieces), time.monotonic()
+                yield ev
+            elif time.monotonic() - spoke >= beat:
+                spoke = time.monotonic()
+                yield None
+            job['over'].wait(every)
+
     # ── starting ────────────────────────────────────────────────────────────
     def plan(self, req, later=False):
         """What this job would be, checked but not started. → (error or None, plan)
@@ -1512,9 +1549,9 @@ class Bench(object):
             if not calls:
                 found, words = calls_in_text(r['text'])
                 calls = [(None, n, a) for n, a in found]
+            job['partial'] = []          # before the log has it, so nobody hears it twice (follow)
             self.store.append(rid, 'reply', turn=end['turns'], text=words.strip(), tokens=used,
                               inTokens=r['inTokens'], outTokens=r['outTokens'], cost=cost)
-            job['partial'] = []
             if not calls:
                 if not words.strip():
                     silent += 1

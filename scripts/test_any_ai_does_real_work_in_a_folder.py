@@ -190,6 +190,28 @@ def main():
             except OSError:
                 time.sleep(0.1)
 
+        print('a phone listening to a job')
+        rid = job([[('write_file', {'path': 'live.txt', 'content': 'x'})], 'Wrote it, as you asked.'], access='ask')
+        heard = []
+
+        def listen(after=-1, into=heard):
+            with urllib.request.urlopen('%s/runs/%s/stream?after=%d' % (base, rid, after), timeout=30) as r:
+                into.extend(json.loads(ln[6:]) for ln in r if ln.startswith(b'data: '))
+        ear = threading.Thread(target=listen, daemon=True)
+        ear.start()
+        wait(rid, lambda r: r['run'].get('waiting'))
+        ear.join(1.5)
+        check('it stays on the line while the job waits for a yes', ear.is_alive() and heard is not None)
+        answer(rid, 'allow')
+        ear.join(20)
+        kinds = [e['type'] for e in heard if e['type'] != 'typing']
+        check('and hears every step, once, to the end', not ear.is_alive() and kinds == [e['type'] for e in wait(rid)['events']]
+              and kinds[-1] == 'finished', kinds)
+        late = []
+        listen(heard[0]['n'], late)
+        check('a line picked up later goes on from where it was', [e['n'] for e in late] == [e['n'] for e in wait(rid)['events']][1:], late)
+        (proj / 'live.txt').unlink()
+
         print('a model with tools')
         rid = job([[('update_plan', {'steps': [{'text': 'Fix the typo', 'done': False}]})],
                    [('read_file', {'path': 'index.html'})],

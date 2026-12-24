@@ -4520,7 +4520,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header('content-type', 'text/event-stream')
             self.send_header('x-accel-buffering', 'no')
             self.end_headers()
-            for ev in _runs.follow(rid, after):
+            for ev in (_bench if _bench.owns(rid) else _runs).follow(rid, after):
                 self.wfile.write(b': still here\n\n' if ev is None else
                                  b'data: ' + json.dumps(ev, ensure_ascii=False).encode('utf-8') + b'\n\n')
                 self.wfile.flush()

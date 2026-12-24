@@ -1320,7 +1320,7 @@ function App() {
     () => tasks.some(t => t.assignedTo)
       || activity.some(e => e.action === 'assigned' && e.taskId),
     [tasks, activity]);
-  const coachMark = React.useMemo(() => {
+  const nextCoachMark = React.useMemo(() => {
     if (gsDismissed) return null;
     const seen = coachSeen || {};
     const hired = agents.length > 0;
@@ -7890,6 +7890,12 @@ ${d.text}` : d.text,
   const vocab = getVocab(theme);
   /* A job asks inside its own page on Home, with the full change to read. */
   const onHome = !desktopMode && activeView === 'home';
+  /* Not on the view it points at: on a phone "say hi" sat on the message box,
+     next to a button that opened the chat already on screen. A phone has no
+     spare corner on any page but the office floor, so there it hangs only
+     over the floor. */
+  const coachMark = nextCoachMark && (desktopMode
+    || (isNarrowViewport ? activeView === 'visual' : activeView !== nextCoachMark.at)) ? nextCoachMark : null;
   const trayApprovals = onHome ? approvals.filter(a => !a.job) : approvals;
   /* The floor's own instruments, shown on the floor. */
   const onFloor = desktopMode || activeView === 'visual';
@@ -8647,11 +8653,7 @@ ${d.text}` : d.text,
           checklist is expanded, full stop. The class still carries the
           mobile geometry (see styles.css) for the collapsed-pill-vs-pill
           case; these inline styles are the shape wherever it renders. */}
-      {/* Not on the view it points at: on a phone "say hi" sat on the message
-          box, next to a button that opened the chat already on screen. A
-          phone has no spare corner on any page but the office floor, so there
-          it hangs only over the floor. */}
-      {!tourOpen && coachMark && !onHome && (desktopMode || (isNarrowViewport ? activeView === 'visual' : activeView !== coachMark.at)) && !(!gsDismissed && !gsCollapsed) && (
+      {!tourOpen && coachMark && !onHome && !(!gsDismissed && !gsCollapsed) && (
         <div className="coach-mark" style={{
           position: 'fixed', bottom: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 45,
           display: 'flex', alignItems: 'center', gap: 10,
