@@ -616,7 +616,8 @@ def _give_back(cwd, person):
         for d in [cwd] + [e.path for e in os.scandir(cwd) if e.is_dir(follow_symlinks=False) and not e.is_junction()]:
             git = os.path.join(d, '.git')
             if os.path.isdir(git) and not os.path.islink(git) and not os.path.isjunction(git):
-                _icacls(git, '/setowner', '*' + person, '/Q')
+                for p in (git, d) if d != cwd else (git,):     # git looks at the folder around it too
+                    _icacls(p, '/setowner', '*' + person, '/Q')
     except (OSError, AttributeError):
         pass
 
