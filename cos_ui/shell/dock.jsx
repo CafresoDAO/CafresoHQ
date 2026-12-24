@@ -129,7 +129,7 @@ export function PhoneTabs({ os, wm, onMore, moreOpen }) {
   );
 }
 
-const THEMES = [['light', 'Lights on', SunIcon], ['dark', 'Lights down', MoonIcon], ['auto', 'Follow this phone', AutoIcon]];
+const THEMES = [['light', 'Lights on', SunIcon], ['dark', 'Lights down', MoonIcon], ['auto', 'Automatic', AutoIcon]];
 export function MoreSheet({ os, onClose, onBar }) {
   const ref = useRef(null);
   useEffect(() => { if (ref.current) ref.current.focus(); }, []);

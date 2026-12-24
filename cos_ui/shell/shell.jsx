@@ -99,6 +99,15 @@ export function Shell() {
     return job;
   }, [notify]);
 
+  /* When a sheet closes, the keyboard goes back to where it was. */
+  const before = useRef(null);
+  useEffect(() => {
+    if (sheet) { if (!before.current) before.current = document.activeElement; return; }
+    const el = before.current;
+    before.current = null;
+    if (el && el.isConnected && el !== document.body && (document.activeElement === document.body || !document.activeElement)) el.focus({ preventScroll: true });
+  }, [sheet]);
+
   const office = useOffice({ events, doors, about });
   const os = useMemo(() => ({
     open, close, notify, events, doors, answer, about, phone, theme, setTheme, demo: api.DEMO,
@@ -208,5 +217,5 @@ function ThemeButton({ theme, setTheme }) {
 function Clock() {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 15000); return () => clearInterval(t); }, []);
-  return <time className="sh-clock" dateTime={now.toISOString()}>{now.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}<b>{now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</b></time>;
+  return <time className="sh-clock" dateTime={now.toISOString()}><span className="sh-clock-day">{now.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}</span><b>{now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</b></time>;
 }

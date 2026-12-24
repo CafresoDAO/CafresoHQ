@@ -105,8 +105,10 @@ export function CommandBar({ os, wm, onClose, startText = '', onTray }) {
       const rest = commands.filter(c => !c.quiet && !ids.has(c.id)).map(c => ({ ...c, section: 'Go to' }));
       return needs.concat(seen, rest);
     }
-    const hits = commands.map(c => [score(c, words, text.toLowerCase()), c]).filter(([s]) => s > 0).sort((a, b) => b[0] - a[0]).slice(0, 8).map(([, c]) => c);
-    const askFirst = !hits.length || words.length >= 3;
+    const scored = commands.map(c => [score(c, words, text.toLowerCase()), c]).filter(([n]) => n > 0).sort((x, y) => y[0] - x[0]).slice(0, 8);
+    const hits = scored.map(([, c]) => c);
+    /* A sentence is a job for a coworker, unless it plainly names a command. */
+    const askFirst = !hits.length || (words.length >= 3 && scored[0][0] < 3);
     return askFirst ? [ask].concat(hits) : hits.concat([ask]);
   }, [text, commands]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
