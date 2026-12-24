@@ -49,6 +49,7 @@ const out = {};
   await p.goto(base + '/hq.html');
   await p.waitForSelector('.fr-step.is-warn');
   out.first = await p.innerText('.hm-start');
+  out.newJobOff = await p.isDisabled('.hm-new') && (await p.innerText('.hm-side')).includes('Connect an AI first.');
   if (shots) await p.waitForTimeout(2500);            // the start picture fades
   await shot('1-first-open');
   await p.click('.fr-step.is-warn button');
@@ -59,7 +60,22 @@ const out = {};
   await p.waitForSelector('.fr-step.is-done:has-text("Ollama is ready")');
   await p.waitForSelector('.fr button:has-text("Make my page"):not([disabled])');
   await shot('2-ai-connected');
+  /* An AI that was there all along: Home picks its model from what it already
+     knows, even when the list of models will not load. */
+  await p.evaluate(() => Object.keys(localStorage).filter(x => x.endsWith('homeAI')).forEach(x => localStorage.removeItem(x)));
+  await p.route('**/agent/models*', route => route.abort());
+  await p.reload();
+  await p.waitForSelector('.fr button:has-text("Make my page"):not([disabled])');
+  out.model = await p.innerText('.hm-pick:has-text("AI")');
+  await p.unroute('**/agent/models*');
+  const access = async (name) => { await p.click('.hm-pick:has-text("Access")'); await p.click('.hm-pop button:has-text("' + name + '")'); };
+  await access('Look only');
+  out.lookOff = await p.isDisabled('.fr button:has-text("Make my page")');
+  await access('Ask me first');
   await p.click('.fr button:has-text("Make my page")');
+  await p.waitForSelector('.hm-ask');
+  out.asked = await p.innerText('.hm-ask');
+  await p.click('.hm-ask .primary');
   await p.click('button:has-text("See the page")');
   out.page = await p.frameLocator('.hm-page').locator('h1').innerText();
   out.sandbox = await p.getAttribute('.hm-page', 'sandbox');
@@ -80,7 +96,7 @@ const out = {};
 
 def office(home, state, extra=None, wait=True):
     env = {k: v for k, v in os.environ.items() if not re.search('KEY|PROXY|proxy|^PORT$|^CAFRESOHQ_', k)}
-    env.update(HOME=str(home), HERMES_HOME=str(home / '.hermes'), CAFRESOHQ_HQ_STATE_DIR=str(state),
+    env.update(HOME=str(home), USERPROFILE=str(home), HERMES_HOME=str(home / '.hermes'), CAFRESOHQ_HQ_STATE_DIR=str(state),
                CAFRESOHQ_CLAUDE_BIN=str(home / 'none'), CAFRESOHQ_CODEX_BIN=str(home / 'none'))
     env.update(extra or {})
     log = state.parent / (state.name + '.log')
@@ -145,6 +161,8 @@ def main():
         port = int(base.rsplit(':', 1)[1])
         check('a taken port is stepped over', port in first_run.PORTS[1:], port)
         check('and the office says so', 'is in use by another program, so your office uses %d' % port in log, log[:400])
+
+        check('no phone address while only this computer can connect', 'Mobile / LAN' not in log, log[:400])
 
         again, _, said = office(home, state, wait=False)
         check('a second start points at the running office', again.returncode == 0 and 'already running' in said
@@ -216,6 +234,9 @@ def walk(got, home):
     check('it is really in the new folder', any((home / 'CafresoHQ').glob('*/index.html')))
     check('a model\'s page has no way into the office', got.get('sandbox') == 'allow-scripts', got.get('sandbox'))
     check('the office says how long it took, once', 'first job was done' in got.get('done', '') and got.get('cardGone') and got.get('saidOnce'), got)
+    check('+ New job says why it cannot start yet', got.get('newJobOff'))
+    check('a model is picked without the list of models', 'pick a model' not in got.get('model', 'pick a model') and '·' in got['model'], got.get('model'))
+    check('the first job keeps to the access on screen', got.get('lookOff') and 'Create index.html?' in got.get('asked', ''), got)
     check('new jobs still ask first', 'Ask me first' in got.get('access', ''), got.get('access'))
     check('no script errors', got.get('errors') == [], got.get('errors'))
     print('       first screen to a page on screen: %.1f s with an instant AI' % got.get('seconds', 0))

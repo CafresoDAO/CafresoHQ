@@ -9,6 +9,13 @@ const { useState, useEffect } = React;
 export const FIRST_JOB = 'Make me a one-page personal website in a single file called index.html. '
   + 'Put the styles inside the file and load nothing from the internet. Use friendly example text I can change later.';
 
+/* What the access picked in the box means for this job. */
+const FIRST_ACCESS = {
+  ask: 'It asks for your yes before it writes anything.',
+  auto: 'It writes the file without asking. You can undo it.',
+  look: 'Access is set to Look only, so it cannot make one. Change that in the box above.',
+};
+
 const HOSTED = 'https://ai.cafreso.com/hq?enter=1';
 
 const howLong = (s) => (s < 60 ? `${s} seconds` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`);
@@ -29,7 +36,7 @@ export function Step({ done, warn, title, children }) {
   );
 }
 
-export function FirstRun({ api, setup, onLook, ai, aiTitle, connect, extra = null, canStart, jobs, onStarted }) {
+export function FirstRun({ api, setup, onLook, ai, aiTitle, connect, extra = null, hasModel, picking, access, jobs, onStarted }) {
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
   const run = async (what, go) => {
@@ -58,15 +65,16 @@ export function FirstRun({ api, setup, onLook, ai, aiTitle, connect, extra = nul
             )}
           </Step>
         )}
-        <Step done={!!ai} title={ai ? `${ai} is ready` : aiTitle}>{!ai && connect}</Step>
-        {ai && extra}
+        <Step done={!!ai && hasModel} title={!ai ? aiTitle : hasModel ? `${ai} is ready` : `Pick a model for ${ai}`}>
+          {!ai ? connect : !hasModel && <p className="hm-dim">{picking ? 'Looking at which models it has…' : 'Open AI in the box above and pick one from the list.'}</p>}
+        </Step>
+        {ai && hasModel && extra}
         {!(jobs > 0 && !ai) && <Step title="Get a first job done">
           {ai && (running ? <p className="hm-dim">Working on it. Open it from the list of jobs.</p> : (
             <>
-              <p className="hm-dim">A one-page website, made in a new folder. You can undo it.</p>
-              <button type="button" className="hm-btn primary" disabled={!!busy || !canStart || !folder.ok}
+              <p className="hm-dim">A one-page website, made in a new folder. {FIRST_ACCESS[access]}</p>
+              <button type="button" className="hm-btn primary" disabled={!!busy || !hasModel || access === 'look' || !folder.ok}
                 onClick={() => run('job', () => onStarted(FIRST_JOB))}>{busy === 'job' ? 'Starting…' : 'Make my page'}</button>
-              {!canStart && <p className="hm-dim">Pick a model above first.</p>}
             </>
           ))}
         </Step>}

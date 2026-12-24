@@ -231,14 +231,13 @@ function FolderPicker({ cwd, setCwd, projects, close }) {
 }
 
 /* ── The box ─────────────────────────────────────────────────────────────── */
-function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects, continuing, onStarted, seed, disabled }) {
+function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects, continuing, onStarted, seed, disabled, newAccess, setNewAccess }) {
   const [text, setText] = useState('');
   const [cwd, setCwd] = useState('');
   /* A follow-up keeps its job's access and leaves the choice for new jobs alone:
      looking at a job that edits freely must not make the next one do so. */
-  const [forNew, setForNew] = useStored(k('homeAccess'), 'ask');
   const [forThis, setForThis] = useState('ask');
-  const [access, setAccess] = continuing ? [forThis, setForThis] : [forNew, setForNew];
+  const [access, setAccess] = continuing ? [forThis, setForThis] : [newAccess, setNewAccess];
   const [busy, setBusy] = useState(false), [err, setErr] = useState('');
   const box = useRef(null);
   useEffect(() => { if (seed) { setText(seed.text); if (canUse(choice.driver, seed.access)) setAccess(seed.access); if (box.current) box.current.focus(); } }, [seed]);
@@ -598,6 +597,8 @@ function Connect({ refresh, onDone, prefer = '' }) {
 export function HomeView({ projects }) {
   const [ais, setAis] = useState([]), [looked, setLooked] = useState(false);
   const [choice, setChoice] = useStored(k('homeAI'), { driver: '', model: '' });
+  const [newAccess, setNewAccess] = useStored(k('homeAccess'), 'ask');
+  const [picking, setPicking] = useState(false);     // a model is being looked up
   const [jobs, setJobs] = useState(null);
   const [open, setOpen] = useState('');
   const [seed, setSeed] = useState(null);
@@ -634,12 +635,23 @@ export function HomeView({ projects }) {
     if (!a) return;
     if (!now && a.id !== choice.driver) { setChoice({ driver: a.id, model: '' }); return; }
     if (choice.model || AI[a.id].rules) return;
-    let live = true;
-    api('/agent/models?driver=' + a.id).then(r => {
+    const take = (m) => setChoice(c => (c.driver === a.id && !c.model ? { ...c, model: m } : c));
+    /* An AI on this computer already said what it has, best first. */
+    const has = (a.detect && a.detect.models) || [];
+    if (a.authMode === 'local-daemon' && has.length) { take(has[0]); return; }
+    let live = true, timer = 0;
+    const ask = (left) => api('/agent/models?driver=' + a.id).then(r => {
+      if (!live) return;
       const m = r.models.includes(r.default) || !r.models.length ? r.default : (a.authMode === 'local-daemon' ? r.models[0] : '');
-      if (live && m) setChoice(c => (c.driver === a.id && !c.model ? { ...c, model: m } : c));
-    }).catch(() => {});
-    return () => { live = false; };
+      setPicking(false);
+      if (m) take(m);
+    }).catch(() => {
+      if (!live) return;
+      if (left) timer = setTimeout(() => ask(left - 1), 2000); else setPicking(false);
+    });
+    setPicking(true);
+    ask(3);
+    return () => { live = false; clearTimeout(timer); setPicking(false); };
   }, [ais, looked, waiting, choice.driver, choice.model]);
 
   const load = useCallback(async () => {
@@ -663,17 +675,24 @@ export function HomeView({ projects }) {
   }, [jobs]);
   const onSignIn = () => setSigningIn(true);
   const connected = (driver, model) => { setSigningIn(false); if (driver) setChoice({ driver, model }); };
-  const shared = { ais, looked, choice, setChoice, refresh, onSignIn, projects };
+  const shared = { ais, looked, choice, setChoice, refresh, onSignIn, projects, newAccess, setNewAccess };
   const started = (id) => { setOpen(id); load(); };
   const [setup, lookSetup] = useSetup(api, jobs ? jobs.filter(j => j.status !== 'running').length : -1);
   const none = looked && (waiting || !ais.some(a => a.state.ok));
   /* Until a first job exists, or while there is no AI to do one. */
   const starting = looked && jobs && (none || (!rows.length && !!choice.driver));
+  /* The first job keeps to the access shown in the box above it. */
+  const access = canUse(choice.driver, newAccess) ? newAccess : 'auto';
+  const newJob = () => {
+    setOpen('');
+    setTimeout(() => { const box = document.querySelector('.hm-start .hm-box textarea'); if (box) box.focus(); }, 0);
+  };
 
   return (
     <div className={'hm' + (open ? ' has-job' : '')}>
       <aside className="hm-side" aria-label="Jobs">
-        <button type="button" className={'hm-btn primary hm-new' + (!open ? ' on' : '')} onClick={() => setOpen('')}>+ New job</button>
+        <button type="button" className={'hm-btn primary hm-new' + (!open ? ' on' : '')} disabled={none && !open} onClick={newJob}>+ New job</button>
+        {none && !open && <p className="hm-dim hm-none">Connect an AI first.</p>}
         <div className="hm-jobs">
           {rows.map(j => (
             <button type="button" key={j.id} className={'hm-jobrow' + (j.id === open ? ' on' : '')} aria-current={j.id === open ? 'true' : undefined} onClick={() => setOpen(j.id)}>
@@ -682,7 +701,7 @@ export function HomeView({ projects }) {
               <span className="hm-dim">{j.waiting ? 'Needs you' : j.status === 'running' ? 'Working' : ago(j.finishedAt || j.startedAt)}</span>
             </button>
           ))}
-          {jobs && !rows.length && <p className="hm-dim hm-none">Your jobs will be listed here.</p>}
+          {jobs && !rows.length && !none && <p className="hm-dim hm-none">Your jobs will be listed here.</p>}
         </div>
       </aside>
       {open ? (
@@ -703,8 +722,8 @@ export function HomeView({ projects }) {
             <FirstRun api={api} setup={setup} onLook={lookSetup} jobs={rows.length}
               ai={none ? '' : aiLabel(choice.driver)} aiTitle={waiting ? `Connect ${aiLabel(first)}` : 'Connect an AI'}
               connect={<Connect refresh={refresh} onDone={connected} prefer={waiting ? first : ''} />}
-              canStart={!!choice.driver && (!!choice.model || !!(AI[choice.driver] || {}).rules)}
-              onStarted={async (prompt) => started((await api('/runs', { prompt, driver: choice.driver, model: choice.model, access: 'auto', cwd: '' })).id)} />
+              hasModel={!!choice.model || !!(AI[choice.driver] || {}).rules} picking={picking} access={access}
+              onStarted={async (prompt) => started((await api('/runs', { prompt, driver: choice.driver, model: choice.model, access, cwd: '' })).id)} />
           )}
           {!none && !starting && (
             <div className="hm-ideas">{IDEAS.map(([name, text, access]) => (

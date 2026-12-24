@@ -4109,7 +4109,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header('content-type', 'text/event-stream')
             self.send_header('cache-control', 'no-store')
             self.end_headers()
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             drv.cancel(handle)
             return
         try:
@@ -4117,7 +4117,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 try:
                     self.wfile.write(b'data: ' + json.dumps(ev).encode('utf-8') + b'\n\n')
                     self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     break
         finally:
             drv.cancel(handle)   # idempotent; reaps the subprocess
@@ -4146,7 +4146,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header('content-type', 'text/event-stream')
             self.send_header('cache-control', 'no-store')
             self.end_headers()
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             drv.cancel(handle)
             return
 
@@ -4167,7 +4167,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 self.wfile.write(b'data: ' + json.dumps(obj).encode('utf-8') + b'\n\n')
                 self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 dead['pipe'] = True
                 return False
             return True
@@ -4221,7 +4221,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 try:
                     self.wfile.write(b'data: [DONE]\n\n')
                     self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     pass
 
     # ---- Tool execution proxy (bracket-format tools for any provider) ------
@@ -6426,7 +6426,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header('content-length', str(len(body)))
         self.end_headers()
         try: self.wfile.write(body)
-        except (BrokenPipeError, ConnectionResetError): pass
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
 
     def _vault(self, method):
         global _vault_root, _vault_backend, _vault_rest_url, _vault_rest_key
@@ -6511,7 +6511,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     self.send_header('content-length', str(len(body)))
                     self.end_headers()
                     try: self.wfile.write(body)
-                    except (BrokenPipeError, ConnectionResetError): pass
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
                     return
                 if method == 'DELETE':
                     try:
@@ -6562,7 +6562,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     self.send_header('content-length', str(len(body)))
                     self.end_headers()
                     try: self.wfile.write(body)
-                    except (BrokenPipeError, ConnectionResetError): pass
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
                     return
                 if method == 'DELETE':
                     if not blob_path.exists():
@@ -6724,7 +6724,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.send_header('content-type', 'text/markdown; charset=utf-8')
                 self.end_headers()
                 try: self.wfile.write(body)
-                except (BrokenPipeError, ConnectionResetError): pass
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
                 return
             if _vault_backend == 'oci':
                 try:
@@ -6735,7 +6735,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     self.send_header('content-type', 'text/markdown; charset=utf-8')
                     self.end_headers()
                     try: self.wfile.write(content)
-                    except (BrokenPipeError, ConnectionResetError): pass
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
                     return
                 except Exception as e:
                     err = str(e)
@@ -6768,7 +6768,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header('content-type', 'text/markdown; charset=utf-8')
             self.end_headers()
             try: self.wfile.write(text.encode('utf-8'))
-            except (BrokenPipeError, ConnectionResetError): pass
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
             return
 
         # ---------- Raw file (the door for everything the editor can't open) --
@@ -6825,7 +6825,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header('content-security-policy', 'sandbox')
             self.end_headers()
             try: self.wfile.write(data)
-            except (BrokenPipeError, ConnectionResetError): pass
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
             return
 
         # ---------- Write/Append ----------
@@ -7420,7 +7420,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     break
                 try:
                     self.wfile.write(chunk)
-                except (BrokenPipeError, ConnectionResetError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     break
         except Exception as e:
             try: self._send_json(502, {'error': f'brave: {e}'})
@@ -7479,7 +7479,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 try:
                     self.wfile.write(chunk)
                     self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     break
         except Exception as e:
             try:
@@ -7958,7 +7958,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 try:
                     self.wfile.write(out)
                     self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     broken = True
                     break
                 tail = (tail + out)[-16384:]
@@ -7968,7 +7968,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     try:
                         self.wfile.write(rest)
                         self.wfile.flush()
-                    except (BrokenPipeError, ConnectionResetError):
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                         pass
                     tail = (tail + rest)[-16384:]
             self._record_hermes_usage(principal, upstream_path, tail)
@@ -8114,6 +8114,12 @@ class ThreadedServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
         if _SAME_USER_ONLY and client_address[0].startswith('127.'):
             return _loopback_peer_uid(client_address) == os.getuid()
         return True
+
+    def handle_error(self, request, client_address):
+        # A page that was reloaded or closed mid-answer is not a fault. Windows
+        # calls it "aborted" where other systems say "reset".
+        if not isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+            super().handle_error(request, client_address)
 
     # On Windows this flag means "take the port even if another program has
     # it", and then the two answer at random.
@@ -8629,7 +8635,7 @@ if __name__ == '__main__':
             # the code, and sitting in an unflushed buffer. A warning that only
             # appears on a tty is not a warning.
             print('  ⚠  ' + _ui_stale_sentence(_stale), flush=True)
-        if lan:
+        if lan and _bind_host not in ('127.0.0.1', 'localhost', '::1'):
             print(f'  📱 Mobile / LAN  -> {_scheme}://{lan}:{PORT}/hq.html')
         if _tls_on and _local_deploy:
             if _tls_trusted:
