@@ -44,6 +44,10 @@ class WalletError(Exception):
     """A sentence the person can read."""
 
 
+class Unreachable(WalletError):
+    """The Internet Computer did not answer. Nothing is known and nothing changed."""
+
+
 def available():
     return ic_agent is not None
 
@@ -146,7 +150,7 @@ class Wallet(object):
         except ic_agent.CanisterReject as e:
             raise WalletError('The wallet turned that down: %s' % str(e.message)[:200])
         except Exception:                                   # noqa: BLE001  (network, decoding)
-            raise WalletError('The wallet on the Internet Computer could not be reached. Nothing was changed.')
+            raise Unreachable('The wallet on the Internet Computer could not be reached. Nothing was changed.')
         return _plain(out[0] if out else None, self.by_hash)
 
     def _ok(self, coworker, method, types=(), args=(), query=False):
