@@ -1290,6 +1290,19 @@ function FolderTree({ files, openPath, onOpen, expanded, setExpanded, onMove = n
   const rowKeys = (fn) => (e) => {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); }
   };
+  /* A folder of thousands opens a page at a time; drawing every row froze it. */
+  const [shown, setShown] = useSV({});
+  const page = (nodes, path, depth) => {
+    const max = shown[path] || 200;
+    return (<>
+      {nodes.slice(0, max).map(c => renderNode(c, depth))}
+      {nodes.length > max && (
+        <button className="px-btn ghost lib-more" onClick={() => setShown(s => ({ ...s, [path]: max + 200 }))}>
+          Show more ({(nodes.length - max).toLocaleString()} left)
+        </button>
+      )}
+    </>);
+  };
   const renderNode = (n, depth) => {
     if (n.isFolder) {
       const isOpen = expanded.has(n.path);
@@ -1306,7 +1319,7 @@ function FolderTree({ files, openPath, onOpen, expanded, setExpanded, onMove = n
             <span className="tree-icon" aria-hidden="true">{isOpen ? '📂' : '📁'}</span>
             <span className="tree-name">{n.name}</span>
           </div>
-          {isOpen && n.children.map(c => renderNode(c, depth + 1))}
+          {isOpen && page(n.children, n.path, depth + 1)}
         </div>
       );
     }
@@ -1341,7 +1354,7 @@ function FolderTree({ files, openPath, onOpen, expanded, setExpanded, onMove = n
     <div className="tree-root" role="tree" aria-label="Library files"
       style={dragOverF === '' ? {outline: '2px dashed var(--accent-sun, #7c6bff)', outlineOffset: -2} : undefined}
       {...dropProps('')}>
-      {tree.map(c => renderNode(c, 0))}
+      {page(tree, '', 0)}
     </div>
   );
 }

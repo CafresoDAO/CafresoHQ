@@ -38,7 +38,7 @@ COPY app/ ./app/
 COPY ui/ ./ui/
 COPY views/ ./views/
 COPY modals/ ./modals/
-COPY graph-engine.js analytics.worker.js graph-viewer.js ./
+COPY graph-engine.js graph-canvas.js analytics.worker.js graph-viewer.js ./
 RUN npm run build          # -> /ui/dist-ui (manifest.json + bundle/*)
 
 FROM python:3.11-slim-bookworm

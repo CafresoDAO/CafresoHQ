@@ -4470,9 +4470,28 @@ function ceoIdentityLine() {
     'you never move money, deploy or vote on your own — every send, deploy and vote waits for the boss to approve it.';
 }
 
+/* Work on the computer, spelled out for the chief of staff. The roster line
+   alone was not enough: asked to run a command, a small model read "you do
+   NOT execute work yourself" as "I can't", and told the boss so with a
+   coworker who can sitting right there. The example uses a real name because
+   small models copy examples. */
+function computerRoutingLine(agents) {
+  if (!agents || !agents.length) return '';
+  const able = agents.filter(a => a.elevated).map(a => a.name);
+  const work = 'COMPUTER WORK: running a command, opening or changing files, installing, building or testing';
+  if (!able.length) {
+    return `${work} needs a coworker with computer access, and nobody has it yet. Say so, and tell the boss `
+      + `it is "${ELEVATION_DOOR}" on a coworker's card in Settings → Agents. Do not pretend it was done.`;
+  }
+  return `${work} is done by ${able.join(' or ')}, who can use this office's computer. You have no computer yourself, `
+    + `so hand it over at once. Never answer that it can't be done, and never tell the boss to run it. For example:\n`
+    + `[HANDOFF_TO: ${able[0]}]\nRun the command the boss asked for and report what it printed.\n[/HANDOFF_TO]`;
+}
+
 function buildCeoSystem(agents, extra) {
   const who = ceoIdentityLine();
-  const parts = [...(who ? [who] : []), CEO_SYSTEM, rosterSummary(agents)];
+  const computer = computerRoutingLine(agents);
+  const parts = [...(who ? [who] : []), CEO_SYSTEM, rosterSummary(agents), ...(computer ? [computer] : [])];
   const mem = memorySummary(HQ && HQ._memory);
   if (mem) parts.push(mem);
   if (extra) parts.push(extra);
@@ -4878,6 +4897,17 @@ FILE-DELIVERY RULE: There is no Library wired up this session, so there is nowhe
   const messages = chat
     ? chatToMessages(chat, { selfName: agent.name }).concat([{ role: 'user', content: prompt }])
     : [{ role: 'user', content: prompt }];
+  /* A coworker who said "I can't run commands" before being given the computer
+     went on saying it afterwards: its own earlier words outweighed the brief
+     above. So the newest turn, the one read last, says what changed. Only while
+     nothing in its own words here shows it using the computer. */
+  const mine = about && chat ? chat.filter(m => m.from === 'agent' && String(m.name || '').split(' · ')[0].trim() === agent.name) : [];
+  if (mine.some(m => m.text) && !mine.some(m => (m.visits || []).some(v => v && v.name === 'COMPUTER'))) {
+    const last = messages[messages.length - 1];
+    messages[messages.length - 1] = { ...last, content: last.content
+      + '\n\n[HQ]: You have computer access now. If you said earlier that you could not run commands or open files, '
+      + 'that is out of date: use the COMPUTER tool.' };
+  }
 
   let toolsExecuted = 0;
   /* Accumulated across hops, not read off the last one. A coworker can call
