@@ -1,0 +1,69 @@
+/* Trust app. Tokens only (cos_ui/design/tokens.css). */
+.trust-safe { display: flex; gap: var(--s-4); align-items: flex-start; padding: var(--s-5); border-radius: var(--r-xl); border: 1px solid var(--line); background: var(--paper-2); box-shadow: var(--shadow-1); }
+.trust-safe.good { background: linear-gradient(135deg, var(--working-soft), var(--paper-2) 62%); border-color: color-mix(in srgb, var(--working) 28%, var(--line)); }
+.trust-safe.warn { background: linear-gradient(135deg, var(--asks-soft), var(--paper-2) 62%); border-color: color-mix(in srgb, var(--asks) 28%, var(--line)); }
+.trust-safe.bad { background: linear-gradient(135deg, var(--stopped-soft), var(--paper-2) 62%); border-color: color-mix(in srgb, var(--stopped) 30%, var(--line)); }
+.trust-shield { flex: none; display: grid; place-items: center; width: 64px; height: 64px; border-radius: var(--r-lg); background: var(--paper-3); box-shadow: var(--shadow-1); color: var(--quiet); }
+.trust-safe.good .trust-shield { color: var(--working); }
+.trust-safe.warn .trust-shield { color: var(--asks); }
+.trust-safe.bad .trust-shield { color: var(--stopped); }
+.trust-safe-line { font-size: var(--t-xl); font-weight: 700; letter-spacing: -.01em; line-height: 1.25; margin: var(--s-1) 0 var(--s-2); text-wrap: balance; }
+.trust-backs { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px var(--s-5); grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); color: var(--ink-2); }
+.trust-tabs { flex: none; max-width: 100%; }
+.trust-safe, .trust-stopped { flex: none; }
+.trust-backs li { padding-left: 18px; position: relative; }
+.trust-backs li::before { content: ''; position: absolute; left: 4px; top: .62em; width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .55; }
+.trust-safe-foot { margin-top: var(--s-3); }
+
+.trust-stopped { display: flex; gap: var(--s-4); align-items: center; flex-wrap: wrap; padding: var(--s-4) var(--s-5); border-radius: var(--r-lg); background: var(--stopped-soft); border: 1px solid color-mix(in srgb, var(--stopped) 40%, transparent); }
+.trust-stopped strong { font-size: var(--t-lg); }
+
+.trust-reading { display: flex; gap: var(--s-3); align-items: center; flex-wrap: wrap; margin-top: var(--s-2); padding: var(--s-3); border-radius: var(--r-md); background: var(--working-soft); }
+.trust-reading.no { background: var(--quiet-soft); }
+.trust-suggest { display: flex; gap: var(--s-3); align-items: center; flex-wrap: wrap; padding: var(--s-3); border-radius: var(--r-md); border: 1px dashed var(--line-2); }
+.trust-door-ico { display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--r-md); background: var(--quiet-soft); color: var(--ink-2); flex: none; }
+
+.trust-big { font-size: var(--t-2xl); font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.trust-big span { font-size: var(--t-md); font-weight: 500; color: var(--ink-2); letter-spacing: 0; }
+.trust-two { display: grid; gap: var(--s-4); grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.trust-dollars .c-input { max-width: 140px; font-variant-numeric: tabular-nums; }
+.trust-unit { color: var(--ink-3); font-weight: 600; }
+.trust-cw { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-2) 0; }
+.trust-cw + .trust-cw { border-top: 1px solid var(--line); }
+.trust-num { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+
+.trust-facts { display: grid; gap: var(--s-3); grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.trust-group { font-weight: 700; margin: var(--s-2) 0 0; }
+.trust-check { display: flex; gap: var(--s-3); align-items: flex-start; padding: var(--s-3) 0; }
+.trust-check-title { font-weight: 600; }
+.trust-todo { margin-top: 4px; padding: var(--s-2) var(--s-3); border-radius: var(--r-sm); background: var(--asks-soft); font-size: var(--t-sm); }
+.trust-mark { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; margin-top: 1px; background: var(--quiet-soft); color: var(--quiet); }
+.trust-mark.good { background: var(--working-soft); color: var(--working); }
+.trust-mark.bad { background: var(--stopped-soft); color: var(--stopped); }
+
+.trust-filters { display: grid; gap: var(--s-3); grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.trust-seal { padding: 2px 6px; border-radius: var(--r-sm); background: var(--quiet-soft); color: var(--ink-2); user-select: all; }
+.trust-day h3 { font-size: var(--t-md); font-weight: 700; margin: var(--s-2) 0 var(--s-2); position: sticky; top: calc(-1 * var(--s-5)); background: var(--paper-2); padding: var(--s-2) 0; z-index: 1; }
+.trust-entry { display: grid; grid-template-columns: 64px 16px 1fr; gap: var(--s-2); align-items: stretch; }
+.trust-entry time { color: var(--ink-3); font-size: var(--t-sm); text-align: right; padding-top: 2px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.trust-rail { position: relative; display: block; }
+.trust-rail::before { content: ''; position: absolute; left: 7px; top: 0; bottom: 0; width: 2px; background: var(--line); }
+.trust-rail i { position: absolute; left: 3px; top: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--paper-2); border: 2px solid var(--line-2); }
+.trust-entry.asks .trust-rail i { border-color: var(--asks); background: var(--asks-soft); }
+.trust-entry.working .trust-rail i { border-color: var(--working); background: var(--working-soft); }
+.trust-entry.stopped .trust-rail i { border-color: var(--stopped); background: var(--stopped-soft); }
+.trust-entry.chain .trust-rail i { border-color: var(--chain); background: var(--chain-soft); }
+.trust-entry-body { padding-bottom: var(--s-3); min-width: 0; overflow-wrap: anywhere; }
+.trust-entry-body .c-avatar { vertical-align: -3px; }
+.trust-link { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font-size: var(--t-sm); min-height: 24px; }
+
+@media (max-width: 720px) {
+  .trust-safe { padding: var(--s-4); gap: var(--s-3); }
+  .trust-shield { width: 44px; height: 44px; }
+  .trust-shield svg { width: 30px; height: 30px; }
+  .trust-safe-line { font-size: var(--t-lg); }
+  .trust-backs { display: none; }
+  .trust-entry { grid-template-columns: 52px 16px 1fr; }
+  .trust-link { min-height: 44px; }
+  .trust-day h3 { top: calc(-1 * var(--s-4)); }
+}

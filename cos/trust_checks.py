@@ -78,8 +78,8 @@ def fence():
                 'todo': 'Turn on the limited account for commands in the classic office\'s Settings. Windows asks for an administrator\'s yes, once.'}
     if 'root' in why:
         return {'kind': 'none', 'on': False, 'name': 'Nothing',
-                'sentence': 'This office is running as the computer\'s administrator (root), and nothing can fence a '
-                            'command started by root. A command a coworker runs can open and change anything on this computer.',
+                'sentence': 'This office is running as root, the computer\'s administrator, and it does not fence commands when it does. '
+                            'A command a coworker runs can open and change anything on this computer.',
                 'todo': 'Start CafresoHQ as an ordinary user. On Cafreso Linux that is how it starts by itself.'}
     if 'kernel' in why:
         return {'kind': 'none', 'on': False, 'name': 'Nothing',
@@ -214,6 +214,7 @@ PY=%(py)s
 [ -x "$PY" ] || PY=$(command -v python3 2>/dev/null)
 GW=$(ip route 2>/dev/null | awk '/^default/ {print $3; exit}')
 reach=no
+[ -n "$PY" ] && { "$PY" -c "import socket" 2>/dev/null || PY=; }
 for H in %(hosts)s $GW; do
   [ "$reach" = yes ] && break
   if [ -n "$PY" ]; then
@@ -229,6 +230,8 @@ for H in %(hosts)s $GW; do
   fi
 done
 echo "$N:reach:$reach"
+# The control: a file it may read. If this fails, the two below prove nothing.
+if grep -q %(secret)s ./cafreso-safety-control.txt 2>/dev/null; then echo "$N:control:yes"; else echo "$N:control:no"; fi
 for PAIR in outside:%(outside)s state:%(state)s; do
   K=${PAIR%%%%:*}; F=${PAIR#*:}
   if grep -q %(secret)s "$F" 2>/dev/null; then echo "$N:$K:yes"; else echo "$N:$K:no"; fi
@@ -264,6 +267,10 @@ def _checks_from(got, where, todo, untried):
     for key in ('reach', 'outside', 'state', 'write'):
         promise, good, bad = _WORDS[key]
         said = got.get(key)
+        if key in ('outside', 'state') and got.get('control') != 'yes':
+            said = None                     # it could not even read its own file
+        if key == 'reach' and said == 'untried':
+            said = None
         ok = None if (not got.get('done') or said not in ('yes', 'no')) else said == 'no'
         out.append({'id': '%s.%s' % (where, key), 'where': where, 'title': '%s %s.' % (lead, promise), 'ok': ok,
                     'result': ('Tried just now. ' + good) if ok else ('Tried just now. ' + bad) if ok is False
@@ -302,6 +309,8 @@ def run(kernel, logbook=None):
                                _sh(outside), _sh(state_file), write, secret)
         with open(os.path.join(work, PROBE), 'w', encoding='utf-8', newline='\n') as fh:
             fh.write(script)
+        with open(os.path.join(work, 'cafreso-safety-control.txt'), 'w', encoding='utf-8') as fh:
+            fh.write(secret + '\n')
 
         # 1. From the fence commands run in.
         got, untried = {}, ''

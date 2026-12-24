@@ -183,7 +183,12 @@ def clean(text, limit, lines=False, strict=False):
 
 
 def _name(coworker):
-    name, _ = clean(coworker, NAME_MAX, strict=True)
+    """A coworker's name as shown. A name is who is asking, so a look-alike
+    letter is dropped, never turned into ours: "Mаra" must not become Mara."""
+    raw = '' if coworker is None else str(coworker)[:400]
+    if _ASCII_LETTER.search(raw):
+        raw = ''.join(c for c in raw if c not in _LOOKALIKE)
+    name, _ = clean(raw, NAME_MAX)
     return re.sub(r'[^\w .\'-]', '', name).strip()
 
 
