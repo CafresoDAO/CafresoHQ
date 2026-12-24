@@ -635,7 +635,11 @@ class LMStudioDriver(OpenAICompatDriver):
     def _best_first(self, ids):
         """/v1/models names every model on the disk, in no useful order, so the
         first could be one this computer cannot even load. LM Studio's own list
-        says which are in memory: those lead, and the ones that cannot chat go."""
+        says which are in memory: those lead, and the ones that cannot chat go.
+        Ahead of them all is the model whoever set up this office chose
+        (LMSTUDIO_MODEL, as on Cafreso Linux): what happens to be in memory
+        changes, and Home would start a job on whichever came first."""
+        chosen = os.environ.get('LMSTUDIO_MODEL', '').strip()
         url = re.sub(r'/v\d+$', '', self.base_url()) + '/api/v0/models'
         try:
             req = urllib.request.Request(url, headers=self._headers(json_body=False))
@@ -643,9 +647,9 @@ class LMStudioDriver(OpenAICompatDriver):
                 rows = json.loads(r.read(1 << 20).decode('utf-8', 'replace')).get('data')
             info = {m['id']: m for m in (rows or []) if isinstance(m, dict) and m.get('id')}
         except Exception:
-            return ids      # an older LM Studio, or something else on that port
+            info = {}       # an older LM Studio, or something else on that port
         ids = [i for i in ids if (info.get(i) or {}).get('type') not in ('embeddings', 'embedding')]
-        return sorted(ids, key=lambda i: (info.get(i) or {}).get('state') != 'loaded')
+        return sorted(ids, key=lambda i: (i != chosen, (info.get(i) or {}).get('state') != 'loaded'))
 
 
 class OllamaDriver(OpenAICompatDriver):
