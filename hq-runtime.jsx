@@ -3467,7 +3467,13 @@ async function toolsForAgent(agent, { peers = [], askDepth = 0 } = {}) {
     }
   }
   if (!agent.elevated) {
-    out.push(TOOL_REGISTRY.request_elevation);
+    /* A coworker without the computer should know there is one, and who has it:
+       otherwise "I can't run code" is the end of a job a colleague could do. */
+    const real = !!CafresoHQClient.computerTools && (await CafresoHQClient.computerTools()).length > 0;
+    const holders = (peers || []).filter(p => p.elevated).map(p => p.name);
+    out.push({ ...TOOL_REGISTRY.request_elevation, doc: TOOL_REGISTRY.request_elevation.doc
+      + (real ? '\n  In this office that is a real Linux computer: files, commands, building and testing software. You do not have it yet.' : '')
+      + (real && holders.length ? ` These coworkers do, so a job that needs it can go to them: ${holders.join(', ')}.` : '') });
   }
   // DM_TO is always available when there's at least one coworker to talk to.
   // The roster is appended to the doc so the model knows valid recipients.
@@ -4384,7 +4390,7 @@ function rosterSummary(agents) {
      verbatim (SPAWN_SUBAGENT is wire format); only the English changes. */
   if (!agents || !agents.length) return 'No coworkers hired yet.';
   return 'Your coworkers:\n' + agents.map(a =>
-    `- ${a.name} (${a.role}) — status: ${a.status}, tools: ${(a.tools||[]).join(', ') || 'none'}`
+    `- ${a.name} (${a.role}) — status: ${a.status}, tools: ${(a.tools||[]).join(', ') || 'none'}${a.elevated ? ' — HAS COMPUTER ACCESS: can open files, run commands, build and test' : ''}`
   ).join('\n');
 }
 
@@ -4766,9 +4772,18 @@ FILE-DELIVERY RULE: There is no Library wired up this session, so there is nowhe
     : (agent.elevated
       ? ''
       : `\n\nClaimed capabilities: ${claimedRaw}. NONE are wired up for real execution this session. Do NOT emit tool calls of any form (no bracketed markers, no harmony commentary, no JSON function calls). If a request needs a tool, say so plainly in plain text. You may discuss your capabilities conceptually but cannot actually invoke them.`);
-  const elevatedNote = agent.elevated
-    ? `\n\nELEVATED SESSION: You have native computer access through Claude Code on the proxy machine. Use your built-in agentic capabilities to work with files and run commands directly — do not claim you lack access.`
-    : '';
+  /* What the computer is and what it can do, from the machine itself. Without
+     computer tools, only the command-line brains have hands of their own; any
+     other brain has exactly the FILE_ and BASH markers listed for it, and used
+     to be told it was Claude Code. */
+  const about = agent.elevated && CafresoHQClient.computerAbout && enabledTools.some(t => t.name === 'COMPUTER')
+    ? await CafresoHQClient.computerAbout(agent.name) : '';
+  const ownHands = /^(cafresohq|codex|gemini):/.test(String(agent.model || ''));
+  const elevatedNote = !agent.elevated ? ''
+    : about ? `\n\n${about}`
+    : '\n\nCOMPUTER ACCESS: you can work with files and run commands on this computer, with '
+      + (ownHands ? 'your own built-in tools. Use them directly.' : 'the FILE_, DIR_ and BASH tools below.')
+      + ' Do not claim you lack access.';
   /* Every finalize in the app listens for [NEEDS_APPROVAL] (chat, task,
      delegate — extractApproval at each), but only the CEO's system prompt
      ever taught the marker. Watched live: a coworker told to "get the
