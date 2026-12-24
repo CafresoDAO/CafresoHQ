@@ -17,7 +17,9 @@ reads 'Ideas únicas sobre la investigación…'.
 Run: python3 scripts/test_search_speaks_both_keyboards.py
 """
 import ast
+import bisect
 import pathlib
+import re
 import sys
 import unicodedata
 
@@ -43,7 +45,7 @@ def lift(src, name):
 def main():
     print('search speaks both keyboards')
     serve = (ROOT / 'serve.py').read_text(encoding='utf-8')
-    ns = {'pathlib': pathlib, 'unicodedata': unicodedata}
+    ns = {'pathlib': pathlib, 'unicodedata': unicodedata, 're': re, 'bisect': bisect}
     exec(lift(serve, '_fold_accents'), ns)
     exec(lift(serve, '_vault_search_hit'), ns)
     hit = ns['_vault_search_hit']

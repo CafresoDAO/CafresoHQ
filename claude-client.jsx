@@ -2201,7 +2201,9 @@ async function vaultSearch(query, { limit = 10 } = {}) {
     throw new Error(j.error || `HTTP ${r.status}`);
   }
   const j = await r.json();
-  return j.hits || [];
+  const hits = j.hits || [];
+  hits.total = j.total;   // how many matched, when more did than came back
+  return hits;
 }
 async function vaultProbe() {
   try {
