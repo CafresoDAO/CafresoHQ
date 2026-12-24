@@ -947,6 +947,7 @@ class Bench(object):
         self.store, self.get_driver, self.allowed, self.home = store, get_driver, allowed, home
         self.new_approval, self.drop_approval = new_approval, drop_approval
         self.cli_tools, self.touch, self.computer = cli_tools, touch, computer
+        self.machine = lambda agent='': ''      # what a job is told about the computer; the office sets it
         self._lock = threading.Lock()
         self.max_live, self.on_finish, self.more_tools = MAX_LIVE, None, None
         self._live = {}         # id -> {stop, hold, cwd, access, partial, waiting, record, over, driver, handle}
@@ -1460,6 +1461,8 @@ class Bench(object):
         more = self.more_tools(rid, job, drv, model, ask) if self.more_tools else {}
         box.extra = {n: fn for n, (_schema, fn) in more.items()}
         tools = tools_for(job['access']) + [schema for schema, _fn2 in more.values()]
+        if job['access'] != 'look':
+            system += self.machine()
         native = True
         msgs = [{'role': 'system', 'content': system}] + messages
         record, talk = job['record'], job['record'].talk() if so_far else []
@@ -1561,6 +1564,8 @@ class Bench(object):
             # In Cafreso Linux Codex cannot build its own sandbox. The office's
             # computer tools do its work there, and ask in the approval tray.
             task['computer'] = self.computer(drv.MANIFEST['displayName'], job['cwd'])
+            if task['computer']:
+                task['system'] += '\n' + self.machine(drv.MANIFEST['displayName'])
         if so_far:
             messages = messages + [
                 {'role': 'assistant', 'content': _last_words(so_far)[-4000:] + _steps_of(so_far)},
