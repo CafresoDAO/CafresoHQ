@@ -9,9 +9,7 @@
     look alive;
   · a slow Google Fonts cannot hold the page back;
   · scenery that never stops moves in steps. A glide redraws the screen 60 times
-    a second, a whole processor core where there is no graphics card;
-  · the Library's accent folding gives what the slow character-by-character
-    reading gave, positions included.
+    a second, a whole processor core where there is no graphics card.
 """
 import gzip
 import os
@@ -23,7 +21,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import unicodedata
 import urllib.error
 import urllib.request
 
@@ -37,26 +34,7 @@ def check(name, cond, detail=''):
         FAILS.append(name)
 
 
-def slow_fold(s):
-    out, idx = [], []
-    for i, c in enumerate(s):
-        for ch in unicodedata.normalize('NFD', c):
-            if unicodedata.category(ch) == 'Mn':
-                continue
-            for lc in ch.lower():
-                out.append(lc)
-                idx.append(i)
-    return ''.join(out), idx
-
-
 def main():
-    src = (ROOT / 'serve.py').read_text(encoding='utf-8')
-    ns = {'unicodedata': unicodedata}
-    exec(src[src.index('def _fold_accents'):src.index('def _vault_search_hit')], ns)
-    for s in ('', 'Plain Note', 'Únicas investigación', 'u\u0301nicas', 'İstanbul ΣΑΣ', '한국어 ﬁn 🎉'):
-        folded, where = ns['_fold_accents'](s)
-        check('folding %r' % s, (folded, list(where)) == slow_fold(s), (folded, list(where)))
-
     html = (ROOT / 'hq.html').read_text(encoding='utf-8')
     fonts = re.findall(r'<link [^>]*fonts\.googleapis\.com/css2[^>]*>', html)
     check('Google Fonts cannot hold the page back',

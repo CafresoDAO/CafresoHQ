@@ -12,6 +12,7 @@ Vault proxy:  /vault/*              read/write Markdown notes under a configured
 root directory. Root set via CAFRESOHQ_VAULT env or POST /vault/configure.
 """
 import base64
+import bisect
 import gzip
 import hashlib
 import http.client
@@ -2062,21 +2063,24 @@ def _fold_accents(s: str):
     character and drop the combining marks (category Mn); the map is what
     lets the snippet come from the ORIGINAL text, accents intact, instead
     of showing the reader a folded copy of their own note."""
-    if s.isascii():                     # most notes, and nothing to fold
+    # Plain ASCII folds one to one, so it goes through in whole runs: a search
+    # reads every note, and one character at a time took 2.6s over 5,000.
+    if s.isascii():
         return s.lower(), range(len(s))
-    # A note uses few distinct characters, so fold each one once. A few
-    # lowerings expand (e.g. 'İ'), hence a string per character.
-    table = {}
-    for c in set(s):
-        table[c] = ''
-        for ch in unicodedata.normalize('NFD', c):
+    out, idx = [], []
+    for m in re.finditer(r'[\x00-\x7f]+|[^\x00-\x7f]', s):
+        i, run = m.start(), m.group()
+        if run.isascii():
+            out.append(run.lower())
+            idx.extend(range(i, m.end()))
+            continue
+        for ch in unicodedata.normalize('NFD', run):
             if unicodedata.category(ch) == 'Mn':
                 continue
-            table[c] += ch.lower()
-    folded = s.translate({ord(c): f for c, f in table.items()})
-    if all(len(f) == 1 for f in table.values()):
-        return folded, range(len(s))
-    return folded, [i for i, c in enumerate(s) for _ in table[c]]
+            low = ch.lower()            # a few lowerings expand (e.g. 'İ')
+            out.append(low)
+            idx.extend([i] * len(low))
+    return ''.join(out), idx
 
 
 def _vault_search_hit(rel: str, text: str, ql: str, query: str):
@@ -2121,6 +2125,10 @@ def _vault_search_hit(rel: str, text: str, ql: str, query: str):
         return None
     ftext, tmap = _fold_accents(text)
     fstem, _ = _fold_accents(stem)
+    # The snippet comes from the note, not from the `---` settings block on top
+    # of it, unless the block is the only place the word is.
+    top = re.match(r'---\r?\n.*?\n---[ \t]*(?:\r?\n|$)', text, re.S)
+    body = bisect.bisect_left(tmap, top.end()) if top else 0
     score = 0
     snip_idx, snip_len = -1, 0
     for fq in tokens:
@@ -2130,17 +2138,41 @@ def _vault_search_hit(rel: str, text: str, ql: str, query: str):
             return None  # AND: every word has to show up somewhere
         score += (3 if title_hit else 0) + count
         if count:
-            idx = ftext.find(fq)
-            if snip_idx == -1 or idx < snip_idx:
+            idx = ftext.find(fq, body)
+            if idx < 0:
+                idx = ftext.find(fq)
+            if snip_idx == -1 or (idx < body, idx) < (snip_idx < body, snip_idx):
                 snip_idx, snip_len = idx, len(fq)
     snippet = ''
     if snip_idx >= 0:
         o_start = tmap[snip_idx]
         o_end = tmap[snip_idx + snip_len - 1] + 1
-        s = max(0, o_start - 60)
+        s = max(top.end() if top and snip_idx >= body else 0, o_start - 60)
         e = min(len(text), o_end + 60)
         snippet = ('…' if s > 0 else '') + text[s:e].replace('\n', ' ').strip() + ('…' if e < len(text) else '')
     return {'path': rel, 'title': stem, 'score': score, 'snippet': snippet}
+
+
+def _vault_rank(hits: list, query: str) -> list:
+    """Best first. A note NAMED what was typed comes before notes that merely
+    say those words more often: in a full Library, "budget" listed ten long
+    notes that mention budgets and never the one called Budget. Then the most
+    matches, then by path so the same search always answers in one order."""
+    words = [w for w in (_fold_accents(x)[0] for x in query.split()) if w]
+    phrase = ' '.join(words)
+
+    def key(h):
+        name = _fold_accents(h['title'])[0]
+        near = (0 if name == phrase else 1 if phrase in name
+                else 2 if all(w in name for w in words) else 3)
+        return (near, -h['score'], h['path'])
+    return sorted(hits, key=key)
+
+
+# How many files one listing carries. It was 500 with nothing saying so: the
+# Library showed the newest 500 as "All notes", a map click on any other note
+# did nothing, and a coworker whose notes were older was told it had none.
+_VAULT_LIST_MAX = 20000
 
 
 def _oci_vault_search(query: str, ql: str, limit: int) -> dict:
@@ -2150,11 +2182,9 @@ def _oci_vault_search(query: str, ql: str, limit: int) -> dict:
     the exact same _vault_search_hit the fs arm uses."""
     cli = _oci_object_client()
     prefix = (_oci_vault_prefix.rstrip('/') + '/') if _oci_vault_prefix else ''
-    resp = cli.list_objects(
-        _oci_vault_namespace, _oci_vault_bucket,
-        prefix=prefix, fields='name', limit=1000)
     hits = []
-    for obj in resp.data.objects:
+    for obj in kg_builder.oci_list_all(
+            cli, _oci_vault_namespace, _oci_vault_bucket, prefix, 'name'):
         rel = obj.name[len(prefix):] if prefix else obj.name
         if not rel or rel.endswith('/'):
             continue
@@ -2174,8 +2204,7 @@ def _oci_vault_search(query: str, ql: str, limit: int) -> dict:
         hit = _vault_search_hit(rel, content.decode('utf-8', 'replace'), ql, query)
         if hit:
             hits.append(hit)
-    hits.sort(key=lambda h: h['score'], reverse=True)
-    return {'hits': hits[:limit], 'total': len(hits)}
+    return {'hits': _vault_rank(hits, query)[:limit], 'total': len(hits)}
 
 
 # Types a browser can safely render in place. Everything else — decks,
@@ -6742,18 +6771,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path == '/vault/list' and method == 'GET':
             if _vault_backend == 'rest':
                 try:
-                    return self._send_json(200, {'files': _rest_list_all()[:500]})
+                    files = _rest_list_all()
+                    return self._send_json(200, {'files': files[:_VAULT_LIST_MAX],
+                                                 'total': len(files)})
                 except Exception as e:
                     return self._send_json(502, {'error': f'obsidian: {e}'})
             if _vault_backend == 'oci':
                 try:
                     cli = _oci_object_client()
                     prefix = (_oci_vault_prefix.rstrip('/') + '/') if _oci_vault_prefix else ''
-                    resp = cli.list_objects(
-                        _oci_vault_namespace, _oci_vault_bucket,
-                        prefix=prefix, fields='name,size,timeModified', limit=1000)
                     files = []
-                    for obj in resp.data.objects:
+                    for obj in kg_builder.oci_list_all(
+                            cli, _oci_vault_namespace, _oci_vault_bucket,
+                            prefix, 'name,size,timeModified'):
                         rel = obj.name[len(prefix):]  # strip user prefix
                         if not rel or rel.endswith('/'):
                             continue
@@ -6765,7 +6795,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                             except Exception: pass
                         files.append(_vault_entry(rel, mtime, obj.size or 0))
                     files.sort(key=lambda f: f['mtime'], reverse=True)
-                    return self._send_json(200, {'files': files[:500]})
+                    return self._send_json(200, {'files': files[:_VAULT_LIST_MAX],
+                                                 'total': len(files)})
                 except Exception as e:
                     return self._send_json(502, {'error': f'oci: {e}'})
             root = pathlib.Path(_vault_root).resolve()
@@ -6778,23 +6809,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # the front door and the Library showed two folders and nothing
             # else. §3.6 calls this surface the cabinet; a cabinet that hides
             # what you put in it is not one.
-            for p in root.rglob('*'):
-                if not p.is_file():
-                    continue
-                try:
-                    parts = p.relative_to(root).parts
-                except ValueError:
-                    continue
-                if any(part.startswith('.') for part in parts):
-                    continue
-                try:
-                    st = p.stat()
-                except OSError:
-                    continue
-                files.append(_vault_entry('/'.join(parts),
-                                          int(st.st_mtime * 1000), st.st_size))
+            for rel, st in kg_builder.vault_walk(root):
+                files.append(_vault_entry(rel, int(st.st_mtime * 1000), st.st_size))
             files.sort(key=lambda f: f['mtime'], reverse=True)
-            return self._send_json(200, {'files': files[:500]})
+            return self._send_json(200, {'files': files[:_VAULT_LIST_MAX],
+                                                 'total': len(files)})
 
         # ---------- Read ----------
         if path == '/vault/note' and method == 'GET':
@@ -6925,6 +6944,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             mode = qs.get('mode', ['write'])[0]
             length = int(self.headers.get('content-length', 0) or 0)
             body = self.rfile.read(length).decode('utf-8') if length else ''
+            if not rel.strip().strip('/\\'):
+                return self._send_json(400, {'error': 'that note has no name'})
             # Before any backend: a dotted path would be filed and then
             # never listed again, on every backend this door has. Refused
             # here so the boss, a coworker's VAULT_* tool and the night
@@ -7373,7 +7394,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # ---------- Search ----------
         if path == '/vault/search' and method == 'GET':
             query = qs.get('q', [''])[0].strip()
-            limit = int(qs.get('limit', ['10'])[0])
+            try:
+                limit = max(1, int(qs.get('limit', ['10'])[0]))
+            except ValueError:
+                limit = 10
             if not query:
                 return self._send_json(400, {'error': 'missing q'})
             ql = query.lower()
@@ -7405,15 +7429,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # "vendor" returned `vendor-summary.html`, and the file tree in the
             # same pane said no such file existed. One set now, shared with
             # /vault/list and /vault/file, so the two rooms agree.
-            for p in root.rglob('*'):
-                if not p.is_file():
-                    continue
-                try:
-                    rel = str(p.relative_to(root)).replace('\\', '/')
-                except ValueError:
-                    continue
-                if any(part.startswith('.') for part in p.relative_to(root).parts):
-                    continue
+            for rel, _st in kg_builder.vault_walk(root):
+                p = root / rel
                 if p.suffix.lower() not in _VAULT_TEXT_EXT:
                     # A deck's bytes can't be read, but its NAME can be
                     # found — searching "q3" must surface q3-deck.pptx, or
@@ -7430,8 +7447,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 hit = _vault_search_hit(rel, text, ql, query)
                 if hit:
                     hits.append(hit)
-            hits.sort(key=lambda h: h['score'], reverse=True)
-            return self._send_json(200, {'hits': hits[:limit], 'total': len(hits)})
+            return self._send_json(200, {'hits': _vault_rank(hits, query)[:limit],
+                                         'total': len(hits)})
 
         # ---------- Graph (nodes + wikilink edges) ----------
         if path == '/vault/graph' and method == 'GET':
