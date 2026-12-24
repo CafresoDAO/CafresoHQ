@@ -131,17 +131,22 @@ def own_the_port(server):
 _SUSPENDED, _NO_WINDOW, _NEW_GROUP = 0x4, 0x08000000, 0x200
 
 
-def for_a_command(cmd, env):
-    """→ the command line, environment and Popen options to start it with. It
-    does not run until keep_together() has it.
+def in_utf8(cmd, shell, options='/s /c'):
+    """→ a command line that runs `cmd` in a console set to UTF-8, and what its
+    environment needs.
 
     cmd.exe looks at its console's alphabet once, when it starts. So one sets it
     and a second runs the command, which reaches it through a variable: written
     into the first one's line, its & and | would be taken there."""
-    shell = os.environ.get('COMSPEC') or r'C:\Windows\System32\cmd.exe'
-    return ('"%s" /d /v:on /s /c "chcp 65001 >nul & "%s" /s /c !CAFRESO_COMMAND!"' % (shell, shell),
-            dict({'PYTHONIOENCODING': 'utf-8'}, **env, CAFRESO_COMMAND='"%s"' % cmd),
-            {'creationflags': _SUSPENDED | _NO_WINDOW | _NEW_GROUP})
+    return ('"%s" /d /v:on /s /c "chcp 65001 >nul & "%s" %s !CAFRESO_COMMAND!"' % (shell, shell, options),
+            {'CAFRESO_COMMAND': '"%s"' % cmd})
+
+
+def for_a_command(cmd, env):
+    """→ the command line, environment and Popen options to start it with. It
+    does not run until keep_together() has it."""
+    line, more = in_utf8(cmd, os.environ.get('COMSPEC') or r'C:\Windows\System32\cmd.exe')
+    return (line, dict({'PYTHONIOENCODING': 'utf-8'}, **env, **more), {'creationflags': _SUSPENDED | _NO_WINDOW | _NEW_GROUP})
 
 
 def _kernel():

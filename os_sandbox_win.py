@@ -676,7 +676,10 @@ def _run(path):
     inside = json.dumps({'line': spec['line'], 'cwd': cwd, 'env': spec['env'], 'desktop': desktop,
                          'marks': [_mark(os.path.normcase(cwd)), _mark('home')]}).encode()
     r, wr = os.pipe()
-    si = _startup(desktop, msvcrt.get_osfhandle(r), msvcrt.get_osfhandle(1))
+    # The hidden desktop is for the command. This first process, which runs only
+    # this file, starts on the person's: on some Windows 11 PCs a sign-in that
+    # names another desktop starts a process that cannot load user32.
+    si = _startup(None, msvcrt.get_osfhandle(r), msvcrt.get_osfhandle(1))
     pi = _ProcessInfo()
     password = _dpapi(_unprotect, base64.b64decode(c['password'])).decode()
     line = ctypes.create_unicode_buffer(subprocess.list2cmdline([_python(), '-I', me, '--inside']))
@@ -703,21 +706,17 @@ def _inside():
     # The command is this same account, so shut this process to it first.
     _need(_sec_set(_me(), 4, _descriptor('D:P(A;;GA;;;SY)')), 'its rights could not be cut')
     token, me = _own_token(), _my_sid()
-    groups = _token_info(token, 2)
-    count = struct.unpack_from('@I', groups)[0]
-    rows = (_SidAttr * count).from_buffer(groups, ctypes.sizeof(_P))
-    logon = next((_text_of(g.sid) for g in rows if g.attributes & 0xC0000000 == 0xC0000000), '')
-    if not logon:
-        raise SandboxError('its rights could not be cut')
     # It may write only where one of these is named: this folder, the commands'
     # own home, what it makes itself (some programs name only the account), and
-    # NUL and the like, which name everyone.
-    marks = [*spec['marks'], me, logon, 'S-1-1-0', 'S-1-5-12']
+    # NUL and the like, which name everyone. Never the logon id or RESTRICTED
+    # (S-1-5-12): the logon id in this token is the person's own, and their
+    # screen and clipboard are open to both.
+    marks = [*spec['marks'], me, 'S-1-1-0']
     only = (_SidAttr * len(marks))(*[_SidAttr(_sid(s), 0) for s in marks])
     small = _H()
     _need(_restrict(token, 0x1 | 0x8, 0, None, 0, None, len(marks), only, ctypes.byref(small)), 'its rights could not be cut')
     has, dacl, usual = _B(), _P(), _B()
-    sd = _descriptor('D:(A;;GA;;;%s)(A;;GA;;;%s)(A;;GA;;;SY)' % (logon, me))
+    sd = _descriptor('D:(A;;GA;;;%s)(A;;GA;;;SY)' % me)
     _need(_sd_dacl(sd, ctypes.byref(has), ctypes.byref(dacl), ctypes.byref(usual))
           and _token_set(small, 6, ctypes.byref(dacl), ctypes.sizeof(dacl)), 'its rights could not be cut')
     with open(os.devnull, 'rb') as null:

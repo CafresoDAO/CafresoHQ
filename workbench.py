@@ -818,7 +818,9 @@ def _run_as_guest(cmd, cwd, reads, own_home, secs, stop, env, record=None):
                GIT_CONFIG_KEY_1='http.sslBackend', GIT_CONFIG_VALUE_1='openssl', GCM_INTERACTIVE='never',
                NPM_CONFIG_CACHE=str(own_home / 'AppData/Local/npm-cache'))
     shell = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'cmd.exe')
-    spec = {'line': '"%s" /d /s /c "%s"' % (shell, cmd), 'cwd': cwd, 'home': str(own_home), 'env': env,
+    line, more = on_windows.in_utf8(cmd, shell, '/d /s /c')
+    env = dict({'PYTHONIOENCODING': 'utf-8'}, **env, **more)
+    spec = {'line': line, 'cwd': cwd, 'home': str(own_home), 'env': env,
             'reads': [str(p) for p in reads]}
     with tempfile.TemporaryDirectory(prefix='cafreso-') as tmp:
         path = os.path.join(tmp, 'job.json')
