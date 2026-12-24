@@ -8199,7 +8199,7 @@ def _ui_sources(root=None):
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in skip and not d.startswith('.')]
         for fn in filenames:
-            if fn.endswith('.jsx') or fn in ('graph-engine.js', 'analytics.worker.js'):
+            if fn.endswith('.jsx') or fn in ('graph-engine.js', 'graph-canvas.js', 'analytics.worker.js'):
                 out.append(os.path.join(dirpath, fn))
     return out
 
