@@ -425,7 +425,8 @@ class OpenAICompatDriver(Driver):
     def converse(self, messages, model='', tools=None, on_text=None, hold=None):
         """Ask once, offering `tools` (OpenAI function schemas).
 
-        → {'text', 'toolCalls': [...], 'inTokens', 'outTokens', 'finish'}.
+        → {'text', 'toolCalls': [...], 'inTokens', 'cachedTokens', 'outTokens',
+           'cost', 'finish'}. cost is what the backend says it charged, or None.
         toolCalls keep every field the backend sent (Gemini signs its calls and
         wants the signature back), so the caller returns them untouched.
         `hold` is a dict the caller keeps; `hang_up(hold)` ends a turn early.
@@ -485,7 +486,9 @@ class OpenAICompatDriver(Driver):
                 raise DriverError(why, status=502, upstream=e.code, retry_after=wait)
             except (urllib.error.URLError, TimeoutError, OSError) as e:
                 _log_upstream(self.MANIFEST['id'], 'unreachable', '%s: %s' % (base, e), self.api_key())
-                raise DriverError('that brain is not answering — check it is running', status=502)
+                gone = DriverError('that brain is not answering — check it is running', status=502)
+                gone.unreachable = True        # nothing was asked, so asking again is safe
+                raise gone
 
     def _read_turn(self, resp, on_text):
         text, calls, order = [], {}, []
@@ -577,7 +580,8 @@ class OpenAICompatDriver(Driver):
             c['id'] = c['id'] or 'call_%d' % n
         return {'text': ''.join(text), 'toolCalls': out, 'finish': finish,
                 'inTokens': int(usage.get('prompt_tokens') or 0),
-                'outTokens': int(usage.get('completion_tokens') or 0)}
+                'cachedTokens': int((usage.get('prompt_tokens_details') or {}).get('cached_tokens') or 0),
+                'outTokens': int(usage.get('completion_tokens') or 0), 'cost': usage.get('cost')}
 
     def _said(self, err):
         """The backend's own sentence, with the key we hold taken out of it."""
@@ -658,10 +662,14 @@ class LMStudioDriver(OpenAICompatDriver):
     def _best_first(self, ids):
         """/v1/models names every model on the disk, in no useful order, so the
         first could be one this computer cannot even load. LM Studio's own list
-        says which are in memory: those lead, and the ones that cannot chat go."""
+        says which are in memory: those lead, and the ones that cannot chat go.
+        Ahead of them all is the model whoever set up this office chose
+        (LMSTUDIO_MODEL, as on Cafreso Linux): what happens to be in memory
+        changes, and Home would start a job on whichever came first."""
+        chosen = os.environ.get('LMSTUDIO_MODEL', '').strip()
         info = {m['id']: m for m in self._native('/api/v0/models') if m.get('id')}
         ids = [i for i in ids if (info.get(i) or {}).get('type') not in ('embeddings', 'embedding')]
-        return sorted(ids, key=lambda i: (info.get(i) or {}).get('state') != 'loaded')
+        return sorted(ids, key=lambda i: (i != chosen, (info.get(i) or {}).get('state') != 'loaded'))
 
     def in_memory(self):
         return {m['id']: int(m.get('loaded_context_length') or 0) for m in self._native('/api/v0/models')

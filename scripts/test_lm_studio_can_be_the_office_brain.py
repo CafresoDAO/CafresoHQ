@@ -15,6 +15,7 @@ Run: python3 scripts/test_lm_studio_can_be_the_office_brain.py
 import http.server
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -98,6 +99,28 @@ console.log(JSON.stringify({ all, back: all.map(round), fresh: C.officeAI(base),
 """
 
 
+def chosen_half(base):
+    """The office was set up with a model (Cafreso Linux does this). Home starts jobs on the first
+    one offered, and which model is in memory changes, so the chosen one always leads."""
+    d = LMStudioDriver(base_url=base)
+    before = os.environ.pop('LMSTUDIO_MODEL', None)
+    try:
+        for native in (True, False):
+            Fake.native = native
+            os.environ['LMSTUDIO_MODEL'] = OTHER
+            check(f'the chosen model leads, though another is in memory (native list: {native})',
+                  (d.list_models() or [''])[0] == OTHER, d.list_models())
+            check('and in what the front desk is told',
+                  (d.detect(probe_version=True)['models'] or [''])[0] == OTHER)
+            os.environ['LMSTUDIO_MODEL'] = 'not/here'
+            check('one that is not there is never offered', 'not/here' not in d.list_models())
+    finally:
+        Fake.native = True
+        os.environ.pop('LMSTUDIO_MODEL', None)
+        if before is not None:
+            os.environ['LMSTUDIO_MODEL'] = before
+
+
 def rules_half():
     p = subprocess.run(['node', '-e', NODE], cwd=ROOT, capture_output=True, text=True, timeout=60)
     if p.returncode:
@@ -179,6 +202,7 @@ def main():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     root = f'http://127.0.0.1:{srv.server_address[1]}'
     driver_half(root + '/v1')
+    chosen_half(root + '/v1')
     rules_half()
     browser_half(root)
     print()
