@@ -189,6 +189,30 @@ if WIN:
         check('what it left running is ended with it', not (d / 'late.txt').exists())
 
 
+# ── Turning the sandbox on, on a PC where nothing runs in it ──
+import os_sandbox_win as box   # noqa: E402
+
+with tempfile.TemporaryDirectory() as d:
+    was = {n: getattr(box, n) for n in ('supported', '_my_sid', '_as_admin', '_dpapi', '_config_path', 'argv')}
+    box.supported, box._my_sid = lambda: True, lambda: 'S-1-5-21-1'
+    box._as_admin = lambda what, request: {'done': True, 'sid': 'S-1-5-21-2', 'group': 'S-1-5-21-3'}
+    box._dpapi, box._protect = lambda call, data: b'kept', getattr(box, '_protect', None)
+    box._config_path = lambda: str(Path(d) / 'sandbox.json')
+    said = {}
+    for name, code in (('works', 0), ('refuses', box.FAILED & 0xFF)):
+        box.argv = lambda path, code=code: [sys.executable, '-c', 'raise SystemExit(%d)' % code]
+        try:
+            box.set_up()
+            said[name] = 'on'
+        except box.SandboxError as e:
+            said[name] = str(e)
+        said[name] = (said[name], (Path(d) / 'sandbox.json').exists())
+    for n, v in was.items():
+        setattr(box, n, v)
+check('a sandbox that runs a command is turned on', said['works'] == ('on', True), said)
+check('one that runs nothing stays off, and says so', 'stays off' in said['refuses'][0] and not said['refuses'][1], said)
+
+
 # ── A real office ──
 def free_port():
     with socket.socket() as f:

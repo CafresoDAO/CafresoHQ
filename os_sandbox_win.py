@@ -45,6 +45,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import struct
 import subprocess
 import sys
@@ -331,6 +332,34 @@ def set_up():
     with open(_config_path() + '.new', 'w', encoding='utf-8') as f:
         json.dump(keep, f)
     os.replace(_config_path() + '.new', _config_path())
+    problem = _try_out()
+    if problem:
+        # On, it would refuse every command from now on. The account that was
+        # made can do nothing by itself, and the next try uses it again.
+        os.unlink(_config_path())
+        sys.stderr.write('[sandbox] the first command did not run: %s\n' % problem)
+        raise SandboxError('Windows on this PC would not run a command in the sandbox, so it stays off')
+
+
+def _try_out():
+    """One command that does nothing, all the way through. '' when it ran."""
+    top = tempfile.mkdtemp(prefix='cafreso-')
+    try:
+        cwd, home, path = (os.path.join(top, n) for n in ('job', 'home', 'spec.json'))
+        os.mkdir(cwd)
+        os.mkdir(home)
+        root = os.environ.get('SystemRoot', r'C:\Windows')
+        env = {'SystemRoot': root, 'PATH': os.path.join(root, 'System32'), 'TEMP': home, 'TMP': home}
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({'line': '"%s" /d /s /c "exit 0"' % os.path.join(root, 'System32', 'cmd.exe'),
+                       'cwd': cwd, 'home': home, 'env': env, 'reads': []}, f)
+        r = subprocess.run(argv(path), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           timeout=60, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        return '' if r.returncode == 0 else 'code 0x%x: %s' % (r.returncode & 0xFFFFFFFF, r.stdout.decode('utf-8', 'replace')[-2000:])
+    except (OSError, subprocess.SubprocessError) as e:
+        return str(e)
+    finally:
+        shutil.rmtree(top, ignore_errors=True)
 
 
 def remove():
