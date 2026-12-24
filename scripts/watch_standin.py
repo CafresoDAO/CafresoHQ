@@ -98,6 +98,18 @@ class Desk(object):
                          kwargs={'stop': self.stop, 'ready': ready}, daemon=True).start()
         if not ready.wait(15):
             raise RuntimeError('the VNC stand-in did not start')
+        # A VNC server nobody here wrote, when the machine has one: the office must read the real thing too.
+        self.real_vnc_port = 0
+        if shutil.which('x0vncserver'):
+            port = free_port()
+            self._start(['x0vncserver', '-display', self.display, '-rfbport', str(port), '-SecurityTypes', 'None', '-localhost'])
+            for _ in range(60):
+                try:
+                    socket.create_connection(('127.0.0.1', port), timeout=0.5).close()
+                    self.real_vnc_port = port
+                    break
+                except OSError:
+                    time.sleep(0.1)
         self.obsidian_port = 0
         self.password, self.watch_password = 'main-' + os.urandom(4).hex(), 'look-' + os.urandom(4).hex()
         binary = obsidian_screen_binary(tmp) if obsidian else None
@@ -215,7 +227,7 @@ class Rooms(object):
         if self.kinds[rid] == 'obsidian':
             return {'kind': 'obsidian', 'host': '127.0.0.1', 'port': d.obsidian_port, 'password': d.password,
                     'watch_password': d.watch_password}
-        return {'kind': 'vnc', 'host': '127.0.0.1', 'port': d.vnc_port}
+        return {'kind': 'vnc', 'host': '127.0.0.1', 'port': d.real_vnc_port if self.kinds[rid] == 'real-vnc' else d.vnc_port}
 
     def pause(self, kernel, rid):
         if self.broken:

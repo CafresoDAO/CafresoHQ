@@ -173,6 +173,12 @@ def main():
         check('a room that is not there cannot be taken over', st == 404 and body['error'] == 'That room has gone.')
 
         one_kind_of_screen(office, rooms, desk, 'room_aaaaaaaaaaaa', 'VNC')
+        if desk.real_vnc_port:
+            rooms.add('room_eeeeeeeeeeee', 'Kai', 'Tests', desk, 'real-vnc', job='run_5')
+            one_kind_of_screen(office, rooms, desk, 'room_eeeeeeeeeeee', 'a VNC server nobody here wrote')
+            del rooms.rooms['room_eeeeeeeeeeee'], rooms.desks['room_eeeeeeeeeeee']
+        else:
+            SKIPPED.append('a VNC server nobody here wrote (no x0vncserver on this machine)')
         if desk.obsidian_port:
             one_kind_of_screen(office, rooms, desk, 'room_bbbbbbbbbbbb', 'Obsidian Screen')
         else:
