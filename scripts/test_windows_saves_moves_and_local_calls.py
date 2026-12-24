@@ -105,6 +105,51 @@ on_windows.knock_quickly(lambda *a, **kw: seen.append(a) or 'line')(('openrouter
 check('any other address is left alone', seen == [(('127.evil.example', 443), 9), (('openrouter.ai', 443), 9)], seen)
 
 
+# ── A command in a job ──
+import workbench   # noqa: E402
+
+check('each line is read in the alphabet it was printed in',
+      on_windows.words('Ün é\none\n'.encode('cp437') + '日本 é'.encode(), alphabet='cp437') == 'Ün é\none\n日本 é'
+      and on_windows.words('本 é\n'.encode()[1:], True, 'cp437') == ' é\n'
+      and on_windows.words('ça'.encode('cp437'), alphabet='cp437') == 'ça')
+
+
+def edited(before, old, new):
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / 'a.txt'
+        f.write_bytes(before)
+        hands = object.__new__(workbench.Toolbox)
+        hands.folder = type('F', (), {'resolve': lambda self, p, writing=False: (f, 'a.txt')})()
+        hands._change = lambda name, full, rel, text: text.encode()
+        try:
+            return hands._edit_file({'path': 'a.txt', 'old': old, 'new': new})
+        except workbench.Refused as e:
+            return str(e)
+
+
+check('two lines of a file with Windows line ends can be edited',
+      edited(b'alpha\r\nbeta\r\ngamma\r\n', 'beta\ngamma', 'B\nB2\nG') == b'alpha\r\nB\r\nB2\r\nG\r\n')
+check('and any other file is left with its own', edited(b'a\nb\n', 'a\nb', 'c\nd') == b'c\nd\n'
+      and edited(b'a\r\nb\nc', 'b\nc', 'd\ne') == b'a\r\nd\ne')
+
+if WIN:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        d = Path(d)
+        (d / 'later.py').write_text("import time\ntime.sleep(3)\nopen('late.txt', 'w').close()\n")
+        never = threading.Event()
+
+        def run(cmd):
+            return workbench._run_open(cmd, str(d), 30, never, dict(os.environ))
+        note, code, text, _ = run('echo Ünï 日本 é')
+        check('a command prints any alphabet', code == 0 and 'Ünï 日本 é' in text, text)
+        note, code, text, _ = run('%s -c "print(chr(233)); raise SystemExit(7)"' % subprocess.list2cmdline([sys.executable]))
+        check('its exit code and words come back', code == 7 and 'é' in text, (code, text))
+        began = time.monotonic()
+        run('start /b "" %s later.py' % subprocess.list2cmdline([sys.executable]))
+        time.sleep(max(0, 5 - (time.monotonic() - began)))
+        check('what it left running is ended with it', not (d / 'late.txt').exists())
+
+
 # ── A real office ──
 def free_port():
     with socket.socket() as f:

@@ -128,3 +128,8 @@ jobs:
         env:
           PYTHONUTF8: "1"
         run: python scripts/test_windows_commands_run_as_a_limited_account.py
+
+      - name: Saves, renames, local calls and commands
+        env:
+          PYTHONUTF8: "1"
+        run: python scripts/test_windows_saves_moves_and_local_calls.py
