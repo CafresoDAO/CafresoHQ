@@ -4434,9 +4434,28 @@ function ceoIdentityLine() {
     'you never move money, deploy or vote on your own — every send, deploy and vote waits for the boss to approve it.';
 }
 
+/* Work on the computer, spelled out for the chief of staff. The roster line
+   alone was not enough: asked to run a command, a small model read "you do
+   NOT execute work yourself" as "I can't", and told the boss so with a
+   coworker who can sitting right there. The example uses a real name because
+   small models copy examples. */
+function computerRoutingLine(agents) {
+  if (!agents || !agents.length) return '';
+  const able = agents.filter(a => a.elevated).map(a => a.name);
+  const work = 'COMPUTER WORK: running a command, opening or changing files, installing, building or testing';
+  if (!able.length) {
+    return `${work} needs a coworker with computer access, and nobody has it yet. Say so, and tell the boss `
+      + `it is "${ELEVATION_DOOR}" on a coworker's card in Settings → Agents. Do not pretend it was done.`;
+  }
+  return `${work} is done by ${able.join(' or ')}, who can use this office's computer. You have no computer yourself, `
+    + `so hand it over at once. Never answer that it can't be done, and never tell the boss to run it. For example:\n`
+    + `[HANDOFF_TO: ${able[0]}]\nRun the command the boss asked for and report what it printed.\n[/HANDOFF_TO]`;
+}
+
 function buildCeoSystem(agents, extra) {
   const who = ceoIdentityLine();
-  const parts = [...(who ? [who] : []), CEO_SYSTEM, rosterSummary(agents)];
+  const computer = computerRoutingLine(agents);
+  const parts = [...(who ? [who] : []), CEO_SYSTEM, rosterSummary(agents), ...(computer ? [computer] : [])];
   const mem = memorySummary(HQ && HQ._memory);
   if (mem) parts.push(mem);
   if (extra) parts.push(extra);
