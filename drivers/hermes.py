@@ -49,9 +49,9 @@ MODEL_PRESETS = [
 PROVIDERS = {
     'openrouter': {'env': 'OPENROUTER_API_KEY', 'model': 'openrouter/free',
                    're': r'^sk-or-[A-Za-z0-9_\-]{8,}$', 'label': 'OpenRouter'},
-    'gemini':     {'env': 'GOOGLE_API_KEY',     'model': 'gemini-2.5-flash',
+    'gemini':     {'env': 'GOOGLE_API_KEY',     'model': 'gemini-3.8-flash',
                    're': r'^AIza[A-Za-z0-9_\-]{30,}$', 'label': 'Google Gemini'},
-    'groq':       {'env': 'GROQ_API_KEY',       'model': 'llama-3.3-70b-versatile',
+    'groq':       {'env': 'GROQ_API_KEY',       'model': 'openai/gpt-oss-120b',
                    're': r'^gsk_[A-Za-z0-9]{20,}$', 'label': 'Groq'},
     'lmstudio':   {'env': '', 'model': 'local-model', 're': None, 'local': True,
                    'label': 'LM Studio (local)', 'default_url': 'http://localhost:1234/v1'},

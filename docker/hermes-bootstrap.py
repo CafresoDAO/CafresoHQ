@@ -212,14 +212,14 @@ def _model_block():
         _log('backend: anthropic (user-supplied key)')
         return (
             'model:\n'
-            '  default: claude-haiku-4-5\n'
+            '  default: claude-haiku-5-5\n'
             '  provider: anthropic\n'
         )
     if os.environ.get('GOOGLE_API_KEY', '').strip():
         _log('backend: gemini (user-supplied GOOGLE_API_KEY)')
         return (
             'model:\n'
-            '  default: gemini-2.5-flash\n'
+            '  default: gemini-3.8-flash\n'
             '  provider: gemini\n'
             '  base_url: https://generativelanguage.googleapis.com/v1beta\n'
         )

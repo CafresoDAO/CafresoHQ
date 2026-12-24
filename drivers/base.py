@@ -44,7 +44,7 @@ _KNOWN_FAILURES = (
      'or start the office from a terminal where `node` works.'),
     (re.compile(r'not logged in|login required|please (?:run|use)[^\n]{0,40}login|'
                 r'OAuth session expired|could not be refreshed|invalid_grant|'
-                r'unauthenticated|Error authenticating', re.I),
+                r'unauthenticated|Error authenticating|set an Auth method|Invalid auth method', re.I),
      '{name} is not signed in on this machine. Sign in from Settings → '
      'Connections, then try again.'),
     (re.compile(r'usage limit|rate.?limit|RESOURCE_EXHAUSTED|quota exceeded|\b429\b', re.I),

@@ -34,6 +34,14 @@ _ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]')
 APPROVAL = ('--approval-mode', 'auto_edit')
 
 
+def model_args(model):
+    """`--model` only for a model somebody chose. Left alone, Gemini picks one
+    the account can use; Google keeps 2.5 for people who already used it, and
+    1.5 is gone."""
+    model = (model or '').strip()
+    return [] if model in ('', 'default') or model.startswith('gemini-1.5') else ['--model', model]
+
+
 class GeminiCliDriver(Driver):
     MANIFEST = {
         'id': 'gemini',
@@ -46,7 +54,7 @@ class GeminiCliDriver(Driver):
                          'artifacts': True, 'workspaces': True},
         'costHint': 'subscription',
     }
-    DEFAULT_MODEL = 'gemini-2.5-pro'
+    DEFAULT_MODEL = ''   # Gemini picks: see model_args
 
     def __init__(self):
         self.binary_override = os.environ.get('CAFRESOHQ_GEMINI_BIN', '').strip()
@@ -134,7 +142,7 @@ class GeminiCliDriver(Driver):
         # The prompt goes in argv, not stdin — gemini reads --prompt and runs
         # once, printing the answer to stdout.
         cmd = [bin_, *APPROVAL, '--prompt', prompt]
-        cmd += ['--model', (task.get('model') or '').strip() or self.DEFAULT_MODEL]
+        cmd += model_args(task.get('model'))
 
         try:
             proc = subprocess.Popen(

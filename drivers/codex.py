@@ -16,7 +16,7 @@ import sys
 import threading
 
 from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error, explain_failure,
-                   ev_status, ev_token, ev_tool_call, ev_tool_result,
+                   ev_status, ev_token, ev_tool_call, ev_tool_result, ev_usage,
                    probe_cli)
 
 _GIT_BASH_DIRS = (r'C:\Program Files\Git\usr\bin',
@@ -103,6 +103,20 @@ def sandbox_args(bin_, cwd, add_dirs=(), read_only=False):
     return args if ok else list(NO_HANDS)
 
 
+# Names this office used to offer. OpenAI has dropped them from Codex, and the
+# first was the office's own choice for every Codex it hired, so a coworker still
+# on one gets what Codex picks instead of a refusal.
+_OLD_MODELS = ('gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini', 'o3', 'o4-mini')
+
+
+def model_args(model):
+    """`--model` only for a model somebody chose. Which ones a person may use
+    depends on their plan and changes every few weeks; Codex knows, and uses the
+    one in their own settings if they set one."""
+    model = (model or '').strip()
+    return [] if model in ('', 'default', *_OLD_MODELS) else ['--model', model]
+
+
 def computer_args(computer):
     """The office's computer tools (os_mcp.py) in place of Codex's own hands:
     the same machine, in the office's sandbox and behind the office's questions."""
@@ -180,6 +194,10 @@ def _profile(bin_, cwd, add_dirs, read_only):
             '-c', 'default_permissions = %s' % q('cafresohq'), *windows]
 
 
+# Codex saying it is trying again. If that fails too, a real error follows.
+_RETRYING = re.compile(r'^(Reconnecting\.\.\.|Falling back from WebSockets)')
+
+
 def _content_text(value):
     """Codex message content arrives as str, block-list, or nested dict —
     flatten whatever shape shows up into plain text."""
@@ -238,7 +256,7 @@ class CodexDriver(Driver):
                          'artifacts': True, 'workspaces': True},
         'costHint': 'subscription',
     }
-    DEFAULT_MODEL = 'gpt-4.1'
+    DEFAULT_MODEL = ''   # Codex picks: see model_args
 
     def __init__(self):
         self.binary_override = os.environ.get('CAFRESOHQ_CODEX_BIN', '').strip()
@@ -318,6 +336,19 @@ class CodexDriver(Driver):
                 # not probed or probed clean -- never 'broken'.
                 'probeError': problem, 'probeDetail': pdetail}
 
+    def list_models(self):
+        """What this Codex offers, from its own catalog. [] when it will not say."""
+        bin_ = self.resolve()
+        if not bin_:
+            return []
+        try:
+            out = subprocess.run([bin_, 'debug', 'models'], capture_output=True, timeout=15,
+                                 stdin=subprocess.DEVNULL).stdout
+            rows = json.loads(out.decode('utf-8', 'replace')).get('models') or []
+            return [m['slug'] for m in rows if m.get('slug') and m.get('visibility') == 'list']
+        except Exception:
+            return []
+
     def configure(self, settings):
         path = str((settings or {}).get('binary') or '').strip()
         if path and not pathlib.Path(path).is_file():
@@ -365,7 +396,7 @@ class CodexDriver(Driver):
                '-C', cwd, *held]
         # Codex talks directly to OpenAI (default provider).
         cmd += ['-c', 'model_provider="openai"']
-        cmd += ['--model', (task.get('model') or '').strip() or self.DEFAULT_MODEL]
+        cmd += model_args(task.get('model'))
         # Nobody is there to answer, so a refused command goes back to Codex.
         # "untrusted" stood here; Codex 0.179 will not start with it.
         cmd += ['-c', 'approval_policy="never"']
@@ -486,7 +517,7 @@ class CodexDriver(Driver):
                         # The cloud-requirements approval_policy downgrade
                         # notice always fires for `codex exec` and the run
                         # still completes — pure noise, don't surface it.
-                        if not ('disallowed by requirements' in msg
+                        if not (_RETRYING.search(msg) or 'disallowed by requirements' in msg
                                 or 'falling back to required value' in msg):
                             emitted = True
                             yield ev_error(msg, recoverable=True)
@@ -508,6 +539,9 @@ class CodexDriver(Driver):
                             yield ev_token(delta)
 
                 elif t in ('turn.completed', 'response.completed'):
+                    u = ev.get('usage') or {}
+                    if u:
+                        yield ev_usage(u.get('input_tokens'), u.get('output_tokens'), self.MANIFEST['costHint'])
                     text = _content_text(ev.get('last_agent_message')
                                          or ev.get('message') or '')
                     if text:
@@ -530,6 +564,8 @@ class CodexDriver(Driver):
                 elif t in ('error', 'turn.failed'):
                     msg = (ev.get('message')
                            or (ev.get('error') or {}).get('message') or str(ev))
+                    if t == 'error' and _RETRYING.search(msg):
+                        continue
                     emitted = True
                     yield ev_error(msg, recoverable=True)
         finally:

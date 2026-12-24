@@ -82,13 +82,15 @@ mkdir -p /root/.codex
 if [ ! -f /root/.codex/config.toml ]; then
   cat > /root/.codex/config.toml << 'TOML'
 # CafresoHQ — codex CLI base config
-# Provider and model are overridden per-request by serve.py via -c flags.
+# Nothing is pinned: Codex picks a model the account can use, and serve.py sets
+# the rest per request with -c flags.
 # Codex talks directly to OpenAI; the user supplies OPENAI_API_KEY via HQ
 # Settings (BYOK) or the operator sets it in the container env.
-model = "gpt-4.1"
-approval_policy = "untrusted"
 TOML
   echo "[entrypoint] Created /root/.codex/config.toml"
+elif grep -q '^# CafresoHQ — codex CLI base config' /root/.codex/config.toml; then
+  # Ours, from before: a model OpenAI has retired, and a policy Codex refuses.
+  sed -i -e '/^model = "gpt-4.1"$/d' -e '/^approval_policy = "untrusted"$/d' /root/.codex/config.toml
 fi
 
 # ── Hermes Agent (DEFAULT runtime) ───────────────────────────────────────────

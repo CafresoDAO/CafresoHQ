@@ -285,6 +285,11 @@ class ClaudeCodeDriver(Driver):
         # This driver — the office's flagship one — was the odd one out on
         # both counts. See the tail.
         err = ''
+        # What Claude Code itself said in place of the model: not signed in,
+        # out of usage. It comes dressed as the reply, and streamed as one it
+        # passed for an answer, so Settings called an AI nobody had signed in
+        # to "Working". Held here until the result says which it was.
+        own_words = ''
         try:
             for line in proc.stdout:
                 if handle.cancelled.is_set():
@@ -306,7 +311,9 @@ class ClaudeCodeDriver(Driver):
                     msg = ev.get('message') or {}
                     for block in (msg.get('content') or []):
                         bt = block.get('type')
-                        if bt == 'text' and block.get('text'):
+                        if bt == 'text' and msg.get('model') == '<synthetic>':
+                            own_words = own_words or str(block.get('text') or '').strip()
+                        elif bt == 'text' and block.get('text'):
                             emitted = True
                             yield ev_token(block['text'])
                         elif bt == 'tool_use':
@@ -379,6 +386,11 @@ class ClaudeCodeDriver(Driver):
         # however much text preceded it — codex.py and gemini_cli.py have
         # always said so; recoverable marks that the words already yielded
         # stand and this only says where the reply stops.
+        if own_words and not err and not emitted and not proc.returncode:
+            emitted = True
+            yield ev_token(own_words)
+        if own_words and err:
+            err = explain_failure('Claude Code', own_words) or err
         if err:
             yield ev_error(err[:600], recoverable=bool(emitted))
         elif proc.returncode:

@@ -229,7 +229,7 @@ console.log(JSON.stringify(R));
             check('...and LM Studio outranks Ollama, deterministically',
                   R['lmOverOllama'] == 'lmstudio:local-model', R['lmOverOllama'])
             check('a flat-rate subscription outranks metered cloud',
-                  R['subOverCloud'] == 'codex:gpt-4.1', R['subOverCloud'])
+                  R['subOverCloud'] == 'codex:default', R['subOverCloud'])
             check('a paid subscription is still used when it is all there is',
                   R['onlyPaid'] == 'claudecode:sonnet', R['onlyPaid'])
             check('the reproduced office resolves to its local brain',
