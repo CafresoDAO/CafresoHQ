@@ -295,7 +295,7 @@ class Online(object):
                    'room': room, 'parts': sorted(ids), 'address': self._address(ids, rec), 'at': rec.get('at') or 0, 'error': '', 'cycles': None,
                    'can': False, 'why': '', '_folder': folder}
             if going:
-                app['state'] = going['state']
+                app['state'], app['asking'] = going['state'], going.get('title', '')
             elif rec.get('error'):
                 app['state'], app['error'] = 'failed', rec['error']
             else:
@@ -320,14 +320,14 @@ class Online(object):
             state = {'live': 'online', 'draft': 'not_online', 'building': 'being_built', 'waiting': 'waiting', 'deploying': 'going_online',
                      'checking': 'going_online', 'failed': 'failed'}.get(a.get('state'), 'not_online')
             going = self.going.get(a['id'])
-            if going:
-                state = going['state']
             ids = a.get('canisters') or {}
             out.append({'id': a['id'], 'name': a['name'], 'where': 'Made in this office', 'room': '', 'parts': sorted(ids), 'address': a.get('url') or '',
                         'at': int((a.get('liveAt') or 0) * 1000), 'error': a.get('error') or '', 'state': state,
                         'cycles': self._cycles(a['folder'], ids, a['name']) if ids and tool['ok'] and a.get('network') == 'ic' else None,
                         'can': tool['ok'] and state in ('online', 'not_online', 'failed'),
                         'why': '' if tool['ok'] else tool['why'], '_folder': a['folder']})
+            if going:
+                out[-1].update(state=going['state'], asking=going.get('title', ''), can=False)
         return out
 
     def view(self, fresh=False):
@@ -379,6 +379,7 @@ class Online(object):
                 raise cos.Problem('Nobody can be asked here, so nothing went online.')
             again = app['state'] == 'online'
             title = ('Put the new version of %s online' if again else 'Put %s online') % name
+            self.going[aid] = {'state': 'waiting', 'title': title}
 
             def ask(summary='', shown=None):
                 detail = [str(summary)] if summary else []
@@ -408,7 +409,7 @@ class Online(object):
                 url = done.get('url') or ''
             else:
                 ask()
-                self.going[aid] = {'state': 'going_online'}
+                self.going[aid] = {'state': 'going_online', 'title': ''}
                 code, out, err = self._icp(['deploy', '--json', '-e', self.env(), '--cycles', str(CYCLES_EACH), '--identity', tool['who']],
                                            cwd=app['_folder'], timeout=DEPLOY_S)
                 if code:

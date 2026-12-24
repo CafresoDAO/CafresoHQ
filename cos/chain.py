@@ -398,6 +398,7 @@ def pay(kernel, coworker, token, amount, to, note='', job='', room='', stop=None
     shown = cw.units(raw, tok['decimals'])
     ask.update(coworker=coworker, symbol=sym, to=dest['label'], amount=cw.number(raw, tok['decimals']), amount_text=shown, note=str(note)[:200])
     what = 'Pay %s %s from %s\'s wallet to %s' % (shown, sym, coworker, dest['label'])
+    ask['title'] = what
     if card['frozen']:
         return end('refused', '%s\'s wallet is frozen, so nothing can leave it. Only you can unfreeze it.' % coworker,
                    text='%s\'s wallet is frozen, so it did not pay %s %s.' % (coworker, shown, sym))
