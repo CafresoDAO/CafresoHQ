@@ -321,7 +321,7 @@ LOOKUP_TOOL = [{'type': 'function', 'function': {
                    'required': ['word']}}}]
 
 
-def test_address(spec, model, depth='full'):
+def test_address(spec, model, depth='full', steps=None):
     """Test an AI behind an address.
 
     spec: {name, family: lmstudio|ollama|cafreso|service, base, headers(json_body) -> dict, needs_key: bool,
@@ -329,7 +329,7 @@ def test_address(spec, model, depth='full'):
     → {steps, there, usable, tools, models, loaded, model, speed, first_word_ms, holds}
     """
     name, family, base = spec['name'], spec['family'], spec['base']
-    out = {'steps': [], 'there': False, 'talks': None, 'tools': None, 'models': [], 'loaded': None, 'model': model or '',
+    out = {'steps': [] if steps is None else steps, 'there': False, 'talks': None, 'tools': None, 'models': [], 'loaded': None, 'model': model or '',
            'speed': None, 'first_word_ms': None, 'holds': 0, 'signed': None}
     steps = out['steps']
 
@@ -600,11 +600,11 @@ def app_open(names):
 
 
 # ── a command line tool ─────────────────────────────────────────────────────
-def look_at_tool(spec, drv):
+def look_at_tool(spec, drv, steps=None):
     """Installed, version, signed in: nothing is asked of the AI itself.
     spec: {name, command, install}"""
     name, command = spec['name'], spec['command']
-    out = {'steps': [], 'there': False, 'signed': None, 'version': '', 'auth': '', 'talks': None, 'tools': None}
+    out = {'steps': [] if steps is None else steps, 'there': False, 'signed': None, 'version': '', 'auth': '', 'talks': None, 'tools': None}
     steps = out['steps']
     try:
         d = drv.detect(probe_version=True)
@@ -646,11 +646,11 @@ def _version_words(text):
     return m.group(0) if m else ''
 
 
-def test_tool(spec, drv, model='', run_events=None):
+def test_tool(spec, drv, model='', steps=None):
     """The full test of a command line tool: one small job that cannot be
     finished without opening a file. It proves the tool starts, is signed in
     for real, answers, and can use its hands."""
-    out = look_at_tool(spec, drv)
+    out = look_at_tool(spec, drv, steps)
     name = spec['name']
     steps = out['steps']
     if not out['there'] or out['signed'] is False:

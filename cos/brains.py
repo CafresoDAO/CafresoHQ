@@ -149,7 +149,7 @@ def _save_prefs(kernel):
 def _save_recs(kernel):
     keep = {}
     for bid, r in _recs.items():
-        keep[bid] = {k: v for k, v in r.items() if k not in ('testing', 'rest_until', 'rest_n', 'prices')}
+        keep[bid] = {k: v for k, v in r.items() if k not in ('testing', 'rest_until', 'rest_n', 'progress')}
     _write(kernel, 'found.json', keep)
 
 
@@ -294,7 +294,8 @@ def _view(kernel, entry):
            'speed': rec.get('speed'), 'why': why,
            'driver': drv.MANIFEST['id'] if drv is not None else '', 'model': chosen or rec.get('model') or '',
            'chosen': chosen, 'runs': (rec.get('models') or [])[:300], 'loaded': rec.get('loaded'),
-           'found': bool(rec.get('found')), 'use': not off, 'steps': rec.get('steps') or [], 'depth': rec.get('depth') or '',
+           'found': bool(rec.get('found')), 'use': not off, 'depth': rec.get('depth') or '',
+           'steps': _steps_now(rec, how, drv is not None and how != 'tool' and _needs_key(drv)),
            'tested_at': rec.get('tested_at') or 0, 'checked_at': rec.get('checked_at') or 0,
            'first_word_ms': rec.get('first_word_ms'), 'holds': rec.get('holds') or 0, 'version': rec.get('version') or '',
            'testing': bool(rec.get('testing')), 'cost': cost, 'good_for': _good_for(entry, rec),
@@ -387,12 +388,16 @@ def test(kernel, bid, depth='full', quiet=False):
     try:
         with _lock:
             _rec(bid)['testing'] = depth == 'full'
+            if depth == 'full':
+                _rec(bid)['progress'] = []
         spec = _spec(kernel, entry, drv, how)
+        live = _Live(bid) if depth == 'full' else None
         try:
             if how == 'tool':
-                got = probe.test_tool(spec, drv, spec['chosen']) if depth == 'full' else probe.look_at_tool(spec, drv)
+                got = probe.test_tool(spec, drv, spec['chosen'], live) if depth == 'full' else probe.look_at_tool(spec, drv)
             else:
-                got = probe.test_address(spec, spec['chosen'], depth)
+                got = probe.test_address(spec, spec['chosen'], depth, live)
+            got['steps'] = list(got['steps'])
         except Exception:
             import traceback
             traceback.print_exc()
@@ -404,7 +409,40 @@ def test(kernel, bid, depth='full', quiet=False):
     finally:
         with _lock:
             _rec(bid)['testing'] = False
+            _rec(bid).pop('progress', None)
         gate.release()
+
+
+class _Live(list):
+    """The steps of a test under way, shown on the card as each one finishes."""
+
+    def __init__(self, bid):
+        list.__init__(self)
+        self.bid = bid
+        with _lock:
+            _rec(bid)['progress'] = []
+
+    def append(self, item):
+        list.append(self, item)
+        with _lock:
+            _rec(self.bid)['progress'] = list(self)
+
+
+def _steps_now(rec, how, needs_key):
+    """While a test runs: what is done, what is being tried, what is still to come."""
+    done = rec.get('progress')
+    if not rec.get('testing') or done is None:
+        return rec.get('steps') or []
+    line = ['there', 'signed', 'talks', 'tools', 'speed'] if how == 'tool' else \
+        ['there'] + (['signed'] if needs_key else []) + ['has', 'talks', 'tools', 'speed']
+    have = {s['id'] for s in done}
+    out, running = list(done), False
+    for sid in line:
+        if sid in have:
+            continue
+        out.append({'id': sid, 'name': probe.STEP_NAMES[sid], 'state': 'waiting' if running else 'running', 'text': ''})
+        running = True
+    return out
 
 
 def _settle(kernel, entry, how, got, depth, quiet):
