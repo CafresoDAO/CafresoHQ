@@ -1,14 +1,28 @@
-/* The HQ desktop: top bar, windows, dock, command bar, notifications, doors.
+/* The HQ desktop: a top bar that says how the office is, a desk with Home on
+   it and apps in windows above, a dock, one bar to ask for anything, and one
+   place for everything that needs the person or has happened.
    Owned by the shell piece. Apps reach it only through `os` (kernel/os.jsx). */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { OSContext, useMedia, api } from '../kernel/os.jsx';
-import { allApps, dockApps, appById, onAppsChanged } from '../kernel/apps.js';
-import { Button, Avatar, Pill, Stack, Row, Grow, Hint, ago } from '../design/ui.jsx';
+import { appById, onAppsChanged } from '../kernel/apps.js';
+import { Pill, money } from '../design/ui.jsx';
+import { stored, store } from './store.js';
+import { useWindows, Desk } from './windows.jsx';
+import { useOffice } from './office.js';
+import { Dock, Launcher, Switcher, switchList, PhoneTabs, MoreSheet } from './dock.jsx';
+import { CommandBar, remember } from './bar.jsx';
+import { Tray, Toasts, useToasts, useAlerts, placeOf } from './tray.jsx';
+import { BellIcon, SearchIcon, TileIcon, SunIcon, MoonIcon, AutoIcon, Mark } from './icons.jsx';
 import './shell.css';
 
-const stored = (k, d) => { try { const v = localStorage.getItem('cos.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
-const store = (k, v) => { try { localStorage.setItem('cos.' + k, JSON.stringify(v)); } catch { /* private window */ } };
-const fromHash = () => { const [app, ...rest] = decodeURIComponent(window.location.hash.slice(1)).split('/'); return { app, params: rest.join('/') }; };
+export { DoorCard, DOOR_WORDS } from './door.jsx';
+export { GiveOptions } from './bar.jsx';
+export { AlertOffer } from './tray.jsx';
+export { sayState } from './dock.jsx';
+
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+/* The pieces by the names people see, for the rare day one does not start. */
+const PIECE_WORDS = { doors: 'Asking you', trust: 'Trust', machine: 'This computer', brains: 'Your AIs', rooms: 'Rooms', runtime: 'Work', watch: 'Watch', kit: 'Library', chain: 'The Internet Computer' };
 
 export function Shell() {
   const phone = useMedia('(max-width: 720px)');
@@ -22,192 +36,177 @@ export function Shell() {
 
   const [events, setEvents] = useState([]);
   const [notes, setNotes] = useState([]);
-  const [toasts, setToasts] = useState([]);
   const [doors, setDoors] = useState([]);
   const [about, setAbout] = useState({ version: '', pieces: [], problems: {} });
-  const [wins, setWins] = useState(() => { const h = fromHash(); return [{ id: 'home', params: '' }].concat(h.app && h.app !== 'home' ? [{ id: h.app, params: h.params }] : []); });
-  const [bar, setBar] = useState(false);
-  const [tray, setTray] = useState(false);
+  const [reached, setReached] = useState(true);
+  const [sheet, setSheet] = useState(null);             // null | bar | tray | launcher | more
+  const [barText, setBarText] = useState('');
+  const [switching, setSwitching] = useState(null);     // null | how far along the list
+  const wm = useWindows();
+  const [toasts, pushToast, dropToast] = useToasts();
+  const alerts = useAlerts();
 
   const notify = useCallback((n) => {
     const note = { id: Math.random().toString(36).slice(2), at: Date.now(), tone: '', ...n };
     if (!n.quiet) setNotes(ns => [note, ...ns].slice(0, 100));
-    setToasts(ts => [...ts, note]);
-    setTimeout(() => setToasts(ts => ts.filter(t => t.id !== note.id)), n.tone === 'bad' ? 8000 : 4000);
-  }, []);
+    pushToast(note);
+  }, [pushToast]);
   const loadDoors = useCallback(() => api.get('/cos/doors').then(j => setDoors(j.waiting || []), () => {}), []);
   useEffect(() => {
-    api.get('/cos/about').then(setAbout, () => {});
+    let again = 0, gone = false;
+    const hello = () => api.get('/cos/about').then(a => { if (!gone) { setAbout(a); setReached(true); } },
+      () => { if (!gone) { setReached(false); again = setTimeout(hello, 5000); } });
+    hello();
     loadDoors();
-    return api.follow((ev, old) => {
+    const stop = api.follow((ev, old) => {
       setEvents(es => (es.length >= 500 ? es.slice(-400) : es).concat(ev));
+      const d = ev.data || {};
       if (ev.kind.startsWith('door.')) loadDoors();
-      if (!old && ev.data && ev.data.notify) notify({ title: ev.text, app: ev.data.app, tone: ev.data.tone || '' });
+      if (old) return;
+      if (ev.kind === 'door.asked') {
+        const who = ev.coworker || 'A coworker', what = d.title || ev.text.replace(/^Waiting for your yes: /, '');
+        pushToast({ id: ev.id, at: ev.at, title: who + ' needs your yes', text: what, tone: 'asks', tray: true });
+        alerts.tell(who + ' needs your yes', what, () => setSheet('tray'));
+      } else if (d.notify) {
+        const go = placeOf(ev);
+        pushToast({ id: ev.id, at: ev.at, title: ev.text, tone: d.tone || '', app: d.app || (go && go.app), place: go && (!d.app || d.app === go.app) ? go.place : '' });
+      }
     });
-  }, [loadDoors, notify]);
+    return () => { gone = true; clearTimeout(again); stop(); };
+  }, [loadDoors, pushToast, alerts.tell]);
+  useEffect(() => { if (doors.length) alerts.seen(); }, [doors.length, alerts.seen]);
+  useEffect(() => { document.title = (doors.length ? '(' + doors.length + ') ' : '') + 'CafresoHQ'; }, [doors.length]);
 
-  const open = useCallback((id, params = '') => {
-    if (!appById(id)) return;
-    setWins(ws => ws.filter(w => w.id !== id).concat([{ id, params: String(params || '') }]));
-    setBar(false); setTray(false);
-  }, []);
-  const close = useCallback((id) => setWins(ws => ws.length > 1 ? ws.filter(w => w.id !== id) : ws), []);
-  const top = wins[wins.length - 1];
-  useEffect(() => { const want = '#' + top.id + (top.params ? '/' + top.params : ''); if (window.location.hash !== want) window.history.replaceState(null, '', want); }, [top]);
-  useEffect(() => {
-    const fn = () => { const h = fromHash(); if (h.app) open(h.app, h.params); };
-    window.addEventListener('hashchange', fn);
-    return () => window.removeEventListener('hashchange', fn);
-  }, [open]);
-  useEffect(() => {
-    const fn = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setBar(b => !b); }
-      if (e.key === 'Escape') { setBar(false); setTray(false); }
-    };
-    window.addEventListener('keydown', fn);
-    return () => window.removeEventListener('keydown', fn);
-  }, []);
+  const open = useCallback((id, params = '') => { if (appById(id)) { wm.open(id, params); setSheet(null); } }, [wm.open]);
+  const close = wm.close;
+  const openBar = useCallback((text) => { setBarText(typeof text === 'string' ? text : ''); setSheet('bar'); }, []);
+  const openTray = useCallback(() => setSheet('tray'), []);
+  const tile = useCallback((ids) => { wm.tile(ids); setSheet(null); }, [wm.tile]);
 
   const answer = useCallback(async (door, allow) => {
     try { await api.answerDoor(door, allow); setDoors(ds => ds.filter(d => d.id !== door.id)); }
     catch (e) { notify({ title: 'That did not work', text: e.message, tone: 'bad' }); }
   }, [notify]);
+  /* Give a job to a coworker. Resolves to the job, or throws a sentence. */
+  const give = useCallback(async (prompt, { coworker = '', room = true, project = '' } = {}) => {
+    const body = { prompt: String(prompt || '').trim(), room: !!room };
+    if (!body.prompt) throw new Error('Say what should get done first.');
+    if (coworker) body.coworker = coworker;
+    if (project) body.project = project;
+    const job = (await api.post('/cos/work/jobs', body)).job || {};
+    remember({ ask: body.prompt, coworker });
+    notify({ title: (job.coworker || coworker || 'A coworker') + ' has it', text: body.prompt, tone: 'good', app: 'work', place: job.id || '' });
+    return job;
+  }, [notify]);
 
+  const office = useOffice({ events, doors, about });
   const os = useMemo(() => ({
     open, close, notify, events, doors, answer, about, phone, theme, setTheme, demo: api.DEMO,
     has: (piece) => (about.pieces || []).includes(piece),
-    openBar: () => setBar(true),
-  }), [open, close, notify, events, doors, answer, about, phone, theme, setTheme]);
+    openBar, openTray, give, tile, alerts,
+    people: office.people, work: office.work, spent: office.spent,
+  }), [open, close, notify, events, doors, answer, about, phone, theme, setTheme, openBar, openTray, give, tile, alerts, office]);
 
+  /* The keyboard. Refs, so one listener always sees today's windows. */
+  const live = useRef({});
+  live.current = { wm, sheet, switching, open };
+  useEffect(() => {
+    const down = (e) => {
+      const { wm: w, sheet: s, switching: sw } = live.current;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setBarText(''); setSheet(x => (x === 'bar' ? null : 'bar')); return; }
+      if (e.key === 'Escape' && s) { e.preventDefault(); setSheet(null); return; }
+      if (e.ctrlKey && e.code === 'Backquote') {
+        e.preventDefault();
+        const n = switchList(w).length;
+        if (n > 1) setSwitching(((sw === null ? 0 : sw) + (e.shiftKey ? n - 1 : 1)) % n);
+        return;
+      }
+      if (e.ctrlKey && e.altKey && w.front && /^Arrow/.test(e.key)) {
+        e.preventDefault();
+        if (e.key === 'ArrowLeft') w.snap(w.front.id, 'left');
+        if (e.key === 'ArrowRight') w.snap(w.front.id, 'right');
+        if (e.key === 'ArrowUp') w.snap(w.front.id, 'max');
+        if (e.key === 'ArrowDown') { if (w.isMax(w.front)) w.snap(w.front.id, null); else w.minimise(w.front.id); }
+      }
+    };
+    const up = (e) => {
+      const { wm: w, switching: sw, open: go } = live.current;
+      if (e.key !== 'Control' || sw === null) return;
+      const list = switchList(w), id = list[sw % list.length];
+      setSwitching(null);
+      if (id === 'home') go('home'); else w.focus(id);
+    };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); };
+  }, []);
+
+  const frontApp = wm.front ? appById(wm.front.id) : null;
+  const broken = Object.keys(about.problems || {});
   return (
     <OSContext.Provider value={os}>
       <div className={'sh' + (phone ? ' phone' : '')}>
         <header className="sh-top">
-          <button className="sh-brand" onClick={() => open('home')} aria-label="Home">CafresoHQ</button>
-          <button className="sh-search" onClick={() => setBar(true)}>Ask or search<kbd>{navigator.platform.includes('Mac') ? '⌘K' : 'Ctrl K'}</kbd></button>
-          <Grow />
-          {api.DEMO ? <Pill tone="accent">Preview</Pill> : null}
-          <button className="sh-bell" onClick={() => setTray(t => !t)} aria-label={doors.length ? `${doors.length} waiting for your yes` : 'Notifications'}>
+          <div className="sh-top-side">
+            <button className="sh-brand" onClick={() => open('home')} aria-label="CafresoHQ, show Home"><Mark /><span>CafresoHQ</span></button>
+            {!phone && frontApp ? <span className="sh-top-app">{frontApp.name}</span> : null}
+          </div>
+          <button className="sh-search" onClick={() => openBar()} aria-label="Ask or search"><SearchIcon size={15} /><span>Ask or search</span><kbd>{MAC ? '⌘K' : 'Ctrl K'}</kbd></button>
+          <div className="sh-top-side end">
+          <Status os={os} office={office} reached={reached} broken={broken} phone={phone} />
+          {api.DEMO ? <span title="A clickable preview. Nothing here is real, and nothing you press leaves this page."><Pill tone="accent">Preview</Pill></span> : null}
+          {!phone && wm.wins.length > 1 ? <button className="sh-tool" onClick={() => tile()} aria-label="Tile the open windows side by side" data-tip="Tile windows"><TileIcon /></button> : null}
+          {!phone ? <ThemeButton theme={theme} setTheme={setTheme} /> : null}
+          <button className="sh-tool sh-bell" onClick={() => setSheet(s => (s === 'tray' ? null : 'tray'))} aria-expanded={sheet === 'tray'}
+                  aria-label={doors.length ? doors.length + ' waiting for your yes. Open notifications' : 'Notifications'} data-tip="Notifications">
             <BellIcon />{doors.length ? <b>{doors.length}</b> : null}
           </button>
+          {!phone ? <Clock /> : null}
+          </div>
         </header>
-        <main className="sh-desk">
-          {(phone ? [top] : wins).map((w, i) => <Window key={w.id} win={w} os={os} front={w === top} depth={i} only={phone || wins.length === 1} />)}
-        </main>
-        <nav className="sh-dock" aria-label="Apps">
-          {dockApps().map(a => {
-            const Icon = a.icon || DotIcon;
-            const n = a.badge ? a.badge(os) : 0;
-            return (
-              <button key={a.id} className={'sh-app' + (top.id === a.id ? ' on' : '') + (wins.some(w => w.id === a.id) ? ' open' : '')} onClick={() => open(a.id)} title={a.name}>
-                <Icon /><span>{a.name}</span>{n ? <b>{n}</b> : null}
-              </button>
-            );
-          })}
-        </nav>
-        {tray ? <Tray os={os} notes={notes} onClose={() => setTray(false)} /> : null}
-        {bar ? <CommandBar os={os} onClose={() => setBar(false)} /> : null}
-        <div className="sh-toasts" aria-live="polite">
-          {toasts.map(t => <div key={t.id} className={'sh-toast ' + t.tone} onClick={() => t.app && open(t.app)}><strong>{t.title}</strong>{t.text ? <span>{t.text}</span> : null}</div>)}
-        </div>
+        <Desk wm={wm} os={os} phone={phone} />
+        {phone
+          ? <PhoneTabs os={os} wm={wm} moreOpen={sheet === 'more'} onMore={() => setSheet(s => (s === 'more' ? null : 'more'))} />
+          : <Dock os={os} wm={wm} launcherOpen={sheet === 'launcher'} onLauncher={() => setSheet(s => (s === 'launcher' ? null : 'launcher'))} />}
+        {sheet === 'tray' ? <Tray os={os} notes={notes} onClose={() => setSheet(null)} /> : null}
+        {sheet === 'launcher' ? <Launcher os={os} wm={wm} onClose={() => setSheet(null)} /> : null}
+        {sheet === 'more' ? <MoreSheet os={os} onClose={() => setSheet(null)} onBar={() => openBar()} /> : null}
+        {sheet === 'bar' ? <CommandBar os={os} wm={wm} startText={barText} onClose={() => setSheet(null)} onTray={openTray} /> : null}
+        {switching !== null ? <Switcher wm={wm} at={switching} /> : null}
+        <Toasts toasts={toasts} drop={dropToast} onMore={openTray} onOpen={(t) => (t.tray ? openTray() : t.app ? open(t.app, t.place) : null)} />
       </div>
     </OSContext.Provider>
   );
 }
 
-function Window({ win, os, front, depth, only }) {
-  const app = appById(win.id);
-  if (!app) return null;
-  const App = app.component;
-  const style = only ? undefined : { zIndex: 10 + depth, inset: `${12 + depth * 14}px ${12 + (3 - Math.min(depth, 3)) * 14}px 12px ${12 + depth * 22}px` };
-  return (
-    <section className={'sh-win' + (front ? ' front' : '') + (only ? ' only' : '')} style={style} aria-label={app.name}
-             onMouseDown={() => { if (!front) os.open(win.id, win.params); }}>
-      {win.id === 'home' && only ? null : (
-        <div className="sh-win-bar"><strong>{app.name}</strong><Grow />{win.id !== 'home' ? <button aria-label={'Close ' + app.name} onClick={(e) => { e.stopPropagation(); os.close(win.id); }}>✕</button> : null}</div>
-      )}
-      <div className="sh-win-body"><Boundary name={app.name}><App params={win.params} os={os} /></Boundary></div>
-    </section>
-  );
-}
-
-import { Component } from 'react';
-class Boundary extends Component {
-  constructor(p) { super(p); this.state = { broke: false }; }
-  static getDerivedStateFromError() { return { broke: true }; }
-  render() {
-    return this.state.broke
-      ? <div className="c-empty"><h3>{this.props.name} hit a problem</h3><p>The rest of the office is fine.</p><Button onClick={() => this.setState({ broke: false })}>Open it again</Button></div>
-      : this.props.children;
+/* How the office is, in a few words anyone can read at a glance. */
+function Status({ os, office, reached, broken, phone }) {
+  const chips = [];
+  if (!reached) chips.push(<span key="gone" className="sh-chip stopped" role="status">The office is not answering</span>);
+  if (office.working) chips.push(<button key="w" className="sh-chip working" onClick={() => os.open(appById('work') ? 'work' : 'home')} aria-label={office.working + ' working. Open Work'}><i className="c-dot live" />{office.working} working</button>);
+  if (office.needs) chips.push(<button key="n" className="sh-chip asks" onClick={os.openTray} aria-label={office.needs + (office.needs === 1 ? ' needs you' : ' need you') + '. Open notifications'}>{office.needs} {office.needs === 1 ? 'needs you' : 'need you'}</button>);
+  if (!phone && office.spent && os.has('trust')) {
+    chips.push(<button key="s" className="sh-chip" onClick={() => os.open('trust')} aria-label={'Spent today: ' + money(office.spent.amount, office.spent.currency) + '. Open Trust'}>
+      {money(office.spent.amount, office.spent.currency)} today{office.dayLimit ? <em> of {money(office.dayLimit.amount, office.dayLimit.currency)}</em> : null}</button>);
   }
+  if (!phone && broken.length) chips.push(<span key="b" className="sh-chip stopped" role="status" title="Close CafresoHQ and open it again to try once more.">{broken.map(b => PIECE_WORDS[b] || 'A part').join(', ')} did not start</span>);
+  if (!chips.length && !phone && reached) chips.push(<span key="q" className="sh-chip quiet">All quiet</span>);
+  return <div className="sh-status">{chips}</div>;
 }
 
-/* A card that asks for the person's yes. The same card everywhere. */
-export function DoorCard({ door, os }) {
-  const [busy, setBusy] = useState(false);
-  const go = async (allow) => { setBusy(true); await os.answer(door, allow); setBusy(false); };
-  const what = { keep: 'Keep changes', publish: 'Put online', send: 'Send', spend: 'Spend', install: 'Change this computer', reach: 'Use the internet', share: 'Share', takeover: 'Take over' }[door.kind] || 'Asks';
+const THEME_NEXT = { light: 'dark', dark: 'auto', auto: 'light' };
+const THEME_SAYS = { light: 'Lights on', dark: 'Lights down', auto: 'Lights follow this computer' };
+function ThemeButton({ theme, setTheme }) {
+  const Icon = theme === 'dark' ? MoonIcon : theme === 'light' ? SunIcon : AutoIcon;
   return (
-    <div className="sh-door">
-      <Row gap={2}><Avatar name={door.coworker} size={28} /><Grow><strong>{door.coworker || 'A coworker'}</strong> <span className="c-hint">asks · {ago(door.at * 1000)}</span></Grow><Pill tone="asks">{what}</Pill></Row>
-      <div className="sh-door-title">{door.title}</div>
-      {door.amount != null ? <div className="sh-door-amount">{door.amount} {door.currency}</div> : null}
-      {door.detail ? <p className="sh-door-detail">{door.detail}</p> : null}
-      {door.target ? <Hint>To: {door.target}</Hint> : null}
-      <Row gap={2} style={{ justifyContent: 'flex-end' }}>
-        {door.room ? <Button small kind="ghost" onClick={() => os.open('rooms', door.room)}>Look first</Button> : null}
-        <Button small disabled={busy} onClick={() => go(false)}>No</Button>
-        <Button small kind="primary" disabled={busy} onClick={() => go(true)}>Yes</Button>
-      </Row>
-    </div>
+    <button className="sh-tool sh-theme" data-theme-now={theme} onClick={() => setTheme(THEME_NEXT[theme] || 'light')}
+            aria-label={THEME_SAYS[theme] + '. Press for: ' + THEME_SAYS[THEME_NEXT[theme]].toLowerCase()} data-tip={THEME_SAYS[theme]}><Icon /></button>
   );
 }
 
-function Tray({ os, notes, onClose }) {
-  return (
-    <aside className="sh-tray" aria-label="Notifications">
-      <Row><strong className="c-grow">Needs you</strong><Button small kind="ghost" onClick={onClose}>Close</Button></Row>
-      {os.doors.length ? os.doors.map(d => <DoorCard key={d.id} door={d} os={os} />) : <Hint>Nothing is waiting for your yes.</Hint>}
-      <strong>Lately</strong>
-      <Stack gap={2}>
-        {notes.length ? notes.slice(0, 30).map(n => <div key={n.id} className="sh-note"><div>{n.title}</div>{n.text ? <Hint>{n.text}</Hint> : null}<Hint>{ago(n.at)}</Hint></div>)
-          : os.events.slice(-12).reverse().map(e => <div key={e.id} className="sh-note"><div>{e.text}</div><Hint>{e.coworker ? e.coworker + ' · ' : ''}{ago(e.at)}</Hint></div>)}
-      </Stack>
-    </aside>
-  );
+function Clock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => { const t = setInterval(() => setNow(new Date()), 15000); return () => clearInterval(t); }, []);
+  return <time className="sh-clock" dateTime={now.toISOString()}>{now.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}<b>{now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</b></time>;
 }
-
-function CommandBar({ os, onClose }) {
-  const [q, setQ] = useState('');
-  const [at, setAt] = useState(0);
-  const input = useRef(null);
-  useEffect(() => { input.current && input.current.focus(); }, []);
-  const all = useMemo(() => {
-    const out = allApps().filter(a => !a.hidden).map(a => ({ id: 'open:' + a.id, title: 'Open ' + a.name, hint: 'App', run: () => os.open(a.id) }));
-    for (const a of allApps()) if (a.commands) { try { out.push(...a.commands(os).map(c => ({ hint: a.name, ...c }))); } catch { /* one app's list never breaks the bar */ } }
-    out.push({ id: 'theme', title: os.theme === 'dark' ? 'Turn the lights on' : 'Turn the lights down', hint: 'Look', run: () => os.setTheme(os.theme === 'dark' ? 'light' : 'dark') });
-    return out;
-  }, [os]);
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const hits = all.filter(c => words.every(w => (c.title + ' ' + (c.hint || '')).toLowerCase().includes(w))).slice(0, 9);
-  const run = (c) => { onClose(); c.run(); };
-  return (
-    <div className="sh-bar-back" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="sh-bar" role="dialog" aria-label="Ask or search">
-        <input ref={input} value={q} placeholder="Type what you want to do" onChange={e => { setQ(e.target.value); setAt(0); }}
-               onKeyDown={e => {
-                 if (e.key === 'ArrowDown') { e.preventDefault(); setAt(a => Math.min(a + 1, hits.length - 1)); }
-                 if (e.key === 'ArrowUp') { e.preventDefault(); setAt(a => Math.max(a - 1, 0)); }
-                 if (e.key === 'Enter' && hits[at]) run(hits[at]);
-               }} />
-        <div role="listbox">
-          {hits.map((c, i) => <button key={c.id} role="option" aria-selected={i === at} onMouseEnter={() => setAt(i)} onClick={() => run(c)}><span>{c.title}</span><em>{c.hint}</em></button>)}
-          {!hits.length ? <Hint>Nothing matches that yet.</Hint> : null}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-const BellIcon = () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9a6 6 0 1 1 12 0c0 6 2.5 7 2.5 7h-17S6 15 6 9Z" /><path d="M10 20a2 2 0 0 0 4 0" /></svg>;
-const DotIcon = () => <svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" fill="currentColor" /></svg>;
