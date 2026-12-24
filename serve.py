@@ -42,6 +42,9 @@ import urllib.parse
 import urllib.request
 import uuid
 
+import on_windows
+on_windows.settle()
+
 # Load local .env if present
 _env_path = pathlib.Path(__file__).resolve().parent / '.env'
 if _env_path.is_file():
@@ -3059,7 +3062,7 @@ _PAGE_FETCH_CAUSES = (
     (('nodename nor servname', 'name or service not known', 'getaddrinfo failed',
       'temporary failure in name resolution', 'no address associated'),
      'there is no site at that address; check the spelling of the domain'),
-    (('connection refused',),
+    (('connection refused', 'actively refused'),        # the second is how Windows says it
      'nothing answered at that address, so the site may be down or that port '
      'may not be the right one'),
     (('certificate verify failed', 'certificate has expired', 'ssl:',
@@ -3068,7 +3071,8 @@ _PAGE_FETCH_CAUSES = (
      'rather than trust it'),
     (('timed out', 'timeout'),
      'that page took too long to answer, so I stopped waiting'),
-    (('network is unreachable', 'no route to host', 'connection reset'),
+    (('network is unreachable', 'no route to host', 'connection reset',
+      'unreachable network', 'unreachable host', 'forcibly closed'),
      'the office could not reach the network to get there; check the '
      'connection and try again'),
 )
@@ -7138,6 +7142,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                         same = False
                 if not same:
                     return self._send_json(409, {'error': 'target already exists'})
+                # Windows resolves a name to the spelling on disk, so the new
+                # capitals were gone before the move. Put them back.
+                typed = pathlib.PurePosixPath(dst.replace('\\', '/').strip('/')).name
+                for name in (typed, typed + '.md'):
+                    if name.lower() == d_path.name.lower():
+                        d_path = d_path.with_name(name)
             if s_path.is_dir() and (d_path == s_path
                                     or s_path in d_path.parents):
                 # refuse before mkdir plants the target INSIDE the source
@@ -8166,6 +8176,10 @@ class ThreadedServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
         if _SAME_USER_ONLY and client_address[0].startswith('127.'):
             return _loopback_peer_uid(client_address) == os.getuid()
         return True
+
+    def server_bind(self):
+        on_windows.own_the_port(self)
+        super().server_bind()
 
     allow_reuse_address = True
     daemon_threads = True

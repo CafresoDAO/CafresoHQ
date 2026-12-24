@@ -19,6 +19,7 @@
     "phone.py",
     "workbench.py",
     "job_state.py",
+    "on_windows.py",
     "crew.py",
     "prices.py",
     "wrist.py",

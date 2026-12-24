@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Windows bugs found by running the office on a real Windows 11 PC (2026-12-24).
+
+  * every call to LM Studio or Ollama waited two seconds ("localhost" tries ::1
+    first, and Windows takes two seconds to say a door is closed);
+  * one of two saves that arrived together was answered 500 and lost;
+  * a folder could not be renamed in Files, and neither a file nor a note could
+    be given new capitals;
+  * a second office could start on a port already in use, and heard nothing.
+
+The parts that need Windows run only there. The rest runs everywhere, against
+the same functions with the Windows errors handed to them.
+
+Run: python3 scripts/test_windows_saves_moves_and_local_calls.py
+"""
+import http.client
+import http.server
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import on_windows   # noqa: E402
+
+WIN = sys.platform == 'win32'
+FAILS = []
+
+
+def check(name, cond, detail=''):
+    print(('  ok    ' if cond else '  FAIL  ') + name + (f'  — {detail}' if not cond else ''))
+    if not cond:
+        FAILS.append(name)
+
+
+# ── Replacing a file somebody has open for a moment ──
+def held(times, winerror=5):
+    calls = []
+
+    def move(src, dst):
+        calls.append(1)
+        if len(calls) <= times:
+            e = PermissionError(13, 'Access is denied')
+            e.winerror = winerror
+            raise e
+        return 'moved'
+    return move, calls
+
+
+move, calls = held(4)
+check('a file held for a moment is replaced in the end', on_windows.again_if_held(move)('a', 'b') == 'moved' and len(calls) == 5)
+move, calls = held(10 ** 6)
+began = time.monotonic()
+try:
+    on_windows.again_if_held(move, patience=0.2)('a', 'b')
+    gave_up = False
+except PermissionError:
+    gave_up = True
+check('one held for good still fails, soon', gave_up and time.monotonic() - began < 1)
+move, calls = held(10 ** 6, winerror=1314)
+try:
+    on_windows.again_if_held(move)('a', 'b')
+except PermissionError:
+    pass
+check('any other refusal is not tried again', len(calls) == 1, len(calls))
+
+# ── Calling a program on this computer ──
+asked = []
+
+
+def only_four(address, timeout=None, *a, **kw):
+    asked.append((address[0], timeout))
+    if address[0] == '::1':
+        time.sleep(timeout)
+        raise TimeoutError('timed out')
+    return socket.create_connection(address, timeout, *a, **kw)
+
+
+listener = socket.create_server(('127.0.0.1', 0))
+port = listener.getsockname()[1]
+knock = on_windows.knock_quickly(only_four)
+s = knock(('localhost', port), 30)
+check('localhost asks 127.0.0.1 first', [d for d, _ in asked] == ['127.0.0.1'], asked)
+check('and the caller keeps the time it asked for', s.gettimeout() == 30, s.gettimeout())
+s.close()
+listener.close()
+asked.clear()
+began = time.monotonic()
+try:
+    knock(('localhost', port), 30)
+    said = ''
+except ConnectionRefusedError as e:
+    said = str(e)
+check('a closed door here is found closed in about a second', 'Connection refused' in said and time.monotonic() - began < 1.5, said)
+check('having tried both ways in', [d for d, _ in asked] == ['127.0.0.1', '::1'], asked)
+seen = []
+on_windows.knock_quickly(lambda *a, **kw: seen.append(a) or 'line')(('127.evil.example', 443), 9)
+on_windows.knock_quickly(lambda *a, **kw: seen.append(a) or 'line')(('openrouter.ai', 443), 9)
+check('any other address is left alone', seen == [(('127.evil.example', 443), 9), (('openrouter.ai', 443), 9)], seen)
+
+
+# ── A real office ──
+def free_port():
+    with socket.socket() as f:
+        f.bind(('127.0.0.1', 0))
+        return f.getsockname()[1]
+
+
+def ask(port, method, path, body=None, timeout=30):
+    c = http.client.HTTPConnection('127.0.0.1', port, timeout=timeout)
+    try:
+        c.request(method, path, None if body is None else json.dumps(body), {'Content-Type': 'application/json'})
+        r = c.getresponse()
+        text = r.read().decode('utf-8', 'replace')
+        try:
+            return r.status, json.loads(text)
+        except ValueError:
+            return r.status, text
+    finally:
+        c.close()
+
+
+def up(port, secs=30):
+    until = time.time() + secs
+    while time.time() < until:
+        try:
+            if ask(port, 'GET', '/health', timeout=2)[0] == 200:
+                return True
+        except OSError:
+            time.sleep(0.2)
+    return False
+
+
+class LMStudio(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b'{"data": [{"id": "gemma"}]}'
+        self.send_response(200)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+    tmp = Path(tmp).resolve()
+    work, vault = tmp / 'work', tmp / 'vault'
+    work.mkdir()
+    vault.mkdir()
+    ai = http.server.ThreadingHTTPServer(('127.0.0.1', 0), LMStudio)
+    threading.Thread(target=ai.serve_forever, daemon=True).start()
+    port = free_port()
+    env = dict(os.environ, PORT=str(port), CAFRESOHQ_BIND='127.0.0.1', CAFRESOHQ_HQ_STATE_DIR=str(tmp / 'state'),
+               CAFRESOHQ_VAULT=str(vault), CAFRESOHQ_ALLOWED_DIRS=str(work), CAFRESOHQ_TLS_AUTO='0',
+               HERMES_HOME=str(tmp / 'hermes'), HOME=str(tmp), USERPROFILE=str(tmp),
+               CAFRESOHQ_LMSTUDIO_URL='http://localhost:%d/v1' % ai.server_port)
+    env.pop('CAFRESOHQ_API_KEY', None)
+    log = open(tmp / 'office.log', 'w')
+    office = subprocess.Popen([sys.executable, str(ROOT / 'serve.py')], cwd=str(ROOT), env=env, stdout=log, stderr=log)
+    try:
+        check('the office opens', up(port), (tmp / 'office.log').read_text(errors='replace')[-800:])
+
+        began = time.monotonic()
+        code, _ = ask(port, 'GET', '/lmstudio/v1/models')
+        took = time.monotonic() - began
+        check('LM Studio at "localhost" answers at once', code == 200 and took < 1, (code, round(took, 2)))
+
+        (work / 'notes').mkdir()
+        (work / 'notes' / 'a.txt').write_text('a')
+        code, said = ask(port, 'POST', '/fs/rename', {'from': str(work / 'notes'), 'to': str(work / 'papers')})
+        check('a folder can be renamed', code == 200 and (work / 'papers' / 'a.txt').is_file(), (code, said))
+        code, said = ask(port, 'POST', '/fs/rename', {'from': str(work / 'papers'), 'to': str(work / 'Papers')})
+        check('and given a capital', code == 200 and os.listdir(work) == ['Papers'], (code, said, os.listdir(work)))
+        (work / 'other').mkdir()
+        code, said = ask(port, 'POST', '/fs/rename', {'from': str(work / 'Papers'), 'to': str(work / 'other')})
+        check('but not moved onto another folder', code == 409 and (work / 'Papers' / 'a.txt').is_file(), (code, said))
+        (work / 'g.txt').write_text('g')
+        (work / 'h.txt').write_text('h')
+        code, said = ask(port, 'POST', '/fs/rename', {'from': str(work / 'g.txt'), 'to': str(work / 'G.txt')})
+        check('a file can be given a capital', code == 200 and 'G.txt' in os.listdir(work), (code, said, os.listdir(work)))
+        code, said = ask(port, 'POST', '/fs/rename', {'from': str(work / 'G.txt'), 'to': str(work / 'h.txt')})
+        check('but not moved onto another file', code == 409 and (work / 'h.txt').read_text() == 'h', (code, said))
+
+        (vault / 'meeting.md').write_text('# hi')
+        code, said = ask(port, 'POST', '/vault/rename', {'from': 'meeting.md', 'to': 'Meeting.md'})
+        check('a note can be given a capital', code == 200 and 'Meeting.md' in os.listdir(vault), (code, said, os.listdir(vault)))
+
+        codes = []
+
+        def save(n):
+            for i in range(25):
+                codes.append(ask(port, 'PUT', '/hq/state/tasks', [{'id': 't%d-%d' % (n, i)}])[0])
+        threads = [threading.Thread(target=save, args=(n,)) for n in range(6)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        lost = sum(c != 200 for c in codes)
+        check('150 saves from six tabs at once are all kept', len(codes) == 150 and not lost, '%d lost of %d' % (lost, len(codes)))
+
+        second = subprocess.Popen([sys.executable, str(ROOT / 'serve.py')], cwd=str(ROOT),
+                                  env=dict(env, CAFRESOHQ_HQ_STATE_DIR=str(tmp / 'state2')), stdout=log, stderr=log)
+        try:
+            ended = second.wait(20)
+        except subprocess.TimeoutExpired:
+            ended = None
+            second.kill()
+        check('a second office cannot open on the same port', ended not in (0, None), ended)
+    finally:
+        office.terminate()
+        office.wait(20)
+        log.close()
+        ai.shutdown()
+
+if FAILS:
+    print('\n%d FAILED' % len(FAILS))
+    sys.exit(1)
+print('\nall good')
