@@ -383,7 +383,10 @@ function specialtyTag(agent, xpAffinityText) {
 
    One definition now: the runtime writes there, the roster reads from it. */
 function memoryRoot(agent) {
-  const safe = String((agent && agent.name) || 'agent').replace(/[^A-Za-z0-9_-]+/g, '_');
+  let safe = String((agent && agent.name) || 'agent').replace(/[^A-Za-z0-9_-]+/g, '_');
+  /* さくら and たろう both came out as "_", so they shared one private notebook
+     and read each other's notes. A name with no Latin letter keeps its own. */
+  if (!/[A-Za-z0-9]/.test(safe)) safe = String(agent.name).replace(/[^\p{L}\p{N}_-]+/gu, '_');
   return `Agents/${safe}`;
 }
 
