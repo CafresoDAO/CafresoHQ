@@ -1,0 +1,34 @@
+# Temporary: how often does the Windows installer crash (0xC0000005), and where?
+name: tmp installer stress
+on:
+  push:
+    paths: ['.github/workflows/tmp-installer-stress.yml']
+permissions:
+  contents: read
+jobs:
+  stress:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - shell: pwsh
+        run: |
+          $k = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
+          New-Item $k -Force | Out-Null
+          Set-ItemProperty $k DumpFolder "$env:RUNNER_TEMP\dumps"; Set-ItemProperty $k DumpType 1 -Type DWord
+          $exe = "$env:RUNNER_TEMP\setup.exe"
+          Invoke-WebRequest https://github.com/CafresoDAO/CafresoHQ/releases/download/v1.1.0/CafresoHQ-1.1.0-win-x64.exe -OutFile $exe
+          $until = (Get-Date).AddMinutes(18); $n = 0; $bad = 0; $times = @()
+          while ((Get-Date) -lt $until -and $n -lt 120) {
+            $n++; $t = Get-Date
+            $p = Start-Process $exe '/S' -PassThru -Wait
+            $s = ((Get-Date) - $t).TotalSeconds; $times += $s
+            if ($p.ExitCode -ne 0) { $bad++; "install $n exit 0x{0:X8} after {1:N1}s" -f $p.ExitCode, $s }
+          }
+          "RESULT installs=$n crashed=$bad median=$(($times | Sort-Object)[[int]($times.Count/2)])s"
+          Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000} -MaxEvents 10 -ErrorAction SilentlyContinue | ForEach-Object { $_.Message; '---' }
+          Get-ChildItem "$env:RUNNER_TEMP\dumps" -ErrorAction SilentlyContinue | Select-Object Name, Length
+          exit 0
