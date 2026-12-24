@@ -178,4 +178,9 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    # Claude Code runs the tool when a hook crashes, so whatever goes wrong here
+    # has to come out as a no.
+    try:
+        main()
+    except Exception as e:                                          # noqa: BLE001
+        _emit('deny', f'approval-hook: {type(e).__name__}, so nothing was approved')

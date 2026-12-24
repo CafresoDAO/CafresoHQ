@@ -63,7 +63,7 @@ import os_sandbox
 import os_sandbox_win
 import prices
 import runs
-from drivers.base import DriverError
+from drivers.base import DriverError, home_tools, secret_names
 from drivers.local_http import ToolsUnsupported, hang_up
 
 ACCESS = ('look', 'ask', 'auto')
@@ -89,7 +89,21 @@ SCAN_FILES, SCAN_BYTES, SCAN_ONE = 6000, 64 << 20, 1 << 20
 _SECRET_FILE = re.compile(r'(^|/)(\.env(\..+)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|id_(rsa|dsa|ecdsa|ed25519)|'
                           r'[^/]*\.(pem|p12|pfx|key|keystore|jks)|credentials(\.json)?|\.ssh/.*|\.aws/.*|\.gnupg/.*)$', re.I)
 _ENV_SAMPLE = re.compile(r'(^|/)\.env\.(example|sample|template|dist)$', re.I)
-_SECRET_ENV = re.compile(r'KEY|TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE|OCI_|_AUTH', re.I)
+# Characters that change how a line reads without showing: they turn its order
+# round, go back to its start, or take no room.
+_UNSEEN = re.compile('[\x00-\x08\x0b-\x1f\x7f-\x9f\xad\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff\U000e0000-\U000e007f]')
+
+
+def visible(text):
+    """`text` for a person who is about to say yes to it: nothing left hidden."""
+    return _UNSEEN.sub(lambda m: '\\u%04X' % ord(m.group()), text)
+
+
+def _is_git(name):
+    """Whether this computer would open its .git folder by this name. A Mac and
+    Windows take any case, and Windows some other spellings too."""
+    n = re.sub('[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]', '', name).lower().split(':')[0].rstrip(' .')
+    return n == '.git' or bool(re.fullmatch(r'git~\d+', n))
 
 
 class Refused(Exception):
@@ -114,7 +128,7 @@ class Folder(object):
         if _SECRET_FILE.search(rel) and not _ENV_SAMPLE.search(rel):
             raise Refused('%s looks like it holds passwords or keys, so it is off limits.' % rel)
         # A file in .git (a hook, the config) runs later with nobody asked.
-        if writing and (rel == '.' or '.git' in pathlib.PurePosixPath(rel).parts):
+        if writing and (rel == '.' or any(map(_is_git, pathlib.PurePosixPath(rel).parts))):
             raise Refused('That cannot be written to.')
         return full, rel
 
@@ -147,7 +161,8 @@ def _digest(data):
 
 # Git runs these by itself, later, outside any sandbox and with nobody asked.
 _GIT_RUNS = re.compile(r'^\s*(fsmonitor|hookspath|sshcommand|pager|editor|askpass|program|textconv|external|clean|smudge|'
-                       r'process|command|driver|helper|cmd|path|\w+\s*=\s*"?!)', re.I)
+                       r'process|command|driver|helper|cmd|path|gitproxy|alternaterefscommand|uploadpack|receivepack|'
+                       r'difffilter|packobjectshook|recentobjectshook|allow|[\w-]+\s*=\s*"?!)', re.I)
 
 
 def git_runs(root):
@@ -204,7 +219,7 @@ class Checkpoint(object):
                 if at:
                     pack.write(data)
                     used += len(data)
-                self.before[rel] = (st.st_size, st.st_mtime_ns, at)
+                self.before[rel] = (st.st_size, st.st_mtime_ns, at, st.st_mode & 0o777, st.st_ctime_ns)
                 rows.append([rel, self.before[rel]])
             pack.flush()
             os.fsync(pack.fileno())
@@ -212,7 +227,8 @@ class Checkpoint(object):
 
     def _at(self, folder, keep_dir):
         self.folder, self.dir = folder, pathlib.Path(keep_dir)
-        self.git, self.before, self.partial = {}, {}, False       # path -> (size, time, where in the pack) or None
+        self.git, self.before, self.partial = {}, {}, False       # path -> (size, time, where in the pack, mode, when
+                                                                  # anything about it last changed) or None
 
     @classmethod
     def load(cls, folder, keep_dir):
@@ -234,7 +250,7 @@ class Checkpoint(object):
             f.flush()
             os.fsync(f.fileno())
 
-    def _set(self, rel, data, size=None, mtime=0):
+    def _set(self, rel, data, size=None, mtime=0, mode=None):
         """What `rel` was: these bytes, or no file at all."""
         at = None
         if data is not None:
@@ -243,7 +259,7 @@ class Checkpoint(object):
                 pack.write(data)
                 pack.flush()
                 os.fsync(pack.fileno())
-        self.before[rel] = None if data is None and size is None else (len(data) if size is None else size, mtime, at)
+        self.before[rel] = None if data is None and size is None else (len(data) if size is None else size, mtime, at, mode)
         self._note([rel, self.before[rel]])
 
     def original(self, rel):
@@ -262,12 +278,12 @@ class Checkpoint(object):
             return
         try:
             with open(str(full), 'rb') as f:
-                data = f.read()
+                data, mode = f.read(), os.fstat(f.fileno()).st_mode & 0o777
         except FileNotFoundError:
             if rel not in self.before:
                 self._set(rel, None)
             return
-        self._set(rel, data)
+        self._set(rel, data, mode=mode)
 
     def leave_be(self, since):
         """Nobody was working for the job after `since`, so a file changed after
@@ -289,7 +305,7 @@ class Checkpoint(object):
                 continue
             if data is not None and self.before.get(rel) and data == self.original(rel):
                 continue
-            self._set(rel, data, st.st_size, st.st_mtime_ns)
+            self._set(rel, data, st.st_size, st.st_mtime_ns, st.st_mode & 0o777)
             theirs.append(rel)
         return theirs
 
@@ -318,7 +334,10 @@ class Checkpoint(object):
                 try:
                     st = os.stat(full)
                     size = st.st_size
-                    if old is not None and (st.st_size, st.st_mtime_ns) == old[:2]:
+                    # A command can put a file's own time back (touch -r) after
+                    # changing it. It cannot put back the other one.
+                    if old is not None and (st.st_size, st.st_mtime_ns) == old[:2] and (
+                            old[2] is None or len(old) < 5 or old[4] == st.st_ctime_ns):
                         continue
                     if size <= SCAN_ONE * 8:
                         with open(full, 'rb') as f:
@@ -330,6 +349,8 @@ class Checkpoint(object):
             status = 'added' if old is None else 'deleted' if full is None else 'edited'
             known = (old is None or old[2] is not None) and (full is None or new is not None)
             row = {'path': rel, 'status': status, 'undoable': known, 'adds': 0, 'dels': 0}
+            if old and len(old) > 3:
+                row['_mode'] = old[3]
             row['_old'] = self.original(rel)
             row['_new'] = new
             a, b = _text(row['_old'] or b''), _text(new or b'')
@@ -352,6 +373,7 @@ class Checkpoint(object):
         meta = []
         for n, r in enumerate(rows):
             m = {k: v for k, v in r.items() if not k.startswith('_')}
+            m['mode'] = r.get('_mode')
             m['after'] = _digest(r['_new']) if r['_new'] is not None else ''
             for side in ('_old', '_new'):
                 if r[side] is not None and r['undoable']:
@@ -404,7 +426,8 @@ def undo(keep_dir):
         return {'restored': [], 'kept': [], 'error': 'This job was already undone.'}
     folder = Folder(kept['root'])
     restored, left = [], []
-    for m in kept['files']:
+    # What the job added goes first: it may stand where something else was.
+    for m in sorted(kept['files'], key=lambda m: m['status'] != 'added'):
         try:
             full = folder.root / m['path']
             if not m.get('undoable') or full.is_symlink():
@@ -429,20 +452,22 @@ def undo(keep_dir):
                         break
             else:
                 full.parent.mkdir(parents=True, exist_ok=True)
-                _write(full, old)
+                _write(full, old, m.get('mode'))
             restored.append(m['path'])
         except (OSError, ValueError):
             left.append(m['path'])
     kept['undone'] = True
     job_state.save_json(os.path.join(str(keep_dir), 'meta.json'), kept)
-    return {'restored': restored, 'kept': left, 'error': ''}
+    # Named in the order the job's changes were listed.
+    listed = [m['path'] for m in kept['files']]
+    return {'restored': sorted(restored, key=listed.index), 'kept': sorted(left, key=listed.index), 'error': ''}
 
 
-def _write(full, data):
-    """All of the new file or all of the old one, keeping its permissions."""
-    mode = None
+def _write(full, data, mode=None):
+    """All of the new file or all of the old one, keeping its permissions
+    unless `mode` says what they were."""
     try:
-        mode = os.stat(str(full)).st_mode & 0o777
+        mode = os.stat(str(full)).st_mode & 0o777 if mode is None else mode
     except OSError:
         pass
     fd, tmp = tempfile.mkstemp(dir=str(full.parent), prefix='.hq-')
@@ -501,6 +526,21 @@ def _arg_of(name, args):
             v = args[k]
             return ' '.join(v) if isinstance(v, list) else str(v)
     return '' if isinstance(args, dict) else str(args)
+
+
+def _shown(before, old, new):
+    """A change as the person sees it before their yes. A diff alone can be
+    empty, or leave out that something is lost, so that is said in words."""
+    a = (old or '').splitlines()
+    diff = list(difflib.unified_diff(a, new.splitlines(), n=2, lineterm=''))[2:]
+    say = []
+    if before is not None and old is None:
+        say.append('This replaces a file that is not text (%d bytes).' % len(before))
+    elif before is None and not new:
+        say.append('This creates an empty file.')
+    elif old and set(re.findall(r'\r\n|\r|\n', old)) != set(re.findall(r'\r\n|\r|\n', new)) or not diff:
+        say.append('The line endings change%s.' % ('' if diff else ', and nothing else'))
+    return visible('\n'.join(say + diff))
 
 
 class Toolbox(object):
@@ -589,20 +629,26 @@ class Toolbox(object):
         return '\n'.join(out) or 'No matches.'
 
     def _change(self, name, full, rel, new):
-        old = None
-        if full.exists():
-            if not full.is_file():
+        def now():
+            if self.folder.resolve(str(full), writing=True)[0] != full:
+                raise Refused('%s leads somewhere else now, so nothing was written.' % rel)
+            if full.exists() and not full.is_file():
                 raise Refused('%s is a folder.' % rel)
-            old = _text(full.read_bytes())
+            return full.read_bytes() if full.exists() else None
+        before = now()
+        old = None if before is None else _text(before)
         if old == new:
             return 'No change: %s already says that.' % rel
         if self.access == 'ask':
-            diff = '\n'.join(list(difflib.unified_diff((old or '').splitlines(), new.splitlines(), n=2, lineterm=''))[2:])
-            self.ask(name, rel, diff)
+            self.ask(name, visible(rel), _shown(before, old, new))
+            # The answer can take hours, and the person may have worked on it.
+            if now() != before:
+                raise Refused('%s was changed by someone else while you waited for a yes, so nothing was written. '
+                              'Read it again first.' % rel)
         self.checkpoint.remember(rel, full)
         full.parent.mkdir(parents=True, exist_ok=True)
         _write(full, new.encode('utf-8'))
-        return ('Created %s.' if old is None else 'Changed %s.') % rel
+        return ('Created %s.' if before is None else 'Changed %s.') % rel
 
     def _write_file(self, a):
         full, rel = self.folder.resolve(a.get('path'), writing=True)
@@ -636,19 +682,13 @@ class Toolbox(object):
             secs = max(1, min(COMMAND_MAX_S, int(a.get('timeout') or COMMAND_S)))
         except (TypeError, ValueError):
             secs = COMMAND_S
-        if len(cmd) > SHOWN_MAX:
+        shown = visible(cmd)
+        if len(shown) > SHOWN_MAX:
             raise Refused('That command is too long for a person to check. Put it in a script file and run that.')
         if cmd not in self.allowed_commands:
-            self.ask('run_command', cmd, cmd)
+            self.ask('run_command', shown, shown)
             self.allowed_commands.add(cmd)
         return run_shell(cmd, str(self.folder.root), secs, self.stop, self.own_home, self.record)
-
-
-# Where people keep language tools in their home folder. A sandboxed command
-# may read these, and nothing else there.
-_HOME_TOOLS = ('.nvm', '.pyenv', '.rbenv', '.rustup', '.asdf', '.volta', '.bun', '.deno', '.cargo/bin',
-               '.local/bin', '.local/lib', '.local/share/fnm', '.local/share/mise', '.local/share/uv',
-               '.npm-global', '.gitconfig', '.config/git')
 
 
 _SEATBELT = '/usr/bin/sandbox-exec'      # what macOS keeps its own programs in
@@ -700,7 +740,8 @@ def run_shell(cmd, cwd, secs, stop, own_home, record=None):
     """Run it, wait, and end everything it started, so a job leaves nothing
     running behind it. The office's keys are not passed on. In a sandbox where
     this machine has one. `record` (job_state.Record) is told what is running."""
-    env = {k: v for k, v in os.environ.items() if not _SECRET_ENV.search(k)}
+    hidden = set(secret_names())
+    env = {k: v for k, v in os.environ.items() if k not in hidden}
     for k in [k for k in env if re.match(r'GIT_CONFIG_(COUNT|VALUE_)', k)]:
         del env[k]      # the names went with the keys above, and git stops at half a list
     env.update(CI='1', TERM='dumb', GIT_TERMINAL_PROMPT='0')
@@ -722,7 +763,7 @@ def run_shell(cmd, cwd, secs, stop, own_home, record=None):
 def _run_caged(kind, cmd, cwd, secs, stop, env, own_home, record=None):
     """→ (why it was ended, exit code, output, bytes of output)"""
     home = pathlib.Path.home()
-    reads = [home / d for d in _HOME_TOOLS]
+    reads = home_tools(home)
     for d in map(pathlib.Path, env.get('PATH', '').split(os.pathsep)):
         # A tool folder somewhere unusual, and the lib beside it. Never the
         # home folder itself, what is above it, or a whole drive.
@@ -731,7 +772,7 @@ def _run_caged(kind, cmd, cwd, secs, stop, env, own_home, record=None):
     # On Windows 0o700 would shut out the person too, for what the account makes
     # in it; there the folders above already keep other accounts out.
     own_home.mkdir(parents=True, exist_ok=True, mode=0o777 if kind == 'windows' else 0o700)
-    if (home / '.gitconfig').is_file():
+    if home / '.gitconfig' in reads:
         env.setdefault('GIT_CONFIG_GLOBAL', str(home / '.gitconfig'))
     if (home / '.rustup').is_dir():
         env.setdefault('RUSTUP_HOME', str(home / '.rustup'))
