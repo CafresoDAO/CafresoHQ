@@ -50,6 +50,7 @@
   .library-back { display: inline-flex; align-self: flex-start; }
   .library-side { position: static; }
   .library-chip { min-height: 44px; }
+  .c-page:has(.library-search) .c-btn.small, .c-page:has(.library-search) .c-input, .c-sheet:has([class*="library-"]) .c-btn.small { min-height: 44px; }
   .library-who { min-height: 52px; }
   .library-tool { flex-wrap: wrap; }
   .library-pre.tall { max-height: 40vh; }

@@ -114,7 +114,7 @@ const step = (name, value) => { out.steps[name] = value; };
     step('opened', true);
 
     // team notes, written in place
-    await p.getByRole('button', { name: 'Team notes' }).click();
+    await p.locator('.library-who', { hasText: 'Team notes' }).last().click();
     await p.getByRole('button', { name: 'Write', exact: true }).click();
     await p.getByLabel('What every coworker knows').fill('- Anthony is in Lisbon. Write dates like 24 Dec 2026.');
     await p.getByRole('button', { name: 'Save', exact: true }).click();
@@ -125,11 +125,12 @@ const step = (name, value) => { out.steps[name] = value; };
     await p.getByRole('button', { name: /Mara/ }).first().click();
     await p.getByText('What Mara knows').waitFor();
     const mara = await text();
-    step('mara in one press', mara.includes('whole euros') && mara.includes('What Mara is told before a job') && mara.includes('Notes, looked up when they matter'.toUpperCase()) );
+    const maraLow = mara.toLowerCase();
+    step('mara in one press', maraLow.includes('whole euros') && maraLow.includes('what mara is told before a job') && maraLow.includes('notes, looked up when they matter'));
     step('mara brief shows team note', (await p.locator('.library-pre').first().innerText()).includes('Anthony is in Lisbon'));
 
     // one command
-    await p.getByRole('button', { name: 'Team notes' }).click();
+    await p.locator('.library-who', { hasText: 'Team notes' }).last().click();
     await p.keyboard.press('Control+k');
     await p.getByPlaceholder('Type what you want to do').fill('what does kai');
     await p.keyboard.press('Enter');
@@ -199,7 +200,7 @@ const step = (name, value) => { out.steps[name] = value; };
 
     // words on screen, across the three tabs
     let words = '';
-    for (const tab of [/Memory/, /Skills/, /Connectors/]) { await p.getByRole('tab', { name: tab }).click(); await p.waitForTimeout(300); words += '\n' + await p.locator('.c-page').innerText(); }
+    for (const tab of [/Memory/, /Skills/, /Connectors/]) { await p.getByRole('tab', { name: tab }).click(); await p.waitForTimeout(300); words += '\n' + await p.locator('.c-page:has([aria-label="Search the Library"])').innerText(); }
     out.words = words;
     await p.screenshot({ path: process.argv[6] + '/real-office.png' });
 
@@ -224,10 +225,10 @@ const step = (name, value) => { out.steps[name] = value; };
     await q.screenshot({ path: process.argv[6] + '/real-office-phone.png' });
 
     // keyboard alone: tab to a coworker and press Enter
-    await p.goto(base + '/os#library'); await p.getByRole('button', { name: 'Team notes' }).waitFor();
+    await p.goto(base + '/os#library'); await p.locator('.library-who', { hasText: 'Team notes' }).last().waitFor();
     await p.getByLabel('Search the Library').focus();
     let reached = false;
-    for (let i = 0; i < 40 && !reached; i++) { await p.keyboard.press('Tab'); reached = await p.evaluate(() => (document.activeElement.innerText || '').startsWith('Kai')); }
+    for (let i = 0; i < 40 && !reached; i++) { await p.keyboard.press('Tab'); reached = await p.evaluate(() => { const e = document.activeElement; return e.classList.contains('library-who') && (e.innerText || '').includes('Kai'); }); }
     if (reached) { await p.keyboard.press('Enter'); await p.getByText('What Kai knows').waitFor(); }
     step('keyboard alone', reached);
 
@@ -239,7 +240,7 @@ const step = (name, value) => { out.steps[name] = value; };
     d.on('request', r => { if (r.url().includes('/cos/')) sent += 1; });
     await d.goto(base + '/cos.html?demo#library'); await d.getByText('Team notes').first().waitFor();
     await d.getByRole('button', { name: /Mara/ }).first().click(); await d.getByText('What Mara knows').waitFor();
-    await d.getByRole('tab', { name: /Skills/ }).click(); await d.getByText('seo-booster').first().click();
+    await d.getByRole('tab', { name: /Skills/ }).click(); await d.locator('.library-grid .library-name', { hasText: 'seo-booster' }).click();
     await d.getByText('What the check found').waitFor();
     await d.getByRole('button', { name: 'Yes, coworkers may follow this' }).click();
     await d.locator('.c-sheet .c-pill', { hasText: 'Ready' }).waitFor();
