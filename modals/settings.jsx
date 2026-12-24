@@ -1401,7 +1401,7 @@ function SettingsModal({ open, onClose, agents, onDismiss, onUpdateAgent, scanli
                             `Grant ${sel.name} COMPUTER ACCESS?\n\n` +
                             (computerGrantWords()
                               ? `They get ${computerGrantWords()} `
-                              : `They will be able to read and write files and run shell commands on this machine. `) +
+                              : `They will be able to read/write files and run shell commands on this machine. `) +
                             `Teammates can still send them DMs — each handoff is noted in the Team thread — missions require explicit authorization, and every tool call is logged.\n\n` +
                             `Continue?`, { danger: true, okLabel: 'Grant access' }
                           ))) return;

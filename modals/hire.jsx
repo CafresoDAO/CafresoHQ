@@ -710,7 +710,7 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
       `Hire ${name.trim()} with COMPUTER ACCESS?\n\n` +
       (computerGrantWords()
         ? `They get ${computerGrantWords()}\n\n`
-        : `They will be able to read and write files and run shell commands on this machine.\n\n`) +
+        : `They will be able to read/write files and run shell commands on this machine.\n\n`) +
       `· Reachable by teammate DMs — each handoff is noted in the Team thread.\n` +
       `· Research missions are blocked unless you explicitly authorize unattended access.\n` +
       `· Every tool call they make will be logged to Receipts.\n` +
