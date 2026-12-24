@@ -276,6 +276,8 @@ class ClaudeCodeDriver(Driver):
         env = dict(os.environ)
         if computer:        # a person may take half an hour to answer
             env.setdefault('MCP_TOOL_TIMEOUT', '2400000')
+            # These are its only hands: load them, rather than leave them to be looked for.
+            env.setdefault('ENABLE_TOOL_SEARCH', 'false')
         for d in reversed(_GIT_BASH_DIRS):
             if os.path.isdir(d) and d not in env.get('PATH', ''):
                 env['PATH'] = d + os.pathsep + env.get('PATH', '')

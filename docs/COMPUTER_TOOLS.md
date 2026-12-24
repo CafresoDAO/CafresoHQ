@@ -20,7 +20,7 @@ programs, packages and desktop settings. Built for Cafreso Linux, for every brai
 | Look at files in the folders the owner opened | Change, move or create files outside its working folder | Open hidden folders in the home folder: sign-ins, keys, browser profiles, start-up files |
 | Create, edit and move files in its working folder | Move anything to the Trash | Delete for good |
 | Run commands there, with no network | Run a command online, or one that plainly deletes | Reach the office, the home network or the desktop's own sockets, even when online |
-| List programs, describe the machine | Quit a program, install a package, change a setting | Run as root, except with full control (below) |
+| List programs, describe the machine | Quit a program, install a package, change a setting, open something on the desktop | Run as root, except with full control (below) |
 
 The card shows the real command, text or list of files. What runs is what was
 shown, and only while the coworker is still waiting. "Obvious deletes" is a
@@ -30,7 +30,9 @@ The working folder is the project the coworker was given, or `~/Workspace`.
 
 A command in a Home job (`workbench.py`) runs in the same cage, after its yes,
 and may reach public websites. On a Mac it runs in macOS's own sandbox, under
-the same limits. On Windows, an older Linux kernel or an office running as root
+the same limits. On Windows it runs as a limited account of its own
+(`os_sandbox_win.py`) once the person has turned that on, which takes an
+administrator's yes. Without that, or on an older Linux kernel or in an office running as root,
 there is no cage, and the question says the command has the person's own access.
 
 ## Switching it on
@@ -78,6 +80,20 @@ Also worth knowing:
 - It needs Landlock version 4 (kernel 6.7).
 - Installed packages last as long as the desktop's container. A new Cafreso Linux image starts clean, and only the
   home folder carries over.
+
+## What a coworker is told about it
+
+A coworker with access is told, before each job, what computer it has: Cafreso Linux and its version, what is
+installed, what works without asking, whether it has full control or can ask for it, and the apps on the
+desktop. `OsTools.about()` writes it from the machine as it is at that moment, so it never promises root or a
+screen that is not there, or anything the owner switched off. `GET /os/tools?agent=<name>` returns it as
+`about`; the office puts it in the coworker's brief, `os_mcp.py` sends it as the server's instructions, and a job
+on Home gets a shorter form. A coworker without access is told that the computer exists and who has it.
+
+`open_on_desktop` opens an app from the menu, a document, a folder or a web page on the person's screen. It
+always asks. It opens no scripts, launchers or local web pages, and the app does not get the office's keys. It
+is offered only where the office runs on the desktop itself. A Studio office has its own container and no screen,
+so there `show_person` does this job.
 
 ## The Computer page
 

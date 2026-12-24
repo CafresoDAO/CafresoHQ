@@ -15,10 +15,13 @@ the same way whichever brain did it, and a job can be continued by another one.
 
 Events, on top of the ones runs.py lists:
 
-    started        + work true, driver, model, cwd, access
+    started        + work true, driver, model, cwd, access, billing, and what the
+                   office itself knows of it (crew.py): via, helperOf, hops, commands
+    reply          + inTokens, outTokens, cost (dollars; null when not known)
     plan           steps [{text, done}]
     approval       id, name, arg, detail      the job is waiting on the boss
     approval_done  id, decision
+    note           text                       the office's own words, for the person
     finished       + changes [{path, status, adds, dels, undoable}], partial
 
 Access is one of
@@ -32,6 +35,13 @@ auto only, by its own rules: see _their_loop.
 What a job changed is known by comparing the folder before and after, not by
 what the brain says. The originals are kept beside the run, so a job can be
 undone. serve.py owns the HTTP and hands in the few things that belong to it.
+
+A job outlives the office. The originals, the conversation and what is running
+are on disk from the first moment (job_state.py), so when an office finds a job
+its last one left unfinished, `recover` ends whatever was still running, and
+then either goes on with it or closes it as interrupted. Undo works after both.
+Nothing is ever done twice: a step that was cut off is told to the brain as cut
+off, and the brain looks before it does it again.
 """
 import difflib
 import fnmatch
@@ -48,17 +58,24 @@ import tempfile
 import threading
 import time
 
+import job_state
 import os_sandbox
+import os_sandbox_win
+import prices
 import runs
 from drivers.base import DriverError
 from drivers.local_http import ToolsUnsupported, hang_up
 
 ACCESS = ('look', 'ask', 'auto')
-MAX_TURNS = 60
-MAX_LIVE = 4
-APPROVAL_WAIT_S = 30 * 60
+MAX_TURNS = 200
+MAX_LIVE = 4                     # until the person picks another number (crew.py)
+APPROVAL_WAIT_S = 24 * 3600
+AWAKE_S = 30 * 60                # how long a job waiting on a person keeps a hosted office awake
 SHOWN_MAX = 20000                # characters of a change or a command a person is shown
-COMMAND_S, COMMAND_MAX_S = 120, 600
+COMMAND_S, COMMAND_MAX_S = 120, 3600
+RESUME_WITHIN_S = 10 * 60        # after a longer gap a job is closed, not picked up by itself
+RESUME_MAX = 3                   # a job that keeps taking the office down with it is left alone
+PULSE_SLACK_S = 5                # how far a job's pulse may trail what it really did
 READ_MAX = 24000                 # characters of one file handed to the brain at once
 OUTPUT_MAX = 12000               # characters of a command's output kept
 KEEP_FILES_FOR = 100             # newest jobs whose originals are kept for undo
@@ -154,43 +171,127 @@ def git_runs(root):
 
 # ── What changed, and how to put it back ─────────────────────────────────────
 class Checkpoint(object):
-    """The folder as it was, so a job can say what it changed and be undone."""
+    """The folder as it was, so a job can say what it changed and be undone.
+
+    On disk before the job touches anything: before.pack holds the originals end
+    to end, before.jsonl says which is where. A file's line is written before
+    the job may write that file, so a crash at any moment leaves enough to undo.
+    """
 
     def __init__(self, folder, keep_dir):
-        self.folder, self.dir = folder, pathlib.Path(keep_dir)
-        self.before, self.partial = {}, False
+        self._at(folder, keep_dir)
         self.git = git_runs(folder.root)
-        used = 0
-        for n, (rel, full) in enumerate(folder.walk()):
-            if n >= SCAN_FILES:
-                self.partial = True
-                break
-            try:
-                st = os.stat(full)
-                data = None
-                if st.st_size <= SCAN_ONE and used + st.st_size <= SCAN_BYTES:
-                    with open(full, 'rb') as f:
-                        data = f.read()
-                    used += len(data)
-                else:
+        self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for name in ('before.jsonl', 'before.pack'):
+            os.close(os.open(str(self.dir / name), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
+        used, rows = 0, []
+        with open(str(self.dir / 'before.pack'), 'ab') as pack:
+            for n, (rel, full) in enumerate(folder.walk()):
+                if n >= SCAN_FILES:
                     self.partial = True
-            except OSError:
-                continue
-            self.before[rel] = (st.st_size, st.st_mtime_ns, data)
+                    break
+                try:
+                    st = os.stat(full)
+                    at = None
+                    if st.st_size <= SCAN_ONE and used + st.st_size <= SCAN_BYTES:
+                        with open(full, 'rb') as f:
+                            data = f.read()
+                        at = (pack.tell(), len(data))
+                    else:
+                        self.partial = True
+                except OSError:
+                    continue
+                if at:
+                    pack.write(data)
+                    used += len(data)
+                self.before[rel] = (st.st_size, st.st_mtime_ns, at)
+                rows.append([rel, self.before[rel]])
+            pack.flush()
+            os.fsync(pack.fileno())
+        self._note(*rows, {'whole': True, 'partial': self.partial, 'git': self.git})
+
+    def _at(self, folder, keep_dir):
+        self.folder, self.dir = folder, pathlib.Path(keep_dir)
+        self.git, self.before, self.partial = {}, {}, False       # path -> (size, time, where in the pack) or None
+
+    @classmethod
+    def load(cls, folder, keep_dir):
+        """The one a dead office took. None when it never finished taking it,
+        which means the job had not begun."""
+        self = cls.__new__(cls)
+        self._at(folder, keep_dir)
+        whole = False
+        for row in job_state.lines_of(self.dir / 'before.jsonl'):
+            if isinstance(row, dict):
+                whole, self.partial, self.git = True, bool(row.get('partial')), row.get('git') or {}
+            else:
+                self.before[row[0]] = tuple(row[1]) if row[1] else None
+        return self if whole else None
+
+    def _note(self, *rows):
+        with open(str(self.dir / 'before.jsonl'), 'a', encoding='utf-8') as f:
+            f.write(''.join('\n' + json.dumps(r) for r in rows) + '\n')
+            f.flush()
+            os.fsync(f.fileno())
+
+    def _set(self, rel, data, size=None, mtime=0):
+        """What `rel` was: these bytes, or no file at all."""
+        at = None
+        if data is not None:
+            with open(str(self.dir / 'before.pack'), 'ab') as pack:
+                at = (pack.tell(), len(data))
+                pack.write(data)
+                pack.flush()
+                os.fsync(pack.fileno())
+        self.before[rel] = None if data is None and size is None else (len(data) if size is None else size, mtime, at)
+        self._note([rel, self.before[rel]])
+
+    def original(self, rel):
+        old = self.before.get(rel)
+        if not old or old[2] is None:
+            return None
+        with open(str(self.dir / 'before.pack'), 'rb') as pack:
+            pack.seek(old[2][0])
+            data = pack.read(old[2][1])
+        return data if len(data) == old[2][1] else None
 
     def remember(self, rel, full):
         """About to write `rel`: make sure its original is in hand, for a
         folder too big to have been copied whole."""
-        if rel in self.before and self.before[rel][2] is not None:
+        if rel in self.before and (self.before[rel] is None or self.before[rel][2] is not None):
             return
         try:
             with open(str(full), 'rb') as f:
                 data = f.read()
-            self.before[rel] = (len(data), 0, data)
         except FileNotFoundError:
-            self.before.setdefault(rel, None)
-        except OSError:
-            pass
+            if rel not in self.before:
+                self._set(rel, None)
+            return
+        self._set(rel, data)
+
+    def leave_be(self, since):
+        """Nobody was working for the job after `since`, so a file changed after
+        it is someone's own work. It counts as it is now: Undo never takes it
+        back. → the names of those files"""
+        theirs = []
+        for n, (rel, full) in enumerate(self.folder.walk()):
+            if rel not in self.before and (n >= SCAN_FILES or len(self.before) >= SCAN_FILES):
+                continue
+            try:
+                st = os.stat(full)
+                if max(st.st_mtime, st.st_ctime) <= since:
+                    continue
+                data = None
+                if st.st_size <= SCAN_ONE * 8:
+                    with open(full, 'rb') as f:
+                        data = f.read()
+            except OSError:
+                continue
+            if data is not None and self.before.get(rel) and data == self.original(rel):
+                continue
+            self._set(rel, data, st.st_size, st.st_mtime_ns)
+            theirs.append(rel)
+        return theirs
 
     def settle(self):
         """Compare, keep the originals of what changed, return the change list."""
@@ -224,12 +325,12 @@ class Checkpoint(object):
                             new = f.read()
                 except OSError:
                     continue
-                if old is not None and old[2] is not None and new == old[2]:
+                if new is not None and new == self.original(rel):
                     continue
             status = 'added' if old is None else 'deleted' if full is None else 'edited'
             known = (old is None or old[2] is not None) and (full is None or new is not None)
             row = {'path': rel, 'status': status, 'undoable': known, 'adds': 0, 'dels': 0}
-            row['_old'] = old[2] if old else None
+            row['_old'] = self.original(rel)
             row['_new'] = new
             a, b = _text(row['_old'] or b''), _text(new or b'')
             if known and a is not None and b is not None and len(a) + len(b) < 800000:
@@ -248,7 +349,6 @@ class Checkpoint(object):
     def _keep(self, rows):
         if not rows:
             return
-        self.dir.mkdir(parents=True, exist_ok=True)
         meta = []
         for n, r in enumerate(rows):
             m = {k: v for k, v in r.items() if not k.startswith('_')}
@@ -258,14 +358,7 @@ class Checkpoint(object):
                     (self.dir / ('%d%s' % (n, side))).write_bytes(r[side])
                     m[side[1:]] = '%d%s' % (n, side)
             meta.append(m)
-        _save_json(self.dir / 'meta.json', {'root': str(self.folder.root), 'files': meta, 'undone': False})
-
-
-def _save_json(path, doc):
-    tmp = str(path) + '.tmp'
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(doc, f)
-    os.replace(tmp, str(path))
+        job_state.save_json(self.dir / 'meta.json', {'root': str(self.folder.root), 'files': meta, 'undone': False})
 
 
 def _load_kept(keep_dir):
@@ -318,6 +411,10 @@ def undo(keep_dir):
                 raise OSError('not kept')
             full.resolve().relative_to(folder.root)
             now = _digest(full.read_bytes()) if full.is_file() else ''
+            old = (pathlib.Path(keep_dir) / m['old']).read_bytes() if m.get('old') else None
+            if now == ('' if old is None else _digest(old)):
+                restored.append(m['path'])         # an undo that was cut short got this far
+                continue
             if now != m['after']:
                 raise OSError('changed since')
             if m['status'] == 'added':
@@ -332,12 +429,12 @@ def undo(keep_dir):
                         break
             else:
                 full.parent.mkdir(parents=True, exist_ok=True)
-                _write(full, (pathlib.Path(keep_dir) / m['old']).read_bytes())
+                _write(full, old)
             restored.append(m['path'])
         except (OSError, ValueError):
             left.append(m['path'])
     kept['undone'] = True
-    _save_json(os.path.join(str(keep_dir), 'meta.json'), kept)
+    job_state.save_json(os.path.join(str(keep_dir), 'meta.json'), kept)
     return {'restored': restored, 'kept': left, 'error': ''}
 
 
@@ -399,7 +496,7 @@ def _arg_of(name, args):
     """The one line a person reads about a step."""
     if name == 'update_plan':
         return ''
-    for k in ('command', 'path', 'file_path', 'pattern', 'query', 'url', 'cmd', 'notebook_path', 'description'):
+    for k in ('command', 'questions', 'task', 'path', 'file_path', 'pattern', 'query', 'url', 'cmd', 'notebook_path', 'description'):
         if isinstance(args, dict) and args.get(k):
             v = args[k]
             return ' '.join(v) if isinstance(v, list) else str(v)
@@ -409,11 +506,11 @@ def _arg_of(name, args):
 class Toolbox(object):
     """Runs one job's tools. `ask(name, arg, detail)` → True, or raises Refused."""
 
-    def __init__(self, folder, access, checkpoint, ask, stop, own_home):
+    def __init__(self, folder, access, checkpoint, ask, stop, own_home, record=None):
         self.folder, self.access, self.checkpoint, self.ask, self.stop = folder, access, checkpoint, ask, stop
-        self.own_home = own_home
+        self.own_home, self.record = own_home, record
         self.allowed_commands = set()
-        self.extra = {}         # name -> run(args), for this job only
+        self.extra = {}          # name -> function(args), tools the office adds to this job
 
     def run(self, name, args):
         if name in self.extra:
@@ -544,7 +641,7 @@ class Toolbox(object):
         if cmd not in self.allowed_commands:
             self.ask('run_command', cmd, cmd)
             self.allowed_commands.add(cmd)
-        return run_shell(cmd, str(self.folder.root), secs, self.stop, self.own_home)
+        return run_shell(cmd, str(self.folder.root), secs, self.stop, self.own_home, self.record)
 
 
 # Where people keep language tools in their home folder. A sandboxed command
@@ -558,7 +655,9 @@ _SEATBELT = '/usr/bin/sandbox-exec'      # what macOS keeps its own programs in
 
 
 def cage():
-    """Which sandbox this machine has for a command: 'linux', 'mac' or ''."""
+    """Which sandbox this machine has for a command: 'linux', 'mac', 'windows' or ''."""
+    if sys.platform == 'win32':
+        return 'windows' if os_sandbox_win.ready() else ''
     if sys.platform == 'darwin':
         return 'mac' if os.path.exists(_SEATBELT) else ''
     return '' if os_sandbox.problem() else 'linux'
@@ -570,22 +669,46 @@ def command_reach():
     if not kind:
         return 'It runs with your own access, so it can open or change anything you can.'
     return ('It runs in a sandbox: it can change this job\'s folder, and cannot open your other files. '
-            + ('It can reach public websites.' if kind == 'mac' or os_sandbox.can_go_online() else 'It has no internet.'))
+            + ('It can reach public websites.' if kind != 'linux' or os_sandbox.can_go_online() else 'It has no internet.'))
 
 
-def run_shell(cmd, cwd, secs, stop, own_home):
+_setting_up = threading.Lock()
+
+
+def sandbox():
+    """For the screen: whether commands are held, and whether they could be."""
+    kind = cage()
+    return {'on': bool(kind), 'canTurnOn': not kind and os_sandbox_win.supported(),
+            'canTurnOff': kind == 'windows', 'reach': command_reach()}
+
+
+def set_sandbox(on):
+    """→ (HTTP code, body). Waits while Windows asks the person."""
+    if not _setting_up.acquire(blocking=False):
+        return 409, {'error': 'Windows is already asking. Look for its question on your screen.'}
+    try:
+        if on != (cage() == 'windows'):
+            (os_sandbox_win.set_up if on else os_sandbox_win.remove)()
+        return 200, sandbox()
+    except (os_sandbox_win.SandboxError, OSError) as e:
+        return 502, {'error': 'That did not work: %s.' % e}
+    finally:
+        _setting_up.release()
+
+
+def run_shell(cmd, cwd, secs, stop, own_home, record=None):
     """Run it, wait, and end everything it started, so a job leaves nothing
     running behind it. The office's keys are not passed on. In a sandbox where
-    this machine has one."""
+    this machine has one. `record` (job_state.Record) is told what is running."""
     env = {k: v for k, v in os.environ.items() if not _SECRET_ENV.search(k)}
     for k in [k for k in env if re.match(r'GIT_CONFIG_(COUNT|VALUE_)', k)]:
         del env[k]      # the names went with the keys above, and git stops at half a list
     env.update(CI='1', TERM='dumb', GIT_TERMINAL_PROMPT='0')
     kind = cage()
     if kind:
-        note, rc, text, size = _run_caged(kind, cmd, cwd, secs, stop, env, own_home)
+        note, rc, text, size = _run_caged(kind, cmd, cwd, secs, stop, env, own_home, record)
     else:
-        note, rc, text, size = _run_open(cmd, cwd, secs, stop, env)
+        note, rc, text, size = _run_open(cmd, cwd, secs, stop, env, record=record)
     text = re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', text)
     if len(text) > OUTPUT_MAX or size > OUTPUT_MAX * 4:
         text = '… earlier output left out\n' + text[-OUTPUT_MAX:]
@@ -596,28 +719,32 @@ def run_shell(cmd, cwd, secs, stop, own_home):
     return result
 
 
-def _run_caged(kind, cmd, cwd, secs, stop, env, own_home):
+def _run_caged(kind, cmd, cwd, secs, stop, env, own_home, record=None):
     """→ (why it was ended, exit code, output, bytes of output)"""
     home = pathlib.Path.home()
     reads = [home / d for d in _HOME_TOOLS]
     for d in map(pathlib.Path, env.get('PATH', '').split(os.pathsep)):
         # A tool folder somewhere unusual, and the lib beside it. Never the
-        # home folder itself, and never what is above it.
-        if d.is_absolute() and d != home and d not in home.parents:
+        # home folder itself, what is above it, or a whole drive.
+        if d.is_absolute() and d != home and d not in home.parents and d != d.parent:
             reads += [d] + ([d.parent / 'lib'] if d.name == 'bin' and d.parent != home else [])
-    own_home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # On Windows 0o700 would shut out the person too, for what the account makes
+    # in it; there the folders above already keep other accounts out.
+    own_home.mkdir(parents=True, exist_ok=True, mode=0o777 if kind == 'windows' else 0o700)
     if (home / '.gitconfig').is_file():
         env.setdefault('GIT_CONFIG_GLOBAL', str(home / '.gitconfig'))
     if (home / '.rustup').is_dir():
         env.setdefault('RUSTUP_HOME', str(home / '.rustup'))
     env['HOME'] = str(own_home)
+    if kind == 'windows':
+        return _run_as_guest(cmd, cwd, reads, own_home, secs, stop, env, record)
     argv, limit = ['/bin/sh', '-c', cmd], OUTPUT_MAX * 4
 
     def run(port=None):
         if kind == 'mac':
-            return _run_seatbelt(argv, cwd, reads, own_home, port, secs, stop, env)
+            return _run_seatbelt(argv, cwd, reads, own_home, port, secs, stop, env, record)
         r = os_sandbox.run(argv, cwd, ro=reads, rw=[cwd, own_home], env=env, timeout=secs,
-                           limit=limit, stop=stop, port=port)
+                           limit=limit, stop=stop, port=port, record=record)
         note = '' if not r['timedOut'] else 'stopped' if stop.is_set() else _TOO_LONG % secs
         return note, r['rc'], r['out'], len(r['out'])
     refused = set()
@@ -661,7 +788,7 @@ _MAC_SYSTEM = ('/usr', '/bin', '/sbin', '/opt', '/System', '/Library', '/Applica
                '/private/var/db/dyld')
 
 
-def _run_seatbelt(argv, cwd, reads, own_home, port, secs, stop, env):
+def _run_seatbelt(argv, cwd, reads, own_home, port, secs, stop, env, record=None):
     def paths(items):
         real = sorted({os.path.realpath(p) for p in items if os.path.exists(p)})
         return ' '.join('(subpath "%s")' % p.replace('\\', '\\\\').replace('"', '\\"') for p in real)
@@ -670,13 +797,41 @@ def _run_seatbelt(argv, cwd, reads, own_home, port, secs, stop, env):
         rules = _SEATBELT_RULES % {
             'reads': paths([*_MAC_SYSTEM, *reads]), 'writes': paths([cwd, own_home, tmp]),
             'net': '(allow network-outbound (remote ip "localhost:%d"))' % port if port else ''}
-        return _run_open([_SEATBELT, '-p', rules, *argv], cwd, secs, stop, env, shell=False)
+        return _run_open([_SEATBELT, '-p', rules, *argv], cwd, secs, stop, env, shell=False, record=record)
+
+
+def _run_as_guest(cmd, cwd, reads, own_home, secs, stop, env, record=None):
+    own_home = own_home.resolve()
+    for key, sub in (('USERPROFILE', '.'), ('APPDATA', 'AppData/Roaming'), ('LOCALAPPDATA', 'AppData/Local'),
+                     ('TEMP', 'AppData/Local/Temp'), ('TMP', 'AppData/Local/Temp')):
+        (own_home / sub).mkdir(parents=True, exist_ok=True)
+        env[key] = str(own_home / sub)
+    env['HOMEDRIVE'], env['HOMEPATH'] = os.path.splitdrive(str(own_home))
+    # The folder is the person's, not the account's, which git takes as a warning.
+    # And Windows' own secure connections refuse a limited program: git has another kind.
+    env.update(GIT_CONFIG_COUNT='2', GIT_CONFIG_KEY_0='safe.directory', GIT_CONFIG_VALUE_0='*',
+               GIT_CONFIG_KEY_1='http.sslBackend', GIT_CONFIG_VALUE_1='openssl', GCM_INTERACTIVE='never',
+               NPM_CONFIG_CACHE=str(own_home / 'AppData/Local/npm-cache'))
+    shell = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'cmd.exe')
+    spec = {'line': '"%s" /d /s /c "%s"' % (shell, cmd), 'cwd': cwd, 'home': str(own_home), 'env': env,
+            'reads': [str(p) for p in reads]}
+    with tempfile.TemporaryDirectory(prefix='cafreso-') as tmp:
+        path = os.path.join(tmp, 'job.json')
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(spec, f)
+        out = _run_open(os_sandbox_win.argv(path), cwd, secs, stop, dict(os.environ), shell=False, record=record)
+    if out[1] == os_sandbox_win.FAILED:
+        raise Refused('The sandbox could not start, so the command was not run: %s.' % out[2])
+    if 'No credentials are available in the security package' in out[2]:
+        out = (*out[:2], out[2] + "\n(Windows' own secure connections do not work in this sandbox, so its curl and "
+               "PowerShell cannot open https addresses. Node, npm, Python and git can.)", out[3])
+    return out
 
 
 _TOO_LONG = 'stopped after %d seconds without finishing'
 
 
-def _run_open(cmd, cwd, secs, stop, env, shell=True):
+def _run_open(cmd, cwd, secs, stop, env, shell=True, record=None):
     """→ the same, with nothing between the command and the computer."""
     extra = {'start_new_session': True} if os.name != 'nt' else {
         'creationflags': getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)}
@@ -686,18 +841,22 @@ def _run_open(cmd, cwd, secs, stop, env, shell=True):
                                  stdout=out, stderr=subprocess.STDOUT, **extra)
         except OSError as e:
             raise Refused('That command could not start: %s' % e)
-        end, note = time.time() + secs, ''
+        end, note = time.monotonic() + secs, ''
         try:
+            if record:
+                record.started(p.pid, group=True)
             while p.poll() is None:
                 if stop.is_set():
                     note = 'stopped'
                     break
-                if time.time() > end:
+                if time.monotonic() > end:
                     note = _TOO_LONG % secs
                     break
                 time.sleep(0.05)
         finally:
             _end_group(p)
+            if record:
+                record.ended(p.pid)
         size = out.seek(0, os.SEEK_END)
         out.seek(max(0, size - OUTPUT_MAX * 4))
         text = out.read().decode('utf-8', 'replace')
@@ -779,6 +938,9 @@ class Bench(object):
     cli_tools() -> tool names a command-line agent may use here
     touch() -> the office is busy (a hosted one is not stopped as idle)
     extras(cwd, access, ask) -> [(tool, run(args))] only this folder's jobs get
+
+    crew.py fills in two more: `on_finish(summary)`, told about each job that
+    ends, and `more_tools(rid, job, drv, model, ask)` -> {name: (schema, function)}.
     """
 
     def __init__(self, store, get_driver, allowed, home, new_approval, drop_approval, cli_tools, touch,
@@ -786,8 +948,11 @@ class Bench(object):
         self.store, self.get_driver, self.allowed, self.home = store, get_driver, allowed, home
         self.new_approval, self.drop_approval = new_approval, drop_approval
         self.cli_tools, self.touch, self.computer, self.extras = cli_tools, touch, computer, extras
+        self.machine = lambda agent='': ''      # what a job is told about the computer; the office sets it
         self._lock = threading.Lock()
-        self._live = {}         # id -> {stop, hold, cwd, access, partial, driver, handle}
+        self.max_live, self.on_finish, self.more_tools = MAX_LIVE, None, None
+        self._live = {}         # id -> {stop, hold, cwd, access, partial, waiting, record, over, driver, handle}
+        self.closing = False    # this office is quitting; the next one has the jobs
 
     def _keep_dir(self, rid):
         return pathlib.Path(self.store.root) / (rid + '.files')
@@ -806,63 +971,94 @@ class Bench(object):
             return ''.join(j['partial'])[-8000:] if j else ''
 
     # ── starting ────────────────────────────────────────────────────────────
-    def start(self, req):
-        """→ (status code, body). 202 with the job's id once it is under way."""
+    def plan(self, req, later=False):
+        """What this job would be, checked but not started. → (error or None, plan)
+        `later`: it is going in the queue, so the job it continues may still be going."""
         prompt = str(req.get('prompt') or '').strip()
         if not prompt:
-            return 400, {'error': 'Say what the job is.'}
+            return (400, {'error': 'Say what the job is.'}), None
         if len(prompt) > runs.PROMPT_MAX:
-            return 400, {'error': 'That job is too long. Keep it under %d characters.' % runs.PROMPT_MAX}
+            return (400, {'error': 'That job is too long. Keep it under %d characters.' % runs.PROMPT_MAX}), None
         earlier, prior = [], str(req.get('continueFrom') or '').strip()
         if prior:
             try:
                 earlier = self._history(prior)
             except KeyError:
-                return 404, {'error': 'There is no job with that id to continue.'}
-            if earlier[-1][-1].get('type') != 'finished':
-                return 409, {'error': 'That job is still going. Stop it or wait for it first.'}
+                return (404, {'error': 'There is no job with that id to continue.'}), None
+            if not later and earlier[-1][-1].get('type') != 'finished':
+                return (409, {'error': 'That job is still going. Stop it or wait for it first.'}), None
         last = earlier[-1][0] if earlier else {}
         did = str(req.get('driver') or last.get('driver') or '').strip()
         drv = self.get_driver(did)
         if drv is None or did == 'hermes':
-            return 400, {'error': 'Pick an AI for this job.'}
+            return (400, {'error': 'Pick an AI for this job.'}), None
         model = str(req.get('model') if req.get('model') is not None else last.get('model') or '').strip()[:200]
         access = str(req.get('access') or last.get('access') or 'ask')
         if access not in ACCESS:
-            return 400, {'error': 'Unknown access.'}
+            return (400, {'error': 'Unknown access.'}), None
         own_loop = hasattr(drv, 'converse')
         if access == 'ask' and not own_loop:
-            return 400, {'error': '%s runs its own steps and cannot stop to ask here. Pick "Look only" or '
-                                  '"Edit files", or another AI.' % drv.MANIFEST['displayName']}
-        cwd, err = self._folder(str(req.get('cwd') or last.get('cwd') or '').strip(), prompt)
+            return (400, {'error': '%s runs its own steps and cannot stop to ask here. Pick "Look only" or '
+                                   '"Edit files", or another AI.' % drv.MANIFEST['displayName']}), None
+        cwd = str(req.get('cwd') or last.get('cwd') or '').strip()
+        if cwd or not later:
+            cwd, err = self._folder(cwd, prompt)
+            if err:
+                return (400, {'error': err}), None
+        return None, {'prompt': prompt, 'earlier': earlier, 'prior': prior, 'did': did, 'drv': drv, 'model': model,
+                      'access': access, 'cwd': cwd}
+
+    def start(self, req, extra=None):
+        """→ (status code, body). 202 with the job's id once it is under way.
+        `extra` is the office's own word on the job (crew.py), never a request's."""
+        if self.closing:
+            return 503, {'error': 'The office is closing. Start this again when it is back.'}
+        err, p = self.plan(req)
         if err:
-            return 400, {'error': err}
-        stop = threading.Event()
-        job = {'stop': stop, 'hold': {}, 'cwd': cwd, 'access': access, 'partial': [], 'closed': False}
+            return err
+        extra = {k: v for k, v in (extra or {}).items() if v}
+        drv, access, cwd = p['drv'], p['access'], p['cwd']
         with self._lock:
-            if len(self._live) >= MAX_LIVE:
-                return 429, {'error': 'The office is already running %d jobs. Wait for one to finish.' % MAX_LIVE}
+            # A helper's asker is waiting for it, so it must not wait for a place.
+            if not extra.get('helperOf') and self._full():
+                return 429, {'error': 'The office is already running %d jobs. Wait for one to finish.' % self.max_live,
+                             'cwd': cwd}
             if access != 'look' and self._busy_folder(cwd):
                 return 409, {'error': 'Another job is changing files in that folder. Wait for it, or stop it first.'}
             rid = self.store.create()
-            self._live[rid] = job
+            job = self._live[rid] = self._job(rid, cwd, access, extra)
         name = str(req.get('agentName') or '').strip()[:80] or drv.MANIFEST['displayName']
         try:
+            job['record'].take()
             self.store.append(rid, 'started', work=True, agentId=str(req.get('agentId') or '')[:80], agentName=name,
-                              prompt=prompt, driver=did, model=model, cwd=cwd, access=access, continues=prior,
-                              maxTurns=MAX_TURNS)
-            threading.Thread(target=self._run, name='job-' + rid, daemon=True,
-                             args=(rid, job, drv, own_loop, name, model, prompt, earlier)).start()
+                              prompt=p['prompt'], driver=p['did'], model=p['model'], cwd=cwd, access=access,
+                              continues=p['prior'], maxTurns=MAX_TURNS, billing=prices.billing(drv.MANIFEST, p['model'] or getattr(drv, 'DEFAULT_MODEL', '')), **extra)
+            job['thread'] = threading.Thread(target=self._run, name='job-' + rid, daemon=True,
+                                             args=(rid, job, drv, name, p['model'], p['prompt'], p['earlier']))
+            job['thread'].start()
         except Exception:
             with self._lock:
                 self._live.pop(rid, None)
             raise
         return 202, {'id': rid, 'cwd': cwd}
 
+    def _full(self):
+        # One waiting on a person is not work; it can wait a day.
+        return sum(not j['waiting'] and not j['extra'].get('helperOf') for j in self._live.values()) >= self.max_live
+
+    def full(self):
+        with self._lock:
+            return self._full()
+
     def busy(self, cwd):
-        """Is a job changing files in this folder now?"""
+        """Whether another job is changing files there."""
         with self._lock:
             return self._busy_folder(cwd)
+
+    def _job(self, rid, cwd, access, extra):
+        return {'stop': threading.Event(), 'hold': {}, 'cwd': cwd, 'access': access, 'partial': [], 'waiting': False,
+                'record': job_state.Record(self._keep_dir(rid)), 'over': threading.Event(),
+                'extra': extra}
 
     def _busy_folder(self, cwd):
         """Two jobs changing one folder could not tell whose change was whose."""
@@ -931,7 +1127,7 @@ class Bench(object):
             if changed:
                 note += '\n\n[Files changed: %s]' % changed
             if end.get('status') != 'done':
-                note += '\n\n[This ended as: %s. %s]' % (end.get('status'), end.get('error') or '')
+                note += '\n\n[This ended as: %s. %s]' % (end.get('status'), end.get('error') or '') + _steps_of(evs)
             msgs.append({'role': 'assistant', 'content': note})
         return msgs
 
@@ -941,11 +1137,131 @@ class Bench(object):
             job = self._live.get(rid)
         if not job:
             return False
+        job['record'].stopped()           # so an office that dies now does not start it again
+        self._halt(job)
+        return True
+
+    @staticmethod
+    def _halt(job):
         job['stop'].set()
         hang_up(job['hold'])
         if job.get('handle') is not None:
             job['driver'].cancel(job['handle'])
-        return True
+
+    # ── the office goes, and comes back ─────────────────────────────────────
+    def shutdown(self, wait=3.0):
+        """The office is quitting. End what the jobs have running and leave each
+        one unfinished in its log, for `recover`."""
+        self.closing = True
+        with self._lock:
+            jobs = list(self._live.values())
+        for j in jobs:
+            self._halt(j)
+        until = time.monotonic() + wait
+        for j in jobs:
+            if j.get('thread'):
+                j['thread'].join(max(0.0, until - time.monotonic()))
+
+    def recover(self):
+        """Take up every job the last office left unfinished. Each has its place
+        (and its folder) back before this returns; the rest is on its thread."""
+        for path in sorted(pathlib.Path(self.store.root).glob('run_*.files/job.json')):
+            rid = path.parent.name[:-len('.files')]
+            record = job_state.Record(path.parent)
+            try:
+                evs = self.store.events(rid)
+            except KeyError:
+                evs = []
+            readable = record.load()
+            if readable and record.held_by_another():
+                continue
+            if not evs or not evs[0].get('work') or evs[-1].get('type') == 'finished':
+                record.clear()
+                continue
+            died = max(record.last_beat(), evs[-1].get('at', 0) / 1000.0)
+            job = self._job(rid, evs[0].get('cwd') or '', evs[0].get('access') or 'look',
+                            {k: evs[0][k] for k in ('via', 'helperOf', 'hops', 'commands') if evs[0].get(k)})
+            job['record'] = record
+            job['thread'] = threading.Thread(target=self._take_up, name='job-' + rid, daemon=True,
+                                             args=(rid, job, evs, died, readable))
+            with self._lock:
+                self._live[rid] = job
+            job['thread'].start()
+
+    def _take_up(self, rid, job, evs, died, readable):
+        first, record = evs[0], job['record']
+        end = _ending(evs, status='interrupted')
+        checkpoint, theirs = None, []
+        try:
+            procs = record.doc['procs']
+            for p in procs:
+                job_state.end(p)
+            evs = self._tie_off(rid, evs)
+            gap = time.time() - died
+            drv, earlier = self.get_driver(first.get('driver')), []
+            here = os.path.isdir(job['cwd']) and self.allowed(job['cwd'])
+            if here and job['access'] != 'look':
+                checkpoint = Checkpoint.load(Folder(job['cwd']), record.dir)
+            # A program it had running may have worked on for a while after the
+            # office died, so what changed soon after is still the job's.
+            if checkpoint and not (procs and gap <= RESUME_WITHIN_S):
+                theirs = checkpoint.leave_be(died + PULSE_SLACK_S)
+            if record.doc['stopped']:
+                end['status'] = 'cancelled'
+            elif not here:
+                end['error'] = 'The office closed during this job, and its folder is not there any more.'
+            elif not readable or gap > RESUME_WITHIN_S:
+                end['error'] = 'The office was closed during this job, so it stopped part-way. Carry on when you are ready.'
+            elif first.get('helperOf'):
+                # Whoever asked for it was waiting in the office that died, and asks again.
+                end['error'] = 'The office restarted, so this helper stopped. The job that asked for it can ask again.'
+            elif record.doc['resumes'] >= RESUME_MAX:
+                end['error'] = 'The office kept closing during this job, so it was not started again by itself.'
+            elif drv is None:
+                end['error'] = 'The office closed during this job, and its AI is not here any more. Carry on with another one.'
+            else:
+                if first.get('continues'):
+                    try:
+                        earlier = self._history(first['continues'])
+                    except KeyError:
+                        pass
+                record.take(resuming=True)
+                self.store.append(rid, 'note', text='The office restarted. This job picked up where it stopped.')
+                return self._run(rid, job, drv, first.get('agentName') or '', first.get('model') or '',
+                                 first.get('prompt') or '', earlier, evs, checkpoint)
+        except Exception as e:                                      # noqa: BLE001
+            print('[workbench] could not take up %s: %s: %s' % (rid, type(e).__name__, e))
+            end['error'] = 'The office closed during this job, so it stopped part-way.'
+        if theirs:
+            end['warning'] = ('Changed after the office closed, so Undo leaves %s alone: %s.'
+                              % ('it' if len(theirs) == 1 else 'them', ', '.join(theirs[:10]) + (' and more' if theirs[10:] else '')))
+        self._close(rid, job, checkpoint, end)
+
+    def _tie_off(self, rid, evs):
+        """Close the step the office died in, saying what is known of it. → the log"""
+        step, ask, answer = None, None, None
+        for e in evs:
+            t = e.get('type')
+            if t == 'tool':
+                step, ask, answer = e, None, None
+            elif t == 'tool_result':
+                step = None
+            elif t == 'approval':
+                ask, answer = e, None
+            elif t == 'approval_done':
+                answer = e.get('decision')
+        if ask and not answer:
+            self.store.append(rid, 'approval_done', id=ask['id'], decision='withdrawn', reason='the office restarted')
+        if step:
+            if ask and answer != 'allow':
+                text = ('The person said no to this.' if answer == 'deny' else
+                        'The office restarted before the person answered, so this was not done. Ask again if it is still needed.')
+            else:
+                text = ('The office restarted while this was under way. It may have happened, or only part of it. '
+                        'Look at how things are now before doing it again.')
+            self.store.append(rid, 'tool_result', turn=step.get('turn'), name=step.get('name'), text=text, ok=False,
+                              call=step.get('call'))
+        return self.store.events(rid)
 
     # ── after ───────────────────────────────────────────────────────────────
     def changes(self, rid):
@@ -968,23 +1284,34 @@ class Bench(object):
         try:
             kept = sorted((d for d in pathlib.Path(self.store.root).glob('run_*.files')),
                           key=lambda d: d.stat().st_mtime, reverse=True)
+            live = self.running()
+            kept = [d for d in kept if d.name[:-len('.files')] not in live]
             for d in kept[KEEP_FILES_FOR:]:
                 shutil.rmtree(str(d), ignore_errors=True)
         except OSError:
             pass
 
     # ── one job ─────────────────────────────────────────────────────────────
-    def _run(self, rid, job, drv, own_loop, name, model, prompt, earlier):
-        end = {'status': 'error', 'summary': '', 'error': '', 'turns': 0, 'tokens': 0, 'writes': [], 'warning': ''}
-        checkpoint = None
+    def _run(self, rid, job, drv, name, model, prompt, earlier, so_far=None, checkpoint=None):
+        """`so_far` is the log of a job being picked up again, `checkpoint` the
+        folder as it was when it first began."""
+        end, record = _ending(so_far or []), job['record']
+
+        def pulse():
+            while not job['over'].wait(job_state.BEAT_S):
+                record.beat()
+        threading.Thread(target=pulse, name='pulse', daemon=True).start()
         try:
             folder = Folder(job['cwd'])
-            if job['access'] != 'look':
-                checkpoint = Checkpoint(folder, self._keep_dir(rid))
-            system = SYSTEM % {'name': name, 'cwd': job['cwd'], 'access': ACCESS_TEXT[job['access']]}
+            if job['access'] != 'look' and checkpoint is None:
+                checkpoint = Checkpoint(folder, record.dir)
+            system = SYSTEM % {'name': name or drv.MANIFEST['displayName'], 'cwd': job['cwd'],
+                               'access': ACCESS_TEXT[job['access']]}
             messages = self._recap(earlier) + [{'role': 'user', 'content': prompt}]
-            work = self._own_loop if own_loop else self._their_loop
-            work(rid, job, drv, model, system, messages, folder, checkpoint, end)
+            work = self._own_loop if hasattr(drv, 'converse') else self._their_loop
+            work(rid, job, drv, model, system, messages, folder, checkpoint, end, so_far)
+        except _Closing:
+            pass
         except DriverError as e:
             end['status'], end['error'] = 'error', str(e)
         except _NobodyThere:
@@ -993,7 +1320,15 @@ class Bench(object):
             print('[workbench] %s: %s: %s' % (rid, type(e).__name__, e))
             end['status'], end['error'] = 'error', 'Something went wrong in the office. Continue the job to try again.'
         if job['stop'].is_set():
+            if self.closing and not record.doc['stopped']:
+                record.beat()
+                job['over'].set()
+                return                                 # unfinished on purpose: see shutdown
             end['status'], end['error'] = 'cancelled', ''
+        self._close(rid, job, checkpoint, end)
+
+    def _close(self, rid, job, checkpoint, end):
+        """The one end every job comes to: what changed, the last line, its place freed."""
         changes = []
         if checkpoint is not None:
             try:
@@ -1006,27 +1341,38 @@ class Bench(object):
                 end['warning'] = (end['warning'] + ' This job set up something git runs by itself in this folder (.git/%s). '
                                   'Look at it before you use git there.' % new[0][:120]).strip()
         try:
-            self.store.append(rid, 'finished', changes=changes, partial=bool(checkpoint and checkpoint.partial), **end)
+            with self._lock:             # whoever reads that it is over can use its folder at once
+                try:
+                    self.store.append(rid, 'finished', changes=changes, partial=bool(checkpoint and checkpoint.partial), **end)
+                finally:
+                    self._live.pop(rid, None)
+            job['record'].clear()        # only once the log says it is over
         finally:
-            with self._lock:
-                self._live.pop(rid, None)
+            job['over'].set()
+        if self.on_finish:
+            try:
+                self.on_finish(self.store.summary(rid))
+            except Exception as e:                                  # noqa: BLE001
+                print('[workbench] after %s: %s: %s' % (rid, type(e).__name__, e))
         self._tidy()
 
-    def _step(self, rid, turn, name, args, act):
+    def _step(self, rid, turn, name, args, act, call=0):
         """Log a step, do it, log what came of it. → the text for the brain."""
         if name == 'update_plan':
             steps = [{'text': str(s.get('text') or '')[:200], 'done': bool(s.get('done'))}
                      for s in (args or {}).get('steps') or [] if isinstance(s, dict)][:30]
-            self.store.append(rid, 'plan', steps=steps)
+            self.store.append(rid, 'plan', steps=steps, turn=turn, call=call)
             return 'Plan shown.', True
-        self.store.append(rid, 'tool', turn=turn, name=name, arg=_arg_of(name, args)[:500])
+        self.store.append(rid, 'tool', turn=turn, name=name, arg=_arg_of(name, args)[:500], call=call)
         try:
             text, ok = act(), True
         except Refused as e:
             text, ok = str(e), False
         except OSError as e:
             text, ok = 'That did not work: %s' % (e.strerror or e), False
-        self.store.append(rid, 'tool_result', turn=turn, name=name, text=text[-runs.RESULT_MAX:], ok=ok)
+        if self.closing:
+            raise _Closing()                 # cut off by us, so the next office says so
+        self.store.append(rid, 'tool_result', turn=turn, name=name, text=text[-runs.RESULT_MAX:], ok=ok, call=call)
         return text, ok
 
     def _asker(self, rid, job, name):
@@ -1036,16 +1382,23 @@ class Bench(object):
                     len(detail) - SHOWN_MAX)
             reach = {'reach': command_reach()} if tool == 'run_command' else {}
             entry = self.new_approval({'tool': tool, 'summary': arg[:300], 'cwd': job['cwd'], 'agent': name,
-                                       'sessionId': rid, 'input': {'command' if tool == 'run_command' else 'change': detail, **reach}})
+                                       'sessionId': rid, 'ttl': APPROVAL_WAIT_S, 'input': {'command' if tool == 'run_command' else 'change': detail, **reach}})
             self.store.append(rid, 'approval', id=entry['id'], name=tool, arg=arg[:500], detail=detail, **reach)
-            until, decision = time.time() + APPROVAL_WAIT_S, ''
-            while not entry['event'].wait(0.25):
-                if job['stop'].is_set() or time.time() > until:
-                    decision = 'withdrawn'
-                    break
-                self.touch()
+            since, decision = time.time(), ''
+            job['waiting'] = True
+            try:
+                while not entry['event'].wait(0.25):
+                    if job['stop'].is_set() or time.time() > since + APPROVAL_WAIT_S:
+                        decision = 'withdrawn'
+                        break
+                    if time.time() < since + AWAKE_S:
+                        self.touch()
+            finally:
+                job['waiting'] = False
             decision = decision or entry.get('decision') or 'deny'
             self.drop_approval(entry['id'])
+            if self.closing and decision == 'withdrawn':
+                raise _Closing()
             why = str(entry.get('reason') or '')
             if decision == 'deny' and why.startswith('expired'):
                 decision = 'withdrawn'
@@ -1057,17 +1410,23 @@ class Bench(object):
             return True
         return ask
 
-    def _ask_brain(self, job, drv, messages, model, tools):
-        """One turn, waiting out a busy or stumbling brain a few times."""
-        for wait in (2, 6, 15, None):
+    def _ask_brain(self, rid, job, drv, messages, model, tools, begun):
+        """One turn, waiting out a busy or stumbling brain. A job already under
+        way is worth a longer wait than one that has done nothing yet: a brain
+        restarting or a network gone for a while should not end a night's work."""
+        for wait in (2, 6, 15) + ((60, 120, 300, 600) if begun else ()) + (None,):
             job['partial'], job['hold'] = [], {}
             try:
                 return self._interruptible(job, drv, messages, model, tools)
             except DriverError as e:
-                again = e.upstream == 429 or (e.upstream or 0) >= 500
+                again = e.upstream == 429 or (e.upstream or 0) >= 500 or (begun and getattr(e, 'unreachable', False))
                 if wait is None or not again or job['stop'].is_set():
                     raise
-                if job['stop'].wait(max(wait, e.retry_after or 0)):
+                wait = max(wait, e.retry_after or 0)
+                if wait >= 60:
+                    self.store.append(rid, 'note', text='%s is not answering. Trying again in %d minute%s.' % (
+                        drv.MANIFEST['displayName'], round(wait / 60), '' if round(wait / 60) == 1 else 's'))
+                if job['stop'].wait(wait):
                     raise
             finally:
                 self.touch()
@@ -1095,15 +1454,34 @@ class Bench(object):
             raise box['err']
         return box['ok']
 
-    def _own_loop(self, rid, job, drv, model, system, messages, folder, checkpoint, end):
+    def _own_loop(self, rid, job, drv, model, system, messages, folder, checkpoint, end, so_far):
         ask = self._asker(rid, job, drv.MANIFEST['displayName'])
         box = Toolbox(folder, job['access'], checkpoint, ask, job['stop'],
-                      pathlib.Path(self.store.root).parent / 'os-home')     # the coworkers' own, os_tools.py
-        extras = self.extras(job['cwd'], job['access'], ask)
-        box.extra = {t['function']['name']: run for t, run in extras}
-        tools = tools_for(job['access']) + [t for t, _run in extras]
+                      pathlib.Path(self.store.root).parent / 'os-home', job['record'])     # the coworkers' own, os_tools.py
+        box.allowed_commands.update(job['extra'].get('commands') or [])
+        more = self.more_tools(rid, job, drv, model, ask) if self.more_tools else {}
+        more.update((t['function']['name'], (t, run)) for t, run in self.extras(job['cwd'], job['access'], ask))
+        box.extra = {n: fn for n, (_schema, fn) in more.items()}
+        tools = tools_for(job['access']) + [schema for schema, _fn2 in more.values()]
+        if job['access'] != 'look':
+            system += self.machine()
         native = True
         msgs = [{'role': 'system', 'content': system}] + messages
+        record, talk = job['record'], job['record'].talk() if so_far else []
+        if any(e.get('plain') for e in talk):
+            native = False
+            msgs[0] = {'role': 'system', 'content': system + '\n\n' + text_protocol(tools)}
+        msgs += _conversation(talk, so_far or [])
+        if talk and 'done' in talk[-1]:                  # it had answered; only the last line was missing
+            end['status'], end['summary'] = 'done', talk[-1]['done']
+            return
+        yes = {e.get('id') for e in so_far or [] if e.get('type') == 'approval_done' and e.get('decision') == 'allow'}
+        box.allowed_commands |= {e['detail'] for e in so_far or [] if e.get('type') == 'approval' and e.get('id') in yes
+                                 and e.get('name') == 'run_command' and len(e['detail']) < SHOWN_MAX}
+
+        def say(msg, **more):
+            msgs.append(msg)
+            record.say(m=msg, **more)
         budget = 60000 if drv.MANIFEST.get('costHint') == 'free-local' else 400000
         repeats, silent = {}, 0
         while end['turns'] < MAX_TURNS:
@@ -1111,16 +1489,20 @@ class Bench(object):
                 return
             _shorten(msgs, budget)
             try:
-                r = self._ask_brain(job, drv, msgs, model, tools if native else None)
+                r = self._ask_brain(rid, job, drv, msgs, model, tools if native else None, end['turns'] > 0)
             except ToolsUnsupported:
                 native = False
                 msgs[0] = {'role': 'system', 'content': system + '\n\n' + text_protocol(tools)}
+                record.say(plain=True)
                 continue
             if job['stop'].is_set():
                 return
             end['turns'] += 1
             used = r['inTokens'] + r['outTokens']
             end['tokens'] += used
+            cost = prices.cost(drv.MANIFEST, model or drv.DEFAULT_MODEL, r['inTokens'], r['outTokens'],
+                               r.get('cachedTokens'), r.get('cost'))
+            _add_up(end, r['inTokens'], r['outTokens'], cost)
             calls = []
             for c in r['toolCalls']:
                 try:
@@ -1132,46 +1514,46 @@ class Bench(object):
             if not calls:
                 found, words = calls_in_text(r['text'])
                 calls = [(None, n, a) for n, a in found]
-            self.store.append(rid, 'reply', turn=end['turns'], text=words.strip(), tokens=used)
+            self.store.append(rid, 'reply', turn=end['turns'], text=words.strip(), tokens=used,
+                              inTokens=r['inTokens'], outTokens=r['outTokens'], cost=cost)
             job['partial'] = []
             if not calls:
                 if not words.strip():
                     silent += 1
                     if silent > 1:
                         raise DriverError('that brain sent back an empty answer — try another one')
-                    msgs.append({'role': 'user', 'content': 'Carry on, or say what you did.'})
+                    say({'role': 'user', 'content': 'Carry on, or say what you did.'})
                     continue
                 end['status'], end['summary'] = ('done', words.strip()[-600:])
+                record.say(done=end['summary'])
                 if r['finish'] == 'length':
                     end['warning'] = 'The last answer was cut short by the AI\'s length limit.'
                 return
             silent = 0
+            asked = {'turn': end['turns'], 'calls': [[cid, tname] for cid, tname, _a in calls]}
             if r['toolCalls']:
-                msgs.append({'role': 'assistant', 'content': r['text'] or None, 'tool_calls': r['toolCalls']})
+                say({'role': 'assistant', 'content': r['text'] or None, 'tool_calls': r['toolCalls']}, **asked)
             else:
-                msgs.append({'role': 'assistant', 'content': r['text']})
-            for cid, tname, args in calls:
+                say({'role': 'assistant', 'content': r['text']}, **asked)
+            for n, (cid, tname, args) in enumerate(calls):
                 if job['stop'].is_set():
                     return
                 if not isinstance(args, dict):
                     text = 'That tool call was not complete, valid JSON, so nothing was done. Send it again' \
                            + (', in smaller pieces.' if r['finish'] == 'length' else '.')
                 else:
-                    text, ok = self._step(rid, end['turns'], tname, args, lambda: box.run(tname, args))
+                    text, ok = self._step(rid, end['turns'], tname, args, lambda: box.run(tname, args), n)
                     # The same step failing the same way is a brain going in circles.
                     key = '' if ok else tname + json.dumps(args, sort_keys=True)
                     if key:
                         repeats[key] = repeats.get(key, 0) + 1
                         if repeats[key] >= 4:
                             raise DriverError('It kept trying the same step without getting anywhere, so it was stopped.')
-                if cid is not None:
-                    msgs.append({'role': 'tool', 'tool_call_id': cid, 'content': text})
-                else:
-                    msgs.append({'role': 'user', 'content': 'RESULT of %s:\n%s' % (tname or 'your tool block', text)})
+                say(_answer(cid, tname, text))
         end['status'] = 'out_of_turns'
         end['error'] = 'Stopped after %d steps without finishing. Continue it to give it more.' % MAX_TURNS
 
-    def _their_loop(self, rid, job, drv, model, system, messages, folder, checkpoint, end):
+    def _their_loop(self, rid, job, drv, model, system, messages, folder, checkpoint, end, so_far):
         """Claude Code, Codex or Gemini's own agent, in the same folder."""
         look = job['access'] == 'look'
         # Claude Code gets no shell here: a command waits for a yes, and its own
@@ -1184,12 +1566,24 @@ class Bench(object):
             # In Cafreso Linux Codex cannot build its own sandbox. The office's
             # computer tools do its work there, and ask in the approval tray.
             task['computer'] = self.computer(drv.MANIFEST['displayName'], job['cwd'])
+            if task['computer']:
+                task['system'] += '\n' + self.machine(drv.MANIFEST['displayName'])
+        if so_far:
+            messages = messages + [
+                {'role': 'assistant', 'content': _last_words(so_far)[-4000:] + _steps_of(so_far)},
+                {'role': 'user', 'content': 'The office restarted while you were doing this. Look at how the folder '
+                                            'is now, then carry on from there and finish the job.'}]
         if len(messages) > 1:
             task['messages'] = messages
         else:
             task['prompt'] = messages[0]['content']
         handle = drv.start_task(task)
         job['driver'], job['handle'] = drv, handle
+        pid = getattr(handle.proc, 'pid', None)
+        if pid:
+            job['record'].started(pid)
+        if job['stop'].is_set():             # Stop came while it was starting
+            drv.cancel(handle)
         open_calls = {}
 
         def flush():
@@ -1225,12 +1619,15 @@ class Bench(object):
                                       text=ev['summary'][:runs.RESULT_MAX], ok=ev['ok'])
                 elif kind == 'usage':
                     end['tokens'] = ev['inTokens'] + ev['outTokens']
+                    end['inTokens'], end['outTokens'] = ev['inTokens'], ev['outTokens']
                 elif kind == 'error':
                     failed = ev['message']
                 elif kind == 'done':
                     failed = ''
         finally:
             drv.cancel(handle)
+            if pid:
+                job['record'].ended(pid)
         flush()
         if failed:
             raise DriverError(failed)
@@ -1239,6 +1636,76 @@ class Bench(object):
 
 class _NobodyThere(Exception):
     pass
+
+
+def _add_up(end, used_in, used_out, cost):
+    end['inTokens'] += used_in
+    end['outTokens'] += used_out
+    # One answer at an unknown price makes the total unknown.
+    end['cost'] = None if cost is None or end['cost'] is None else round(end['cost'] + cost, 6)
+
+
+class _Closing(Exception):
+    """The office is quitting under this job. The next one goes on with it."""
+
+
+def _ending(evs, status='error'):
+    """The 'finished' line so far, counting what the log already holds."""
+    replies = [e for e in evs if e.get('type') == 'reply']
+    costs = [e.get('cost') for e in replies if e.get('tokens')]
+    return {'status': status, 'summary': _last_words(evs)[-600:], 'error': '', 'warning': '', 'writes': [],
+            'turns': max([e.get('turn') or 0 for e in replies] or [0]),
+            'tokens': sum(int(e.get('tokens') or 0) for e in replies),
+            'inTokens': sum(int(e.get('inTokens') or 0) for e in replies),
+            'outTokens': sum(int(e.get('outTokens') or 0) for e in replies),
+            'cost': None if None in costs else round(sum(costs), 6)}
+
+
+def _last_words(evs):
+    said = [e['text'] for e in evs if e.get('type') == 'reply' and (e.get('text') or '').strip()]
+    return said[-1] if said else ''
+
+
+def _steps_of(evs):
+    """What a job that did not finish had got through, for whoever goes on with it."""
+    rows = []
+    for e in evs:
+        if e.get('type') == 'tool':
+            rows.append('- %s %s' % (e.get('name'), (e.get('arg') or '')[:160]))
+        elif e.get('type') == 'tool_result' and rows and not e.get('ok'):
+            rows[-1] += ' (did not work, or was cut off)'
+    return '\n\n[Steps taken so far:\n%s]' % '\n'.join(rows[-40:]) if rows else ''
+
+
+def _answer(cid, name, text):
+    if cid is not None:
+        return {'role': 'tool', 'tool_call_id': cid, 'content': text}
+    return {'role': 'user', 'content': 'RESULT of %s:\n%s' % (name or 'your tool block', text)}
+
+
+def _conversation(talk, evs):
+    """The kept conversation, with an answer to every call the brain made: one
+    that never got one is answered from the log, or told it was not started."""
+    out, turn, calls, got = [], 0, [], 0
+
+    def fill():
+        logged = {(e.get('turn'), e.get('call')): e.get('text') or 'Plan shown.' for e in evs
+                  if e.get('type') in ('tool_result', 'plan')}
+        for n in range(got, len(calls)):
+            out.append(_answer(calls[n][0], calls[n][1], logged.get((turn, n)) or
+                               'The office restarted before this was started. Do it now if it is still needed.'))
+    for e in talk:
+        m = e.get('m')
+        if not m:
+            continue
+        if m['role'] == 'assistant':
+            fill()
+            turn, calls, got = e.get('turn'), e.get('calls') or [], 0
+        elif got < len(calls):
+            got += 1
+        out.append(m)
+    fill()
+    return out
 
 
 def _shorten(msgs, budget):

@@ -33,6 +33,8 @@ import threading
 import time
 import uuid
 
+import job_state
+
 MAX_TURNS_DEFAULT = 24
 MAX_TURNS_CAP = 60
 MAX_TOKENS_DEFAULT = 2048
@@ -64,6 +66,7 @@ class Store(object):
         self.root = str(root)
         self._lock = threading.Lock()
         self._count = {}          # id -> events written so far
+        self._told = {}           # id -> (events counted, summary) of runs that ended
 
     def _path(self, rid):
         if not _ID_RE.match(rid or ''):
@@ -139,8 +142,18 @@ class Store(object):
         return [n[:-6] for n in names if n.endswith('.jsonl') and _ID_RE.match(n[:-6])]
 
     def summary(self, rid):
+        """An ended run reads the same until something is added to it, so an
+        office with thousands of them does not read every file on every look."""
+        with self._lock:
+            n, (at, told) = self._count.get(rid), self._told.get(rid, (None, None))
+        if told is not None and n == at:
+            return dict(told)
         evs = self.events(rid)
-        return summarize(rid, evs)
+        out = summarize(rid, evs)
+        if out['finishedAt'] is not None:
+            with self._lock:
+                self._told[rid] = (n, dict(out))
+        return out
 
 
 def summarize(rid, evs):
@@ -157,7 +170,15 @@ def summarize(rid, evs):
         work = {'kind': 'work', 'waiting': not last and any(
                     e.get('type') == 'approval' and e.get('id') not in answered for e in evs),
                 'changes': (last or {}).get('changes') or [], 'partial': bool((last or {}).get('partial'))}
-        work.update({k: first.get(k) or '' for k in ('driver', 'model', 'cwd', 'access')})
+        work.update({k: first.get(k) or '' for k in ('driver', 'model', 'cwd', 'access', 'billing', 'helperOf')})
+        said = [last] if (last or {}).get('cost') is not None else [e for e in evs if e.get('type') == 'reply']
+        work.update({k: sum(int(e.get(k) or 0) for e in said) for k in ('inTokens', 'outTokens')})
+        # costKnown false: at least this much, and some of it at a price nobody told us.
+        work['cost'] = round(sum(e.get('cost') or 0 for e in said), 6)
+        work['costKnown'] = all(e.get('cost') is not None for e in said if e.get('tokens'))
+        work['via'] = first.get('via') or {}
+        step = next((e for e in reversed(evs) if e.get('type') in ('tool', 'reply')), None)
+        work['doing'] = {k: step.get(k) or '' for k in ('name', 'arg')} if step and not last else {}
     return {
         **work,
         'id': rid,
@@ -234,7 +255,8 @@ class Engine(object):
         self._closed = set()      # ids whose 'finished' line is already written
 
     def reconcile(self):
-        """Close every run the last server left open."""
+        """Close every run the last server left open. A Home job that kept its
+        own record is left for the workbench, which can go on with it."""
         closed = []
         for rid in self.store.ids():
             if rid in self._live:
@@ -242,7 +264,7 @@ class Engine(object):
             evs = self.store.events(rid)
             if not evs:
                 continue
-            if evs[-1].get('type') != 'finished':
+            if evs[-1].get('type') != 'finished' and not os.path.exists(job_state.record_path(self.store.root, rid)):
                 self.store.append(rid, 'finished', status='interrupted', summary='',
                                   error='The office restarted while this was running.',
                                   turns=sum(1 for e in evs if e.get('type') == 'reply'),
