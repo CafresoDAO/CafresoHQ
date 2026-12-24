@@ -79,7 +79,7 @@ def _started(pid):
         with open('/proc/%d/stat' % pid) as f:
             rest = f.read().rsplit(')', 1)[1].split()
         return '' if rest[0] == 'Z' else rest[19]
-    except (OSError, IndexError, ValueError):
+    except (OSError, IndexError, ValueError, TypeError):
         return ''
 
 
@@ -498,6 +498,9 @@ class Rooms(object):
                                 os.symlink(os.readlink(e.path), to)
                             elif whole and stat.S_ISREG(st.st_mode) and st.st_mode & 0o004 and st.st_size < 64 << 20:
                                 shutil.copyfile(e.path, to)
+                                os.chmod(to, stat.S_IMODE(st.st_mode) & 0o777)
+                            elif whole and stat.S_ISREG(st.st_mode) and st.st_size == 0:
+                                open(to, 'w').close()       # a lock file: nothing in it, but it has to be the room's
                                 os.chmod(to, stat.S_IMODE(st.st_mode) & 0o777)
                             else:
                                 continue

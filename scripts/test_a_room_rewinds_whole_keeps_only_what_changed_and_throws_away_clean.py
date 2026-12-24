@@ -75,6 +75,8 @@ def suite(kit, kind):
     outside = kit.folder('outside')
     os.symlink(outside, os.path.join(project, 'shared'))
     whl = wheel(project)
+    with open(os.path.join(project, 'photos.bin'), 'wb') as f:      # something heavy, so a second copy would show
+        f.write(os.urandom(1 << 20))
     pkg = deb(project) if kind == 'container' else ''
     room = rooms.make(k, project, coworker='Mara', job='job_7')
     rid = room['id']
@@ -110,7 +112,7 @@ def suite(kit, kind):
     sh('echo small >> README.md')
     mid = rooms.save(k, rid, 'Halfway')
     grew = store() - whole
-    check('a second restore point costs what changed, not another copy', grew < 64 << 10 and grew < whole, (whole, grew))
+    check('a second restore point costs what changed, not another copy', whole > 1 << 20 and grew < 256 << 10, (whole, grew))
     if root:
         layers = sorted(os.listdir(os.path.join(here, 'sys/layers')))
         check('the room\'s disk is kept as layers, one more for this restore point', len(layers) >= 2 and layers[0] == '0', layers)
@@ -218,8 +220,8 @@ def suite(kit, kind):
     # ── restore points by hand, and Throw away ──────────────────────────────
     st, body = k.call('POST', '/cos/rooms/%s/save' % rid, body={'label': 'Looks good'})
     check('the person can save a restore point from the app', st == 200 and body['room']['restore_points'][-1]['label'] == 'Looks good')
-    keeper = (box.rooms[rid].get('keeper') or {}).get('pid')
     sh('setsid sleep 300 >/dev/null 2>&1 &')
+    keeper = (box.rooms[rid].get('keeper') or {}).get('pid')
     st, body = k.call('POST', '/cos/rooms/%s/throw-away' % rid)
     check('Throw away removes the room\'s folder', st == 200 and not os.path.exists(here))
     if root:
