@@ -1,73 +1,134 @@
-/* CafresoHQ OS design tokens (docs/os/DESIGN.md). Everything on screen uses
-   these names. Apps never write a colour, size or shadow of their own.
-   Light is the default; [data-theme="dark"] on <html> turns the lights down. */
-:root {
-  /* paper and ink */
+/* Daylight: the CafresoHQ OS design tokens (docs/os/DESIGN.md).
+
+   Everything on screen uses these names. Apps never write a colour, a size
+   or a shadow of their own. Light is the default; data-theme="dark" on <html>
+   turns the lights down. The same attribute on any element themes just that
+   part of the page (the Theme block in ui.jsx does it).
+
+   Every text and state pair below is checked for contrast, in both themes, by
+   scripts/test_the_new_desktop_colours_can_be_read.py. Run it after any change. */
+:root, [data-theme="light"] {
+  /* ---- paper and ink ---- */
   --paper: #f5f2ec;          /* the desktop */
   --paper-2: #fbfaf7;        /* windows, cards */
   --paper-3: #ffffff;        /* raised: menus, sheets, inputs */
   --ink: #1d1b18;            /* main text */
-  --ink-2: #57524a;          /* secondary text */
-  --ink-3: #8b857a;          /* hints, timestamps */
-  --line: #e3ded4;           /* hairlines */
-  --line-2: #cfc8bb;         /* stronger borders, input edges */
+  --ink-2: #4d4840;          /* secondary text */
+  --ink-3: #6a655c;          /* hints, timestamps */
+  --line: #e6e1d7;           /* hairlines */
+  --line-2: #d3ccbf;         /* stronger borders, the edge of a button */
+  --line-3: #8d877b;         /* the edge of an input or a switch (3 to 1) */
 
-  /* one accent, and what state something is in */
-  --accent: #d9481f;         /* the thing to press */
+  /* ---- one accent: the thing to press ---- */
+  --accent: #c23c0c;
+  --accent-strong: #ab3409;  /* under the pointer, pressed */
   --accent-ink: #ffffff;
-  --accent-soft: #fbe6dd;
-  --working: #17865c;        /* a coworker is working */
-  --working-soft: #dcf1e8;
-  --asks: #b26a00;           /* waiting for the person's yes */
-  --asks-soft: #fbecd2;
-  --stopped: #c0362c;        /* failed, refused, stopped */
-  --stopped-soft: #f9dfdc;
-  --quiet: #6f6a60;          /* idle, done, nothing to say */
+  --accent-soft: #fdeee7;
+
+  /* ---- state, and nothing else. Each has four forms:
+          --x         words and icons in that colour, on paper or on its soft
+          --x-soft    a tinted patch behind them
+          --x-strong  a solid fill: dots, meters, rings, badges
+          --x-ink     words on the solid fill                                ---- */
+  --working: #0f6f4a;        /* a coworker is working */
+  --working-soft: #e0f3ea;
+  --working-strong: #17865c;
+  --working-ink: #ffffff;
+  --asks: #8f5200;           /* waiting for the person's yes */
+  --asks-soft: #fcefd6;
+  --asks-strong: #a66100;
+  --asks-ink: #ffffff;
+  --stopped: #b02a21;        /* failed, refused, stopped */
+  --stopped-soft: #fbe6e3;
+  --stopped-strong: #c0362c;
+  --stopped-ink: #ffffff;
+  --quiet: #5e5950;          /* idle, done, nothing to say */
   --quiet-soft: #ece8e0;
-  --chain: #5a45c9;          /* anything on the Internet Computer */
-  --chain-soft: #e7e3fa;
+  --quiet-strong: #7a7469;
+  --quiet-ink: #ffffff;
+  --chain: #5340c2;          /* anything on the Internet Computer */
+  --chain-soft: #ebe7fb;
+  --chain-strong: #5a45c9;
+  --chain-ink: #ffffff;
 
-  /* type */
+  /* ---- a few fixed jobs ---- */
+  --focus-ring: #c23c0c;     /* the ring around what the keyboard is on */
+  --knob: #ffffff;           /* the round part of a switch */
+  --tip: #2a2723;            /* tooltips and corner notes: ink as a surface */
+  --tip-ink: #f7f4ee;
+  --code: #f1ede5;           /* behind code and diffs */
+  --add: #0f6f4a; --add-soft: #e3f4ea;
+  --remove: #b02a21; --remove-soft: #fce9e6;
+  --scrim: rgba(29, 24, 16, .38);   /* behind a sheet */
+
+  /* ---- type ---- */
   --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  /*  xs labels · sm hints · md body · lg lead · xl titles · 2xl numbers · 3xl one big thing */
   --t-xs: 11px; --t-sm: 12.5px; --t-md: 14px; --t-lg: 16px; --t-xl: 20px; --t-2xl: 28px; --t-3xl: 40px;
-  --lh: 1.45;
+  --lh: 1.45;                /* body */
+  --lh-tight: 1.2;           /* titles and numbers */
+  --w-regular: 400; --w-medium: 550; --w-bold: 680;
+  --track-tight: -.015em;    /* titles */
+  --track-wide: .06em;       /* small capital labels */
 
-  /* space: 4px steps */
-  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px; --s-7: 48px;
+  /* ---- space: 4px steps ---- */
+  --s-0: 2px; --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px; --s-7: 48px; --s-8: 64px;
 
-  /* shape */
-  --r-sm: 6px; --r-md: 10px; --r-lg: 14px; --r-xl: 20px; --r-pill: 999px;
-  --shadow-1: 0 1px 2px rgba(40, 30, 10, .06), 0 1px 1px rgba(40, 30, 10, .04);
-  --shadow-2: 0 6px 20px rgba(40, 30, 10, .10), 0 1px 3px rgba(40, 30, 10, .06);
-  --shadow-3: 0 18px 50px rgba(40, 30, 10, .18), 0 2px 8px rgba(40, 30, 10, .08);
-  --focus: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
+  /* ---- sizes of things you press ---- */
+  --h-sm: 28px; --h-md: 36px; --h-touch: 44px;
+  --measure: 68ch;           /* the widest a paragraph should run */
 
-  /* motion: quick, and never in the way */
-  --fast: 120ms; --med: 220ms; --slow: 420ms;
-  --ease: cubic-bezier(.2, .8, .2, 1);
+  /* ---- shape ---- */
+  --r-xs: 4px; --r-sm: 6px; --r-md: 10px; --r-lg: 14px; --r-xl: 20px; --r-pill: 999px;
 
-  /* layers */
-  --z-window: 10; --z-dock: 100; --z-sheet: 200; --z-bar: 300; --z-toast: 400;
+  /* ---- elevation: 1 rests on the desk, 2 floats over it, 3 is in front of everything ---- */
+  --shadow-1: 0 1px 2px rgba(60, 45, 20, .06), 0 0 0 1px rgba(60, 45, 20, .02);
+  --shadow-2: 0 8px 24px -6px rgba(60, 45, 20, .16), 0 2px 5px rgba(60, 45, 20, .06);
+  --shadow-3: 0 28px 64px -16px rgba(60, 45, 20, .30), 0 6px 16px -4px rgba(60, 45, 20, .10);
+  --focus: 0 0 0 2px var(--paper-2), 0 0 0 4px var(--focus-ring);
+
+  /* ---- motion: quick, and never in the way ---- */
+  --fast: 120ms;             /* hover, press */
+  --med: 220ms;              /* things that appear */
+  --slow: 420ms;             /* a whole surface moving */
+  --breath: 2400ms;          /* only for something alive: a coworker working */
+  --ease: cubic-bezier(.2, .8, .2, 1);       /* arriving */
+  --ease-out: cubic-bezier(.4, 0, 1, 1);     /* leaving */
+  --ease-move: cubic-bezier(.4, 0, .2, 1);   /* moving from one place to another */
+
+  /* ---- layers ---- */
+  --z-window: 10; --z-dock: 100; --z-sheet: 200; --z-pop: 250; --z-bar: 300; --z-toast: 400; --z-tip: 450;
 
   --dock-h: 64px; --top-h: 40px;
   color-scheme: light;
 }
-:root[data-theme="dark"] {
-  --paper: #121315; --paper-2: #1a1c1f; --paper-3: #23262a;
-  --ink: #f1eee8; --ink-2: #b9b4aa; --ink-3: #807b72;
-  --line: #2b2e33; --line-2: #3b3f45;
-  --accent: #ff7a4d; --accent-ink: #1a0d07; --accent-soft: #3a2018;
-  --working: #4fd19c; --working-soft: #143326;
-  --asks: #f2b24a; --asks-soft: #3a2b10;
-  --stopped: #ff7b70; --stopped-soft: #3d1a17;
-  --quiet: #9a958b; --quiet-soft: #26282c;
-  --chain: #a696ff; --chain-soft: #26204a;
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, .4);
-  --shadow-2: 0 6px 20px rgba(0, 0, 0, .45);
-  --shadow-3: 0 18px 50px rgba(0, 0, 0, .6);
+:root[data-theme="dark"], [data-theme="dark"] {
+  --paper: #141311; --paper-2: #1c1b18; --paper-3: #272522;
+  --ink: #f3efe8; --ink-2: #c4beb3; --ink-3: #a09a8f;
+  --line: #312e2a; --line-2: #45413b; --line-3: #7f796f;
+
+  --accent: #ff8559; --accent-strong: #ff9b76; --accent-ink: #1f0d05; --accent-soft: #3a2117;
+
+  --working: #56d3a0; --working-soft: #14301f; --working-strong: #3fc48f; --working-ink: #04170f;
+  --asks: #f4b656; --asks-soft: #38290e; --asks-strong: #eea83a; --asks-ink: #1c1202;
+  --stopped: #ff8a80; --stopped-soft: #3f1b18; --stopped-strong: #f4695d; --stopped-ink: #1d0503;
+  --quiet: #aaa499; --quiet-soft: #2c2a26; --quiet-strong: #8f897e; --quiet-ink: #12110f;
+  --chain: #b0a2ff; --chain-soft: #27214b; --chain-strong: #9a89ff; --chain-ink: #0d0828;
+
+  --focus-ring: #ff8559;
+  --knob: #141311;
+  --tip: #f3efe8; --tip-ink: #1d1b18;
+  --code: #100f0d;
+  --add: #56d3a0; --add-soft: #12291c;
+  --remove: #ff8a80; --remove-soft: #361815;
+  --scrim: rgba(0, 0, 0, .58);
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .40), 0 0 0 1px rgba(255, 245, 230, .02);
+  --shadow-2: 0 8px 24px -6px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 245, 230, .04);
+  --shadow-3: 0 28px 64px -16px rgba(0, 0, 0, .75), 0 0 0 1px rgba(255, 245, 230, .06);
   color-scheme: dark;
 }
 @media (prefers-reduced-motion: reduce) {
-  :root { --fast: 0ms; --med: 0ms; --slow: 0ms; }
+  :root, [data-theme] { --fast: 0ms; --med: 0ms; --slow: 0ms; }
 }
