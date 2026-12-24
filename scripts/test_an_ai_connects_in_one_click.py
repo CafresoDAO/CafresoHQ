@@ -147,7 +147,8 @@ class Office:
         self.port = free_port()
         self.base = f'http://localhost:{self.port}'
         self.proc = subprocess.Popen([sys.executable, 'serve.py'], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={
-            'HOME': str(self.home), 'PATH': f'{bin_}:/usr/bin:/bin', 'PORT': str(self.port),
+            **{k: os.environ[k] for k in ('SYSTEMROOT',) if k in os.environ},      # Windows starts nothing without it
+            'HOME': str(self.home), 'USERPROFILE': str(self.home), 'PATH': f'{bin_}:/usr/bin:/bin', 'PORT': str(self.port),
             'CAFRESOHQ_HQ_STATE_DIR': str(self.tmp / 'state'), 'HERMES_HOME': str(self.home / '.hermes'),
             'HERMES_API_PORT': str(free_port()), 'CAFRESOHQ_OPENROUTER_URL': fake,
             'CAFRESOHQ_OLLAMA_URL': (fake if ollama else 'http://127.0.0.1:9') + '/v1',

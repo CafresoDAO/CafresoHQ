@@ -10,6 +10,7 @@
 
 serve.py owns the HTTP; nothing here touches a request object.
 """
+import errno
 import json
 import os
 import pathlib
@@ -137,6 +138,8 @@ def remember_port(state_dir, port):
 def port_taken_line(port, err):
     if isinstance(err, PermissionError):
         return 'This computer does not let CafresoHQ use port %d. Start it without PORT and it finds one itself.' % port
+    if getattr(err, 'errno', None) != errno.EADDRINUSE:
+        return 'The office could not open port %d, so it did not start. The computer said: %s' % (port, err)
     return ('Port %d is in use by another program, so the office did not start. '
             'Start it without PORT and it finds a free one itself.' % port)
 

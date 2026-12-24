@@ -12,6 +12,7 @@ Drives a real serve.py, and a real browser when there is one:
 
 The walk skips (exit 0) without node, Playwright and a Chromium.
 """
+import errno
 import http.server
 import json
 import os
@@ -136,6 +137,12 @@ def python_is_lent():
     check('nor does the Store\'s on Windows', lent('win32', r'C:\Users\a\AppData\Local\Microsoft\WindowsApps\python.exe'))
 
 
+def the_reason_is_the_real_one():
+    say = first_run.port_taken_line
+    check('a port is called taken only when it is', 'in use' in say(8795, OSError(errno.EADDRINUSE, 'x'))
+          and 'in use' not in say(8795, OSError(errno.ENOBUFS, 'no room')) and 'no room' in say(8795, OSError(errno.ENOBUFS, 'no room')))
+
+
 def main():
     tmp = pathlib.Path(tempfile.mkdtemp(prefix='first-')).resolve()
     home, state = tmp / 'home', tmp / 'state'
@@ -143,6 +150,7 @@ def main():
         d.mkdir()
     (home / 'Documents').write_text('not a folder')          # refused, whoever runs this test
     python_is_lent()
+    the_reason_is_the_real_one()
 
     blocker = socket.socket()
     blocker.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -175,7 +183,7 @@ def main():
         check('other records are another office', obase != base, obase)
 
         code, s = ask(base + '/agents/setup')
-        check('the refused folder is noticed', code == 200 and s['folder'] == {'ok': False, 'name': 'Documents/CafresoHQ', 'canMove': True}, s)
+        check('the refused folder is noticed', code == 200 and s['folder'] == {'ok': False, 'name': os.path.join('Documents', 'CafresoHQ'), 'canMove': True}, s)
         check('a page from elsewhere cannot move it', _from_elsewhere(base) == 403)
 
         if home_walk._has_node():
