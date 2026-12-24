@@ -8614,7 +8614,9 @@ body.night .bn-item.active { background: rgba(0,212,181,0.15); color: var(--acce
   .coach-mark > span { flex: 1 1 0; min-width: 0; }
   .coach-mark > button { flex: none; }
   /* Memory's own box sits right here at the bottom of the page. */
-  .app:has(.view-memory) .gs-coach-mini { display: none; }
+  /* In Chat it sat on the name of whoever you were writing to. */
+  .app:has(.view-memory) .gs-coach-mini,
+  .app:has(.mobile-chat-view) .gs-coach-mini { display: none; }
 
   /* Topbar: hide token HUD and crumb on mobile — tab bar already shows view name */
   .token-hud { display: none; }
