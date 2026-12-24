@@ -137,12 +137,22 @@ def office(base, script, more):
     log = open(base / 'office.log', 'w')
     proc = subprocess.Popen([sys.executable, '-B', str(ROOT / 'serve.py')], cwd=base, env=env, stdout=log, stderr=log)
 
-    def http_(path, body=None):
+    def http_(path, body=None, meanwhile=None):
+        if meanwhile:       # a stream that asks on the way: answer from here
+            box = []
+            t = threading.Thread(target=lambda: box.append(http_(path, body)))
+            t.start()
+            while t.is_alive():
+                for q in http_('/approvals/external/list').get('pending', []):
+                    http_('/approvals/external/decide', {'id': q['id'], 'decision': meanwhile})
+                t.join(0.2)
+            return box
         req = urllib.request.Request(f'http://127.0.0.1:{port}{path}', data=json.dumps(body).encode() if body is not None else None,
                                      headers={'content-type': 'application/json', 'x-api-key': 'OFFICE-KEY'})
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
-                return json.loads(r.read())
+                said = r.read()
+                return json.loads(said) if 'json' in r.headers.get('content-type', '') else said.decode()
         except urllib.error.HTTPError as e:
             return {'error': e.read().decode(errors='replace')[:300]}
     for _ in range(150):
@@ -182,6 +192,11 @@ def one_job(base, script, more=None, offered=None):
               and [c['path'] for c in r['run']['changes']] == ['made.txt'], r)
         check('the step is shown', any(e['type'] == 'tool' and 'write_file' in json.dumps(e) for e in r['events']), r['events'])
         finished(start('look'), 'deny')
+        (job / 'made.txt').unlink()
+        chat = http_('/codex/stream', {'agentName': 'Mika', 'messages': [{'role': 'user', 'content': 'write it'}], 'cwd': str(job)}, 'deny')
+        check('a hired Codex works through them in chat too', (job / 'made.txt').is_file()
+              and (job / 'made.txt').read_text() == 'BY-CODEX', chat)
+        check('and a file outside still waits', not (job.parent / 'outside.txt').exists())
         said = [json.loads(x) for x in (base / 'said').read_text().splitlines()]
         said = [' '.join(a) for a in said if a[0] == 'exec']
         check('Codex has no shell of its own', 'features.shell_tool=false' in said[0] and 'mcp_servers' in said[0], said)
