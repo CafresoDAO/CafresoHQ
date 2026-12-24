@@ -77,11 +77,14 @@ def handle(msg):
     if mid is None or method is None:
         return                      # a notification, or an answer to nothing
     if method == 'initialize':
+        me = urllib.parse.quote(os.environ.get('CAFRESOHQ_AGENT', ''))
+        about = office('/os/tools?agent=' + me, timeout=10).get('about') or 'Tools for this computer.'
         send({'id': mid, 'result': {
             'protocolVersion': params.get('protocolVersion') or '2025-06-18',
             'capabilities': {'tools': {}},
             'serverInfo': {'name': 'cafreso-computer', 'version': '1.0.0'},
-            'instructions': 'Tools for this computer. Some ask the person first; wait for the answer, and '
+            'instructions': about + '\n'
+                            'Some tools ask the person first; wait for the answer, and '
                             'if it is no, do not look for another way to do the same thing.'}})
     elif method == 'ping':
         send({'id': mid, 'result': {}})

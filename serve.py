@@ -655,6 +655,8 @@ _KEY_PROTECTED_PREFIXES = (
     # /runs starts a coworker on a job with the office's own brain and reads
     # back everything it did.
     '/runs',
+    # /crew is what starts by itself: the queue, repeating jobs, the limits.
+    '/crew',
     # /devices makes and removes the keys phones use to reach this office.
     '/devices',
     # /marketplace/worker/* switches the network coworker on and off and
@@ -1566,6 +1568,13 @@ _bench = _workbench.Bench(_runs.store, _drivers.get, _within_allowed_dirs, _work
                           lambda payload: _new_approval(payload), _work_drop_approval,
                           lambda: list(_cafresohq_allowed_tools), _runs_busy,
                           lambda agent, cwd: _computer_for_cli(agent, cwd))
+_bench.machine = lambda agent='': '' if not _os_tools_live() else \
+    _os_tools.about(agent) if agent else _os_tools.for_jobs()
+
+# Many jobs at once, jobs that wait or repeat, agents that hand work on (crew.py).
+import crew as _crew_mod
+_crew = _crew_mod.Crew(_hq_state_dir, _bench, _runs, lambda: list(_drivers.DRIVERS.values()), _runs_busy,
+                       lambda kind, name, rid: _alerts.tell(kind, name, rid))
 
 
 # ---- Ai Cafreso Search — network worker (EXTRACTED) -------------------------
@@ -1687,6 +1696,20 @@ def _computer_for_cli(agent, cwd):
             'args': [os.path.join(os.path.dirname(os.path.abspath(__file__)), 'os_mcp.py')],
             'env': {'CAFRESOHQ_HQ_URL': f'{_OFFICE_SCHEME}://127.0.0.1:{PORT}',
                     'CAFRESOHQ_AGENT': agent, 'CAFRESOHQ_CWD': cwd or ''}}
+
+
+def _computer_guard(agent, computer):
+    """What the office tells a command-line brain about its hands, before the
+    coworker's own brief."""
+    if computer:
+        return (f'You are {agent}, an HQ coworker with computer access. Use the cafreso-computer tools '
+                'for files, commands, programs, packages and settings on this machine. The tools that '
+                'need the person\'s yes ask for it themselves: call them and wait. If the answer is no, '
+                'stop and say so.')
+    return (f'You are {agent}, an elevated HQ agent with computer access. '
+            f'You are restricted to these directories: {", ".join(_cafresohq_allowed_dirs)}. '
+            'When you intend to perform an action with side effects, first emit '
+            '[NEEDS_APPROVAL: <one-line description>] and stop until the boss replies.')
 
 
 # Vault config: env vars at startup, can be re-set at runtime via POST /vault/configure.
@@ -3251,6 +3274,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._missions_runs()
         if self.path == '/runs' or self.path.startswith('/runs?') or self.path.startswith('/runs/'):
             return self._runs_route('GET')
+        if self.path.split('?')[0] == '/crew':
+            return self._crew_route('GET')
         if self.path.split('?', 1)[0] == '/wrist':
             return self._wrist()
         if self.path == '/devices':
@@ -3365,7 +3390,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._approval_wait()
         if self.path == '/approvals/external/list':
             return self._approval_list()
-        if self.path == '/os/tools':
+        if self.path.split('?', 1)[0] == '/os/tools':
             return self._os_list()
         if self.path.startswith('/os/result'):
             return self._os_result()
@@ -3503,7 +3528,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 html = fh.read()
             html = html.replace('<!--HQ_SCRIPTS-->', self._hq_manifest_tags())
             if _os_tools_live():        # puts Computer on the rail (ui/primitives.jsx)
-                html = html.replace('</head>', '<meta name="cafreso-computer" content="1">\n</head>', 1)
+                ours = 'Cafreso Linux' if os.path.exists('/etc/cafreso-release') else '1'
+                html = html.replace('</head>', f'<meta name="cafreso-computer" content="{ours}">\n</head>', 1)
             # A stale bundle is invisible from the browser and looks exactly
             # like a fix that did not work — the corrected .jsx is even
             # served correctly over HTTP, because nothing loads it. Said
@@ -3707,6 +3733,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._missions_schedule()
         if self.path == '/runs' or self.path.startswith('/runs/'):
             return self._runs_route('POST')
+        if self.path.startswith('/crew/'):
+            return self._crew_route('POST')
         if self.path.startswith('/devices/'):
             return self._devices_route('POST')
         if self.path == '/tools/exec':
@@ -3772,6 +3800,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._vault('DELETE')
         if self.path.startswith('/missions/scheduled/'):
             return self._missions_delete()
+        if self.path.startswith('/crew/'):
+            return self._crew_route('DELETE')
         if self.path.startswith('/devices/'):
             return self._devices_route('DELETE')
         self.send_error(405)
@@ -4369,6 +4399,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
           POST /runs                 { prompt, driver, model?, cwd?, access?,
                                        continueFrom? } -> 202 { id, cwd }
+                                     With queue: true it waits its turn instead of
+                                     being refused -> 202 { queued, reason }, and
+                                     may carry startAt, until, tz, commands.
           GET  /runs/<id>            also { partial }: words still arriving
           GET  /runs/<id>/changes    { files: [{path, status, diff}], undone }
           POST /runs/<id>/undo       { restored, kept }
@@ -4435,7 +4468,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     work = bool(first and first[0].get('work'))
                 except KeyError:
                     pass
-            code, body = (_bench if work else _runs).start(req)
+            if work and req.get('queue'):
+                code, body = _crew.submit(req)
+            else:
+                code, body = (_bench if work else _runs).start(req)
             return self._send_json(code, body)
         if method == 'POST' and len(parts) == 2 and parts[1] == 'undo':
             try:
@@ -4450,6 +4486,51 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._send_json(404, {'error': 'There is no run with that id.'})
             return self._send_json(200, {'ok': _bench.cancel(parts[0]) or _runs.cancel(parts[0])})
         return self._send_json(404, {'error': 'not found'})
+
+    def _crew_route(self, method):
+        try:
+            return self._crew_answer(method)
+        except RuntimeError as e:
+            print('[crew] %s' % e, flush=True)
+            return self._send_json(500, {'error': 'The office cannot read its list of waiting and repeating jobs '
+                                                  '(crew.json in its state folder).'})
+
+    def _crew_answer(self, method):
+        """The queue, repeating jobs and the board (crew.py).
+
+          GET    /crew                          { now, queue, schedules, limit, dayLimit, today }
+          POST   /crew/settings                 { limit?, dayLimit? }
+          POST   /crew/queue/<id>/start|first|remove
+          POST   /crew/schedules                { id?, prompt, driver, model?, cwd?, access,
+                                                  cron, tz?, until?, commands?, catchUp?, enabled? }
+          POST   /crew/schedules/<id>/run       start it now
+          DELETE /crew/schedules/<id>
+        """
+        parts = [p for p in self.path.split('?')[0].split('/') if p][1:]
+        if method == 'GET':
+            return self._send_json(200, _crew.view()) if not parts else self._send_json(404, {'error': 'not found'})
+        if method == 'DELETE':
+            code, body = _crew.drop_schedule(parts[1]) if len(parts) == 2 and parts[0] == 'schedules' \
+                else (404, {'error': 'not found'})
+            return self._send_json(code, body)
+        try:
+            length = int(self.headers.get('content-length', 0) or 0)
+            req = json.loads(self.rfile.read(length).decode('utf-8')) if length else {}
+        except ValueError:
+            req = None
+        if not isinstance(req, dict):
+            return self._send_json(400, {'error': 'bad json'})
+        if parts == ['settings']:
+            code, body = _crew.settings(req)
+        elif parts == ['schedules']:
+            code, body = _crew.save_schedule(req)
+        elif len(parts) == 3 and parts[0] == 'schedules' and parts[2] == 'run':
+            code, body = _crew.run_schedule(parts[1])
+        elif len(parts) == 3 and parts[0] == 'queue':
+            code, body = _crew.change(parts[1], parts[2])
+        else:
+            code, body = 404, {'error': 'not found'}
+        return self._send_json(code, body)
 
     def _runs_stream(self, rid, after):
         try:
@@ -4682,8 +4763,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     # ---- Computer tools ---------------------------------------------------
     def _os_list(self):
+        """GET /os/tools?agent=: the tools, and in `about` what that coworker
+        should know about the computer it has."""
         why = _os_tools.problem() if _os_tools else 'computer tools are switched off'
+        agent = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get('agent', [''])[0][:60]
         return self._send_json(200, {'enabled': not why, 'reason': why,
+                                     'machine': '' if why else os_tools.machine(),
+                                     'about': '' if why else _os_tools.about(agent),
                                      'tools': [] if why else _os_tools.listing()})
 
     def _os_call(self):
@@ -5713,20 +5799,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # elevated agent must know it runs under HQ's authority and where its
         # boundaries are. Both allowlists come from server-side env, NOT from
         # the request body.
-        guard = (
-            f'You are {agent}, an elevated HQ agent with computer access. '
-            f'You are restricted to these directories: {", ".join(_cafresohq_allowed_dirs)}. '
-            'When you intend to perform an action with side effects, first emit '
-            '[NEEDS_APPROVAL: <one-line description>] and stop until the boss replies.'
-        )
         cwd = self._agent_task_cwd(body)
         computer = _computer_for_cli(agent, cwd)
-        if computer:
-            guard = (
-                f'You are {agent}, an HQ coworker with computer access. Use the cafreso-computer tools '
-                'for files, commands, programs, packages and settings on this machine. The tools that '
-                'need the person\'s yes ask for it themselves: call them and wait. If the answer is no, '
-                'stop and say so.')
+        guard = _computer_guard(agent, computer)
         model = (body.get('model') or '').strip()
 
         # Audit: log every elevated invocation server-side so there's a
@@ -5800,23 +5875,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         agent = (body.get('agentName') or body.get('agent') or 'elevated-agent').strip()[:60]
         system = (body.get('system') or '').strip()
         model = (body.get('model') or '').strip()
-        # Guard-rail note is HOST policy, same wording as /cafresohq/stream.
-        guard = (
-            f'You are {agent}, an elevated HQ agent with computer access. '
-            f'You are restricted to these directories: {", ".join(_cafresohq_allowed_dirs)}. '
-            'When you intend to perform an action with side effects, first emit '
-            '[NEEDS_APPROVAL: <one-line description>] and stop until the boss replies.'
-        )
+        # The same hands and the same HOST policy as /cafresohq/stream. In Cafreso
+        # Linux Codex cannot build its own sandbox, so without the computer tools
+        # a hired Codex could do nothing there.
+        cwd = self._agent_task_cwd(body)
+        computer = _computer_for_cli(agent, cwd)
+        guard = _computer_guard(agent, computer)
 
         sys.stderr.write(f'[codex] stream: agent={agent} model={model or "(default)"} '
                          f'dirs={_cafresohq_allowed_dirs}\n')
 
-        cwd = self._agent_task_cwd(body)
         task = {
             'messages':  body.get('messages') or [],
             'system':    guard + ('\n\n' + system if system else ''),
             'model':     model,
             'cwd':       cwd,
+            'computer':  computer,
             # Extra roots beyond the -C dir (old behavior: dirs[1:]).
             'addDirs':   list(_cafresohq_allowed_dirs[1:]),
             'agentName': agent,
@@ -8686,6 +8760,7 @@ if __name__ == '__main__':
             raise SystemExit(0)
         signal.signal(signal.SIGTERM, _asked_to_leave)
         _bench.recover()
+        _crew.begin()          # after recover: those jobs have their places back first
         try:
             httpd.serve_forever()
         except (SystemExit, KeyboardInterrupt):

@@ -20,6 +20,8 @@
     "phone.py",
     "workbench.py",
     "job_state.py",
+    "crew.py",
+    "prices.py",
     "wrist.py",
     "ic_agent.py",
     "market_worker.py",
