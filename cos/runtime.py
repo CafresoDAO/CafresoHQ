@@ -1408,7 +1408,7 @@ class Runtime(object):
         return any(t.name == 'crew' for t in threading.enumerate())
 
     def heard(self, ev):
-        if ev.get('kind') in ('brain.down', 'room.kept', 'room.thrown_away'):
+        if ev.get('kind') in ('brain.down', 'room.kept', 'room.thrown_away', 'door.asked', 'door.allowed', 'door.refused'):
             self.inbox.append(ev)
             self.news.set()
 
@@ -1423,6 +1423,21 @@ class Runtime(object):
                            and j['brain'].get('driver') in names]
                 for job in hit:
                     self._brain_trouble(job, job['runs'][-1], {})
+            elif ev['kind'].startswith('door.'):
+                # A door somebody opened for this job (keeping its room, spending): it waits for the person too.
+                job = self.find(ev.get('job') or '')
+                if job is None:
+                    continue
+                with self.lock:
+                    if ev['kind'] == 'door.asked':
+                        job['needs'] = words.short(ev.get('text'), 200)
+                        if job['state'] == 'working':
+                            job['state'], job['at_door'] = 'asks', True
+                    else:
+                        job['needs'] = ''
+                        if job.pop('at_door', None) and job['state'] == 'asks':
+                            job['state'] = 'working'
+                    self._touch()
             elif ev.get('room'):
                 with self.lock:
                     for job in self.doc['jobs'].values():
