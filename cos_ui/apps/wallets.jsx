@@ -109,7 +109,7 @@ function PaySheet({ c, onClose, reload }) {
   const lim = c.limits.find(l => l.token === token);
   const n = Number(amount);
   const over = lim && n > 0 && (n > lim.per_payment || lim.spent_today + n > lim.per_day);
-  const go = () => run(() => api.post(`/cos/chain/wallets/${enc(c.name)}/pay`, { token, amount, to, note }).then(reload)).then(out => { if (out !== undefined) onClose(); });
+  const go = () => run(() => api.post(`/cos/chain/wallets/${enc(c.name)}/pay`, { token, amount, to, note }).then(reload).then(() => true)).then(ok => { if (ok) onClose(); });
   if (!c.limits.length || !c.destinations.length) {
     return (
       <Sheet title={`Pay from ${c.name}'s wallet`} onClose={onClose} actions={<Button onClick={onClose}>Close</Button>}>

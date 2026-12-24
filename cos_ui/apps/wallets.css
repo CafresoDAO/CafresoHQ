@@ -35,3 +35,4 @@
   .wallets-cmd { flex-direction: column; align-items: stretch; }
 }
 .wallets-go, .wallets-go:visited { color: var(--ink); text-decoration: none; }
+@media (max-width: 720px) { .wallets-card .c-btn.small, .wallets-strip .c-btn.small, .c-sheet .wallets-cmd .c-btn.small { min-height: 44px; } }

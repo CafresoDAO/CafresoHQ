@@ -16,3 +16,4 @@
 .online-link span { color: var(--ink-2); font-size: var(--t-sm); }
 @media (max-width: 720px) { .online-grid { grid-template-columns: 1fr; } }
 .online-go, .online-go:visited { color: var(--ink); text-decoration: none; }
+@media (max-width: 720px) { .online-card .c-btn.small, .online-card .wallets-cmd .c-btn.small { min-height: 44px; } }
