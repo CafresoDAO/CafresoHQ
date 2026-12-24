@@ -4,12 +4,32 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
 <meta name="color-scheme" content="light dark"/>
+<meta name="theme-color" content="#f5f2ec" media="(prefers-color-scheme: light)"/>
+<meta name="theme-color" content="#121315" media="(prefers-color-scheme: dark)"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-title" content="CafresoHQ"/>
 <title>CafresoHQ</title>
 <link rel="icon" href="assets/favicon-32.png"/>
+<script>
+/* Lights before the first paint, so a dark office never flashes white. */
+(function () {
+  var t = 'auto';
+  try { t = JSON.parse(localStorage.getItem('cos.theme') || '"auto"'); } catch (e) {}
+  if (t !== 'light' && t !== 'dark') t = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  document.documentElement.dataset.theme = t;
+})();
+</script>
+<style>
+/* What shows for the blink before the desktop is ready. */
+html, body { height: 100%; margin: 0; background: #f5f2ec; }
+html[data-theme="dark"], html[data-theme="dark"] body { background: #121315; }
+.cos-boot { height: 100%; display: grid; place-items: center; font: 800 18px ui-sans-serif, system-ui, sans-serif; letter-spacing: -.01em; color: #8b857a; }
+</style>
 <link rel="stylesheet" href="cos-shell.css"/>
 </head>
 <body>
-<div id="cos-root"></div>
+<div id="cos-root"><div class="cos-boot">CafresoHQ</div></div>
 <noscript>CafresoHQ needs JavaScript switched on.</noscript>
 <script src="cos-shell.js"></script>
 </body>
