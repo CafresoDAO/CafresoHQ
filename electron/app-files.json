@@ -27,6 +27,7 @@
     "claude_approval_hook.py",
     "LICENSE",
     "hq.html",
+    "cos.html",
     "graph-viewer.html",
     "styles.css",
     "sw.js",
@@ -36,6 +37,7 @@
   ],
   "dirs": [
     "drivers",
+    "cos",
     "dist-ui",
     "assets"
   ]

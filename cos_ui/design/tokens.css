@@ -1,0 +1,73 @@
+/* CafresoHQ OS design tokens (docs/os/DESIGN.md). Everything on screen uses
+   these names. Apps never write a colour, size or shadow of their own.
+   Light is the default; [data-theme="dark"] on <html> turns the lights down. */
+:root {
+  /* paper and ink */
+  --paper: #f5f2ec;          /* the desktop */
+  --paper-2: #fbfaf7;        /* windows, cards */
+  --paper-3: #ffffff;        /* raised: menus, sheets, inputs */
+  --ink: #1d1b18;            /* main text */
+  --ink-2: #57524a;          /* secondary text */
+  --ink-3: #8b857a;          /* hints, timestamps */
+  --line: #e3ded4;           /* hairlines */
+  --line-2: #cfc8bb;         /* stronger borders, input edges */
+
+  /* one accent, and what state something is in */
+  --accent: #d9481f;         /* the thing to press */
+  --accent-ink: #ffffff;
+  --accent-soft: #fbe6dd;
+  --working: #17865c;        /* a coworker is working */
+  --working-soft: #dcf1e8;
+  --asks: #b26a00;           /* waiting for the person's yes */
+  --asks-soft: #fbecd2;
+  --stopped: #c0362c;        /* failed, refused, stopped */
+  --stopped-soft: #f9dfdc;
+  --quiet: #6f6a60;          /* idle, done, nothing to say */
+  --quiet-soft: #ece8e0;
+  --chain: #5a45c9;          /* anything on the Internet Computer */
+  --chain-soft: #e7e3fa;
+
+  /* type */
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --t-xs: 11px; --t-sm: 12.5px; --t-md: 14px; --t-lg: 16px; --t-xl: 20px; --t-2xl: 28px; --t-3xl: 40px;
+  --lh: 1.45;
+
+  /* space: 4px steps */
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px; --s-7: 48px;
+
+  /* shape */
+  --r-sm: 6px; --r-md: 10px; --r-lg: 14px; --r-xl: 20px; --r-pill: 999px;
+  --shadow-1: 0 1px 2px rgba(40, 30, 10, .06), 0 1px 1px rgba(40, 30, 10, .04);
+  --shadow-2: 0 6px 20px rgba(40, 30, 10, .10), 0 1px 3px rgba(40, 30, 10, .06);
+  --shadow-3: 0 18px 50px rgba(40, 30, 10, .18), 0 2px 8px rgba(40, 30, 10, .08);
+  --focus: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
+
+  /* motion: quick, and never in the way */
+  --fast: 120ms; --med: 220ms; --slow: 420ms;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+
+  /* layers */
+  --z-window: 10; --z-dock: 100; --z-sheet: 200; --z-bar: 300; --z-toast: 400;
+
+  --dock-h: 64px; --top-h: 40px;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --paper: #121315; --paper-2: #1a1c1f; --paper-3: #23262a;
+  --ink: #f1eee8; --ink-2: #b9b4aa; --ink-3: #807b72;
+  --line: #2b2e33; --line-2: #3b3f45;
+  --accent: #ff7a4d; --accent-ink: #1a0d07; --accent-soft: #3a2018;
+  --working: #4fd19c; --working-soft: #143326;
+  --asks: #f2b24a; --asks-soft: #3a2b10;
+  --stopped: #ff7b70; --stopped-soft: #3d1a17;
+  --quiet: #9a958b; --quiet-soft: #26282c;
+  --chain: #a696ff; --chain-soft: #26204a;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .4);
+  --shadow-2: 0 6px 20px rgba(0, 0, 0, .45);
+  --shadow-3: 0 18px 50px rgba(0, 0, 0, .6);
+  color-scheme: dark;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --fast: 0ms; --med: 0ms; --slow: 0ms; }
+}

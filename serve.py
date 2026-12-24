@@ -653,6 +653,9 @@ _KEY_PROTECTED_PREFIXES = (
     '/runs',
     # /crew is what starts by itself: the queue, repeating jobs, the limits.
     '/crew',
+    # /cos is the OS the new HQ runs on (cos/): rooms, doors, coworkers'
+    # computers, wallets. Everything in it is the person's alone.
+    '/cos/',
     # /devices makes and removes the keys phones use to reach this office.
     '/devices',
     # /marketplace/worker/* switches the network coworker on and off and
@@ -1685,6 +1688,18 @@ def _computer_for_cli(agent, cwd):
             'args': [os.path.join(os.path.dirname(os.path.abspath(__file__)), 'os_mcp.py')],
             'env': {'CAFRESOHQ_HQ_URL': f'{_OFFICE_SCHEME}://127.0.0.1:{PORT}',
                     'CAFRESOHQ_AGENT': agent, 'CAFRESOHQ_CWD': cwd or ''}}
+
+
+# ---- CafresoHQ OS (cos/, docs/os/CONTRACTS.md) ---------------------------------
+# The OS pieces never import this file. What they may use is lent to them here.
+import cos as _cos_mod
+_cos = _cos_mod.Kernel(_hq_state_dir, _cos_mod.Office(
+    bench=_bench, crew=_crew, runs=_runs, drivers=_drivers,
+    new_approval=lambda payload: _new_approval(payload), drop_approval=_withdraw_approval,
+    tell=lambda kind, name, rid='': _alerts.tell(kind, name, rid),
+    allowed_dirs=lambda: list(_cafresohq_allowed_dirs), within_allowed=_within_allowed_dirs,
+    os_tools=lambda: _os_tools_live(), port=lambda: PORT,
+    root=os.path.dirname(os.path.abspath(__file__)))).load()
 
 
 def _computer_guard(agent, computer):
@@ -3265,6 +3280,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._runs_route('GET')
         if self.path.split('?')[0] == '/crew':
             return self._crew_route('GET')
+        if self.path.startswith('/cos/'):
+            return _cos.handle(self, 'GET')
         if self.path.split('?', 1)[0] == '/wrist':
             return self._wrist()
         if self.path == '/devices':
@@ -3388,6 +3405,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # rel=icon> declares — without a route it 404'd on every boot
             # (log noise + a console error in devtools).
             return self._serve_cwd_file(os.path.join('assets', 'favicon-32.png'), 'image/png')
+        if _p0 in ('/cos.html', '/os'):
+            return self._serve_cwd_file('cos.html', 'text/html; charset=utf-8')
+        if _p0 in ('/cos-shell.js', '/cos-shell.css'):
+            return self._serve_dist_file(_p0[1:], ('application/javascript' if _p0.endswith('.js') else 'text/css')
+                                         + '; charset=utf-8')
         if _p0 == '/graph-viewer.html':
             return self._serve_cwd_file('graph-viewer.html', 'text/html; charset=utf-8')
         if _p0 == '/graph-viewer.js':
@@ -3713,6 +3735,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._runs_route('POST')
         if self.path.startswith('/crew/'):
             return self._crew_route('POST')
+        if self.path.startswith('/cos/'):
+            return _cos.handle(self, 'POST')
         if self.path.startswith('/devices/'):
             return self._devices_route('POST')
         if self.path == '/tools/exec':
@@ -3780,6 +3804,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._missions_delete()
         if self.path.startswith('/crew/'):
             return self._crew_route('DELETE')
+        if self.path.startswith('/cos/'):
+            return _cos.handle(self, 'DELETE')
         if self.path.startswith('/devices/'):
             return self._devices_route('DELETE')
         self.send_error(405)

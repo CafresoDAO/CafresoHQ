@@ -38,6 +38,7 @@ COPY app/ ./app/
 COPY ui/ ./ui/
 COPY views/ ./views/
 COPY modals/ ./modals/
+COPY cos_ui/ ./cos_ui/
 COPY graph-engine.js graph-canvas.js analytics.worker.js graph-viewer.js ./
 RUN npm run build          # -> /ui/dist-ui (manifest.json + bundle/*)
 
@@ -101,6 +102,7 @@ COPY serve.py                 ./serve.py
 COPY connect_routes.py exporters.py fs_routes.py pty_server.py kg_builder.py ./
 COPY os_tools.py os_sandbox.py os_sandbox_win.py os_mcp.py os_root.py os_chain.py os_views.py ./
 COPY drivers/                 ./drivers/
+COPY cos/                     ./cos/
 COPY night_runner.py          ./night_runner.py
 COPY runs.py                  ./runs.py
 COPY phone.py                 ./phone.py
@@ -111,6 +113,7 @@ COPY wrist.py                 ./wrist.py
 # missing copy would not fail the boot — it would 500 the Offer tab.
 COPY ic_agent.py market_worker.py ./
 COPY hq.html ./hq.html
+COPY cos.html ./cos.html
 COPY graph-viewer.html        ./graph-viewer.html
 COPY styles.css               ./styles.css
 COPY app.jsx                  ./app.jsx
