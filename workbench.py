@@ -57,6 +57,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 
 import job_state
 import os_sandbox
@@ -939,6 +940,38 @@ def calls_in_text(text):
     return [(str(name), args)], text[:m.start()]
 
 
+_LINKED = re.compile(r'<(?:link|script|img)\b[^>]*?\s(?:href|src)\s*=\s*["\']([^"\'<>{}]+)["\']', re.I)
+
+
+def page_fault(cwd, changes):
+    """One sentence when a web page this job made will not look right, else ''.
+    A small model wrote "Changed index.html." over its own page, and named a
+    stylesheet it never made; both jobs ended as Done. Only certain faults are
+    named: links to other sites, from the site's root or in a template are not
+    looked at."""
+    root = os.path.realpath(cwd)
+    pages = [c['path'] for c in changes if c['status'] != 'deleted' and c['path'].lower().endswith(('.html', '.htm'))]
+    for rel in pages[:20]:
+        full = os.path.realpath(os.path.join(root, rel))
+        if not full.startswith(root + os.sep):
+            continue
+        try:
+            with open(full, encoding='utf-8', errors='replace') as f:
+                text = f.read(1 << 20)
+        except OSError:
+            continue
+        if not re.search(r'<[a-zA-Z!]', text):
+            return '%s is not a web page: it has no HTML in it. Continue the job and ask for it again.' % rel
+        for link in _LINKED.findall(text):
+            path = urllib.parse.unquote(link.strip().split('#')[0].split('?')[0])
+            if not path or path.startswith('/') or re.match(r'[a-zA-Z][\w+.-]*:', path):
+                continue
+            other = os.path.realpath(os.path.join(os.path.dirname(full), path))
+            if other.startswith(root + os.sep) and not os.path.exists(other):
+                return '%s uses %s, which does not exist, so the page may look wrong.' % (rel, path[:120])
+    return ''
+
+
 # ── The bench ────────────────────────────────────────────────────────────────
 SYSTEM = '''You are %(name)s, working in a CafresoHQ office on a job in one folder: %(cwd)s
 Do the job yourself with the tools, in small steps you can check. Look before you change anything, match what is already there, and change only what the job needs. After a change, check it: run the tests or read the result back.
@@ -1361,6 +1394,9 @@ class Bench(object):
             except Exception as e:                                  # noqa: BLE001
                 print('[workbench] could not compare the folder: %s' % e)
                 end['warning'] = 'The office could not work out which files changed.'
+            fault = page_fault(job['cwd'], changes) if end['status'] == 'done' else ''
+            if fault:
+                end['warning'] = ('%s %s' % (end['warning'], fault)).strip()
             new = [k for k, v in git_runs(job['cwd']).items() if checkpoint.git.get(k) != v]
             if new:
                 end['warning'] = (end['warning'] + ' This job set up something git runs by itself in this folder (.git/%s). '

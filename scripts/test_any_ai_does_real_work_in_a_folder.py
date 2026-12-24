@@ -241,6 +241,16 @@ def main():
               and 'Check the files' in r['run'].get('warning', '') and 'serve' not in r['run']['summary'], r['run'])
         r = wait(job([serve] * 3))
         check('nothing done and only made-up tools is not done', r['run']['status'] == 'error', r['run'])
+        def page(html, **files):
+            steps = [('write_file', {'path': 'p.html', 'content': html})]
+            steps += [('write_file', {'path': n.replace('_', '.'), 'content': 'x'}) for n in files]
+            (proj / 'p.html').unlink(missing_ok=True)
+            return wait(job([steps, 'Made it.']))['run'].get('warning', '')
+        check('a page with no HTML in it is said', 'no HTML' in page('Changed index.html.'))
+        check('a page whose stylesheet was never made is said', 'gone.css' in page('<link rel="stylesheet" href="gone.css"><p>hi'))
+        check('a page that is fine is left alone', page(
+            '<link rel="stylesheet" href="here.css?v=1"><script src="https://x.example/a.js"></script>'
+            '<img src="/logo.png"><img src="{{ pic }}"><img src="data:image/gif;base64,AA"><p>hi', here_css=1) == '')
         for said in ('{"name": "Ana", "age": 3}', '{"name": "x", "parameters": {}, "description": "a schema"}',
                      'Use this:\n{"name": "serve", "parameters": {}}\nin your config.'):
             r = wait(job([said]))

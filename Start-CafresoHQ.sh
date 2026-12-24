@@ -166,7 +166,7 @@ fi
 #   CAFRESOHQ_BIND=0.0.0.0 CAFRESOHQ_API_KEY=<secret> sh Start-CafresoHQ.sh
 # With no PORT, serve.py takes the first free one, or opens the office that is
 # already running.
-echo "[start] serving CafresoHQ${PORT:+ on :${PORT}}  (loopback-only; serve.py prints the exact URL + scheme)"
+echo "[start] opening your office${PORT:+ on port ${PORT}}"
 
 # Open it in the browser when there is a person and a screen. WSL's browser is
 # on the Windows side: Start-CafresoHQ.ps1 opens that one.
