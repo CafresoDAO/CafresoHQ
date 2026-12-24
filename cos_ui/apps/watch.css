@@ -35,6 +35,7 @@
 .watch-body.textonly .watch-side { border-left: 0; }
 .watch-side-head { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--line); }
 .watch-type { display: flex; gap: var(--s-2); padding: var(--s-2) var(--s-3); border-top: 1px solid var(--line); }
+.watch-wall-tabs { flex: none; }
 .watch-tabs { padding: var(--s-2) var(--s-3) 0; }
 .watch-strip { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-4); border-top: 1px solid var(--line); overflow-x: auto; flex: none; }
 .watch-strip .c-btn svg { width: 14px; height: 14px; }

@@ -256,7 +256,7 @@ function Wall({ os }) {
   return (
     <Page title="Watch" sub="Every coworker that is working, live. Open one to look closer or to take over."
           actions={os.phone ? null : tabs}>
-      {os.phone ? tabs : null}
+      {os.phone ? <div className="watch-wall-tabs">{tabs}</div> : null}
       <Loaded load={load}>
         {d ? <>
           <PausedBanner paused={d.paused} os={os} />
