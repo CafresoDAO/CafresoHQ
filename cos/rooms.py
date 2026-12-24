@@ -761,6 +761,8 @@ class Rooms(object):
         with tempfile.TemporaryFile() as out:
             p = self._enter(r, ['/bin/sh', '-c', command], root, extra, out)
             live['pids'][p.pid] = _started(p.pid)
+            with self.lock_of(r['id']):
+                self.write(r)                       # on disk, so an office that dies leaves a note of what it was running
             end, note = time.monotonic() + timeout, ''
             try:
                 while p.poll() is None:
