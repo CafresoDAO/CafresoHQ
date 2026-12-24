@@ -143,7 +143,9 @@ def premise_checks():
     b = serve.find("if path == '/vault/note'", a)
     section = serve[a:b] if 0 <= a < b else ''
     check('/vault/list still skips every dotted path part',
-          section.count("if any(part.startswith('.') for part in") >= 2,
+          section.count("if any(part.startswith('.') for part in") >= 1
+          and 'kg_builder.vault_walk(root)' in section and "if e.name.startswith('.'):"
+          in (ROOT / 'kg_builder.py').read_text(encoding='utf-8'),
           'if hidden paths are listed now, this refusal guards nothing and '
           '#140 wants re-deciding, not extending')
     check('the general helper is still the one the other doors ask',
