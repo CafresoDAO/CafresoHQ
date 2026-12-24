@@ -94,7 +94,13 @@ if (!IS_WIN && !process.argv.includes('--system')) {
   check('the bundled hermes command runs', !!bin && bin.startsWith(python.binDir) && /hermes/i.test(ran), ran.slice(0, 300));
 }
 
-proc.kill();
+// The office holds its state files open until it is gone, and Windows will not
+// delete an open file.
+if (exited === null && proc.exitCode === null && proc.signalCode === null) {
+  const gone = new Promise(r => proc.once('exit', r));
+  proc.kill();
+  await gone;
+}
 fs.rmSync(state, { recursive: true, force: true });
 if (failures.length) {
   console.log('\n[smoke] office output:\n' + output.slice(-4000));

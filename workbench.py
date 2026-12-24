@@ -15,7 +15,9 @@ the same way whichever brain did it, and a job can be continued by another one.
 
 Events, on top of the ones runs.py lists:
 
-    started        + work true, driver, model, cwd, access
+    started        + work true, driver, model, cwd, access, billing, and what the
+                   office itself knows of it (crew.py): via, helperOf, hops, commands
+    reply          + inTokens, outTokens, cost (dollars; null when not known)
     plan           steps [{text, done}]
     approval       id, name, arg, detail      the job is waiting on the boss
     approval_done  id, decision
@@ -62,13 +64,14 @@ import uuid
 import job_state
 import os_sandbox
 import os_sandbox_win
+import prices
 import runs
 from drivers.base import HANDS, DriverError
 from drivers.local_http import ToolsUnsupported, hang_up
 
 ACCESS = ('look', 'ask', 'auto')
 MAX_TURNS = 200
-MAX_LIVE = 4
+MAX_LIVE = 4                     # until the person picks another number (crew.py)
 APPROVAL_WAIT_S = 24 * 3600
 AWAKE_S = 30 * 60                # how long a job waiting on a person keeps a hosted office awake
 SHOWN_MAX = 20000                # characters of a change or a command a person is shown
@@ -499,7 +502,7 @@ def _arg_of(name, args):
     """The one line a person reads about a step."""
     if name == 'update_plan':
         return ''
-    for k in ('command', 'path', 'file_path', 'pattern', 'query', 'url', 'cmd', 'notebook_path', 'description'):
+    for k in ('command', 'questions', 'task', 'path', 'file_path', 'pattern', 'query', 'url', 'cmd', 'notebook_path', 'description'):
         if isinstance(args, dict) and args.get(k):
             v = args[k]
             return ' '.join(v) if isinstance(v, list) else str(v)
@@ -513,8 +516,12 @@ class Toolbox(object):
         self.folder, self.access, self.checkpoint, self.ask, self.stop = folder, access, checkpoint, ask, stop
         self.own_home, self.record = own_home, record
         self.allowed_commands = set()
+        self.extra = {}          # name -> function(args), tools the office adds to this job
+        self.tools = tools_for(access)       # what the brain is offered: these and the added ones
 
     def run(self, name, args):
+        if name in self.extra:
+            return self.extra[name](args)
         if name not in {t['function']['name'] for t in tools_for(self.access)}:
             raise Refused('There is no tool called %s here.' % (name or '(unnamed)'))
         return getattr(self, '_' + name)(args)
@@ -944,7 +951,7 @@ class _Hands(object):
 
     def __init__(self, box, step, flush, give_up):
         self.box, self.step, self.flush, self.give_up = box, step, flush, give_up
-        self.names = {t['function']['name'] for t in tools_for(box.access)}
+        self.names = {t['function']['name'] for t in box.tools}
         self._one, self._lock = threading.Lock(), threading.Lock()
         self._calls = {}            # id -> [Event, answer]
 
@@ -1007,6 +1014,9 @@ class Bench(object):
     cli_tools() -> tool names a command-line agent may use here
     touch() -> the office is busy (a hosted one is not stopped as idle)
     hands(id) -> how a command-line agent reaches this job's own tools
+
+    crew.py fills in two more: `on_finish(summary)`, told about each job that
+    ends, and `more_tools(rid, job, drv, model, ask)` -> {name: (schema, function)}.
     """
 
     def __init__(self, store, get_driver, allowed, home, new_approval, drop_approval, cli_tools, touch,
@@ -1016,6 +1026,7 @@ class Bench(object):
         self.cli_tools, self.touch, self.computer, self.hands = cli_tools, touch, computer, hands
         self.machine = lambda agent='': ''      # what a job is told about the computer; the office sets it
         self._lock = threading.Lock()
+        self.max_live, self.on_finish, self.more_tools = MAX_LIVE, None, None
         self._live = {}         # id -> {stop, hold, cwd, access, partial, waiting, record, over, driver, handle}
         self.closing = False    # this office is quitting; the next one has the jobs
 
@@ -1036,52 +1047,66 @@ class Bench(object):
             return ''.join(j['partial'])[-8000:] if j else ''
 
     # ── starting ────────────────────────────────────────────────────────────
-    def start(self, req):
-        """→ (status code, body). 202 with the job's id once it is under way."""
-        if self.closing:
-            return 503, {'error': 'The office is closing. Start this again when it is back.'}
+    def plan(self, req, later=False):
+        """What this job would be, checked but not started. → (error or None, plan)
+        `later`: it is going in the queue, so the job it continues may still be going."""
         prompt = str(req.get('prompt') or '').strip()
         if not prompt:
-            return 400, {'error': 'Say what the job is.'}
+            return (400, {'error': 'Say what the job is.'}), None
         if len(prompt) > runs.PROMPT_MAX:
-            return 400, {'error': 'That job is too long. Keep it under %d characters.' % runs.PROMPT_MAX}
+            return (400, {'error': 'That job is too long. Keep it under %d characters.' % runs.PROMPT_MAX}), None
         earlier, prior = [], str(req.get('continueFrom') or '').strip()
         if prior:
             try:
                 earlier = self._history(prior)
             except KeyError:
-                return 404, {'error': 'There is no job with that id to continue.'}
-            if earlier[-1][-1].get('type') != 'finished':
-                return 409, {'error': 'That job is still going. Stop it or wait for it first.'}
+                return (404, {'error': 'There is no job with that id to continue.'}), None
+            if not later and earlier[-1][-1].get('type') != 'finished':
+                return (409, {'error': 'That job is still going. Stop it or wait for it first.'}), None
         last = earlier[-1][0] if earlier else {}
         did = str(req.get('driver') or last.get('driver') or '').strip()
         drv = self.get_driver(did)
         if drv is None or did == 'hermes':
-            return 400, {'error': 'Pick an AI for this job.'}
+            return (400, {'error': 'Pick an AI for this job.'}), None
         model = str(req.get('model') if req.get('model') is not None else last.get('model') or '').strip()[:200]
         access = str(req.get('access') or last.get('access') or 'ask')
         if access not in ACCESS:
-            return 400, {'error': 'Unknown access.'}
-        own_loop = hasattr(drv, 'converse')
-        cwd, err = self._folder(str(req.get('cwd') or last.get('cwd') or '').strip(), prompt)
+            return (400, {'error': 'Unknown access.'}), None
+        cwd = str(req.get('cwd') or last.get('cwd') or '').strip()
+        if cwd or not later:
+            cwd, err = self._folder(cwd, prompt)
+            if err:
+                return (400, {'error': err}), None
+        return None, {'prompt': prompt, 'earlier': earlier, 'prior': prior, 'did': did, 'drv': drv, 'model': model,
+                      'access': access, 'cwd': cwd}
+
+    def start(self, req, extra=None):
+        """→ (status code, body). 202 with the job's id once it is under way.
+        `extra` is the office's own word on the job (crew.py), never a request's."""
+        if self.closing:
+            return 503, {'error': 'The office is closing. Start this again when it is back.'}
+        err, p = self.plan(req)
         if err:
-            return 400, {'error': err}
+            return err
+        extra = {k: v for k, v in (extra or {}).items() if v}
+        drv, access, cwd = p['drv'], p['access'], p['cwd']
         with self._lock:
-            # One waiting on a person is not work; it can wait a day.
-            if sum(not j['waiting'] for j in self._live.values()) >= MAX_LIVE:
-                return 429, {'error': 'The office is already running %d jobs. Wait for one to finish.' % MAX_LIVE}
+            # A helper's asker is waiting for it, so it must not wait for a place.
+            if not extra.get('helperOf') and self._full():
+                return 429, {'error': 'The office is already running %d jobs. Wait for one to finish.' % self.max_live,
+                             'cwd': cwd}
             if access != 'look' and self._busy_folder(cwd):
                 return 409, {'error': 'Another job is changing files in that folder. Wait for it, or stop it first.'}
             rid = self.store.create()
-            job = self._live[rid] = self._job(rid, cwd, access)
+            job = self._live[rid] = self._job(rid, cwd, access, extra)
         name = str(req.get('agentName') or '').strip()[:80] or drv.MANIFEST['displayName']
         try:
             job['record'].take()
             self.store.append(rid, 'started', work=True, agentId=str(req.get('agentId') or '')[:80], agentName=name,
-                              prompt=prompt, driver=did, model=model, cwd=cwd, access=access, continues=prior,
-                              maxTurns=MAX_TURNS)
+                              prompt=p['prompt'], driver=p['did'], model=p['model'], cwd=cwd, access=access,
+                              continues=p['prior'], maxTurns=MAX_TURNS, billing=prices.billing(drv.MANIFEST, p['model'] or getattr(drv, 'DEFAULT_MODEL', '')), **extra)
             job['thread'] = threading.Thread(target=self._run, name='job-' + rid, daemon=True,
-                                             args=(rid, job, drv, name, model, prompt, earlier))
+                                             args=(rid, job, drv, name, p['model'], p['prompt'], p['earlier']))
             job['thread'].start()
         except Exception:
             with self._lock:
@@ -1089,11 +1114,26 @@ class Bench(object):
             raise
         return 202, {'id': rid, 'cwd': cwd}
 
-    def _job(self, rid, cwd, access):
+    def _full(self):
+        # One waiting on a person is not work; it can wait a day.
+        return sum(not j['waiting'] and not j['extra'].get('helperOf') for j in self._live.values()) >= self.max_live
+
+    def full(self):
+        with self._lock:
+            return self._full()
+
+    def busy(self, cwd):
+        """Whether another job is changing files there."""
+        with self._lock:
+            return self._busy_folder(cwd)
+
+    def _job(self, rid, cwd, access, extra):
         # `stop` is the person's, or the office quitting. `halt` is that, or an
         # agent that has gone. `over` is the end of the job itself.
-        return {'stop': threading.Event(), 'halt': threading.Event(), 'hold': {}, 'cwd': cwd, 'access': access, 'partial': [], 'waiting': False,
-                'record': job_state.Record(self._keep_dir(rid)), 'over': threading.Event()}
+        return {'stop': threading.Event(), 'halt': threading.Event(), 'hold': {}, 'cwd': cwd, 'access': access, 'partial': [],
+                'waiting': False,
+                'record': job_state.Record(self._keep_dir(rid)), 'over': threading.Event(),
+                'extra': extra}
 
     def _busy_folder(self, cwd):
         """Two jobs changing one folder could not tell whose change was whose."""
@@ -1215,7 +1255,8 @@ class Bench(object):
                 record.clear()
                 continue
             died = max(record.last_beat(), evs[-1].get('at', 0) / 1000.0)
-            job = self._job(rid, evs[0].get('cwd') or '', evs[0].get('access') or 'look')
+            job = self._job(rid, evs[0].get('cwd') or '', evs[0].get('access') or 'look',
+                            {k: evs[0][k] for k in ('via', 'helperOf', 'hops', 'commands') if evs[0].get(k)})
             job['record'] = record
             job['thread'] = threading.Thread(target=self._take_up, name='job-' + rid, daemon=True,
                                              args=(rid, job, evs, died, readable))
@@ -1389,6 +1430,11 @@ class Bench(object):
             job['record'].clear()        # only once the log says it is over
         finally:
             job['over'].set()
+        if self.on_finish:
+            try:
+                self.on_finish(self.store.summary(rid))
+            except Exception as e:                                  # noqa: BLE001
+                print('[workbench] after %s: %s: %s' % (rid, type(e).__name__, e))
         self._tidy()
 
     def _step(self, rid, turn, name, args, act, call=0):
@@ -1489,12 +1535,17 @@ class Bench(object):
             raise box['err']
         return box['ok']
 
-    def _toolbox(self, rid, job, drv, folder, checkpoint, so_far):
-        box = Toolbox(folder, job['access'], checkpoint, self._asker(rid, job, drv.MANIFEST['displayName']), job['halt'],
+    def _toolbox(self, rid, job, drv, model, folder, checkpoint, so_far):
+        ask = self._asker(rid, job, drv.MANIFEST['displayName'])
+        box = Toolbox(folder, job['access'], checkpoint, ask, job['halt'],
                       pathlib.Path(self.store.root).parent / 'os-home', job['record'])     # the coworkers' own, os_tools.py
+        box.allowed_commands.update(job['extra'].get('commands') or [])
         yes = {e.get('id') for e in so_far or [] if e.get('type') == 'approval_done' and e.get('decision') == 'allow'}
         box.allowed_commands |= {e['detail'] for e in so_far or [] if e.get('type') == 'approval' and e.get('id') in yes
                                  and e.get('name') == 'run_command' and len(e['detail']) < SHOWN_MAX}
+        more = self.more_tools(rid, job, drv, model, ask) if self.more_tools else {}
+        box.extra = {n: fn for n, (_schema, fn) in more.items()}
+        box.tools = tools_for(job['access']) + [schema for schema, _fn2 in more.values()]
         return box
 
     # ── a command-line agent's way to this job's tools ──────────────────────
@@ -1505,7 +1556,7 @@ class Bench(object):
     def hand_list(self, rid):
         h = self._hands(rid)
         return {'tools': [{'name': f['name'], 'description': f['description'], 'inputSchema': f['parameters']}
-                          for f in (t['function'] for t in tools_for(h.box.access))] if h else []}
+                          for f in (t['function'] for t in h.box.tools)] if h else []}
 
     def hand_call(self, rid, name, args):
         h = self._hands(rid)
@@ -1516,8 +1567,8 @@ class Bench(object):
         return h.wait(cid) if h else {'ok': False, 'error': 'that job is over'}
 
     def _own_loop(self, rid, job, drv, model, system, messages, folder, checkpoint, end, so_far):
-        box = self._toolbox(rid, job, drv, folder, checkpoint, so_far)
-        tools = tools_for(job['access'])
+        box = self._toolbox(rid, job, drv, model, folder, checkpoint, so_far)
+        tools = box.tools
         if job['access'] != 'look':
             system += self.machine()
         native = True
@@ -1552,6 +1603,9 @@ class Bench(object):
             end['turns'] += 1
             used = r['inTokens'] + r['outTokens']
             end['tokens'] += used
+            cost = prices.cost(drv.MANIFEST, model or drv.DEFAULT_MODEL, r['inTokens'], r['outTokens'],
+                               r.get('cachedTokens'), r.get('cost'))
+            _add_up(end, r['inTokens'], r['outTokens'], cost)
             calls = []
             for c in r['toolCalls']:
                 try:
@@ -1563,7 +1617,8 @@ class Bench(object):
             if not calls:
                 found, words = calls_in_text(r['text'])
                 calls = [(None, n, a) for n, a in found]
-            self.store.append(rid, 'reply', turn=end['turns'], text=words.strip(), tokens=used)
+            self.store.append(rid, 'reply', turn=end['turns'], text=words.strip(), tokens=used,
+                              inTokens=r['inTokens'], outTokens=r['outTokens'], cost=cost)
             job['partial'] = []
             if not calls:
                 if not words.strip():
@@ -1650,7 +1705,7 @@ class Bench(object):
         failed = ''
         try:
             if job['access'] == 'ask':
-                hands = job['hands'] = _Hands(self._toolbox(rid, job, drv, folder, checkpoint, so_far),
+                hands = job['hands'] = _Hands(self._toolbox(rid, job, drv, model, folder, checkpoint, so_far),
                                               lambda n, a, act: self._step(rid, end['turns'], n, a, act), flush, give_up)
                 way = self.hands(rid)
                 if not way:                     # never start one with its own tools instead
@@ -1692,6 +1747,7 @@ class Bench(object):
                                       text=ev['summary'][:runs.RESULT_MAX], ok=ev['ok'])
                 elif kind == 'usage':
                     end['tokens'] = ev['inTokens'] + ev['outTokens']
+                    end['inTokens'], end['outTokens'] = ev['inTokens'], ev['outTokens']
                 elif kind == 'error':
                     failed = ev['message']
                 elif kind == 'done':
@@ -1723,6 +1779,13 @@ class _NobodyThere(Exception):
     pass
 
 
+def _add_up(end, used_in, used_out, cost):
+    end['inTokens'] += used_in
+    end['outTokens'] += used_out
+    # One answer at an unknown price makes the total unknown.
+    end['cost'] = None if cost is None or end['cost'] is None else round(end['cost'] + cost, 6)
+
+
 class _Closing(Exception):
     """The office is quitting under this job. The next one goes on with it."""
 
@@ -1730,9 +1793,13 @@ class _Closing(Exception):
 def _ending(evs, status='error'):
     """The 'finished' line so far, counting what the log already holds."""
     replies = [e for e in evs if e.get('type') == 'reply']
+    costs = [e.get('cost') for e in replies if e.get('tokens')]
     return {'status': status, 'summary': _last_words(evs)[-600:], 'error': '', 'warning': '', 'writes': [],
             'turns': max([e.get('turn') or 0 for e in replies] or [0]),
-            'tokens': sum(int(e.get('tokens') or 0) for e in replies)}
+            'tokens': sum(int(e.get('tokens') or 0) for e in replies),
+            'inTokens': sum(int(e.get('inTokens') or 0) for e in replies),
+            'outTokens': sum(int(e.get('outTokens') or 0) for e in replies),
+            'cost': None if None in costs else round(sum(costs), 6)}
 
 
 def _last_words(evs):

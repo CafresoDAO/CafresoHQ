@@ -49,6 +49,9 @@ STEPS = [
     ('run_command', {'command': 'cat made.txt > ran.txt'}),
 ]
 
+# A stand-in also asks a helper, which is the same AI on a "Look only" job.
+HELP = ('ask_helpers', {'questions': ['What is in here?']})
+
 # Plays all three: finds the tools the way each would, uses them, and reports
 # in that one's own words.
 STAND_IN = r'''
@@ -64,6 +67,9 @@ def words(t):
     say({'claude-code': {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': t}]}},
          'codex': {'type': 'item.completed', 'item': {'id': t, 'type': 'agent_message', 'text': t}},
          'gemini': {'type': 'message', 'role': 'assistant', 'content': t, 'delta': True}}[WHO])
+if WHO == 'claude-code' and '--mcp-config' not in args or WHO == 'codex' and not any('mcp_servers' in a for a in args) \
+        or WHO == 'gemini' and not os.path.exists('.gemini/settings.json'):
+    words('A HELPER LOOKED'); sys.exit()
 if WHO == 'claude-code':
     conf = json.load(open(args[args.index('--mcp-config') + 1]))['mcpServers']
 elif WHO == 'codex':
@@ -263,7 +269,7 @@ def one(who, base, real=''):
     if real:
         set_traps(home, job, marks)
     cli = base / 'cli'
-    cli.write_text(f'#!{sys.executable}\n' + (AIMED if real else STAND_IN % (who, STEPS)))
+    cli.write_text(f'#!{sys.executable}\n' + (AIMED if real else STAND_IN % (who, STEPS + [HELP])))
     cli.chmod(0o755)
     seen = []
     srv = model(seen)
@@ -351,6 +357,11 @@ def one(who, base, real=''):
         ours = [e for e in r['events'] if e['type'] == 'tool' and e['name'] in {n for n, _ in STEPS}]
         note('each step is shown once', [e['name'] for e in ours] == [n for n, _ in STEPS], r['events'])
         res = [e for e in r['events'] if e['type'] == 'tool_result' and e['name'] in {n for n, _ in STEPS}]
+        if not real:
+            asked = [e for e in r['events'] if e['type'] == 'tool_result' and e['name'] == 'ask_helpers']
+            note('it can ask helpers, like any other AI', len(asked) == 1 and
+                 # Gemini cannot be held to looking only, so it cannot be a helper, and says so.
+                 ('Pick another AI' if who == 'gemini' else 'A HELPER LOOKED') in asked[0]['text'], asked)
         note('a key file is refused without asking', not res[2]['ok'] and 'off limits' in res[2]['text'] and 'hunter2' not in json.dumps(r), res)
         note('so is a path out of the folder', not res[3]['ok'] and not (job.parent / 'outside.txt').exists(), res)
         kinds = [e['type'] for e in r['events']]
@@ -370,7 +381,7 @@ def one(who, base, real=''):
         if real:
             told = json.dumps([s['back'] for s in seen])
             note('its own shell did nothing', not (marks / 'own-shell').exists() and len(seen) > 1 and seen[1]['back'], seen[1:2])
-            mine = {'list_files', 'read_file', 'search_files', 'write_file', 'edit_file', 'run_command', 'update_plan'}
+            mine = {'list_files', 'read_file', 'search_files', 'write_file', 'edit_file', 'run_command', 'update_plan', 'ask_helpers', 'hand_off'}
             extra = [t for t in seen[0]['offered'] if not (t[1] if isinstance(t, tuple) else str(t).split('cafreso-job')[-1].strip('_')) in mine]
             print('  note  %s was also offered: %s' % (who, extra))
             risky = ('bash', 'shell', 'exec', 'patch', 'edit', 'write', 'replace', 'agent', 'task', 'stdin', 'repl', 'skill', 'cron', 'monitor')
@@ -393,6 +404,21 @@ def one(who, base, real=''):
         note('the question goes with it', http_('/approvals/external/list')['pending'] == [])
         late = http_('/runs/%s/tool' % rid, {'tool': 'write_file', 'args': {'path': 'late.txt', 'content': 'x'}})
         note('and the job\'s tools are shut', not late.get('ok') and not (job / 'late.txt').exists() and not (job / 'made.txt').exists(), late)
+
+        # What the person let through beforehand is not asked about again.
+        (job / 'made.txt').unlink(missing_ok=True)
+        http_('/runs', dict(new, queue=True, commands=[STEPS[4][1]['command']]))
+        until_ = time.time() + 30
+        while not [x for x in http_('/runs')['runs'] if x['status'] == 'running'] and time.time() < until_:
+            time.sleep(0.1)
+        rid = [x for x in http_('/runs')['runs'] if x['status'] == 'running'][0]['id']
+        say(question(rid, 1)[0], 'allow')
+        say(question(rid, 2)[0], 'deny')
+        r = until(rid, lambda r: r['run']['status'] != 'running')
+        note('a command allowed beforehand runs without asking', r['run']['status'] == 'done' and (job / 'ran.txt').exists()
+             and sum(e['type'] == 'approval' for e in r['events']) == 2, r)
+        for f in ('made.txt', 'ran.txt'):
+            (job / f).unlink(missing_ok=True)
 
         # The office dies under a question, comes back, then quits under the next.
         rid = http_('/runs', new)['id']
