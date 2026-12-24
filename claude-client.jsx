@@ -874,9 +874,20 @@ async function streamOpenAICompat({ base, label, system, messages, model, temper
   }
 }
 
+/* `local-model` is what a ready-made coworker is hired with: "whatever this
+   computer runs", not the name of a model. LM Studio answers it with any model
+   that happens to be in memory, so the same coworker changed brains from day to
+   day. The model picked in Settings goes first, then the one whoever set up
+   this office chose (Cafreso Linux does). */
+function lmStudioModel(model) {
+  if (model && model !== 'local-model') return model;
+  return _settings.lmstudioModel || (sharedBrainDirect() ? _managedBrain.model : '') || model;
+}
+
 function streamLMStudio(opts) {
   return streamOpenAICompat({
     ...opts,
+    model: lmStudioModel(opts.model),
     base: _proxied(_settings.lmstudioUrl),
     label: 'LM Studio',
     defaultModel: _settings.lmstudioModel,

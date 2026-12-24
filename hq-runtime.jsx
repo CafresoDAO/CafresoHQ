@@ -4860,6 +4860,17 @@ FILE-DELIVERY RULE: There is no Library wired up this session, so there is nowhe
   const messages = chat
     ? chatToMessages(chat, { selfName: agent.name }).concat([{ role: 'user', content: prompt }])
     : [{ role: 'user', content: prompt }];
+  /* A coworker who said "I can't run commands" before being given the computer
+     went on saying it afterwards: its own earlier words outweighed the brief
+     above. So the newest turn, the one read last, says what changed. Only while
+     nothing in its own words here shows it using the computer. */
+  const mine = about && chat ? chat.filter(m => m.from === 'agent' && String(m.name || '').split(' · ')[0].trim() === agent.name) : [];
+  if (mine.some(m => m.text) && !mine.some(m => (m.visits || []).some(v => v && v.name === 'COMPUTER'))) {
+    const last = messages[messages.length - 1];
+    messages[messages.length - 1] = { ...last, content: last.content
+      + '\n\n[HQ]: You have computer access now. If you said earlier that you could not run commands or open files, '
+      + 'that is out of date: use the COMPUTER tool.' };
+  }
 
   let toolsExecuted = 0;
   /* Accumulated across hops, not read off the last one. A coworker can call

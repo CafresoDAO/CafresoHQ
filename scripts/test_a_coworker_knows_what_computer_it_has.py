@@ -121,6 +121,17 @@ async function brief(agent, peers = [], tools = TOOL) {
                        'do it', () => {}, { chat: [], cwd: '/p', peers });
   return system;
 }
+async function newest(agent, chat) {
+  globalThis.__tools = TOOL;
+  let said = '';
+  globalThis.__brain = async (req) => { said = String(req.messages[req.messages.length - 1].content); if (req.onToken) req.onToken('Done.', 'Done.'); return 'Done.'; };
+  await HQ.agentStream({ id: 'a', name: 'Mika', role: 'Coder', tools: [], model: 'ollama:t', color: '#c33', ...agent },
+                       'run ls', () => {}, { chat, cwd: '/p' });
+  return said;
+}
+const refused = [{ id: '1', from: 'user', text: 'run ls' }, { id: '2', from: 'agent', name: 'Mika · Coder', text: "I can't run commands." }];
+const used = [...refused, { id: '3', from: 'agent', name: 'Mika · Coder', text: 'Here.', visits: [{ name: 'COMPUTER', arg: 'run_command', body: 'a.txt' }] }];
+const other = [{ id: '4', from: 'agent', name: 'Theo · Builder', text: "I can't run commands." }];
 async function front(agents) {
   let system = '';
   globalThis.__brain = async (req) => { system = String(req.system); if (req.onToken) req.onToken('Done.', 'Done.'); return 'Done.'; };
@@ -131,7 +142,9 @@ const team = [{ id: 'b', name: 'Theo', role: 'Builder', elevated: true }, { id: 
 console.log(JSON.stringify({
   on: await brief({ elevated: true }), plain: await brief({ elevated: true }, [], []),
   codex: await brief({ elevated: true, model: 'codex:x' }, [], []),
-  junior: await brief({}, team), nowhere: await brief({}, team, []), boss: await front(team), alone: await front([team[1]]), empty: await front([]) }));
+  junior: await brief({}, team), nowhere: await brief({}, team, []), boss: await front(team), alone: await front([team[1]]), empty: await front([]),
+  granted: await newest({ elevated: true }, refused), usedIt: await newest({ elevated: true }, used),
+  others: await newest({ elevated: true }, other), without: await newest({}, refused) }));
 '''
 
 
@@ -161,6 +174,9 @@ def office():
           'is done by Theo' in r['boss'] and '[HANDOFF_TO: Theo]' in r['boss'], r['boss'][-900:])
     check('and says how to allow it when nobody can', 'nobody has it yet' in r['alone'] and 'File & shell access' in r['alone'], r['alone'][-900:])
     check('and says nothing of it in an empty office', 'COMPUTER WORK' not in r['empty'])
+    check('one who refused before it was given access is told that is out of date',
+          'You have computer access now' in r['granted'] and r['granted'].startswith('run ls'), r['granted'])
+    check('and only then', not any('access now' in r[k] for k in ('usedIt', 'others', 'without')))
     check('but not where there is none', 'real Linux computer' not in r['nowhere'])
 
 
