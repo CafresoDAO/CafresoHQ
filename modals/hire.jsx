@@ -6,6 +6,7 @@ import { Modal, ModelPicker, loadTemplates, saveTemplates } from './base.jsx';
 import { visibleToolsCatalog } from './settings.jsx';
 import { AgentSignin, useAgentSignin } from '../ui/signin.jsx';
 import { ConnectAI, aiName, settingsForAI, tryAI } from '../ui/connect.jsx';
+import { computerGrantWords } from '../ui/primitives.jsx';
 const { useState: useStateM, useEffect: useEffectM, useRef: useRefM } = React;
 
 /* Every tile on the job-postings board was a bare <div onClick>: reachable
@@ -681,9 +682,11 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
 
   const hireDetected = async (c) => {
     if (c.elevated && !(await window.hqConfirm(
-      `${c.name} works with computer access — reading and writing files and ` +
-      `running commands on this machine. Every action is logged and pauses ` +
-      `for your approval. Bring them aboard?`,
+      computerGrantWords()
+        ? `${c.name} gets ${computerGrantWords()} Bring them aboard?`
+        : `${c.name} works with computer access — reading and writing files and ` +
+          `running commands on this machine. Every action is logged and pauses ` +
+          `for your approval. Bring them aboard?`,
       { okLabel: `Hire ${c.name}` }))) return;
     onHire({
       id: c.id, name: c.name, role: c.role, color: c.color,
@@ -705,11 +708,13 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
     if (hireNeedsNote(name, currentAgents, model)) return;
     if (elevated && !(await window.hqConfirm(
       `Hire ${name.trim()} with COMPUTER ACCESS?\n\n` +
-      `This agent will be backed by an elevated CafresoHQ session that can read/write files and run shell commands on this machine.\n\n` +
+      (computerGrantWords()
+        ? `They get ${computerGrantWords()}\n\n`
+        : `They will be able to read/write files and run shell commands on this machine.\n\n`) +
       `· Reachable by teammate DMs — each handoff is noted in the Team thread.\n` +
       `· Research missions are blocked unless you explicitly authorize unattended access.\n` +
       `· Every tool call they make will be logged to Receipts.\n` +
-      `· Their actions will pause for your approval before executing.\n\n` +
+      (computerGrantWords() ? '\n' : `· Their actions will pause for your approval before executing.\n\n`) +
       `Continue?`, { danger: true, okLabel: 'Hire' }
     ))) return;
     onHire({
@@ -1135,7 +1140,9 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
                 <span>
                   <b style={{color: elevated ? '#c44' : 'inherit'}}>🛡 FILE & SHELL ACCESS</b><br/>
                   <span className="hint" style={{display:'block',marginTop:2}}>
-                    Backed by a CafresoHQ session with file and shell access on this machine. Reachable by teammate DMs (each handoff noted in Team), missions opt-in, every action logged.
+                    {computerGrantWords()
+                      ? `Gives them ${computerGrantWords()}`
+                      : 'Backed by a CafresoHQ session with file and shell access on this machine.'} Reachable by teammate DMs (each handoff noted in Team), missions opt-in, every action logged.
                   </span>
                 </span>
               </label>

@@ -9,17 +9,19 @@ import { k, useStored } from '../app/storage.jsx';
 import { CafresoHQClient } from '../claude-client.jsx';
 import { ConnectAI, settingsForAI } from '../ui/connect.jsx';
 import { useAgentSignin } from '../ui/signin.jsx';
+import { TurnOnSandbox } from '../ui/sandbox.jsx';
 import { Modal } from '../modals/base.jsx';
+import { Board, NOW, UpNext, WhenForm, sayWhen, sendJob, tally } from './crew.jsx';
 import { renderMarkdown } from './ide.jsx';
 
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
-async function api(path, body) {
+export async function api(path, body, method = 'POST') {
   let r;
   try {
     r = await fetch((window._API_BASE || '') + path, body === undefined
       ? { cache: 'no-store', credentials: 'include' }
-      : { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      : { method, credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   } catch (_e) { throw new Error('Your office is not answering. Check it is running, then try again.'); }
   const doc = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(doc.error || 'The office could not do that. Try again.');
@@ -55,8 +57,8 @@ export function aiState(d) {
   if (!t.authenticated) return { ok: false, word: d.authMode === 'custom' ? 'Add address' : 'Add key' };
   return t.version === 'reachable' ? { ok: true, word: 'Ready' } : { ok: false, word: 'Not answering', set: true };
 }
-const aiLabel = (id) => (AI[id] || {}).name || id || 'AI';
-const shortModel = (m) => String(m || '').split('/').pop();
+export const aiLabel = (id) => (AI[id] || {}).name || id || 'AI';
+export const shortModel = (m) => String(m || '').split('/').pop();
 const asksFirst = (id) => !(AI[id] || {}).rules;
 
 const ACCESS = [
@@ -189,7 +191,7 @@ function AIPicker({ ais, choice, setChoice, refresh, onSignIn, close }) {
   );
 }
 
-const baseName = (p) => String(p || '').split(/[\\/]/).filter(Boolean).pop() || '';
+export const baseName = (p) => String(p || '').split(/[\\/]/).filter(Boolean).pop() || '';
 
 function FolderPicker({ cwd, setCwd, projects, close }) {
   const [at, setAt] = useState(null), [err, setErr] = useState('');
@@ -229,11 +231,13 @@ function FolderPicker({ cwd, setCwd, projects, close }) {
 }
 
 /* ── The box ─────────────────────────────────────────────────────────────── */
-function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects, continuing, onStarted, seed, disabled }) {
+function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects, continuing, onStarted, onLined, seed }) {
   const [text, setText] = useState('');
   const [cwd, setCwd] = useState('');
   const [access, setAccess] = useStored(k('homeAccess'), 'ask');
   const [busy, setBusy] = useState(false), [err, setErr] = useState('');
+  const [when, setWhen] = useState(NOW);
+  const going = !!continuing && continuing.going;      // then this waits for it to end
   const box = useRef(null);
   useEffect(() => { if (seed) { setText(seed.text); if (canUse(choice.driver, seed.access)) setAccess(seed.access); if (box.current) box.current.focus(); } }, [seed]);
   useEffect(() => { if (continuing && ['ask', 'auto', 'look'].includes(continuing.access)) setAccess(continuing.access); }, [continuing && continuing.id]);
@@ -242,22 +246,22 @@ function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects,
   const needsModel = picked && !(AI[choice.driver] || {}).rules && !choice.model;
 
   const send = async () => {
-    if (!text.trim() || busy || disabled) return;
+    if (!text.trim() || busy) return;
     if (!picked) { setErr('Pick an AI first.'); return; }
     if (needsModel) { setErr('Pick a model first.'); return; }
     setBusy(true); setErr('');
     try {
-      const r = await api('/runs', { prompt: text.trim(), driver: choice.driver, model: choice.model, access: real,
-        ...(continuing ? { continueFrom: continuing.id } : { cwd }) });
-      setText('');
-      onStarted(r.id);
+      const r = await sendJob({ prompt: text.trim(), driver: choice.driver, model: choice.model, access: real,
+        ...(continuing ? { continueFrom: continuing.id } : { cwd }) }, continuing ? NOW : when);
+      setText(''); setWhen(NOW);
+      if (r.id) onStarted(r.id); else onLined();
     } catch (e) { setErr(e.message); }
     setBusy(false);
   };
   return (
     <div className="hm-box">
       <textarea ref={box} rows={continuing ? 2 : 4} value={text} aria-label={continuing ? 'Follow up' : 'What do you want done?'}
-        placeholder={continuing ? 'Ask for a change, or what comes next' : 'Describe it in your own words'}
+        placeholder={going ? 'What comes next? It starts when this is done, with any AI you pick' : continuing ? 'Ask for a change, or what comes next' : 'Describe it in your own words'}
         onChange={e => setText(e.target.value)}
         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
       <div className="hm-bar">
@@ -283,7 +287,12 @@ function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects,
             })}
           </>)}
         </Menu>
-        <button type="button" className="hm-btn primary hm-go" disabled={!text.trim() || busy || disabled} onClick={send}>{busy ? 'Starting…' : continuing ? 'Send' : 'Start'}</button>
+        {!continuing && (
+          <Menu wide label="When" value={sayWhen(when) + (when.until ? `, until ${when.until}` : '')} title="Start now, later, or again and again">
+            {() => <WhenForm {...{ when, setWhen, access: real, ownRules: !!(AI[choice.driver] || {}).rules }} />}
+          </Menu>
+        )}
+        <button type="button" className="hm-btn primary hm-go" disabled={!text.trim() || busy} onClick={send}>{busy ? 'Starting…' : going ? 'Line up' : continuing ? 'Send' : when.kind === 'now' ? 'Start' : 'Schedule'}</button>
       </div>
       {err && <p className="hm-err" role="alert">{err}</p>}
     </div>
@@ -292,15 +301,15 @@ function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects,
 
 /* ── One job ─────────────────────────────────────────────────────────────── */
 const DID = {
-  list_files: 'Looked in', read_file: 'Read', search_files: 'Searched for', write_file: 'Wrote', edit_file: 'Edited', run_command: 'Ran',
+  ask_helpers: 'Asked helpers', hand_off: 'Handed on', list_files: 'Looked in', read_file: 'Read', search_files: 'Searched for', write_file: 'Wrote', edit_file: 'Edited', run_command: 'Ran',
   Read: 'Read', Write: 'Wrote', Edit: 'Edited', MultiEdit: 'Edited', Glob: 'Looked for', Grep: 'Searched for', Bash: 'Ran', WebFetch: 'Opened', WebSearch: 'Searched the web for',
 };
 /* No result yet is not done yet, and may be waiting on a yes. */
-const DOING = { write_file: 'Write', edit_file: 'Edit', run_command: 'Run', Write: 'Write', Edit: 'Edit', MultiEdit: 'Edit', Bash: 'Run' };
-const verb = (s) => (s.text === undefined && DOING[s.name]) || DID[s.name] || s.name;
+const DOING = { ask_helpers: 'Asking helpers', write_file: 'Write', edit_file: 'Edit', run_command: 'Run', Write: 'Write', Edit: 'Edit', MultiEdit: 'Edit', Bash: 'Run' };
+export const verb = (s) => (s.text === undefined && DOING[s.name]) || DID[s.name] || s.name;
 const STATUS = { running: 'Working', done: 'Done', error: 'Stopped', cancelled: 'Stopped by you', out_of_turns: 'Out of steps', interrupted: 'Interrupted' };
-const statusOf = (r) => (r.waiting ? 'Needs you' : STATUS[r.status] || r.status);
-const toneOf = (r) => (r.waiting ? 'wait' : r.status === 'running' ? 'run' : r.status === 'done' ? 'ok' : r.status === 'cancelled' ? '' : 'bad');
+export const statusOf = (r) => (r.waiting ? 'Needs you' : STATUS[r.status] || r.status);
+export const toneOf = (r) => (r.waiting ? 'wait' : r.status === 'running' ? 'run' : r.status === 'done' ? 'ok' : r.status === 'cancelled' ? '' : 'bad');
 
 function DiffText({ text }) {
   return (
@@ -333,17 +342,19 @@ function Steps({ steps }) {
 
 function Ask({ ev, onAnswer }) {
   const [busy, setBusy] = useState(false), [why, setWhy] = useState(''), [err, setErr] = useState('');
+  const [reach, setReach] = useState(ev.reach);
   const say = async (decision) => {
     setBusy(true); setErr('');
     try { await api('/approvals/external/decide', { id: ev.id, decision, reason: decision === 'deny' ? why.trim() : '' }); onAnswer(); }
     catch (e) { setErr(e.message); setBusy(false); }
   };
-  const cmd = ev.name === 'run_command';
+  const cmd = ev.name === 'run_command', join = ev.name === 'bring_in';
   return (
     <div className="hm-ask" role="group" aria-label="Needs your yes">
-      <b>{cmd ? 'Run this command?' : `${/^@@ -0,0 /.test(ev.detail) ? 'Create' : 'Change'} ${ev.arg}?`}</b>
-      {cmd ? <pre className="hm-cmd">{ev.detail}</pre> : <DiffText text={ev.detail} />}
-      {cmd && <p className="hm-dim">{ev.reach} A yes also covers this exact command again in this job.</p>}
+      <b>{cmd ? 'Run this command?' : join ? `Bring ${ev.arg} into this job?` : `${/^@@ -0,0 /.test(ev.detail) ? 'Create' : 'Change'} ${ev.arg}?`}</b>
+      {cmd ? <pre className="hm-cmd">{ev.detail}</pre> : join ? <p>{ev.detail}</p> : <DiffText text={ev.detail} />}
+      {cmd && <p className="hm-dim">{reach} A yes also covers this exact command again in this job.</p>}
+      {cmd && <TurnOnSandbox onChange={s => setReach(s.reach)} />}
       <div className="hm-row">
         <button type="button" className="hm-btn primary" disabled={busy} onClick={() => say('allow')}>Yes, do it</button>
         <button type="button" className="hm-btn" disabled={busy} onClick={() => say('deny')}>No</button>
@@ -407,11 +418,21 @@ function blocksOf(events) {
   for (const e of events) {
     if (e.type === 'reply') { if (e.text) { steps = null; out.push({ kind: 'text', text: e.text }); } }
     else if (e.type === 'plan') plan = e.steps;
-    else if (e.type === 'tool') { if (!steps) { steps = { kind: 'steps', steps: [] }; out.push(steps); } steps.steps.push({ name: e.name, arg: e.arg }); }
+    else if (e.type === 'note') { steps = null; out.push({ kind: 'note', text: e.text }); }
+    else if (e.type === 'tool') { if (!steps) { steps = { kind: 'steps', steps: [] }; out.push(steps); } steps.steps.push({ name: e.name, arg: e.arg, at: e.at }); }
     else if (e.type === 'tool_result') { const s = steps && steps.steps.filter(x => x.text === undefined)[0]; if (s) { s.text = e.text; s.ok = e.ok; } }
     else if (e.type === 'approval' && !answered.has(e.id)) out.push({ kind: 'ask', ev: e });
   }
-  return { blocks: out, plan };
+  const tail = steps && steps.steps[steps.steps.length - 1];
+  return { blocks: out, plan, doing: tail && tail.text === undefined ? tail : null };
+}
+
+/* A command can take an hour. Say which one, and for how long, so it never
+   looks like nothing is happening. */
+function working(step) {
+  if (!step) return 'Working…';
+  const min = Math.floor((Date.now() - step.at) / 60000);
+  return `${{ run_command: 'Running', Bash: 'Running' }[step.name] || 'Working on'} ${step.arg}${min > 0 ? ` · ${min} min` : ''}`;
 }
 
 /* A model's words are not a page. A picture address in them would be fetched
@@ -429,30 +450,50 @@ const Words = React.memo(({ text }) => (
     dangerouslySetInnerHTML={{ __html: renderMarkdown(String(text).replace(/!\[/g, '[')) }} />
 ));
 
-function Turn({ data, onAnswer, live, onUndone }) {
+/* The same AI, in the same folder, told what it had got through. */
+function CarryOn({ run, onStarted }) {
+  const [busy, setBusy] = useState(false), [err, setErr] = useState('');
+  const go = async () => {
+    setBusy(true); setErr('');
+    try { onStarted((await api('/runs', { continueFrom: run.id, prompt: 'Carry on from where you stopped, and finish the job.' })).id); }
+    catch (e) { setErr(e.message); setBusy(false); }
+  };
+  return (
+    <div className="hm-row">
+      <button type="button" className="hm-btn primary" disabled={busy} onClick={go}>{busy ? 'Starting…' : 'Carry on'}</button>
+      {err && <p className="hm-err" role="alert">{err}</p>}
+    </div>
+  );
+}
+
+function Turn({ data, onAnswer, live, onUndone, onCarryOn }) {
   const { run, events, partial } = data;
   const full = (events[0] && events[0].prompt) || run.prompt;
-  const { blocks, plan } = useMemo(() => blocksOf(events), [events]);
+  const { blocks, plan, doing } = useMemo(() => blocksOf(events), [events]);
   const going = run.status === 'running';
   return (
     <>
-      <div className="hm-you">{full}</div>
+      {run.via && run.via.round > 1 ? <div className="hm-by">Night shift, round {run.via.round}</div>
+        : <div className="hm-you">{run.via && run.via.kind === 'agent' && <b>{run.via.name} handed this on: </b>}{full}</div>}
       <div className="hm-by">{aiLabel(run.driver)}{run.model ? ' · ' + shortModel(run.model) : ''}</div>
       {plan && <ul className="hm-plan" aria-label="Plan">{plan.map((s, i) => <li key={i} className={s.done ? 'done' : ''}><span aria-hidden="true">{s.done ? '✓' : '○'}</span>{s.text}</li>)}</ul>}
       {blocks.map((b, i) => b.kind === 'text' ? <Words key={i} text={b.text} />
         : b.kind === 'steps' ? <Steps key={i} steps={b.steps} />
+        : b.kind === 'note' ? <p key={i} className="hm-dim">{b.text}</p>
         : going ? <Ask key={b.ev.id} ev={b.ev} onAnswer={onAnswer} /> : null)}
       {going && partial && <div className="hm-text"><p>{partial.replace(/```(tool|json)?[\s\S]*$/, '')}</p></div>}
-      {going && !run.waiting && <p className="hm-working" role="status"><span className="hm-dot run" aria-hidden="true" />Working…</p>}
+      {going && !run.waiting && <p className="hm-working" role="status"><span className="hm-dot run" aria-hidden="true" /><span className="hm-one">{working(doing)}</span></p>}
       {run.error && <p className="hm-err">{run.error}</p>}
       {run.warning && <p className="hm-dim">{run.warning}</p>}
+      {onCarryOn && ['interrupted', 'out_of_turns'].includes(run.status) && <CarryOn run={run} onStarted={onCarryOn} />}
       {run.status === 'cancelled' && <p className="hm-dim">You stopped this.</p>}
       {!going && <Changes run={run} live={live} onUndone={onUndone} />}
+      {!going && tally(run) && <p className="hm-dim">{tally(run)}</p>}
     </>
   );
 }
 
-function JobPage({ id, composer, onBack, onChanged, onOpenFolder }) {
+function JobPage({ id, composer, crew, next, onOpen, onBack, onChanged, onStarted }) {
   const [turns, setTurns] = useState([]);
   const [err, setErr] = useState('');
   const [nonce, setNonce] = useState(0);
@@ -503,8 +544,10 @@ function JobPage({ id, composer, onBack, onChanged, onOpenFolder }) {
         {going && <button type="button" className="hm-btn danger" onClick={() => api(`/runs/${last.id}/cancel`, {}).then(() => setNonce(n => n + 1)).catch(e => setErr(e.message))}>Stop</button>}
       </header>
       <div className="hm-log" ref={scroller} onScroll={e => { const t = e.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 80; }}>
-        {turns.map(t => <Turn key={t.run.id} data={t} live={going} onAnswer={() => setNonce(n => n + 1)} onUndone={onChanged} />)}
+        {turns.map(t => <Turn key={t.run.id} data={t} live={going} onCarryOn={t.run === last && !next ? onStarted : null} onAnswer={() => setNonce(n => n + 1)} onUndone={onChanged} />)}
         {err && <p className="hm-err" role="alert">{err}</p>}
+        {next && <button type="button" className="hm-btn hm-on" onClick={() => onOpen(next.id)}>{aiLabel(next.driver)} carried on with this →</button>}
+        <UpNext crew={crew} id={id} reload={onChanged} />
       </div>
       {last && composer({ ...last, going })}
     </section>
@@ -543,6 +586,7 @@ export function HomeView({ projects }) {
   const [ais, setAis] = useState([]), [looked, setLooked] = useState(false);
   const [choice, setChoice] = useStored(k('homeAI'), { driver: '', model: '' });
   const [jobs, setJobs] = useState(null);
+  const [crew, setCrew] = useState(null);           // who is working, waiting and repeating (crew.py)
   const [open, setOpen] = useState('');
   const [seed, setSeed] = useState(null);
   const [signingIn, setSigningIn] = useState(false);
@@ -587,9 +631,10 @@ export function HomeView({ projects }) {
   }, [ais, looked, waiting, choice.driver, choice.model]);
 
   const load = useCallback(async () => {
-    try { setJobs((await api('/runs?limit=100')).runs.filter(r => r.kind === 'work')); } catch (_e) { setJobs(j => j || []); }
+    try { setJobs((await api('/runs?limit=100')).runs.filter(r => r.kind === 'work' && !r.helperOf)); } catch (_e) { setJobs(j => j || []); }
+    try { setCrew(await api('/crew')); } catch (_e) { /* the last look stays */ }
   }, []);
-  const busy = (jobs || []).some(j => j.status === 'running');
+  const busy = !!crew && (crew.now.length > 0 || crew.queue.length > 0);
   useEffect(() => {
     load();
     const t = setInterval(() => { if (!document.hidden) load(); }, busy ? 2000 : 10000);
@@ -609,12 +654,18 @@ export function HomeView({ projects }) {
   const connected = (driver, model) => { setSigningIn(false); if (driver) setChoice({ driver, model }); };
   const shared = { ais, looked, choice, setChoice, refresh, onSignIn, projects };
   const started = (id) => { setOpen(id); load(); };
+  const lined = () => { load(); if (!open) setOpen('board'); };
+  const needs = crew ? crew.queue.filter(q => q.needsYou).length + crew.now.filter(r => r.waiting).length : 0;
   const none = looked && (waiting || !ais.some(a => a.state.ok));
 
   return (
     <div className={'hm' + (open ? ' has-job' : '')}>
       <aside className="hm-side" aria-label="Jobs">
         <button type="button" className={'hm-btn primary hm-new' + (!open ? ' on' : '')} onClick={() => setOpen('')}>+ New job</button>
+        <button type="button" className={'hm-jobrow hm-every' + (open === 'board' ? ' on' : '')} aria-current={open === 'board' ? 'true' : undefined} onClick={() => setOpen('board')}>
+          <span className="hm-one"><b>Everyone</b></span>
+          <span className="hm-dim">{!crew ? '' : needs ? `${needs} need${needs === 1 ? 's' : ''} you` : `${crew.now.filter(r => !r.helperOf).length} working${crew.queue.length ? `, ${crew.queue.length} waiting` : ''}`}</span>
+        </button>
         <div className="hm-jobs">
           {rows.map(j => (
             <button type="button" key={j.id} className={'hm-jobrow' + (j.id === open ? ' on' : '')} aria-current={j.id === open ? 'true' : undefined} onClick={() => setOpen(j.id)}>
@@ -626,14 +677,15 @@ export function HomeView({ projects }) {
           {jobs && !rows.length && <p className="hm-dim hm-none">Your jobs will be listed here.</p>}
         </div>
       </aside>
-      {open ? (
-        <JobPage key={open} id={open} onBack={() => setOpen('')} onChanged={load}
-          composer={(last) => <Composer {...shared} continuing={last} disabled={last.going} onStarted={started} />} />
+      {open === 'board' ? <Board crew={crew} reload={load} onOpen={setOpen} onNew={() => setOpen('')} onBack={() => setOpen('')} />
+      : open ? (
+        <JobPage key={open} id={open} crew={crew} next={(jobs || []).find(j => j.continues === open)} onOpen={setOpen} onBack={() => setOpen('')} onChanged={load} onStarted={started}
+          composer={(last) => <Composer {...shared} continuing={last} onStarted={started} onLined={lined} />} />
       ) : (
         <section className="hm-start">
           <h1>What do you want done?</h1>
-          <p className="hm-sub">Any AI, working in a folder on your terms. It keeps going if you close this page.</p>
-          <Composer {...shared} seed={seed} onStarted={started} />
+          <p className="hm-sub">Any AI, working in a folder on your terms. It keeps going if you close this page, and picks up again if the office restarts.</p>
+          <Composer {...shared} seed={seed} onStarted={started} onLined={lined} />
           {none ? (
             <div className="hm-first">
               <b>{waiting ? `First, connect ${aiLabel(first)}` : 'First, connect an AI'}</b>
