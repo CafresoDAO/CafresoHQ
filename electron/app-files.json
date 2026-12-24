@@ -19,6 +19,8 @@
     "phone.py",
     "workbench.py",
     "job_state.py",
+    "crew.py",
+    "prices.py",
     "coworker_kit.py",
     "mcp_client.py",
     "wrist.py",

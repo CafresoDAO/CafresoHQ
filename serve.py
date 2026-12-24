@@ -655,6 +655,8 @@ _KEY_PROTECTED_PREFIXES = (
     # /runs starts a coworker on a job with the office's own brain and reads
     # back everything it did.
     '/runs',
+    # /crew is what starts by itself: the queue, repeating jobs, the limits.
+    '/crew',
     # /devices makes and removes the keys phones use to reach this office.
     '/devices',
     # /marketplace/worker/* switches the network coworker on and off and
@@ -1655,6 +1657,11 @@ _bench = _workbench.Bench(_runs.store, _drivers.get, _within_allowed_dirs, _work
                           kit=_kit, kit_for_cli=lambda agent, look: _kit_for_cli(agent, look))
 _bench.machine = lambda agent='': '' if not _os_tools_live() else \
     _os_tools.about(agent) if agent else _os_tools.for_jobs()
+
+# Many jobs at once, jobs that wait or repeat, agents that hand work on (crew.py).
+import crew as _crew_mod
+_crew = _crew_mod.Crew(_hq_state_dir, _bench, _runs, lambda: list(_drivers.DRIVERS.values()), _runs_busy,
+                       lambda kind, name, rid: _alerts.tell(kind, name, rid))
 
 
 # ---- Ai Cafreso Search — network worker (EXTRACTED) -------------------------
@@ -3362,6 +3369,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._missions_runs()
         if self.path == '/runs' or self.path.startswith('/runs?') or self.path.startswith('/runs/'):
             return self._runs_route('GET')
+        if self.path.split('?')[0] == '/crew':
+            return self._crew_route('GET')
         if self.path.split('?', 1)[0] == '/wrist':
             return self._wrist()
         if self.path == '/devices':
@@ -3810,6 +3819,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._missions_schedule()
         if self.path == '/runs' or self.path.startswith('/runs/'):
             return self._runs_route('POST')
+        if self.path.startswith('/crew/'):
+            return self._crew_route('POST')
         if self.path.startswith('/devices/'):
             return self._devices_route('POST')
         if self.path == '/tools/exec':
@@ -3877,6 +3888,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._vault('DELETE')
         if self.path.startswith('/missions/scheduled/'):
             return self._missions_delete()
+        if self.path.startswith('/crew/'):
+            return self._crew_route('DELETE')
         if self.path.startswith('/devices/'):
             return self._devices_route('DELETE')
         self.send_error(405)
@@ -4474,6 +4487,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
           POST /runs                 { prompt, driver, model?, cwd?, access?,
                                        continueFrom? } -> 202 { id, cwd }
+                                     With queue: true it waits its turn instead of
+                                     being refused -> 202 { queued, reason }, and
+                                     may carry startAt, until, tz, commands.
           GET  /runs/<id>            also { partial }: words still arriving
           GET  /runs/<id>/changes    { files: [{path, status, diff}], undone }
           POST /runs/<id>/undo       { restored, kept }
@@ -4540,7 +4556,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     work = bool(first and first[0].get('work'))
                 except KeyError:
                     pass
-            code, body = (_bench if work else _runs).start(req)
+            if work and req.get('queue'):
+                code, body = _crew.submit(req)
+            else:
+                code, body = (_bench if work else _runs).start(req)
             return self._send_json(code, body)
         if method == 'POST' and len(parts) == 2 and parts[1] == 'undo':
             try:
@@ -4555,6 +4574,51 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._send_json(404, {'error': 'There is no run with that id.'})
             return self._send_json(200, {'ok': _bench.cancel(parts[0]) or _runs.cancel(parts[0])})
         return self._send_json(404, {'error': 'not found'})
+
+    def _crew_route(self, method):
+        try:
+            return self._crew_answer(method)
+        except RuntimeError as e:
+            print('[crew] %s' % e, flush=True)
+            return self._send_json(500, {'error': 'The office cannot read its list of waiting and repeating jobs '
+                                                  '(crew.json in its state folder).'})
+
+    def _crew_answer(self, method):
+        """The queue, repeating jobs and the board (crew.py).
+
+          GET    /crew                          { now, queue, schedules, limit, dayLimit, today }
+          POST   /crew/settings                 { limit?, dayLimit? }
+          POST   /crew/queue/<id>/start|first|remove
+          POST   /crew/schedules                { id?, prompt, driver, model?, cwd?, access,
+                                                  cron, tz?, until?, commands?, catchUp?, enabled? }
+          POST   /crew/schedules/<id>/run       start it now
+          DELETE /crew/schedules/<id>
+        """
+        parts = [p for p in self.path.split('?')[0].split('/') if p][1:]
+        if method == 'GET':
+            return self._send_json(200, _crew.view()) if not parts else self._send_json(404, {'error': 'not found'})
+        if method == 'DELETE':
+            code, body = _crew.drop_schedule(parts[1]) if len(parts) == 2 and parts[0] == 'schedules' \
+                else (404, {'error': 'not found'})
+            return self._send_json(code, body)
+        try:
+            length = int(self.headers.get('content-length', 0) or 0)
+            req = json.loads(self.rfile.read(length).decode('utf-8')) if length else {}
+        except ValueError:
+            req = None
+        if not isinstance(req, dict):
+            return self._send_json(400, {'error': 'bad json'})
+        if parts == ['settings']:
+            code, body = _crew.settings(req)
+        elif parts == ['schedules']:
+            code, body = _crew.save_schedule(req)
+        elif len(parts) == 3 and parts[0] == 'schedules' and parts[2] == 'run':
+            code, body = _crew.run_schedule(parts[1])
+        elif len(parts) == 3 and parts[0] == 'queue':
+            code, body = _crew.change(parts[1], parts[2])
+        else:
+            code, body = 404, {'error': 'not found'}
+        return self._send_json(code, body)
 
     def _runs_stream(self, rid, after):
         try:
@@ -8795,6 +8859,7 @@ if __name__ == '__main__':
             raise SystemExit(0)
         signal.signal(signal.SIGTERM, _asked_to_leave)
         _bench.recover()
+        _crew.begin()          # after recover: those jobs have their places back first
         try:
             httpd.serve_forever()
         except (SystemExit, KeyboardInterrupt):

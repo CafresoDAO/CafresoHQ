@@ -17,7 +17,8 @@ person gets:
   · its secrets are never sent back, and its program never sees the office's;
   · Claude Code gets all of it through os_mcp.py, and Chat by a marker;
   · a job that may only look can change none of it;
-  · a job taken up after a crash is still the same coworker's.
+  · a job taken up after a crash, followed up or repeated is still the same coworker's;
+  · a job handed to another AI does not take the coworker's memory along.
 """
 import http.server
 import json
@@ -190,6 +191,8 @@ def main():
     proj = work / 'site'
     for d in (proj, home, memory, library):
         d.mkdir(parents=True)
+    (home / '.claude').mkdir()
+    (home / '.claude/.credentials.json').write_text('{}')      # so the stand-in counts as signed in
     changed, sent, prog = tmp / 'changed', tmp / 'sent', tmp / 'post_server.py'
     prog.write_text(PROGRAM % (json.dumps(TOOLS), str(changed), str(sent)))
     claude = tmp / 'claude'
@@ -384,6 +387,40 @@ def main():
         check('it has the connectors, and a yes happens', 'post__look_up' in heard['tools'] and 'Claude' in sent.read_text(), heard)
         check('only our server is allowed, and by name', 'mcp__cafreso-office' in heard['argv'][heard['argv'].index('--allowed-tools') + 1], heard['argv'])
         check('no key is on its command line', 'tok-very' not in ' '.join(heard['argv']) and 'letmein' not in ' '.join(heard['argv']))
+
+        print('work that follows, comes back, or is handed on')
+        SCRIPT[:], ASKED[:] = ['Ok.'], []
+        first = rid
+        rid = http_('/runs', {'driver': 'ollama', 'prompt': 'And then?', 'access': 'auto', 'continueFrom': first})[1].get('id')
+        r = wait(rid)
+        check('a follow-up on another AI is still the same coworker', r['run']['agentId'] == 'a1' and r['run']['agentName'] == 'Mara'
+              and 'day first' in told(), r)
+        sch = http_('/crew/schedules', {'driver': 'ollama', 'cwd': str(proj), 'access': 'look', 'prompt': 'Every day', 'cron': '0 3 * * *',
+                                        'agentId': 'a1', 'agentName': 'Mara'})[1].get('schedule') or {}
+        SCRIPT[:], ASKED[:] = ['Ok.'], []
+        http_('/crew/schedules/%s/run' % sch.get('id'), {})
+        end = time.time() + 15
+        while time.time() < end and not ASKED:
+            time.sleep(0.1)
+        check('a repeating job keeps its coworker', ASKED and 'day first' in told() and 'post__look_up' in offered(), sch)
+
+        def handed(ai):
+            rid = job([[('hand_off', dict({'task': 'Finish it'}, **ai))], 'My part is done.', 'Ok.'])
+            if ai:
+                answer(rid, 'allow')
+            wait(rid)
+            end = time.time() + 15
+            while time.time() < end:
+                r = next((x for x in http_('/runs')[1]['runs'] if x.get('continues') == rid and x['status'] != 'running'), None)
+                if r:
+                    return r
+                time.sleep(0.1)
+            return {}
+        r = handed({})
+        check('handed to the same AI, it is still them', r.get('agentId') == 'a1', r)
+        r = handed({'ai': 'claude-code'})
+        check('handed to another AI, their memory does not go along', r.get('driver') == 'claude-code' and r.get('agentId') == ''
+              and 'day first' not in (proj / 'heard.json').read_text(), r)
 
         print('the office dies while a coworker works')
         rid = job([[('post__look_up', {'word': 'first'})], 'HANG'])

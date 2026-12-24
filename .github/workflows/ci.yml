@@ -50,7 +50,7 @@ jobs:
         run: python3 scripts/check_bundle.py
 
       - name: Byte-compile the Python entrypoints
-        run: python3 -m compileall -q serve.py night_runner.py runs.py job_state.py workbench.py coworker_kit.py mcp_client.py wrist.py claude_approval_hook.py
+        run: python3 -m compileall -q serve.py night_runner.py runs.py job_state.py workbench.py crew.py prices.py coworker_kit.py mcp_client.py wrist.py claude_approval_hook.py
 
   tests:
     runs-on: ubuntu-latest
