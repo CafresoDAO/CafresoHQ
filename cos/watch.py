@@ -78,6 +78,7 @@ class Watch(object):
         self.present = collections.Counter()    # viewer -> open connections
         self.watched = {}           # room -> time the last page left, or 0 while watched
         self.films = {}             # room -> Film of the job running there
+        self.screens_seen = {}      # room -> (when asked, whether it has a screen)
         self.dropped = collections.Counter()    # room -> input messages refused
         self.seen_views = None
         self.run_at = {}            # job -> last run event read from the old office
@@ -109,6 +110,28 @@ class Watch(object):
         except Exception:
             s = None
         return s if isinstance(s, dict) and s.get('kind') in ('vnc', 'obsidian', 'obsidian-screen') else None
+
+    def has_screen(self, room, opened=False):
+        """Whether to show a screen for this room, for the wall and the focused
+        view. Asking the rooms piece for a screen starts one (and wakes the
+        room), so a list never asks for a room that is asleep, kept or quiet:
+        only for one that is working or being driven, or (opened=True) one the
+        person opened and that is awake. The answer is remembered for a few
+        seconds so a wall of rooms does not ask over and over."""
+        rid = room.get('id')
+        if room.get('screen') is True:
+            return True
+        state = room.get('state') or 'ready'
+        busy = state == 'working' or rid in self.driving or rid in self.films
+        if not (busy or (opened and state == 'ready')):
+            return False
+        now = time.time()
+        had = self.screens_seen.get(rid)
+        if had and now - had[0] < 20:
+            return had[1]
+        yes = self.screen(rid) is not None
+        self.screens_seen[rid] = (now, yes)
+        return yes
 
     def need(self, room_id):
         room = self.room(room_id) if _ROOM.match(room_id or '') else None
@@ -421,7 +444,7 @@ class Watch(object):
                         room=room_id)
 
     # -- the wall and one room ----------------------------------------------------------
-    def entry(self, room, viewer=''):
+    def entry(self, room, viewer='', opened=False):
         rid = room.get('id')
         d = self.driving.get(rid)
         job = self.jobs.get(rid, {})
@@ -429,7 +452,7 @@ class Watch(object):
                 'project': room.get('project') or '', 'job': room.get('job') or job.get('job', ''),
                 'title': job.get('title', '') if job.get('job') == (room.get('job') or job.get('job')) else '',
                 'state': 'paused' if d else room.get('state') or 'ready',
-                'screen': self.screen(rid) is not None,
+                'screen': self.has_screen(room, opened),
                 'mode': 'driving' if d and d['viewer'] == viewer and viewer else 'watching',
                 'by': d['by'] if d else '', 'since': d['since'] if d else 0,
                 'paused': bool(d), 'away': bool(d and d.get('away')),
@@ -452,7 +475,7 @@ class Watch(object):
     def one(self, req):
         room = self.need(req.params['room'])
         viewer = req.query.get('viewer', '')
-        e = self.entry(room, viewer)
+        e = self.entry(room, viewer, opened=True)
         return {'screen': e['screen'], 'mode': e['mode'], 'by': e['by'], 'text': self.recent(room['id'], 300),
                 'room': e, 'recordings': [self.shown(r) for r in self.recordings(room['id'])],
                 'can_record': _record.encoder() is not None}
@@ -759,6 +782,7 @@ class Watch(object):
 
     # -- a room that has gone ---------------------------------------------------------------------
     def forget(self, room_id):
+        self.screens_seen.pop(room_id, None)
         with self.cond:
             film = self.films.pop(room_id, None)
             relays = list(self.relays.get(room_id, []))

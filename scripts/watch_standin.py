@@ -190,6 +190,7 @@ class Rooms(object):
         self.kinds = {}
         self.paused = set()
         self.ran = []
+        self.asked = []             # rooms whose screen was asked for (asking starts one)
         self.broken = False
 
     def add(self, rid, coworker, name, desk=None, kind='vnc', state='working', job='', project='Website'):
@@ -207,6 +208,7 @@ class Rooms(object):
         return [dict(r) for r in self.rooms.values()]
 
     def screen(self, kernel, rid):
+        self.asked.append(rid)
         d = self.desks.get(rid)
         if not d:
             return {'kind': 'none'} if rid in self.rooms else None

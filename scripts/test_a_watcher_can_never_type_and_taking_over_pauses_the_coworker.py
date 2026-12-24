@@ -137,6 +137,21 @@ def main():
         check('the wall lists every room, and says which have a screen',
               by_id['room_aaaaaaaaaaaa']['screen'] and not by_id['room_cccccccccccc']['screen'] and wall['can_record'])
 
+        # -- asking a room for its screen starts one, so a list must not ask idly ---
+        rooms.add('room_dddddddddddd', 'Kai', 'Tests', desk, 'vnc', state='asleep', job='run_4')
+        rooms.rooms['room_dddddddddddd']['screen'] = False          # as the rooms piece says before a screen is started
+        del rooms.asked[:]
+        st, wall2 = office.call('GET', '/cos/watch?viewer=watcher1')
+        office.call('GET', '/cos/watch/room_dddddddddddd?viewer=watcher1')
+        kai = [r for r in wall2['rooms'] if r['id'] == 'room_dddddddddddd'][0]
+        check('a sleeping room is listed without waking it for a screen', not kai['screen'] and 'room_dddddddddddd' not in rooms.asked)
+        rooms.rooms['room_dddddddddddd']['state'] = 'working'
+        st, wall2 = office.call('GET', '/cos/watch?viewer=watcher1')
+        office.call('GET', '/cos/watch?viewer=watcher1')
+        kai = [r for r in wall2['rooms'] if r['id'] == 'room_dddddddddddd'][0]
+        check('once it works its screen is found, and asked for once, not on every look', kai['screen'] and rooms.asked.count('room_dddddddddddd') == 1)
+        del rooms.rooms['room_dddddddddddd'], rooms.desks['room_dddddddddddd']
+
         # -- the rule itself, without a screen ----------------------------------
         check('a watcher may only ask for pictures', all(watch_screen.may_send(t, False) for t in ('ack', 'refresh', 'ping', 'quality'))
               and not any(watch_screen.may_send(t, False) for t in ('move', 'btn', 'wheel', 'key', 'type', 'clip', 'resize', 'take', 'give', 'caps', None, 'x')))
