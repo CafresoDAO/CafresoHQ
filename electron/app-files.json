@@ -19,6 +19,8 @@
     "phone.py",
     "workbench.py",
     "job_state.py",
+    "crew.py",
+    "prices.py",
     "wrist.py",
     "hermes_import.py",
     "ic_agent.py",
