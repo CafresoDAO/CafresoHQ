@@ -340,7 +340,7 @@ class Rooms(object):
                        'inside its room and can install whatever a job needs; none of it touches your real computer.'
                        if self.base() else
                        'Every room on this computer is a separate Linux computer that borrows this computer\'s programs, '
-                       'read only. A coworker is root inside its room, and whatever it installs or breaks stays there.')
+                       'read only. A coworker has the run of its room, and whatever it installs or breaks stays there.')
             else:
                 blocked = 'This computer does not let HQ build separate computers for rooms. '
         wb = self.workbench()
@@ -357,7 +357,7 @@ class Rooms(object):
             kind = 'folder'
             system = 'On a Mac' if sys.platform == 'darwin' else 'On Windows' if os.name == 'nt' else 'On this computer'
             if cage:
-                why = ('%s a room is a copy of your project. Commands run inside the system\'s own sandbox: they can '
+                why = ('%s a room is a copy of your project. The system itself holds every command inside that copy: it can '
                        'change the copy and nothing else of yours.' % system)
             else:
                 why = (blocked + '%s a room is a copy of your project. Nothing here can hold a command inside it, so '

@@ -31,7 +31,6 @@ disk replaces this computer's, there may be no Python to import from.
 import array            # noqa: F401  (socket.recv_fds needs it after the pivot)
 import ctypes
 import errno
-import fcntl
 import json
 import os
 import select
@@ -45,9 +44,10 @@ import threading
 import time
 
 try:
+    import fcntl
     import resource
 except ImportError:                 # not Linux: the office only needs to load this file
-    resource = None
+    fcntl = resource = None
 
 NEWNS, NEWUTS, NEWIPC = 0x00020000, 0x04000000, 0x08000000
 NEWUSER, NEWPID, NEWNET = 0x10000000, 0x20000000, 0x40000000
