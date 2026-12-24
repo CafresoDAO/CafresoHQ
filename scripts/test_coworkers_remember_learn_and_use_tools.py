@@ -157,6 +157,40 @@ def small_rules():
     check('and what we write reads back', coworker_kit.read_skill(coworker_kit.write_skill('a', 'Say "hi": now', 'x', 'Zoë'))[1] == 'Say "hi": now')
 
 
+def notebooks():
+    print('whose notes, and finding them')
+    class Lib:
+        files = {}
+        def near(self): return True                                           # noqa: E704
+        def paths(self): return {p: n + 1 for n, p in enumerate(self.files)}   # noqa: E704
+        def read(self, path): return self.files.get(path)                      # noqa: E704
+    names = ['さくら', 'たろう', 'Ada Lovelace', 'José', 'K.I.T.T./9', 'Мария', '小 明']
+    lib = Lib()
+    kit = coworker_kit.Kit(pathlib.Path(tempfile.mkdtemp()), lib, lambda: [{'id': n, 'name': n} for n in names], lambda n: [], None, None)
+    roots = [kit.root({'id': n, 'name': n}) for n in names]
+    check('two names in Japanese are two notebooks', len(set(roots)) == len(names), roots)
+    check('a name with Latin letters keeps the folder it had', roots[2:5] == ['Agents/Ada_Lovelace', 'Agents/Jos_', 'Agents/K_I_T_T_9'], roots)
+    if shutil.which('node'):
+        src = (ROOT / 'app/cast.jsx').read_text('utf-8')
+        rule = src[src.index('function memoryRoot('):]
+        rule = rule[:rule.index('\n}\n') + 3]
+        out = subprocess.run(['node', '-e', rule + 'console.log(JSON.stringify(%s.map(name => memoryRoot({ name }))))' % json.dumps(names)],
+                             capture_output=True, text=True, encoding='utf-8')
+        check('the page puts them in the same folders', out.stdout and json.loads(out.stdout) == roots, out.stdout + out.stderr)
+    me = roots[0] + '/'
+    lib.files = {roots[1] + '/secret.md': 'Taro keeps the AI budget here.', me + 'one.md': 'The AI plan is on Friday.',
+                 me + 'two.md': '来週の会議の報告書は田中さんが書きます。', me + 'three.md': 'La oferta de la tienda en el centro.'}
+    best = lambda q: [rel for rel, _piece, _sure in kit._best({'id': names[0], 'name': names[0]}, q, 6)]     # noqa: E731
+    check('a two-letter word is found, and only in its own notes', best('AI') == ['one.md'], best('AI'))
+    check('a word inside Japanese text is found', best('報告書を見せてください') == ['two.md'], best('報告書を見せてください'))
+    check('also beside Latin letters', best('AIの予定') == ['one.md'], best('AIの予定'))
+    check('small words in any language match nothing', not best('de la en el') and not best('してください') and not best('is it up to me'),
+          (best('de la en el'), best('してください')))
+    for n in range(1500):
+        lib.files[me + 'log/%d.md' % n] = 'Nothing much.'
+    check('an old note is still found among 1,500', best('Friday') == ['one.md'], best('Friday'))
+
+
 def in_chat():
     """The [TOOLBOX: ...] marker, through the page's own runtime and a canned brain."""
     print('in chat, any brain that can write text')
@@ -184,6 +218,7 @@ def in_chat():
 
 def main():
     small_rules()
+    notebooks()
     in_chat()
     tmp = pathlib.Path(tempfile.mkdtemp(prefix='kit-')).resolve()
     work, home, state, memory = tmp / 'Work', tmp / 'home', tmp / 'state', tmp / 'memory'

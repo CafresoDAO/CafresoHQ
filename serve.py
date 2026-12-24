@@ -1574,6 +1574,10 @@ class _KitLibrary(object):
     def _here(self):
         return _vault_backend == 'fs' and bool(_vault_root)
 
+    def near(self):
+        """Whether reading a lot of files is quick."""
+        return self._here()
+
     def paths(self):
         if self._here():
             root, out = pathlib.Path(_vault_root), {}

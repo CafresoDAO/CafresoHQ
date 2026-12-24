@@ -46,6 +46,7 @@ HOME = 'Home'                        # who a Home job with no coworker is
 CORE_MAX = 4000                      # characters always in the prompt
 NOTE_MAX, SKILL_MAX = 60000, 40000
 SKILLS_SHOWN = 40
+NOTES_READ = 2000                    # newest notes searched; 200 when each is a request to another program
 SHOWN_MAX = 20000                    # characters of a question the person is shown
 CONNECTOR_TOOLS_MAX = 12000          # characters of tool descriptions before they are looked up instead
 IDLE_S = 15 * 60
@@ -54,9 +55,16 @@ _HIDDEN = re.compile('[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufef
 _SECRET = re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk|rk)[-_](?:ant-|proj-|live_|or-)?[A-Za-z0-9_-]{20,}'
                      r'|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_\w{40,}|\bAIza[\w-]{35}|\bAKIA[0-9A-Z]{16}|\bxox[abprs]-[\w-]{10,}'
                      r'|(?i:\b(?:password|passwd|api[ _-]?key|secret|token|seed phrase)\b\s*(?:is|[:=])\s*[\'"]?(?=\S*\d)\S{8,})')
-_STOP = set('about after again also and are because been before but can could does for from had has have her him his how '
+_STOP = set('am an as at be by do go he if in is it me my no of ok on or so to up us we about after again also and are because been before but can could does for from had has have her him his how '
             'into its just let like make more need not now our out over please same she should some that the their them '
-            'then there these they this was what when where which will with would you your'.split())
+            'then there these they this was what when where which will with would you your hi ll re ve '
+            # Two letters is enough for a word (AI, HQ, v2), so not these, in the languages people write to us in.
+            'al da das de del der des di die du ein el em en er es et eu il im ja je la las le les lo los ma na ne ni os ou '
+            'para por que sa se si su te tu um un una und une ya zu '
+            # And the pairs of kana and characters found in any Japanese or Chinese sentence.
+            'して てく くだ ださ さい いま ます ませ せん です でし した まし する から まで こと もの よう ある いる いう ので など とき '
+            'には では とは への この その それ これ てい なり なる ない たい って った れる られ お願 願い いし しま '
+            '我们 你们 他们 这个 那个 什么 一个 可以 请帮 帮我 一下 怎么 我的 你的'.split())
 
 
 class Refused(Exception):
@@ -83,10 +91,18 @@ def _sha(text):
     return hashlib.sha256(text.encode('utf-8', 'replace')).hexdigest()
 
 
+_UNSPACED = re.compile('[\u3040-\u30ff\u3400-\u9fff]+')
+
+
 def _words(text):
     """What a text is about: "invoices" and "invoice" are the same word."""
-    return {w[:-1] if len(w) > 4 and w[-1] == 's' and w[-2] not in 'su' else w
-            for w in re.findall(r'\w{3,}', str(text or '').lower()) if w not in _STOP}
+    text = str(text or '').lower()
+    out = {w[:-1] if len(w) > 4 and w[-1] == 's' and w[-2] not in 'su' else w
+           for w in re.findall(r'\w{2,}', _UNSPACED.sub(' ', text))}
+    # Chinese and Japanese put no spaces between words, so go by pairs.
+    for run in _UNSPACED.findall(text):
+        out |= {run[i:i + 2] for i in range(max(1, len(run) - 1))}
+    return out - _STOP
 
 
 # ── SKILL.md ─────────────────────────────────────────────────────────────────
@@ -215,7 +231,11 @@ class Kit(object):
     @staticmethod
     def root(who):
         # The same rule as memoryRoot in app/cast.jsx: one notebook per coworker.
-        return 'Agents/' + re.sub(r'[^A-Za-z0-9_-]+', '_', who['name'] or 'agent')
+        name = who['name'] or 'agent'
+        safe = re.sub(r'[^A-Za-z0-9_-]+', '_', name)
+        if not re.search(r'[A-Za-z0-9]', safe):     # さくら and たろう were both "_"
+            safe = re.sub(r'[^\w-]+', '_', name)
+        return 'Agents/' + safe
 
     # ── Small files ─────────────────────────────────────────────────────────
     def _load(self, name):
@@ -247,7 +267,7 @@ class Kit(object):
             return held[1]
         text = self.lib.read(path)
         if changed and text is not None:
-            if len(self._notes) > 2000:
+            if len(self._notes) > 5 * NOTES_READ:
                 self._notes.clear()
             self._notes[path] = (changed, text)
         return text
@@ -270,7 +290,7 @@ class Kit(object):
         if not want:
             return []
         pieces, seen_in = [], {}
-        for rel, changed in list(self.notes(who, paths).items())[:200]:
+        for rel, changed in list(self.notes(who, paths).items())[:NOTES_READ if self.lib.near() else 200]:
             title = _words(rel[:-3].replace('/', ' ').replace('_', ' ').replace('-', ' '))
             for piece in re.split(r'\n\s*\n', self._text(root + rel, changed) or ''):
                 piece = piece.strip()[:700]
