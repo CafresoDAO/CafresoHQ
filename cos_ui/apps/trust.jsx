@@ -303,7 +303,7 @@ function Logbook({ run, busy, os }) {
             <Field label="Words"><Input type="search" value={f.q} onChange={set('q')} placeholder="pricing, Website, refused…" /></Field>
           </div>
           <Row gap={2} wrap>
-            <Grow><Hint>{d.count != null ? `${plural(d.count, 'entry', 'entries')} in all, sealed as they are written. Seal now: ` : ''}{d.seal ? <code className="trust-seal">{d.seal}</code> : null}</Hint></Grow>
+            <div className="trust-sealline"><Hint>{d.count != null ? `${plural(d.count, 'entry', 'entries')} in all, sealed as they are written. Seal now: ` : ''}{d.seal ? <code className="trust-seal">{d.seal}</code> : null}</Hint></div>
             {filtered ? <Button small kind="ghost" onClick={() => setF({ who: '', kind: '', room: '', from: '', to: '', q: '' })}>Show everything</Button> : null}
             <Button small disabled={busy} onClick={() => run(() => api.get('/cos/trust/logbook/verify')).then(v => v && setCheck(v))}>Check for tampering</Button>
             <Button small disabled={busy} onClick={() => exportAs('html')}>Save as a page</Button>
@@ -327,7 +327,7 @@ function Logbook({ run, busy, os }) {
                 <time>{clock(e.at)}</time>
                 <span className="trust-rail"><i /></span>
                 <div className="trust-entry-body">
-                  <div>{e.coworker ? <><Avatar name={e.coworker} size={18} /> <strong>{e.coworker}</strong> · </> : null}{e.text}</div>
+                  <div>{e.coworker ? <><Avatar name={e.coworker} size={18} /> <strong>{e.coworker}</strong>{e.text.startsWith(e.coworker + ' ') ? '' : ' · '}</> : null}{e.coworker && e.text.startsWith(e.coworker + ' ') ? e.text.slice(e.coworker.length) : e.text}</div>
                   {(e.more || []).map((m, i) => <Hint key={i}>{m}</Hint>)}
                   {e.room && os.has('rooms') ? <button className="trust-link" onClick={() => os.open('rooms', e.room)}>Open the room</button> : null}
                 </div>

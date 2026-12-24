@@ -54,7 +54,9 @@
 .trust-entry.stopped .trust-rail i { border-color: var(--stopped); background: var(--stopped-soft); }
 .trust-entry.chain .trust-rail i { border-color: var(--chain); background: var(--chain-soft); }
 .trust-entry-body { padding-bottom: var(--s-3); min-width: 0; overflow-wrap: anywhere; }
-.trust-entry-body .c-avatar { vertical-align: -3px; }
+.trust-entry-body .c-avatar { vertical-align: middle; margin-top: -2px; }
+.trust-sealline { flex: 1 1 260px; min-width: min(260px, 100%); }
+.trust-seal { white-space: nowrap; }
 .trust-link { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font-size: var(--t-sm); min-height: 24px; }
 
 @media (max-width: 720px) {
@@ -63,7 +65,7 @@
   .trust-shield svg { width: 30px; height: 30px; }
   .trust-safe-line { font-size: var(--t-lg); }
   .trust-backs { display: none; }
-  .trust-entry { grid-template-columns: 52px 16px 1fr; }
+  .trust-entry { grid-template-columns: 60px 16px 1fr; gap: var(--s-1); }
   .trust-link { min-height: 44px; }
   .trust-day h3 { top: calc(-1 * var(--s-4)); }
 }
