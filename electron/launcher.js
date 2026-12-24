@@ -32,9 +32,9 @@ function isPortFree(port, host = '127.0.0.1') {
   });
 }
 
-function getJson(url, timeoutMs = 1500) {
+function getJson(url, timeoutMs = 1500, headers = {}) {
   return new Promise(resolve => {
-    const req = http.get(url, { timeout: timeoutMs }, res => {
+    const req = http.get(url, { timeout: timeoutMs, headers }, res => {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', c => { body += c; if (body.length > 65536) req.destroy(); });
@@ -156,6 +156,24 @@ function hermesServerKey(home = hermesHome()) {
   return crypto.randomBytes(24).toString('hex');
 }
 
+/** True when the Hermes on this port takes our key. An open port is not
+ * enough: 8642 can be an SSH tunnel to another computer's Hermes, or any other
+ * program, and then the menu said "Hermes is running" while every message to
+ * it was refused. */
+async function isOurHermes(port, key) {
+  const r = await getJson(`http://127.0.0.1:${port}/v1/models`, 1500, { Authorization: `Bearer ${key}` });
+  return !!(r && r.status === 200 && r.json && Array.isArray(r.json.data));
+}
+
+/** Where this office's Hermes is, or can be started: the usual port, or the
+ * next one when something else holds it. */
+async function findHermesPort(key, { first = HERMES_PORT, tries = 10, connect = canConnect, ours = isOurHermes } = {}) {
+  for (let port = first; port < first + tries; port += 1) {
+    if (!(await connect(port)) || await ours(port, key)) return port;
+  }
+  return first;
+}
+
 function resolveOnPath(cmd, pathValue) {
   for (const dir of (pathValue || '').split(path.delimiter)) {
     if (!dir) continue;
@@ -233,7 +251,7 @@ class HermesBrain extends EventEmitter {
     if (this.platform === 'win32') return this.set('unsupported');
     if (await this.connect(this.port)) {
       // Someone else's gateway (the start script, a terminal): use it, do
-      // not manage it.
+      // not manage it. findHermesPort has checked that it takes our key.
       return this.set('running', 'already running');
     }
     const bin = resolveOnPath('hermes', this.env.PATH);
@@ -370,6 +388,8 @@ module.exports = {
   systemPython,
   hermesHome,
   hermesServerKey,
+  isOurHermes,
+  findHermesPort,
   resolveOnPath,
   canConnect,
   HermesBrain,

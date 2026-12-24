@@ -46,7 +46,9 @@ only after it has answered a question.
    - Windows: Hermes is unix-only, so it is not included.
    - Hermes stops: it is restarted up to three times, then reported as
      stopped, with **Restart Hermes** in the tray menu.
-   - A gateway someone already started is used as it is.
+   - A gateway someone already started is used as it is, when it takes this
+     office's key. If something else holds port 8642, Hermes starts on the next
+     free port.
 4. The office's records go in the app's own data folder
    (`~/Library/Application Support/CafresoHQ`, `%APPDATA%\CafresoHQ`,
    `~/.config/CafresoHQ`). Hermes keeps using `~/.hermes`, the same place the

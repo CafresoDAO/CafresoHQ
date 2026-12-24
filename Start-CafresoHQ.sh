@@ -121,7 +121,8 @@ if command -v hermes >/dev/null 2>&1; then
   else
     echo "[start] hermes gateway not responding — starting it…"
     [ -f docker/hermes-bootstrap.py ] && python3 docker/hermes-bootstrap.py || true
-    nohup hermes gateway run >"${HERMES_HOME}/gateway.log" 2>&1 &
+    # Hermes reads its own name for the port, serve.py reads ours.
+    API_SERVER_PORT="$HERMES_API_PORT" nohup hermes gateway run >"${HERMES_HOME}/gateway.log" 2>&1 &
     # Poll for the API server to bind in the background, so serve.py starts immediately
     (
       i=0

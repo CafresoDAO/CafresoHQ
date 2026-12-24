@@ -99,7 +99,6 @@ function officeEnv() {
     // the (read-only) app.
     CAFRESOHQ_HQ_STATE_DIR: path.join(app.getPath('userData'), 'hq-state'),
     HERMES_HOME: launcher.hermesHome(),
-    HERMES_API_PORT: String(launcher.HERMES_PORT),
     API_SERVER_ENABLED: 'true',
     PYTHONDONTWRITEBYTECODE: '1',
     PYTHONUNBUFFERED: '1',
@@ -465,11 +464,15 @@ async function boot() {
   port = pick.port;
 
   const env = officeEnv();
+  // serve.py reads the first name, Hermes itself the second.
+  const hermesPort = await launcher.findHermesPort(env.API_SERVER_KEY);
+  env.HERMES_API_PORT = env.API_SERVER_PORT = String(hermesPort);
   const officeLog = freshLog('office.log');
 
   // The brain starts alongside the office and never holds it up.
   brain = new launcher.HermesBrain({
     env,
+    port: hermesPort,
     pythonExe: python.exe,
     bootstrapPy: path.join(serveDir(), 'docker', 'hermes-bootstrap.py'),
     logFile: freshLog('hermes-gateway.log'),
