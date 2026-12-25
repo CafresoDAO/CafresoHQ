@@ -1027,16 +1027,19 @@ class Bench(object):
     cli_tools() -> tool names a command-line agent may use here
     touch() -> the office is busy (a hosted one is not stopped as idle)
     hands(id) -> how a command-line agent reaches this job's own tools
+    extras(cwd, access, ask) -> [(tool, run(args))] only this folder's jobs get
 
     crew.py fills in two more: `on_finish(summary)`, told about each job that
     ends, and `more_tools(rid, job, drv, model, ask)` -> {name: (schema, function)}.
     """
 
     def __init__(self, store, get_driver, allowed, home, new_approval, drop_approval, cli_tools, touch,
-                 computer=lambda agent, cwd: None, hands=lambda rid: None):
+                 computer=lambda agent, cwd: None, hands=lambda rid: None,
+                 extras=lambda cwd, access, ask: []):
         self.store, self.get_driver, self.allowed, self.home = store, get_driver, allowed, home
         self.new_approval, self.drop_approval = new_approval, drop_approval
-        self.cli_tools, self.touch, self.computer, self.hands = cli_tools, touch, computer, hands
+        self.cli_tools, self.touch, self.computer = cli_tools, touch, computer
+        self.hands, self.extras = hands, extras
         self.machine = lambda agent='': ''      # what a job is told about the computer; the office sets it
         self._lock = threading.Lock()
         self.max_live, self.on_finish, self.more_tools = MAX_LIVE, None, None
@@ -1557,6 +1560,7 @@ class Bench(object):
         box.allowed_commands |= {e['detail'] for e in so_far or [] if e.get('type') == 'approval' and e.get('id') in yes
                                  and e.get('name') == 'run_command' and len(e['detail']) < SHOWN_MAX}
         more = self.more_tools(rid, job, drv, model, ask) if self.more_tools else {}
+        more.update((t['function']['name'], (t, run)) for t, run in self.extras(job['cwd'], job['access'], ask))
         box.extra = {n: fn for n, (_schema, fn) in more.items()}
         box.tools = tools_for(job['access']) + [schema for schema, _fn2 in more.values()]
         return box
