@@ -113,6 +113,32 @@ def _group(pid):
     return out
 
 
+def _left_in(folder):
+    """This account's processes still working inside a room's own folder: started
+    there, or told that its home is there. Only a room's commands ever are."""
+    root, out, me = os.path.realpath(str(folder)) + os.sep, [], os.getpid()
+    try:
+        names = os.listdir('/proc')
+    except OSError:
+        return out
+    for name in names:
+        if not name.isdigit() or int(name) == me:
+            continue
+        try:
+            if os.stat('/proc/' + name).st_uid != os.geteuid():
+                continue
+            inside = (os.path.realpath(os.readlink('/proc/%s/cwd' % name)) + os.sep).startswith(root)
+            if not inside:
+                with open('/proc/%s/environ' % name, 'rb') as f:
+                    inside = any(v.startswith(b'HOME=') and (os.path.realpath(os.fsdecode(v[5:])) + os.sep).startswith(root)
+                                 for v in f.read().split(b'\0'))
+            if inside:
+                out.append(int(name))
+        except (OSError, ValueError):
+            pass
+    return out
+
+
 def _children(pids):
     """Those processes and everything under them (where the system lists them)."""
     tree, out, todo = {}, [], list(pids)
@@ -1180,6 +1206,9 @@ class Rooms(object):
                 elif r['kind'] != 'container' and not _started(int(pid)):
                     for p in _group(int(pid)):      # its first process went with the office; the rest did not
                         _kill(p)
+            if r['kind'] != 'container' and r.get('pids'):
+                for p in _left_in(d):               # whatever its commands started that outlived them
+                    _kill(p)
             r['pids'] = {}
             if r['kind'] == 'container' and _alive(r.get('keeper')):
                 self._open_gate(r)                  # still running: it is this office's room again
