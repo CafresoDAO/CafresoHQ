@@ -79,7 +79,7 @@ class Store(object):
         self.root = str(root)
         self._lock = threading.Lock()
         self._count = {}          # id -> events written so far
-        self._told = {}           # id -> (events counted, summary) of runs that ended
+        self._told = {}           # id -> (events counted, summary)
 
     def _path(self, rid):
         if not _ID_RE.match(rid or ''):
@@ -168,15 +168,16 @@ class Store(object):
         return [n[:-6] for n in names if n.endswith('.jsonl') and _ID_RE.match(n[:-6])]
 
     def summary(self, rid):
-        """An ended run reads the same until something is added to it, so an
-        office with thousands of them does not read every file on every look."""
+        """A run reads the same until something is added to it, so an office with
+        thousands of them does not read every file on every look."""
         with self._lock:
             n, (at, told) = self._count.get(rid), self._told.get(rid, (None, None))
         if told is not None and n == at:
             return dict(told)
         evs = self.events(rid)
         out = summarize(rid, evs)
-        if out['finishedAt'] is not None:
+        # Not counted here (n is None) means another office may still be adding to it.
+        if n is not None or out['finishedAt'] is not None:
             with self._lock:
                 self._told[rid] = (n, dict(out))
         return out
