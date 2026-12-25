@@ -329,6 +329,25 @@ function RoomPage({ id, os, can }) {
   );
 }
 
+/* The one folder every room sees. Coworkers hand each other files there. */
+function SharedFolder({ shared }) {
+  if (!shared) return null;
+  const files = shared.files || [];
+  return (
+    <Card flat className="rooms-shared">
+      <Stack gap={2}>
+        <Row gap={2}><Grow><Label>Shared folder</Label></Grow>
+          <Hint>{shared.count ? `${many(shared.count, 'file')} · ${sizeWords(shared.size)}` : 'Empty'}</Hint></Row>
+        <Hint>Every room can see this folder. Coworkers pass files to each other here. It stays inside the office: keeping a file in your real folders still asks you.</Hint>
+        {files.slice(0, 6).map(f => (
+          <Row key={f.name} gap={2}><Grow><span className="rooms-shared-name">{f.name}</span></Grow><Hint>{sizeWords(f.size)} · {ago(f.at)}</Hint></Row>
+        ))}
+        {shared.count > 6 ? <Hint>and {shared.count - 6} more.</Hint> : null}
+      </Stack>
+    </Card>
+  );
+}
+
 /* ── the app ──────────────────────────────────────────────────────────────── */
 const FILTERS = ['all', 'changed', 'asleep'];
 
@@ -344,7 +363,7 @@ function RoomsApp({ params, os }) {
   if (place && !FILTERS.includes(place)) return <RoomPage id={place} os={os} can={load.data && load.data.can} />;
   return (
     <Page title="Rooms" sub="Every job gets a computer of its own. Nothing leaves a room until you press Keep.">
-      <Loaded load={load}>{load.data ? <RoomList data={load.data} os={os} show={show} setShow={setPicked} /> : null}</Loaded>
+      <Loaded load={load}>{load.data ? <><SharedFolder shared={load.data.shared} /><RoomList data={load.data} os={os} show={show} setShow={setPicked} /></> : null}</Loaded>
     </Page>
   );
 }

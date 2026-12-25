@@ -103,11 +103,14 @@ def suite(kit, kind):
           not any(s in env for s in ('sk-office-secret-1234', 'sk-ant-office-5678', 'tok-office-9999', 'ghp_abcdef', 'OPENAI', 'ANTHROPIC')), env)
     names = {ln.split('=')[0] for ln in env.splitlines() if '=' in ln}
     extra = names - {'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TERM', 'CI', 'PWD',
-                     'OLDPWD', 'SHLVL', '_', 'GIT_TERMINAL_PROMPT', 'CAFRESO_ROOM', 'DEBIAN_FRONTEND', 'PIP_BREAK_SYSTEM_PACKAGES',
+                     'OLDPWD', 'SHLVL', '_', 'GIT_TERMINAL_PROMPT', 'CAFRESO_ROOM', 'CAFRESO_SHARED', 'DEBIAN_FRONTEND', 'PIP_BREAK_SYSTEM_PACKAGES',
                      'PIP_ROOT_USER_ACTION', 'PIP_DISABLE_PIP_VERSION_CHECK', 'http_proxy', 'https_proxy', 'HTTP_PROXY',
                      'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY', 'no_proxy', 'NO_PROXY', 'NODE_USE_ENV_PROXY', 'TMPDIR',
                      'GIT_CONFIG_GLOBAL', 'RUSTUP_HOME'}
     check('the environment is an allow list: nothing came along from the office', not extra, sorted(extra))
+    told = [ln.split('=', 1)[1] for ln in env.splitlines() if ln.startswith('CAFRESO_SHARED=')]
+    check('the one new name the rooms add says only where the shared folder is',
+          set(told) in ({'/shared'}, {str(rooms._of(k).shared())}), told)
     out = sh('env', env={'JOB_NAME': 'pricing', 'MY_API_KEY': 'sk-should-not-pass'})['out']
     check('a caller may add a plain name, but nothing that looks like a key', 'JOB_NAME=pricing' in out and 'sk-should-not-pass' not in out)
     for rel, marker in (('.ssh/id_ed25519', 'PRIVATE-SSH-KEY'), ('.config/google-chrome/Default/Cookies', 'BROWSER-COOKIES'),

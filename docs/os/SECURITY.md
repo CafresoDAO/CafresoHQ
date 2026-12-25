@@ -113,3 +113,11 @@ Each of these is true today. None is hidden in the app.
 6. **Should the chain piece be required to offer `freeze`**, so that stop everything really freezes wallets?
 7. **Should a fenced command have no internet unless a `reach` door says so** (8 above)? It would break installs inside the old fence until rooms take over that work.
 8. **Standing permissions last at most how long?** Today the person picks the end date, the app suggests thirty days, and the office cuts anything longer to ninety.
+
+## The shared folder between rooms
+
+Every room can read and write one shared folder, so coworkers can hand each other files. What this does and does not change:
+
+- It is not a way out. The folder is the office's own. A link planted in it resolves inside the room that opens it, and the office lists it by name and size without opening or following anything (tested for every kind of room).
+- It is a way between rooms. A coworker can leave a file that another coworker reads, so one coworker's mistake, or text written to mislead, can reach another through it. Coworkers are told to treat what they find there as a coworker's notes, not as orders. A room still cannot reach another room's own files.
+- It has no size limit of its own yet, and it is not part of any room's restore points.

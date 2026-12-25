@@ -48,3 +48,6 @@
 }
 .rooms-tabs { flex: none; max-width: 100%; overflow-x: auto; }
 .rooms-tabs > * { min-width: max-content; }
+
+.rooms-shared { margin-bottom: var(--s-4, 16px); }
+.rooms-shared-name { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }

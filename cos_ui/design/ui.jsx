@@ -170,7 +170,7 @@ export const hueOf = (name) => HUES[(seedOf(name) >>> 13) % HUES.length];
 /* A coworker's face: a small pixel character grown from the name, a nod to
    the pixel office. Same name, same face, everywhere. Six squares wide and
    mirrored, on a grid of eight, so it is pixel-sharp at 24, 32, 40, 48 and 64. */
-function faceOf(name) {
+export function faceOf(name) {
   const s = seedOf(name);
   const bit = (i) => (s >>> i) & 1;
   const high = bit(0);                                   /* eyes high in the head, or lower */

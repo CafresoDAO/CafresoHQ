@@ -115,6 +115,11 @@ const rooms = [
   room('room_review', 'Website', 'Kai', 'ready', [], {
     made: now - 31 * MIN, used: now - 6 * MIN, size: 205 << 20, left_out: 2, _left: ['.env', '.env.production'], _programs: 1, _reached: ['registry.npmjs.org'] }),
 ];
+const shared = { count: 3, size: 412000, files: [
+  { name: 'pricing-copy.md', size: 6200, at: now - 12 * MIN },
+  { name: 'pulse/price-feed-notes.md', size: 3800, at: now - 41 * MIN },
+  { name: 'logo-options.png', size: 402000, at: now - 3 * 60 * MIN },
+] };
 const gone = [
   { id: 'room_gone1', name: 'Website', coworker: 'Mara', job: 'job_footer', state: 'thrown_away', kind: 'container', project: '/home/you/Projects/Website', made: now - 3 * 24 * 60 * MIN, at: now - 28 * 60 * MIN, kept: true, why: '' },
   { id: 'room_gone2', name: 'ckBAT Pulse', coworker: 'Kai', job: 'job_try', state: 'thrown_away', kind: 'container', project: '/home/you/Projects/ckBAT Pulse', made: now - 2 * 24 * 60 * MIN, at: now - 47 * 60 * MIN, kept: false, why: '' },
@@ -135,7 +140,7 @@ const said = (kind, r, words, data) => demoEmit({ kind, text: words, coworker: r
 
 export default {
   routes: {
-    'GET /cos/rooms': () => ({ rooms: rooms.map(shown), can: { ...can, have: rooms.length }, gone }),
+    'GET /cos/rooms': () => ({ rooms: rooms.map(shown), can: { ...can, have: rooms.length }, gone, shared }),
     'GET /cos/rooms/<id>': ({ params }) => {
       const r = need(params.id);
       if (!r) return missing;

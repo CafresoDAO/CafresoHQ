@@ -4,6 +4,7 @@
 import { useRef, useState } from 'react';
 import { registerApp, dockApps, appById } from '../kernel/apps.js';
 import { useLoad } from '../kernel/os.jsx';
+import { Floor } from './floor.jsx';
 import { Card, Button, Stack, Row, Grow, Label, Hint, Avatar, StatePill, Pill, Banner, ago } from '../design/ui.jsx';
 import { NeedsYou, GiveOptions, AlertOffer, sayState } from '../shell/shell.jsx';
 import { stored, store } from '../shell/store.js';
@@ -31,6 +32,7 @@ function Home({ os }) {
   const [how, setHow] = useState(() => stored('home.how', true));
   const box = useRef(null);
   const brains = useLoad(os.has('brains') ? '/cos/brains' : '', { on: 'brain.' });
+  const roomsLoad = useLoad(os.has('rooms') ? '/cos/rooms' : '', { on: 'room.', every: 30000 });
 
   const people = os.people || [];
   const jobs = (os.work && os.work.jobs) || [];
@@ -94,6 +96,8 @@ function Home({ os }) {
             {fresh ? null : <button type="button" className="home-how-x" aria-label="Hide how it works" onClick={hide}><CloseIcon /></button>}
           </section>
         ) : null}
+
+        <Floor people={people} shared={roomsLoad.data && roomsLoad.data.shared} os={os} />
 
         <div className="home-cols">
           <Stack gap={5} className="home-main">

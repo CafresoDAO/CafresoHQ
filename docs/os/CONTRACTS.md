@@ -178,3 +178,7 @@ Plain words, full sentences, no jargon. Say **coworker**, never agent, bot or as
 2. `npm run build` passes, and you looked at your app at `/cos.html?demo#<app>` on a wide screen, a phone-sized one, and in dark (Playwright is installed: `require('playwright')`, `chromium.launch()`).
 3. You tried the real thing as far as this machine allows, and you say exactly what you tried and what you could not.
 4. You committed on your branch. Do not push, do not open pull requests, do not merge.
+
+## The shared folder
+
+One folder is shared by every room: `rooms.shared_files(kernel)` lists it (names, sizes and times only), and `GET /cos/rooms` carries the same under `shared`. Inside a room its path is in `$CAFRESO_SHARED` (`/shared` in a room with a computer of its own). It lives beside the rooms in the office's own folder, so putting a file there is not a door: nothing has left the office. Keeping a file in the person's real folders is still the `keep` door. Rewinding or throwing away a room does not touch it.

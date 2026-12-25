@@ -597,6 +597,19 @@ class Rooms(object):
                     for n in [base] + [os.path.join(base, x) for x in names]:
                         os.lchown(n, r['uid'], r['uid'])
 
+    def shared(self):
+        """The one folder every room sees: coworkers pass files to each other there.
+        It is the office's own, so nothing in it has left the office."""
+        d = self.dir / '.shared'             # beside the rooms, so a room's own account can reach it
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            os.chmod(str(d), 0o770)
+            if hasattr(os, 'geteuid') and os.geteuid() == 0 and os.stat(str(d)).st_uid != ROOM_UID:
+                os.chown(str(d), ROOM_UID, ROOM_UID)    # a room's root, seen from outside
+        except OSError:
+            pass
+        return d
+
     def _spec(self, r):
         d = self.at(r['id'])
         project = str(d / 'project')
@@ -612,8 +625,9 @@ class Rooms(object):
         return {'dir': str(d), 'uid': r.get('uid', 0), 'gid': r.get('uid', 0), 'hostname': 'room',
                 'mounts': self._mounts(r), 'layers': sorted(int(n) for n in os.listdir(str(d / 'sys/layers')) if n.isdigit()),
                 'dirs': ['proc', 'dev', 'sys', 'tmp', 'var/tmp', 'run/cafreso', 'tmp/.X11-unix', 'root', 'home/coworker',
-                         'etc', project] + [m['at'] for m in self._mounts(r) if m['at']],
-                'links': links, 'binds': [['project', project], ['ctl', '/run/cafreso'], ['ctl/x11', '/tmp/.X11-unix']],
+                         'etc', project, 'shared'] + [m['at'] for m in self._mounts(r) if m['at']],
+                'links': links, 'binds': [['project', project], ['ctl', '/run/cafreso'], ['ctl/x11', '/tmp/.X11-unix'],
+                                          ['../' + self.shared().name, '/shared']],
                 'hide': hide, 'cgroups': self.limits.make(r['id'], self.memory_mb, self.procs)}
 
     def awake(self, r):
@@ -739,6 +753,7 @@ class Rooms(object):
     def env_for(self, r, root, extra=None):
         env = {k: os.environ[k] for k in _ALLOW_ENV if os.environ.get(k)}
         env.update(CI='1', TERM='dumb', GIT_TERMINAL_PROMPT='0', CAFRESO_ROOM=r['name'])
+        env['CAFRESO_SHARED'] = '/shared' if r['kind'] == 'container' else str(self.shared())
         if r['kind'] == 'container':
             path = _ROOM_PATH
             if not r.get('base'):
@@ -863,7 +878,8 @@ class Rooms(object):
         try:
             note, rc, text, size = wb._run_caged(kind, command, str(d / 'project'), timeout, stop or threading.Event(),
                                                  self.env_for(r, False, extra), d / 'home',
-                                                 _Record(live['pids'], lambda: self._note_running(r)))
+                                                 _Record(live['pids'], lambda: self._note_running(r)),
+                                                 **({'also': [str(self.shared())]} if kind == 'linux' else {}))
         except wb.Refused as e:
             return {'code': 126, 'out': str(e)}
         text = _ANSI.sub('', text or '')
@@ -1265,6 +1281,26 @@ def _of(kernel):
     return rooms
 
 
+def shared_files(kernel, most=50):
+    """What is in the folder every room shares. → {'count', 'size', 'files': [{name, size, at}]}
+    Looked at, never opened or followed: what is in there was put by coworkers."""
+    top, found, size = str(_of(kernel).shared()), [], 0
+    for base, dirs, names in os.walk(top):
+        dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(base, d))]
+        for n in names:
+            try:
+                st = os.lstat(os.path.join(base, n))
+            except OSError:
+                continue
+            size += st.st_size
+            found.append({'name': os.path.relpath(os.path.join(base, n), top).replace(os.sep, '/'),
+                          'size': st.st_size, 'at': int(st.st_mtime * 1000)})
+        if len(found) > 5000:
+            break
+    found.sort(key=lambda f: -f['at'])
+    return {'count': len(found), 'size': size, 'files': found[:most]}
+
+
 def make(kernel, project, job='', coworker='', name='', own=False):
     """A new room with a copy of the project inside. → room dict"""
     return _of(kernel).make(project, job=job, coworker=coworker, name=name, own=own)
@@ -1402,7 +1438,7 @@ def mount(kernel):
                 rooms.summary(r)
         can = dict(rooms.can())
         can['have'] = len(rooms.rooms)
-        return {'rooms': all(kernel), 'can': can, 'gone': rooms.gone[:10]}
+        return {'rooms': all(kernel), 'can': can, 'gone': rooms.gone[:10], 'shared': shared_files(kernel)}
 
     def detail(req):
         r = one(req)
