@@ -18,6 +18,8 @@ then walks three pages with Playwright:
     · the dock and the top bar show who is working
     · typing a job in the command bar shows the coworker and "in its own room"
       before anything is sent, and Enter sends what was chosen
+    · Home says to connect an AI while none can take a job, and offers a
+      first job as soon as one can
   the clickable preview at /cos.html?demo
     · a door card answered Yes disappears, everywhere at once
     · notifications are offered only after the first card, and asked of the
@@ -81,6 +83,25 @@ const recorder = (permission, hidden) => `
   if (${hidden}) Object.defineProperty(document, 'hidden', { get: () => true });`;
 (async () => {
   const b = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
+
+  /* ---- Home, by what the office says about its AIs ---- */
+  {
+    out.ais = {};
+    const ai = (state, why) => ({ id: 'x', label: 'Some AI', name: 'Some AI', found: true, use: true, state, why: why || '', cost: {} });
+    for (const [name, brains] of Object.entries({ none: [], signedOut: [ai('setup', 'You are not signed in to Some AI.')], chatOnly: [ai('limited')],
+      ready: [ai('setup', 'Not signed in.'), ai('ready')], looking: [ai('checking')], resting: [ai('down')] })) {
+      const p = await b.newPage();
+      p.setDefaultTimeout(15000);
+      await p.route('**/cos/brains', x => x.fulfill({ json: { brains } }));
+      const heard = p.waitForResponse('**/cos/brains');
+      await p.goto(base + '/os');
+      await p.waitForSelector('.home-first');
+      await heard;
+      await p.waitForTimeout(400);
+      out.ais[name] = await p.locator('.home-first').innerText();
+      await p.close();
+    }
+  }
 
   /* ---- the real office ---- */
   {
@@ -458,6 +479,12 @@ def main():
     print(' the real office')
     check('it opens with nothing in the console', r.get('errors') == [], r.get('errors'))
     check('it is called CafresoHQ and is not marked as a preview', r.get('title') == 'CafresoHQ' and r.get('preview') == 0, (r.get('title'), r.get('preview')))
+    ais = got.get('ais', {})
+    for name in ('none', 'signedOut', 'chatOnly'):
+        check('Home says to connect an AI first: ' + name, 'Connect an AI' in ais.get(name, ''), ais.get(name))
+    check('and says what is missing', 'You are not signed in to Some AI.' in ais.get('signedOut', ''), ais.get('signedOut'))
+    for name in ('ready', 'looking', 'resting'):
+        check('Home offers a first job: ' + name, 'Try a small job' in ais.get(name, ''), ais.get(name))
     check('a new office gets one first step', r.get('firstStep') == 1, r.get('firstStep'))
     how = ' '.join(r.get('how') or [])
     check('rooms and doors are explained in three short steps', len(r.get('how') or []) == 3 and 'room' in how and 'door' in how and 'your yes' in how, r.get('how'))

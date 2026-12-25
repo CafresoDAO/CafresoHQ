@@ -40,7 +40,11 @@ function Home({ os }) {
   /* New means no coworker has done anything yet. The office writes a few lines of its own as it starts
      (its safety check, for one), and those do not make it any less new. */
   const fresh = !os.events.some(e => e.coworker || e.job) && !os.doors.length && !people.length && !jobs.length;
-  const noAI = !!brains.data && Array.isArray(brains.data.brains) && brains.data.brains.length === 0;
+  /* An AI that is here but not signed in, or one that can only chat, cannot do a job, so the step is still to connect one.
+     One that is being looked at or stopped answering for now is left alone: it may well be back in a moment. */
+  const ais = brains.data && Array.isArray(brains.data.brains) ? brains.data.brains : null;
+  const noAI = !!ais && !brains.data.looking && !ais.some(b => b.use !== false && (b.state === 'checking' || (b.found !== false && b.state !== 'setup' && b.state !== 'limited')));
+  const nearly = noAI ? ais.find(b => b.found && b.use !== false && b.state === 'setup' && b.why) : null;
   const can = os.has('runtime');
   const cards = dockApps().filter(a => a.summary);
   const needs = os.doors.length + jobs.filter(j => j.state === 'asks' && !os.doors.some(d => d.job === j.id)).length;
@@ -76,11 +80,11 @@ function Home({ os }) {
           {given ? <Banner tone="good" action={appById('work') ? <Button small onClick={() => os.open('work', given.job)}>See it</Button> : null}>{given.who} has it. You will be asked before anything leaves the room.</Banner> : null}
         </form>
 
-        {fresh ? (
+        {fresh || noAI ? (
           <div className="home-first">
-            <Label>A first step</Label>
+            <Label>{fresh ? 'A first step' : 'Before the next job'}</Label>
             {noAI
-              ? <Row gap={3} wrap><Grow>Coworkers think with an AI. Connect one of yours first: one on this computer, or one you already pay for.</Grow><Button onClick={() => os.open('brains')}>Connect an AI</Button></Row>
+              ? <Row gap={3} wrap><Grow>{nearly ? 'Coworkers think with an AI, and none is ready yet. ' + nearly.why : 'Coworkers think with an AI. Connect one of yours first: one on this computer, or one you already pay for.'}</Grow><Button onClick={() => os.open('brains')}>Connect an AI</Button></Row>
               : <><p>Try a small job and watch what happens. Pick one, change the words, press Enter.</p>
                 <Row gap={2} wrap>{TRY.map(t => <button key={t} type="button" className="home-try" onClick={() => { setText(t); if (box.current) box.current.focus(); }}>{t}</button>)}</Row></>}
           </div>
