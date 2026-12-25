@@ -6715,6 +6715,9 @@ ${d.text}` : d.text,
                  via ref: this effect mounts once and agents would be stale. */
               const owner = agentsRef.current.find(
                 a => a.name.toLowerCase() === String(p.agent || '').trim().toLowerCase());
+              /* Obsidian.Computer asking to borrow the office's AI (desk.py):
+                 not a tool call, and it gets no files or shell. */
+              const desk = p.agent === 'Obsidian.Computer';
               return {
                 id: HQ.uid('apx'),
                 externalId: p.id,
@@ -6726,8 +6729,8 @@ ${d.text}` : d.text,
                    copies into the audit trail, so it outlives the row. */
                 title: approvalTitle(p.tool, p.summary, p.input),
                 by: p.agent || 'claude-code',
-                kind: p.tool === 'This computer' ? 'this computer' : 'claude-code · tool use',
-                elevated: true,           // red border + "agent waiting" treatment
+                kind: desk ? 'connect a desktop' : p.tool === 'This computer' ? 'this computer' : 'claude-code · tool use',
+                elevated: !desk,          // red border + "agent waiting" treatment
                 external: true,
                 cwd: p.cwd,
                 job: /^run_/.test(p.sessionId || '') ? p.sessionId : undefined,
