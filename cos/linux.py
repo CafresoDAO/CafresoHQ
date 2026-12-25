@@ -967,7 +967,7 @@ class Linux(object):
 
 # A command's own surroundings; rooms.py adds what every kind of room gets.
 ENV = {'PATH': '/root/.local/bin:/root/.cargo/bin:/opt/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-       'HOME': '/root', 'USER': 'root', 'LOGNAME': 'root', 'SHELL': '/bin/bash', 'LANG': 'C.UTF-8',
+       'HOME': '/root', 'USER': 'root', 'LOGNAME': 'root', 'SHELL': '/bin/bash', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8', 'LC_CTYPE': 'C.UTF-8',
        'DEBIAN_FRONTEND': 'noninteractive', 'PIP_BREAK_SYSTEM_PACKAGES': '1', 'PIP_ROOT_USER_ACTION': 'ignore',
        'PIP_DISABLE_PIP_VERSION_CHECK': '1'}
 # Paths that differ in any container that has run at all.

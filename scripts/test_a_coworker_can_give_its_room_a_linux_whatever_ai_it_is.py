@@ -74,6 +74,7 @@ def run(self, room, command, env, timeout, stop=None, frozen=None):
 
 linux.Linux.run = run
 
+os.environ['LC_ALL'] = 'en_US.UTF-8'        # as on a Mac; a room has only its own
 kit = kit_mod.Kit(TOP)
 k = kit.kernel('')
 k.office.scheme = lambda: 'http'
@@ -150,6 +151,7 @@ got = rpc('tools/call', {'name': 'room_command', 'arguments': {'command': 'make 
 check('its commands run in it, within limits', 'ran make test' in got['content'][0]['text'] and ran[-1][:2] == (rid, 'make test') and ran[-1][3] == 1800, got)
 check('as root there, with nothing of the office', ran[-1][2]['HOME'] == '/root' and ran[-1][2]['CAFRESO_SHARED'] == '/shared'
       and not any('proxy' in e.lower() or 'KEY' in e for e in ran[-1][2]), ran[-1][2])
+check('in the language it has, not this computer\'s', ran[-1][2]['LC_ALL'] == 'C.UTF-8', ran[-1][2])
 check('there is nothing left to ask for', [t['name'] for t in rpc('tools/list')['tools']] == ['room_command'])
 working[0] = None
 got = rpc('tools/call', {'name': 'room_command', 'arguments': {'command': 'late'}})
