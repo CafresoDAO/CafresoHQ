@@ -134,6 +134,13 @@ const out = {};
   p.on('pageerror', e => errors.push(e.message));
   await p.goto(base + '/hq.html');
   await p.waitForSelector('.hm-box');
+  const step = '.fr-step:has-text("Hermes is on this computer")';
+  await p.waitForSelector(step);
+  out.step = await p.innerText(step);
+  if (shots) await p.screenshot({ path: shots + '/0-home.png' });
+  await p.click(step + ' button');
+  await p.waitForSelector('.hermes-import li');
+  await p.click('.modal:has(.hermes-import) button:has-text("Cancel")');
   await p.evaluate(() => window.dispatchEvent(new CustomEvent('cafresohq:openSettings', { detail: { tab: 'agents' } })));
   await p.waitForSelector('.hermes-offer');
   out.offer = await p.innerText('.hermes-offer');
@@ -149,6 +156,7 @@ const out = {};
   await p.click('.modal:has(.hermes-import) button:has-text("Done")');
   await p.waitForTimeout(1200);
   out.offerGone = await p.locator('.hermes-offer').count() === 0;
+  out.stepGone = await p.locator(step).count() === 0 && await p.locator('.fr').count() === 1;
   await p.evaluate(() => window.dispatchEvent(new CustomEvent('cafresohq:openHermesImport')));
   await p.waitForSelector('.hermes-import li');
   out.again = await p.innerText('.hermes-import ul');
@@ -210,6 +218,8 @@ def office(tmp, shots):
         check('the window says what comes and what stays', all(w in got['window'] for w in (
             'personality', '5 memories', '1 skill', 'keys, sign-ins, chats', 'github, linear', 'Ollama')), got['window'])
         check('both are on the team', 'Hermes, Night Owl' in got['done'], got['done'])
+        check('Home offers it while the person is getting started', 'its 2 coworkers' in got['step'], got['step'])
+        check('that step goes away too', got['stepGone'])
         check('the offer goes away once they are here', got['offerGone'])
         check('they cannot be brought in twice', got['again'].count('Already on your team') == 2 and got['cannotTwice'], got['again'])
         check('it fits a phone', got['fits'])

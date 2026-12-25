@@ -7464,7 +7464,7 @@ ${d.text}` : d.text,
   const renderViewBody = (view) => {
     switch (view) {
       case 'home':
-        return <HomeView projects={projects} />;
+        return <HomeView projects={projects} agents={agents} />;
       case 'chat':
         // Mobile primary view — chat panel fills the whole view area.
         return (

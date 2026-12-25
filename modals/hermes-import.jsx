@@ -5,15 +5,17 @@
    it found, and hires and files the notes through the office's usual doors: a
    coworker is an ordinary hire, its memory is its ordinary notes folder.
 
-   Two pieces:
+   Three pieces:
      HermesOffer    one line with a button; draws nothing unless there is
                     something to bring. It opens the window with an event, so it
                     can be put on any screen without wiring.
+     HermesStep     the same offer as a step of Getting started on Home.
      HermesImport   the window itself, mounted once in app.jsx. */
 import { CafresoHQClient } from '../claude-client.jsx';
 import { HQ } from '../hq-runtime.jsx';
 import { memoryRoot, startingBrain } from '../app/cast.jsx';
 import { aiName } from '../ui/connect.jsx';
+import { Step } from '../ui/first-run.jsx';
 import { Modal } from './base.jsx';
 import { candidateReady, realModel } from './hire.jsx';
 
@@ -148,20 +150,38 @@ export function staysNote(rows) {
 
 const stillToCome = (rows, agents) => rows.filter(r => !isHere(r, agents));
 
-export function HermesOffer({ agents = [], className = '' }) {
+function useStillToCome(agents) {
   const [rows, setRows] = useState([]);
   useEffect(() => {
     let live = true;
     look().then(d => { if (live) setRows(d.agents || []); });
     return () => { live = false; };
   }, []);
-  const fresh = stillToCome(rows, agents);
+  return stillToCome(rows, agents);
+}
+
+const whoCouldCome = (fresh) => `Bring ${fresh.length === 1 ? fresh[0].name : `its ${fresh.length} coworkers`} here, with what they know.`;
+
+export function HermesOffer({ agents = [], className = '' }) {
+  const fresh = useStillToCome(agents);
   if (!fresh.length) return null;
   return (
     <div className={('hermes-offer ' + className).trim()}>
-      <span>Hermes is on this computer. Bring {fresh.length === 1 ? fresh[0].name : `its ${fresh.length} coworkers`} here, with what they know.</span>
+      <span>Hermes is on this computer. {whoCouldCome(fresh)}</span>
       <button type="button" className="px-btn secondary" onClick={openHermesImport}>Import from Hermes</button>
     </div>
+  );
+}
+
+/* The same offer as a step of Getting started on Home. */
+export function HermesStep({ agents = [] }) {
+  const fresh = useStillToCome(agents);
+  if (!fresh.length) return null;
+  return (
+    <Step title="Hermes is on this computer">
+      <p className="hm-dim">{whoCouldCome(fresh)} You can also do this later in Settings.</p>
+      <button type="button" className="hm-btn" onClick={openHermesImport}>Import from Hermes</button>
+    </Step>
   );
 }
 
