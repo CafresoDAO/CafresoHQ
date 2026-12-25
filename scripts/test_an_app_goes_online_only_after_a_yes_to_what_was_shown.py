@@ -176,8 +176,11 @@ def with_a_stand_in(tmp):
         'import sys\nsys.path.insert(0, %r)\nimport icp_apps\nicp_apps.PARTS = {n: ("http://127.0.0.1:9/", h) for n, h in %r.items()}\n'
         % (str(ROOT), fixed))
     model = Model()
+    claude = tmp / 'claude'
+    claude.write_text('#!%s\n%s' % (sys.executable, CLAUDE))
+    claude.chmod(0o755)
     hq = Office(tmp, str(box) + os.pathsep + os.environ['PATH'], PYTHONPATH=str(site), CAFRESOHQ_DESK_ORIGINS='http://127.0.0.1:4183',
-                CUSTOM_AI_BASE_URL='http://127.0.0.1:%d/v1' % model.port)
+                CUSTOM_AI_BASE_URL='http://127.0.0.1:%d/v1' % model.port, CAFRESOHQ_CLAUDE_BIN=str(claude))
     try:
         print('Taking an app in')
         code, app = hq.post('/icp/apps', {'name': 'Tip Jar', 'files': {
@@ -257,7 +260,7 @@ def with_a_stand_in(tmp):
         say()
         hq.close()
         hq = Office(tmp, str(box) + os.pathsep + os.environ['PATH'], PYTHONPATH=str(site), CAFRESOHQ_DESK_ORIGINS='http://127.0.0.1:4183',
-                    CUSTOM_AI_BASE_URL='http://127.0.0.1:%d/v1' % model.port)
+                    CUSTOM_AI_BASE_URL='http://127.0.0.1:%d/v1' % model.port, CAFRESOHQ_CLAUDE_BIN=str(claude))
         hq.post('/icp/apps/%s/deploy' % app2['id'])
         a = hq.pending()
         hq.answer(a, 'allow')
@@ -351,6 +354,29 @@ def with_a_stand_in(tmp):
             d = hq.settled(app3['id'])
             check('it is online with what the job wrote', d['state'] == 'live' and ran()[-1]['page'] == '<h1>by an AI</h1>', d)
             check('and the AI was told the link', any(d['url'] in json.dumps(m) for m in model.asked), model.asked[-1:])
+
+            # Claude Code on "Ask me first" has the office's tools, this one among them.
+            for decision, shown in (('deny', '<h1>by an AI</h1>'), ('allow', '<h1>by Claude Code</h1>')):
+                was = len(ran())
+                code, d = hq.post('/icp/apps/%s/build' % app3['id'], {'prompt': 'a change', 'driver': 'claude-code', 'access': 'ask'})
+                check('Claude Code starts on it, asking first', code in (201, 202), d)
+                a = hq.pending('write_file', 20 if decision == 'deny' else 3)
+                if a:                       # the second time the page already says so
+                    hq.answer(a, 'allow')
+                a = hq.pending('put_online')
+                check('it asks to put it online, with the facts', a and 'replacing what is there now' in json.dumps(a['input'])
+                      and 'Anyone with the link' in json.dumps(a['input']), a)
+                if not a:
+                    break
+                hq.answer(a, decision)
+                rid = hq.get('/icp/apps/' + app3['id'])[1]['jobId']
+                for _ in range(200):
+                    if hq.get('/runs/' + rid)[1]['run']['status'] != 'running':
+                        break
+                    time.sleep(0.1)
+                gone = [r for r in ran()[was:] if r.get('page')]
+                check('a no keeps it offline' if decision == 'deny' else 'a yes puts it online',
+                      ran()[-1]['page'] == shown if decision == 'allow' else not any('Claude' in r['page'] for r in gone), ran()[was:])
             check('an ordinary job is not offered the tool', _no_tool(hq, model))
     finally:
         hq.close()
@@ -366,6 +392,22 @@ def _no_tool(hq, model):
             return 'put_online' not in json.dumps(model.asked[-1])
         time.sleep(0.1)
     return False
+
+
+# Plays Claude Code: uses the tools it was started with, one after the other.
+CLAUDE = r'''
+import json, os, subprocess, sys
+args = sys.argv[1:]
+if '--version' in args: print('9.9.9'); sys.exit()
+if args[:1] == ['auth']: print('{"loggedIn": true}'); sys.exit()
+(name, s), = json.load(open(args[args.index('--mcp-config') + 1]))['mcpServers'].items()
+p = subprocess.Popen([s['command'], *s['args']], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env={**os.environ, **s['env']})
+for i, (tool, a) in enumerate([('write_file', {'path': 'web/index.html', 'content': '<h1>by Claude Code</h1>'}), ('put_online', {})]):
+    p.stdin.write(json.dumps({'jsonrpc': '2.0', 'id': i, 'method': 'tools/call', 'params': {'name': tool, 'arguments': a}}) + '\n')
+    p.stdin.flush()
+    said = json.loads(p.stdout.readline())['result']['content'][0]['text']
+print(json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': said}]}}))
+'''
 
 
 class Model:

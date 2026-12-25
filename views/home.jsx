@@ -61,14 +61,13 @@ export function aiState(d) {
 }
 export const aiLabel = (id) => (AI[id] || {}).name || id || 'AI';
 export const shortModel = (m) => String(m || '').split('/').pop();
-const asksFirst = (id) => !(AI[id] || {}).rules;
 
 const ACCESS = [
   ['ask', 'Ask me first', 'You approve every file change and command.'],
   ['auto', 'Edit files', 'It changes files freely. You approve new commands.'],
   ['look', 'Look only', 'It reads and answers. Nothing changes.'],
 ];
-const canUse = (driver, access) => (access === 'ask' ? asksFirst(driver) : access === 'look' ? driver !== 'gemini' : true);
+const canUse = (driver, access) => access !== 'look' || driver !== 'gemini';
 
 const IDEAS = [
   ['Research a question', 'Research this on the web. Read the best sources, compare them, and write what you find in report.md, with a link for every claim. The question: ', 'auto'],
@@ -335,7 +334,7 @@ function Composer({ hasCrew, ais, looked, choice, setChoice, refresh, onSignIn, 
         {/* An office too old for /crew would start a "later" job at once. */}
         {!continuing && hasCrew && (
           <Menu wide label="When" value={sayWhen(when) + (when.until ? `, until ${when.until}` : '')} title="Start now, later, or again and again">
-            {() => <WhenForm {...{ when, setWhen, access: real, ownRules: !!(AI[choice.driver] || {}).rules }} />}
+            {() => <WhenForm {...{ when, setWhen, access: real, ownRules: real !== 'ask' && !!(AI[choice.driver] || {}).rules }} />}
           </Menu>
         )}
         <button type="button" className="hm-btn primary hm-go" disabled={!text.trim() || busy} onClick={send}>{busy ? 'Starting…' : going ? 'Line up' : continuing ? 'Send' : when.kind === 'now' ? 'Start' : 'Schedule'}</button>

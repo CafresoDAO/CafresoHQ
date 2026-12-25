@@ -707,7 +707,7 @@ class Crew(object):
 
         def one(n, question):
             while not self._helping.acquire(timeout=0.5):
-                if job['stop'].is_set():
+                if job['halt'].is_set():
                     return
             try:
                 code, body = self.bench.start(
@@ -718,9 +718,9 @@ class Crew(object):
                     return
                 until = time.time() + HELPER_S
                 while self.bench.owns(body['id']):
-                    if job['stop'].wait(0.2) or time.time() > until:
+                    if job['halt'].wait(0.2) or time.time() > until:
                         self.bench.cancel(body['id'])
-                        if job['stop'].is_set():
+                        if job['halt'].is_set():
                             return
                         out[n] = 'No answer: it took too long.'
                         return
@@ -740,7 +740,7 @@ class Crew(object):
             t.start()
         for t in crew:
             t.join()
-        if job['stop'].is_set():
+        if job['halt'].is_set():
             raise Refused('stopped')
         return '\n\n'.join('ANSWER %d (%s)\n%s' % (n + 1, asked[n][:120], a) for n, a in enumerate(out))
 

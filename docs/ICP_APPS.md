@@ -36,7 +36,8 @@ cannot be used from the office, because nobody is at that prompt.
 `state` is `draft`, `building`, `checking`, `waiting`, `deploying`, `live` or `failed`.
 
 A job in an app's folder also gets a `put_online` tool, in every access but Look only. It asks the same
-question. Claude Code, Codex and Gemini run their own loop and do not have it: press Put online instead.
+question. Claude Code, Codex and Gemini have it on Ask me first only. On Edit files they run their own loop
+without it: press Put online instead.
 
 ## What a yes covers
 

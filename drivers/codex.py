@@ -15,7 +15,7 @@ import subprocess
 import sys
 import threading
 
-from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error, explain_failure,
+from .base import (HANDS, HANDS_WAIT_MS, Driver, DriverError, TaskHandle, ev_done, ev_error, explain_failure,
                    ev_status, ev_token, ev_tool_call, ev_tool_result,
                    probe_cli)
 
@@ -116,6 +116,47 @@ def computer_args(computer):
                        'tool_timeout_sec = 2400',       # a person may take half an hour to answer
                        'default_tools_approval_mode = "approve"'])
     return [*NO_HANDS, '-c', 'mcp_servers.cafreso-computer = {%s}' % table]
+
+
+# What else a Codex can act through besides its shell: the person's connected
+# apps and plugins, a browser, their screen, their hooks, agents of its own.
+_MORE_HANDS = ('apps', 'plugins', 'browser_use', 'computer_use', 'in_app_browser', 'image_generation',
+               'hooks', 'multi_agent', 'code_mode', 'js_repl')
+
+
+def hands_args(bin_, hands):
+    """For a job where a person approves every change and command: the office's
+    tools for that job, and nothing else. The person's config.toml is left out,
+    because the tool servers in it would act without asking."""
+    version = _version(bin_)
+    if version and version < MIN_VERSION:
+        raise DriverError(TOO_OLD, status=503)
+
+    def q(text):        # see _profile
+        return f"'{text}'" if sys.platform == 'win32' and "'" not in text else json.dumps(text)
+    table = ', '.join([f'command = {q(hands["command"])}',
+                       'args = [%s]' % ', '.join(map(q, hands['args'])),
+                       'env = {%s}' % ', '.join(f'{k} = {q(v)}' for k, v in hands['env'].items()),
+                       'env_vars = [%s]' % q('CAFRESOHQ_API_KEY'),      # named, not written out
+                       'required = true', 'startup_timeout_sec = 30',
+                       'tool_timeout_sec = %d' % (HANDS_WAIT_MS // 1000),
+                       'default_tools_approval_mode = %s' % q('approve')])
+    off = [x for f in _MORE_HANDS for x in ('-c', f'features.{f}=false')]
+    return ['--ignore-user-config', '--ignore-rules', *_sign_in_place(q), *NO_HANDS, *off,
+            '-c', 'mcp_servers.%s = {%s}' % (HANDS, table)]
+
+
+def _sign_in_place(q):
+    """Where the person's Codex keeps its sign-in, when they changed that: the
+    one line of their config.toml a job cannot start without. The setting only,
+    never the sign-in itself."""
+    home = os.environ.get('CODEX_HOME', '').strip() or pathlib.Path.home() / '.codex'
+    try:
+        text = (pathlib.Path(home) / 'config.toml').read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return []
+    m = re.search(r'^\s*cli_auth_credentials_store\s*=\s*["\'](\w+)["\']', text, re.M)
+    return ['-c', 'cli_auth_credentials_store=%s' % q(m.group(1))] if m else []
 
 
 def _windows_left_open(*folders):
@@ -352,7 +393,8 @@ class CodexDriver(Driver):
         computer = task.get('computer')
         # addDirs are passed verbatim — the host sends the extra dirs beyond
         # the cwd's own root (matching the old /codex/stream behavior).
-        held = (computer_args(computer) if computer else
+        hands = task.get('hands')
+        held = (hands_args(bin_, hands) if hands else computer_args(computer) if computer else
                 sandbox_args(bin_, cwd, task.get('addDirs') or [], bool(task.get('readOnly'))))
         if held == NO_HANDS:
             system = (system + '\n\n' + NO_HANDS_NOTE).strip()

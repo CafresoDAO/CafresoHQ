@@ -1328,6 +1328,7 @@ _bench = _workbench.Bench(_runs.store, _drivers.get, _within_allowed_dirs, _work
                           lambda payload: _new_approval(payload), _work_drop_approval,
                           lambda: list(_cafresohq_allowed_tools), _runs_busy,
                           lambda agent, cwd: _computer_for_cli(agent, cwd),
+                          lambda rid: _mcp_line({'CAFRESOHQ_JOB': rid}),
                           lambda cwd, access, ask: _icp_apps.tools(cwd, access, ask))
 _bench.machine = lambda agent='': '' if not _os_tools_live() else \
     _os_tools.about(agent) if agent else _os_tools.for_jobs()
@@ -1473,12 +1474,13 @@ _OFFICE_SCHEME = 'http'     # main() makes this https when it serves TLS
 def _computer_for_cli(agent, cwd):
     """How a brain with MCP reaches the computer tools; None when they are off.
     No key in here: this ends up on a command line. os_mcp.py inherits it."""
-    if not _os_tools_live():
-        return None
+    return _mcp_line({'CAFRESOHQ_AGENT': agent, 'CAFRESOHQ_CWD': cwd or ''}) if _os_tools_live() else None
+
+
+def _mcp_line(env):
     return {'command': sys.executable,
             'args': [os.path.join(os.path.dirname(os.path.abspath(__file__)), 'os_mcp.py')],
-            'env': {'CAFRESOHQ_HQ_URL': f'{_OFFICE_SCHEME}://127.0.0.1:{PORT}',
-                    'CAFRESOHQ_AGENT': agent, 'CAFRESOHQ_CWD': cwd or ''}}
+            'env': {'CAFRESOHQ_HQ_URL': f'{_OFFICE_SCHEME}://127.0.0.1:{PORT}', **env}}
 
 
 def _computer_guard(agent, computer):
@@ -3016,6 +3018,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                      a command here
           POST /runs/sandbox         { on } -> the same. Windows asks the person
                                      for an administrator's yes, and this waits.
+
+        A command-line AI on an "ask me first" job works through these, by way
+        of os_mcp.py. They answer only while that job is running:
+
+          GET  /runs/<id>/tools      { tools }
+          POST /runs/<id>/tool       { tool, args } -> { ok, result, failed },
+                                       or { ok, pending } while a person decides
+          GET  /runs/<id>/tool?call= the same, for a pending one
         """
         url = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(url.query)
@@ -3058,6 +3068,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._send_json(200, _bench.changes(parts[0]))
             except KeyError:
                 return self._send_json(404, {'error': 'There is no run with that id.'})
+        if len(parts) == 2 and parts[1] in ('tool', 'tools'):
+            if not self._rebind_host_gate():
+                return
+            if method == 'GET':
+                return self._send_json(200, _bench.hand_list(parts[0]) if parts[1] == 'tools'
+                                       else _bench.hand_wait(parts[0], (qs.get('call') or [''])[0]))
+            length = int(self.headers.get('content-length', 0) or 0)
+            if length > 8_000_000:
+                return self._send_json(413, {'ok': False, 'error': 'that is too big'})
+            try:
+                req = json.loads(self.rfile.read(length).decode('utf-8') or '{}')
+                tool, args = str(req.get('tool') or ''), req.get('args')
+            except (ValueError, AttributeError):
+                return self._send_json(400, {'ok': False, 'error': 'bad json'})
+            return self._send_json(200, _bench.hand_call(parts[0], tool, args))
         if method == 'GET' and len(parts) == 2 and parts[1] == 'stream':
             return self._runs_stream(parts[0], num('after', -1))
         if method == 'POST' and not parts:
