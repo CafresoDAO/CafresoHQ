@@ -400,7 +400,7 @@ def test(kernel, bid, depth='full', quiet=False):
         live = _Live(bid) if depth == 'full' else None
         try:
             if how == 'tool':
-                got = probe.test_tool(spec, drv, spec['chosen'], live) if depth == 'full' else probe.look_at_tool(spec, drv)
+                got = probe.test_tool(spec, drv, spec['chosen'], live) if depth == 'full' else probe.look_at_tool(spec, drv, deep=not quiet)
             else:
                 got = probe.test_address(spec, spec['chosen'], depth, live)
             got['steps'] = list(got['steps'])

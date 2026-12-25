@@ -600,14 +600,17 @@ def app_open(names):
 
 
 # ── a command line tool ─────────────────────────────────────────────────────
-def look_at_tool(spec, drv, steps=None):
+def look_at_tool(spec, drv, steps=None, deep=True):
     """Installed, version, signed in: nothing is asked of the AI itself.
-    spec: {name, command, install}"""
+    spec: {name, command, install}
+    `deep` runs the tool itself to ask its version and whether its sign-in still
+    holds. The background's own look never does: it must not run the person's
+    tools by itself, nor get between them and a sign-in that is under way."""
     name, command = spec['name'], spec['command']
     out = {'steps': [] if steps is None else steps, 'there': False, 'signed': None, 'version': '', 'auth': '', 'talks': None, 'tools': None}
     steps = out['steps']
     try:
-        d = drv.detect(probe_version=True)
+        d = drv.detect(probe_version=True) if deep else drv.detect()
     except Exception:
         d = {}
     if not d.get('installed'):
