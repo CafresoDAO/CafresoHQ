@@ -18,6 +18,7 @@ State that *must* be trustless lives on Internet Computer canisters (identity, v
 | **Backend / proxy** | `serve.py` | Stdlib HTTP server: LLM proxy, vault, PTY/terminal, approvals. Listens on `PORT` (default **8787**). |
 | **Jobs (Home)** | `workbench.py`, `job_state.py`, `views/home.jsx` | Any AI does work in a folder: the office's own tools for HTTP models, the agent's own loop for Claude Code, Codex and Gemini. Approvals, change list with diffs, undo. `POST /runs` with a `driver`. A job survives an office crash or restart: it picks up again within ten minutes, otherwise it closes as interrupted, and undo works either way. |
 | **The crew (Everyone at work)** | `crew.py`, `prices.py`, `views/crew.jsx` | Which job starts and when: several at once up to a limit, a queue, repeating jobs, night shifts, helpers and hand-offs between agents, and what the day cost. `GET /crew`. |
+| **Internet Computer apps** | `icp_apps.py`, `views/canisters.jsx` | App folders made here or sent from Obsidian.Computer, put online with the person's own `icp` tool after a yes. See [docs/ICP_APPS.md](docs/ICP_APPS.md). |
 | **Canisters** | `src/` + `dfx.json` | `cafresohq_keys` (vetKeys, Motoko); Phase-2 `cafresohq_state` (on-chain per-user state) on a feature branch. |
 | **Desktop** | `electron/` | The desktop app: one installer per system (Mac .dmg, Windows .exe, Linux AppImage) carrying its own Python, the built UI and, on Mac and Linux, the Hermes brain. See [`electron/README.md`](electron/README.md). |
 | **Linux package** | `packaging/linux/` | A `.deb` for Cafreso Linux, Ubuntu and Debian: each person's office starts with the computer. See [`docs/LINUX_PACKAGE.md`](docs/LINUX_PACKAGE.md). |
@@ -25,7 +26,7 @@ State that *must* be trustless lives on Internet Computer canisters (identity, v
 
 > Fleet provisioning, the Caddy gateway, Stripe oracle, and WebRTC streaming live in the separate **cafreso-fleet** repo.
 
-> Architecture deep-dives: [`docs/AGENT_BRIEF.md`](docs/AGENT_BRIEF.md), [`docs/strategy/`](docs/strategy), [`docs/PHASE2_STATE_CANISTER.md`](docs/PHASE2_STATE_CANISTER.md), [`docs/CAFRESOHQ_ARCHITECTURE_REVIEW.md`](docs/CAFRESOHQ_ARCHITECTURE_REVIEW.md).
+> Architecture deep-dives: [`docs/AGENT_BRIEF.md`](docs/AGENT_BRIEF.md), [`docs/strategy/`](docs/strategy), [`docs/PHASE2_STATE_CANISTER.md`](docs/PHASE2_STATE_CANISTER.md), [`docs/OBSIDIAN_DESK.md`](docs/OBSIDIAN_DESK.md), [`docs/CAFRESOHQ_ARCHITECTURE_REVIEW.md`](docs/CAFRESOHQ_ARCHITECTURE_REVIEW.md).
 
 ## A note on naming
 
@@ -84,9 +85,9 @@ start a Hermes gateway, so the default brain has nothing listening on
 sh Start-CafresoHQ.sh                # serve.py + the Hermes gateway + TLS notes
 ```
 
-**What a local run exposes.** `serve.py` binds `127.0.0.1` only, so the
-`📱 Mobile / LAN` address it prints is *not* reachable from your phone unless
-you also set `CAFRESOHQ_BIND` (and, off loopback, `CAFRESOHQ_API_KEY`). The
+**What a local run exposes.** `serve.py` binds `127.0.0.1` only. Set
+`CAFRESOHQ_BIND` (and, off loopback, `CAFRESOHQ_API_KEY`) to reach it from your
+network; only then does it print a `📱 Mobile / LAN` address. The
 `/fs` read routes are keyless by design and default to serving **`$HOME/Documents`
 and nothing above it** — `$HOME` itself, and everything outside that tree, is
 refused. Narrow it with `CAFRESOHQ_ALLOWED_DIRS` before running the office on a

@@ -13,7 +13,6 @@ root directory. Root set via CAFRESOHQ_VAULT env or POST /vault/configure.
 """
 import base64
 import bisect
-import errno
 import hashlib
 import http.client
 import http.server
@@ -43,6 +42,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import webbrowser
 
 import on_windows
 on_windows.settle()
@@ -72,6 +72,8 @@ from drivers.base import probe_cli as _probe_cli
 
 # Listen port. Env-configurable (the Dockerfile + entrypoint set PORT) so a
 # self-hoster can avoid a clash with another local service; defaults to 8787.
+# Started by hand with no PORT, the office picks a free one itself (first_run.py,
+# from __main__), so a clash is not the member's to sort out.
 PORT = int(os.environ.get('PORT', '8787') or '8787')
 
 def _local_route(env_names, default):
@@ -355,7 +357,7 @@ class _SecretStream:
 # wherever an ACAO is sent and nowhere else — this widens no read that the
 # ACAO decision above did not already grant, since a reader who may have the
 # body may have these three, and a reader who may not gets neither.
-_EXPOSED_HEADERS = 'Retry-After, X-File-Mtime, X-File-Hash'
+_EXPOSED_HEADERS = 'Retry-After, X-File-Mtime, X-File-Hash, X-Note-Hash'
 # Claude Code (Pro/Max subscription) — invoked as a subprocess so the user's
 # already-authenticated CLI does the auth. Binary resolution + the
 # CAFRESOHQ_CLAUDE_BIN override now live in drivers/claude_code.py.
@@ -421,6 +423,7 @@ def _request_scheme(handler):
 # from /health and degrades gracefully rather than hard-failing across a
 # version-skewed deploy (UI on a canister, API in a slower-to-update container).
 API_VERSION = 1
+_OFFICE_VERSION = '1.1.0'
 
 # ── Client path translation (Windows path → WSL mount) ───────────────────────
 # The HQ UI may run on Windows and store project paths in Windows form
@@ -614,8 +617,10 @@ def _detect_runtime():
 
 _RUNTIME_ENV = _detect_runtime()
 import connect_routes
+import first_run
 import exporters
 import fs_routes
+import job_state
 import os_root
 import os_tools
 import pty_server
@@ -656,10 +661,15 @@ _KEY_PROTECTED_PREFIXES = (
     # /runs starts a coworker on a job with the office's own brain and reads
     # back everything it did.
     '/runs',
+    # /icp makes app folders and starts putting them online with the person's
+    # own Internet Computer identity.
+    '/icp/',
     # /crew is what starts by itself: the queue, repeating jobs, the limits.
     '/crew',
     # /devices makes and removes the keys phones use to reach this office.
     '/devices',
+    # /import reads a member's own Hermes folder: its memory and skills.
+    '/import/',
     # /marketplace/worker/* switches the network coworker on and off and
     # points it at a canister — a stranger who can reach it can put this
     # office to work for other people's jobs (and stop it working for you).
@@ -743,7 +753,7 @@ _KEY_PROTECTED_PREFIXES = (
 # and curl has never needed an ACAO header.
 _HOST_DATA_PREFIXES = (
     '/fs', '/vault', '/projects', '/export', '/tools', '/terminal', '/hq/',
-    '/brave', '/gap/', '/news/', '/marketplace/',
+    '/brave', '/gap/', '/news/', '/marketplace/', '/desk',
 ) + tuple(ROUTES) + tuple(p for p in _KEY_PROTECTED_PREFIXES
           if not p.startswith(('/fs', '/vault', '/projects', '/export',
                                '/tools', '/terminal', '/hq/', '/brave')))
@@ -1545,15 +1555,22 @@ except Exception as _e:      # a bad run file must never stop the server booting
 # Jobs with a real folder, for any AI. Same run files, same /runs routes; the
 # approvals land in the same list as the Claude Code hook's, so a job can be
 # answered from the tray, the bell or the watch as well as from its own page.
+if not _ALLOWED_DIRS_EXPLICIT:
+    first_run.restore_folder(_hq_state_dir, _cafresohq_allowed_dirs)
+
+
 def _work_home():
-    return os.path.join(_cafresohq_allowed_dirs[0], 'CafresoHQ') if _cafresohq_allowed_dirs else ''
+    if not _cafresohq_allowed_dirs:
+        return ''
+    top = _cafresohq_allowed_dirs[0]
+    return top if top == first_run.other_folder() else os.path.join(top, 'CafresoHQ')
 
 
-def _work_drop_approval(aid):
+def _work_drop_approval(aid, why='the job no longer needs an answer'):
     with _approvals_lock:
         e = _approvals_pending.pop(aid, None)
         if e and e['decision'] is None:
-            e['decision'], e['reason'] = 'deny', 'the job no longer needs an answer'
+            e['decision'], e['reason'] = 'deny', why
             _remember_resolution(e, expired=True)
 
 
@@ -1561,7 +1578,8 @@ import workbench as _workbench
 _bench = _workbench.Bench(_runs.store, _drivers.get, _within_allowed_dirs, _work_home,
                           lambda payload: _new_approval(payload), _work_drop_approval,
                           lambda: list(_cafresohq_allowed_tools), _runs_busy,
-                          lambda agent, cwd: _computer_for_cli(agent, cwd))
+                          lambda agent, cwd: _computer_for_cli(agent, cwd),
+                          lambda cwd, access, ask: _icp_apps.tools(cwd, access, ask))
 _bench.machine = lambda agent='': '' if not _os_tools_live() else \
     _os_tools.about(agent) if agent else _os_tools.for_jobs()
 
@@ -1569,6 +1587,33 @@ _bench.machine = lambda agent='': '' if not _os_tools_live() else \
 import crew as _crew_mod
 _crew = _crew_mod.Crew(_hq_state_dir, _bench, _runs, lambda: list(_drivers.DRIVERS.values()), _runs_busy,
                        lambda kind, name, rid: _alerts.tell(kind, name, rid))
+
+
+# ── Apps for the Internet Computer (icp_apps.py; docs/ICP_APPS.md) ───────────
+def _icp_job_status(rid):
+    if rid in _bench.running():
+        return 'running'
+    try:
+        return (_runs.store.events(rid)[-1:] or [{}])[0].get('status') or ''
+    except KeyError:
+        return ''
+
+
+import icp_apps as _icp
+_icp_apps = _icp.IcpApps(_hq_state_dir, _work_home, _within_allowed_dirs, _bench.start, _icp_job_status, _bench.busy,
+                         lambda payload: _new_approval(payload), _work_drop_approval, _runs_busy)
+
+
+# ── Obsidian.Computer (desk.py; docs/OBSIDIAN_DESK.md) ───────────────────────
+# A web page that may borrow this office's AI. Its addresses are kept apart
+# from _app_origins on purpose: an address in that list may open a terminal.
+import desk as _desk
+_desk_origins = _desk.origins(os.environ.get('CAFRESOHQ_DESK_ORIGINS', ''))
+_desk_on = os.environ.get('CAFRESOHQ_DESK', '').strip().lower() not in ('0', 'off', 'no', 'false')
+_desks = _desk.Desks(_hq_state_dir / 'desks.json', lambda payload: _new_approval(payload),
+                     lambda aid: _work_drop_approval(aid, 'the desktop stopped waiting for this'))
+_desk_talk = _desk.Talk(_drivers.get)
+_desk_apps = _desk.Apps(_work_home, _within_allowed_dirs)
 
 
 # ---- Ai Cafreso Search — network worker (EXTRACTED) -------------------------
@@ -1940,6 +1985,44 @@ if not os.environ.get('CAFRESOHQ_VAULT'):
         pathlib.Path(_vault_root).mkdir(parents=True, exist_ok=True)
     except OSError:
         pass
+
+
+# The Library folder picked in Settings outlives a restart. Kept with what the
+# start-up settings said then, because a new CAFRESOHQ_VAULT is a newer choice.
+# An Obsidian key is a secret and is never written here.
+_library_file = _hq_state_dir / 'library.json'
+_library_env = [os.environ.get('CAFRESOHQ_VAULT', ''), os.environ.get('CAFRESOHQ_VAULT_BACKEND', '')]
+
+
+def _library_save():
+    try:
+        _hq_state_dir.mkdir(parents=True, exist_ok=True)
+        job_state.save_json(_library_file, {'env': _library_env, 'root': _vault_root, 'backend': _vault_backend,
+                                            'restUrl': _vault_rest_url})
+        return ''
+    except OSError as e:
+        sys.stderr.write('[vault] could not keep the Library folder: %s\n' % e)
+        return 'The office will use this until it restarts. It could not save the choice (%s).' % (e.strerror or e)
+
+
+def _library_load():
+    global _vault_root, _vault_backend, _vault_rest_url
+    try:
+        with open(str(_library_file), 'r', encoding='utf-8') as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return
+    if not isinstance(doc, dict) or doc.get('env') != _library_env or _vault_backend == 'oci':
+        return
+    if doc.get('root') and isinstance(doc['root'], str):
+        _vault_root = doc['root']
+    if doc.get('backend') in ('fs', 'rest'):
+        _vault_backend = doc['backend']
+    if doc.get('restUrl') and isinstance(doc['restUrl'], str):
+        _vault_rest_url = doc['restUrl']
+
+
+_library_load()
 
 
 def _clean_vault_root(raw) -> str:
@@ -2410,6 +2493,10 @@ def _vault_append_local(target: pathlib.Path, body) -> None:
             fh.write(sep + data)          # O_APPEND: lands at the real end
             fh.flush()
             os.fsync(fh.fileno())
+
+
+def _note_hash(raw):
+    return hashlib.sha256(raw).hexdigest()[:32]
 
 
 def _vault_write_local(target: pathlib.Path, body) -> None:
@@ -3139,6 +3226,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
         # Disable caching for local-dev iteration so HTML/JSX edits land on
         # next reload without browser caching tripping us up.
+        if _desk.is_desk(self.path):
+            return self._desk_headers()
         self.send_header('Cache-Control', 'no-store, must-revalidate')
         self.send_header('Pragma', 'no-cache')
         self.send_header('Expires', '0')
@@ -3186,6 +3275,106 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header('Access-Control-Max-Age', '86400')
         self.send_header('Vary', 'Origin')
         super().end_headers()
+
+    # ---- Obsidian.Computer (desk.py) ---------------------------------------
+    def _desk_known(self):
+        """The desktop's own page, in a browser on this computer. A hosted
+        office is reached through its gateway and has no such caller."""
+        return (_fleet_mode not in ('oci-fleet', 'fleet')
+                and _desk.known(self.headers, self.client_address[0], _desk_origins))
+
+    def _desk_headers(self):
+        """/desk answers one list of pages, without cookies, and nobody else."""
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Vary', 'Origin')
+        if self._desk_known():
+            self.send_header('Access-Control-Allow-Origin', self.headers['Origin'])
+            if self.command == 'OPTIONS':
+                self.send_header('Access-Control-Allow-Methods', 'GET, POST, DELETE')
+                self.send_header('Access-Control-Allow-Headers', 'Content-Type, ' + _desk.HEADER)
+                self.send_header('Access-Control-Max-Age', '600')
+                if self.headers.get('Access-Control-Request-Private-Network') == 'true':
+                    self.send_header('Access-Control-Allow-Private-Network', 'true')
+        super().end_headers()
+
+    def _desk_route(self, method):
+        """/desk/*: everything a paired Obsidian.Computer may ask this office.
+
+        It has its own gate, not the office's key: the key is for people who
+        may use a terminal here, and this caller may not."""
+        path, _, query = self.path.partition('?')
+        origin = self.headers.get('Origin') or ''
+        if not self._desk_known():
+            return self._send_json(403, {'error': 'not allowed'})
+        if method == 'OPTIONS':
+            self.send_response(204)
+            self.send_header('Content-Length', '0')
+            return self.end_headers()
+        if not _desk_on:
+            return self._send_json(403, {'error': 'This office is set not to lend its AI to Obsidian.Computer.', 'code': 'off'})
+        try:
+            body = {}
+            if method == 'POST':
+                size = self.headers.get('Content-Length') or ''
+                most = _desk.APP_BODY if path == '/desk/apps' else _desk.CHAT_BODY
+                if not size.isdigit() or int(size) > most:
+                    raise _desk.DeskError(413, 'That is too long for the office.')
+                self.connection.settimeout(30)
+                try:
+                    body = json.loads(self.rfile.read(int(size)).decode('utf-8'))
+                except (ValueError, RecursionError):
+                    body = None
+                if not isinstance(body, dict):
+                    raise _desk.DeskError(400, 'The office could not read that.')
+            call = (method, path)
+            if call == ('POST', '/desk/pair'):
+                return self._send_json(200, {'id': _desks.ask(origin, body.get('code'))})
+            ask_id = urllib.parse.parse_qs(query).get('id', [''])[0]
+            if call == ('GET', '/desk/pair'):
+                return self._send_json(200, _desks.answer(ask_id, origin))
+            if call == ('DELETE', '/desk/pair') and ask_id:
+                _desks.withdraw(ask_id, origin)
+                return self._send_json(200, {'ok': True})
+            me = _desks.check(self.headers.get(_desk.HEADER), origin)
+            if call == ('GET', '/desk/hello'):
+                return self._send_json(200, {'office': True, 'name': 'CafresoHQ', 'version': _OFFICE_VERSION,
+                                             'desk': _desk.VERSION, 'paired': bool(me)})
+            if not me:
+                raise _desk.DeskError(401, 'This desktop is not connected to the office. Connect it again.')
+            if call == ('DELETE', '/desk/pair'):
+                _desks.remove(me['id'])
+                return self._send_json(200, {'ok': True})
+            if call == ('GET', '/desk/brains'):
+                return self._send_json(200, {'brains': _desk_talk.brains()})
+            if call == ('POST', '/desk/chat'):
+                return self._desk_chat(_desk_talk.chat(body))
+            if call == ('POST', '/desk/apps'):
+                folder = _desk_apps.save(body)
+                _icp_apps.take(folder, _desk._line(body.get('name'), 60), _desk.asks_for(body.get('can')))
+                return self._send_json(200, {'folder': folder})
+            if call == ('GET', '/desk/apps/status'):
+                try:
+                    return self._send_json(200, _icp_apps.for_desk(urllib.parse.parse_qs(query).get('folder', [''])[0]))
+                except KeyError:
+                    raise _desk.DeskError(404, 'Your office does not have that app.')
+            raise _desk.DeskError(404, 'not found')
+        except _desk.DeskError as e:
+            return self._send_json(e.status, {'error': str(e)})
+        except OSError:
+            self.close_connection = True      # the page went away mid-sentence
+
+    def _desk_chat(self, chat):
+        try:
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+            self.end_headers()
+            for ev in chat:
+                # The empty comment is how the office notices nobody is there.
+                self.wfile.write(b': \n\n' if ev is None else b'data: ' + json.dumps(ev).encode('utf-8') + b'\n\n')
+                self.wfile.flush()
+        finally:
+            chat.close()
 
     def _route(self):
         for prefix, target in ROUTES.items():
@@ -3270,6 +3459,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return peer in ('127.0.0.1', '::1', '::ffff:127.0.0.1')
 
     def do_GET(self):
+        if _desk.is_desk(self.path):
+            return self._desk_route('GET')
         if not self._api_key_ok():
             return self._send_json(401, {'error': 'API key required'})
         # /idle is the signal the fleet's reap-idle uses to stop idle containers
@@ -3303,12 +3494,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._missions_runs()
         if self.path == '/runs' or self.path.startswith('/runs?') or self.path.startswith('/runs/'):
             return self._runs_route('GET')
+        if self.path.startswith('/icp/'):
+            return self._icp_route('GET')
         if self.path.split('?')[0] == '/crew':
             return self._crew_route('GET')
         if self.path.split('?', 1)[0] == '/wrist':
             return self._wrist()
         if self.path == '/devices':
             return self._devices_route('GET')
+        if self.path == '/import/hermes':
+            return self._import_hermes()
         if self.path in ('/gap/status', '/news/status'):
             return self._cron_status_proxy()
         if self.path.startswith('/brave/'):
@@ -3343,6 +3538,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                          'here': connect_routes.is_this_computer(self.headers.get('Host'))})
         if self.path == '/agents/connect/model':
             return self._send_json(200, connect_routes.model_status())
+        if self.path == '/agents/setup':
+            return self._send_json(200, first_run.status(
+                _hq_state_dir, _work_home(), self.server.server_address[1],
+                [r for r in _runs.list(200) if r.get('kind') == 'work'],
+                local=_RUNTIME_ENV == 'local' and _fleet_mode not in ('oci-fleet', 'fleet'),
+                desktop=os.environ.get('CAFRESOHQ_DESKTOP') == '1',
+                can_move=not _ALLOWED_DIRS_EXPLICIT))
         if self.path.split('?')[0] == connect_routes.CALLBACK_PATH:
             return self._openrouter_callback()
         if self.path.split('?')[0] == '/agents/login/status':
@@ -3515,7 +3717,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         import json as _json
         with open(os.path.join(os.getcwd(), 'dist-ui', 'manifest.json'), encoding='utf-8') as fh:
             m = _json.load(fh)
-        terminal_cwd = '<script>window._TERMINAL_CWD=%s;</script>' % _json.dumps(_cafresohq_terminal_cwd)
+        # Where a project or a terminal starts when no folder is named. One
+        # outside the folders the office may use would only be refused.
+        home = _cafresohq_terminal_cwd
+        if _cafresohq_allowed_dirs and not _within_allowed_dirs(home):
+            home = _cafresohq_allowed_dirs[0]
+        terminal_cwd = '<script>window._TERMINAL_CWD=%s;</script>' % _json.dumps(home)
         # One source of truth when it is there: scripts/ui_manifest.py (what the
         # asset canister build uses), which also makes xterm and the graph
         # engine on-demand. The inline copy below is only for a frozen build
@@ -3686,6 +3893,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return self._send_json(200, {'slug': slug, 'snapshotUrl': snap_url, 'viewerUrl': view_url})
 
     def do_POST(self):
+        if _desk.is_desk(self.path):
+            return self._desk_route('POST')
         if not self._api_key_ok():
             return self._send_json(401, {'error': 'API key required'})
         # #321: the key gate above is not a gate at all on a default install —
@@ -3712,6 +3921,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._graph_publish()
         if self.path.startswith('/agents/connect/'):
             return self._agents_connect()
+        if self.path == '/agents/setup/folder':
+            if _ALLOWED_DIRS_EXPLICIT:
+                return self._send_json(409, {'error': 'This office was told which folders to use (CAFRESOHQ_ALLOWED_DIRS). Change that and start it again.'})
+            return self._send_json(*first_run.use_other_folder(_hq_state_dir, _cafresohq_allowed_dirs))
         if self.path == '/agents/login':
             return self._agents_login()
         if self.path == '/agents/login/input':
@@ -3751,6 +3964,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._missions_schedule()
         if self.path == '/runs' or self.path.startswith('/runs/'):
             return self._runs_route('POST')
+        if self.path.startswith('/icp/'):
+            return self._icp_route('POST')
         if self.path.startswith('/crew/'):
             return self._crew_route('POST')
         if self.path.startswith('/devices/'):
@@ -3810,6 +4025,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_error(405)
 
     def do_DELETE(self):
+        if _desk.is_desk(self.path):
+            return self._desk_route('DELETE')
         if not self._api_key_ok():
             return self._send_json(401, {'error': 'API key required'})
         if not self._state_change_gate():
@@ -3825,6 +4042,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_error(405)
 
     def do_OPTIONS(self):
+        if _desk.is_desk(self.path):
+            return self._desk_route('OPTIONS')
         prefix, target = self._route()
         if target:
             return self._proxy('OPTIONS', prefix, target)
@@ -3896,7 +4115,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             }
         return self._send_json(200, {
             'status':           'ok',
-            'version':          '1.1.0',
+            'version':          _OFFICE_VERSION,
             # apiVersion: integer contract between the (canister-served) UI and
             # this API. Bump on a BREAKING endpoint change; the UI min-checks it
             # so a freshly-deployed UI degrades gracefully against an older
@@ -4157,7 +4376,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header('content-type', 'text/event-stream')
             self.send_header('cache-control', 'no-store')
             self.end_headers()
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             drv.cancel(handle)
             return
         try:
@@ -4165,7 +4384,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 try:
                     self.wfile.write(b'data: ' + json.dumps(ev).encode('utf-8') + b'\n\n')
                     self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     break
         finally:
             drv.cancel(handle)   # idempotent; reaps the subprocess
@@ -4194,7 +4413,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header('content-type', 'text/event-stream')
             self.send_header('cache-control', 'no-store')
             self.end_headers()
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             drv.cancel(handle)
             return
 
@@ -4215,7 +4434,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 self.wfile.write(b'data: ' + json.dumps(obj).encode('utf-8') + b'\n\n')
                 self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 dead['pipe'] = True
                 return False
             return True
@@ -4269,7 +4488,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 try:
                     self.wfile.write(b'data: [DONE]\n\n')
                     self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     pass
 
     # ---- Tool execution proxy (bracket-format tools for any provider) ------
@@ -4400,6 +4619,29 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             roster if isinstance(roster, list) else [], _runs.list(200), asks, time.time()))
 
     def _runs_route(self, method):
+        return self._said_plainly(self._runs_answer, method)
+
+    def _said_plainly(self, answer, method):
+        """A dropped connection reads as "your office is not answering" on the
+        screen. So a fault is answered, in words, whatever it was."""
+        try:
+            return answer(method)
+        except (BrokenPipeError, ConnectionResetError):
+            return None
+        except OSError as e:
+            sys.stderr.write('[jobs] %s %s: %s\n' % (method, self.path, e))
+            return self._send_json(503, {'error': _workbench.CANNOT_SAVE % (e.strerror or e)
+                                         if method == 'POST' else 'The office cannot read its own folder: %s.' % (e.strerror or e)})
+        except Exception as e:                                      # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            broken = isinstance(e, RuntimeError) and 'crew.json' in str(e)
+            return self._send_json(500, {'error': 'The office cannot read its list of waiting and repeating jobs '
+                                                  '(crew.json in its state folder).' if broken else
+                                                  'Something went wrong in the office, and nothing was started or changed. '
+                                                  'Try again.'})
+
+    def _runs_answer(self, method):
         """Server-owned runs (runs.py).
 
           POST /runs                 { prompt, agentId?, agentName?, maxTurns?,
@@ -4472,8 +4714,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if method == 'GET' and len(parts) == 2 and parts[1] == 'stream':
             return self._runs_stream(parts[0], num('after', -1))
         if method == 'POST' and not parts:
-            length = int(self.headers.get('content-length', 0) or 0)
             try:
+                length = max(0, int(self.headers.get('content-length', 0) or 0))
                 req = json.loads(self.rfile.read(length).decode('utf-8')) if length else {}
             except Exception:
                 return self._send_json(400, {'error': 'bad json'})
@@ -4505,13 +4747,57 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._send_json(200, {'ok': _bench.cancel(parts[0]) or _runs.cancel(parts[0])})
         return self._send_json(404, {'error': 'not found'})
 
-    def _crew_route(self, method):
+    def _icp_route(self, method):
+        """Apps for the Internet Computer (icp_apps.py).
+
+          GET  /icp/ready               { ok, why, network, identity?, principal? }
+          GET  /icp/apps                { apps: [app, newest first] }
+          POST /icp/apps                { name, files?, prompt?, driver?, model?, access? } -> 201 app
+          GET  /icp/apps/<id>           app
+          POST /icp/apps/<id>/build     { prompt, driver, model?, access? } -> 202 { id: job }
+          POST /icp/apps/<id>/deploy    -> 202 app; then poll it
+          POST /icp/apps/<id>/stop      { ok }: takes back a deploy nobody answered yet
+
+        An app is { id, name, folder, state, error, url, canisters, jobId, … } and
+        its state one of draft, building, checking, waiting, deploying, live,
+        failed. There is no way to say yes here: that is /approvals."""
+        # Local work and a public identity, so the /fs reads' Host gate too.
+        if not self._rebind_host_gate():
+            return
+        parts = [p for p in urllib.parse.urlparse(self.path).path.split('/') if p][1:]
+        body = {}
+        if method == 'POST':
+            length = int(self.headers.get('content-length', 0) or 0)
+            if length > 2 * _icp.MAX_IN_BYTES:
+                return self._send_json(413, {'error': 'That app is too big to take in.'})
+            try:
+                body = json.loads(self.rfile.read(length).decode('utf-8') or '{}')
+            except ValueError:
+                body = None
+            if not isinstance(body, dict):
+                return self._send_json(400, {'error': 'bad json'})
         try:
-            return self._crew_answer(method)
-        except RuntimeError as e:
-            print('[crew] %s' % e, flush=True)
-            return self._send_json(500, {'error': 'The office cannot read its list of waiting and repeating jobs '
-                                                  '(crew.json in its state folder).'})
+            if method == 'GET' and parts == ['ready']:
+                return self._send_json(200, _icp_apps.ready())
+            if parts == ['apps']:
+                return self._send_json(*((200, {'apps': _icp_apps.list()}) if method == 'GET' else _icp_apps.make(body)))
+            if method == 'GET' and len(parts) == 2 and parts[0] == 'apps':
+                return self._send_json(200, _icp_apps.get(parts[1]))
+            if method == 'POST' and len(parts) == 3 and parts[0] == 'apps':
+                if parts[2] == 'build':
+                    return self._send_json(*_icp_apps.build(parts[1], body))
+                if parts[2] == 'deploy':
+                    return self._send_json(*_icp_apps.start_deploy(parts[1]))
+                if parts[2] == 'stop':
+                    return self._send_json(200, {'ok': _icp_apps.stop(parts[1])})
+        except KeyError:
+            return self._send_json(404, {'error': 'There is no app with that id.'})
+        except OSError as e:
+            return self._send_json(500, {'error': 'The office could not do that: %s.' % (e.strerror or 'the disk refused')})
+        return self._send_json(404, {'error': 'not found'})
+
+    def _crew_route(self, method):
+        return self._said_plainly(self._crew_answer, method)
 
     def _crew_answer(self, method):
         """The queue, repeating jobs and the board (crew.py).
@@ -4532,9 +4818,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 else (404, {'error': 'not found'})
             return self._send_json(code, body)
         try:
-            length = int(self.headers.get('content-length', 0) or 0)
+            length = max(0, int(self.headers.get('content-length', 0) or 0))
             req = json.loads(self.rfile.read(length).decode('utf-8')) if length else {}
-        except ValueError:
+        except (ValueError, RecursionError):
             req = None
         if not isinstance(req, dict):
             return self._send_json(400, {'error': 'bad json'})
@@ -4562,19 +4848,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             for ev in _runs.follow(rid, after):
                 self.wfile.write(b': still here\n\n' if ev is None else
-                                 b'data: ' + json.dumps(ev, ensure_ascii=False).encode('utf-8') + b'\n\n')
+                                 b'data: ' + json.dumps(ev).encode('ascii') + b'\n\n')
                 self.wfile.flush()
         except OSError:
             pass      # whoever was reading has gone; the run carries on
 
     def _devices_route(self, method):
-        """The phones that may reach this office (phone.py).
+        """The phones that may reach this office (phone.py), and the
+        Obsidian.Computer desktops that may borrow its AI (desk.py).
 
-          GET    /devices        { devices: [{id, name, createdAt, lastSeen, alerts}], alerts }
+          GET    /devices        { devices: [{id, name, createdAt, lastSeen, alerts}], alerts, desktops }
           POST   /devices/pair   { link, code, expiresAt, addresses }; opens the phone door
           POST   /devices/push   { token, owner, sandbox }: where to send this phone's alerts
           DELETE /devices/push   { owner }: no more alerts for it
-          DELETE /devices/<id>   take a phone off the list
+          DELETE /devices/<id>   take a phone, or a desktop, off the list
         """
         name = self.path[len('/devices'):].strip('/')
         body = {}
@@ -4587,7 +4874,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if not isinstance(body, dict):
                 return self._send_json(400, {'error': 'bad json'})
         if method == 'GET' and not name:
-            return self._send_json(200, {'devices': _devices.list(), 'alerts': _alerts.on})
+            return self._send_json(200, {'devices': _devices.list(), 'alerts': _alerts.on, 'desktops': _desks.list()})
         if name == 'push':
             # A paired phone speaks only for itself. A hosted office's app names itself.
             owner = getattr(self, 'device', None)
@@ -4610,6 +4897,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._send_json(200, {
                 'link': _phone.link(addresses, code, fingerprint, socket.gethostname().split('.')[0]),
                 'code': code, 'expiresAt': until, 'addresses': addresses})
+        if method == 'DELETE' and name.startswith('desk_'):
+            if not _desks.remove(name):
+                return self._send_json(404, {'error': 'That desktop is not on the list.'})
+            return self._send_json(200, {'ok': True})
         if method == 'DELETE' and name:
             if not _devices.remove(name):
                 return self._send_json(404, {'error': 'That phone is not on the list.'})
@@ -4969,7 +5260,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             elif tool == 'FILE_WRITE':
                 p = _resolve_arg(arg)
                 p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_text(content, encoding='utf-8')
+                if '\r\n' in content:      # an edited Windows file: its line ends are already right
+                    p.write_bytes(content.encode('utf-8'))
+                else:
+                    p.write_text(content, encoding='utf-8')
                 result = f'Wrote {len(content)} chars → {p}'
 
             elif tool == 'BASH':
@@ -5581,6 +5875,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     #                               screenshots are available so we can
     #                               surface the right hint.
     # ──────────────────────────────────────────────────────────────────────
+    def _import_hermes(self):
+        """GET /import/hermes: what the member's own Hermes folder can bring here.
+        Read only; see hermes_import.py. A hosted office's ~/.hermes is the
+        office's own brain, not the member's, so there is nothing to offer."""
+        if not self._rebind_host_gate():
+            return
+        if _fleet_mode not in ('', 'local'):
+            return self._send_json(200, {'found': False, 'folder': '', 'agents': []})
+        import hermes_import
+        return self._send_json(200, hermes_import.read())
+
     def _browser_status(self):
         cdp_ok, cdp_info = self._browser_cdp_probe()
         return self._send_json(200, {
@@ -6518,7 +6823,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header('content-length', str(len(body)))
         self.end_headers()
         try: self.wfile.write(body)
-        except (BrokenPipeError, ConnectionResetError): pass
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
 
     def _vault(self, method):
         global _vault_root, _vault_backend, _vault_rest_url, _vault_rest_key
@@ -6603,7 +6908,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     self.send_header('content-length', str(len(body)))
                     self.end_headers()
                     try: self.wfile.write(body)
-                    except (BrokenPipeError, ConnectionResetError): pass
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
                     return
                 if method == 'DELETE':
                     try:
@@ -6654,7 +6959,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     self.send_header('content-length', str(len(body)))
                     self.end_headers()
                     try: self.wfile.write(body)
-                    except (BrokenPipeError, ConnectionResetError): pass
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
                     return
                 if method == 'DELETE':
                     if not blob_path.exists():
@@ -6712,7 +7017,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 _vault_rest_url = (body.get('restUrl') or '').strip()
             if 'restKey' in body and body['restKey']:  # ignore empty string (preserves existing)
                 _vault_rest_key = body['restKey'].strip()
+            warning = _library_save()
             return self._send_json(200, {
+                **({'warning': warning} if warning else {}),
                 'backend': _vault_backend,
                 'root': _vault_root,
                 'defaultRoot': str(_default_vault_root),
@@ -6806,7 +7113,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.send_header('content-type', 'text/markdown; charset=utf-8')
                 self.end_headers()
                 try: self.wfile.write(body)
-                except (BrokenPipeError, ConnectionResetError): pass
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
                 return
             if _vault_backend == 'oci':
                 try:
@@ -6817,7 +7124,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     self.send_header('content-type', 'text/markdown; charset=utf-8')
                     self.end_headers()
                     try: self.wfile.write(content)
-                    except (BrokenPipeError, ConnectionResetError): pass
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
                     return
                 except Exception as e:
                     err = str(e)
@@ -6831,7 +7138,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if not target.exists():
                 return self._send_json(404, {'error': 'not found'})
             try:
-                text = target.read_text(encoding='utf-8')
+                raw = target.read_bytes()
+                text = raw.decode('utf-8').replace('\r\n', '\n')
             except UnicodeDecodeError:
                 # The editor's door, asked for a deck. It used to answer with
                 # `'utf-8' codec can't decode byte 0x80 in position 132`, which
@@ -6848,9 +7156,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._send_json(500, {'error': str(e)})
             self.send_response(200)
             self.send_header('content-type', 'text/markdown; charset=utf-8')
+            self.send_header('X-Note-Hash', _note_hash(raw))
             self.end_headers()
             try: self.wfile.write(text.encode('utf-8'))
-            except (BrokenPipeError, ConnectionResetError): pass
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
             return
 
         # ---------- Raw file (the door for everything the editor can't open) --
@@ -6901,13 +7210,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # it instead of running it here; the Library's own page preview
             # (sandboxed srcDoc, no allow-same-origin) is where pages render.
             disp = 'inline' if _vault_inline_ok(mime) else 'attachment'
-            self.send_header('content-disposition',
-                             '%s; filename="%s"' % (disp, name.replace('"', '')))
+            self.send_header('content-disposition', fs_routes.disposition(disp, name))
             self.send_header('x-content-type-options', 'nosniff')
             self.send_header('content-security-policy', 'sandbox')
             self.end_headers()
             try: self.wfile.write(data)
-            except (BrokenPipeError, ConnectionResetError): pass
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
             return
 
         # ---------- Write/Append ----------
@@ -7022,7 +7330,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     # read-fresh-then-write pair on the SAME note — see the
                     # comment in _vault_rewrite_wikilinks for the corruption
                     # that gap produced.
+                    #
+                    # `was` is what the note held when the editor read it. A
+                    # note open on screen used to be saved whole over whatever
+                    # a coworker had added to it meanwhile.
+                    was = qs.get('was', [''])[0]
                     with _vault_write_lock:
+                        if was and target.is_file():
+                            now = target.read_bytes()
+                            if _note_hash(now) != was and now != body.encode('utf-8'):
+                                return self._send_json(409, {
+                                    'error': 'this note was changed by someone else while you had it open',
+                                    'hash': _note_hash(now)})
                         _vault_write_local(target, body)
             except Exception as e:
                 # #407, measured: a vault folder the office cannot write to
@@ -7039,6 +7358,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # all name a file the Library listing actually holds.
             return self._send_json(200, {'path': _vault_rel_out(target, rel),
                                          'mode': mode,
+                                         'hash': _note_hash(target.read_bytes()),
                                          'size': target.stat().st_size})
 
         # ---------- Delete ----------
@@ -7508,7 +7828,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     break
                 try:
                     self.wfile.write(chunk)
-                except (BrokenPipeError, ConnectionResetError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     break
         except Exception as e:
             try: self._send_json(502, {'error': f'brave: {e}'})
@@ -7567,7 +7887,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 try:
                     self.wfile.write(chunk)
                     self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     break
         except Exception as e:
             try:
@@ -8046,7 +8366,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 try:
                     self.wfile.write(out)
                     self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     broken = True
                     break
                 tail = (tail + out)[-16384:]
@@ -8056,7 +8376,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     try:
                         self.wfile.write(rest)
                         self.wfile.flush()
-                    except (BrokenPipeError, ConnectionResetError):
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                         pass
                     tail = (tail + rest)[-16384:]
             self._record_hermes_usage(principal, upstream_path, tail)
@@ -8202,6 +8522,12 @@ class ThreadedServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
         if _SAME_USER_ONLY and client_address[0].startswith('127.'):
             return _loopback_peer_uid(client_address) == os.getuid()
         return True
+
+    def handle_error(self, request, client_address):
+        # A page that was reloaded or closed mid-answer is not a fault. Windows
+        # calls it "aborted" where other systems say "reset".
+        if not isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+            super().handle_error(request, client_address)
 
     def server_bind(self):
         on_windows.own_the_port(self)
@@ -8610,6 +8936,20 @@ if __name__ == '__main__':
     # here because both the TLS-auto and bind-host decisions below depend on it.
     _is_local_run = _RUNTIME_ENV == 'local' and _fleet_mode not in ('oci-fleet', 'fleet')
 
+    # CAFRESOHQ_OPEN=1 (the start script): show the office in the browser.
+    _open_page = os.environ.pop('CAFRESOHQ_OPEN', '') == '1'
+    if _is_local_run and not os.environ.get('PORT', '').strip():
+        PORT, _already = first_run.choose_port(_hq_state_dir)
+        if _already:
+            print(f'Your office is already running -> {_already}')
+            if _open_page:
+                webbrowser.open(_already)
+            sys.exit(0)
+        if PORT != first_run.PORTS[0]:
+            print(f'  Port {first_run.PORTS[0]} is in use by another program, so your office uses {PORT}.')
+    if _is_local_run:
+        first_run.lend_python()
+
     # TLS — explicit cert/key (mkcert or any trusted pair) win. Otherwise, for a
     # local deployment (anything NOT behind the OCI Fleet gateway — native run
     # OR `docker run -e CAFRESOHQ_FLEET_MODE=local`), auto-provision a localhost
@@ -8670,17 +9010,18 @@ if __name__ == '__main__':
     else:
         _hq_restore_done.set()
     try:
-        _server = ThreadedServer((_bind_host, PORT), Handler)
-    except OSError as e:
-        if e.errno not in (errno.EADDRINUSE, 10048, 10013):     # the last two are Windows' own
-            raise
-        sys.exit(f'CafresoHQ did not start: port {PORT} is in use, perhaps by an office that is already '
-                 f'open. Open http://localhost:{PORT}/hq.html, or set PORT to another number.')
-    with _server as httpd:
+        _httpd = ThreadedServer((_bind_host, PORT), Handler)
+    except (OSError, OverflowError) as _e:
+        sys.exit(first_run.port_taken_line(PORT, _e))
+    if _is_local_run:
+        first_run.remember_port(_hq_state_dir, PORT)
+    with _httpd as httpd:
         if _tls_on:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.load_cert_chain(_tls_cert, _tls_key)
-            httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+            # The handshake waits for the call's own thread, as at the phone door:
+            # done here, one silent visitor would hold up everybody.
+            httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=False)
             print(f'  🔒 TLS enabled  cert={_tls_cert}'
                   + ('  (browser-trusted)' if _tls_trusted else '  (self-signed)'))
 
@@ -8691,6 +9032,11 @@ if __name__ == '__main__':
                 print('  ⚠  paired phones cannot connect: %s' % e)
         lan = _local_ip()
         print(f'CafresoHQ -> {_scheme}://localhost:{PORT}/hq.html')
+        if _open_page:
+            # The door is open but nobody answers until serve_forever below,
+            # and some systems wait for the browser: so from a thread.
+            threading.Thread(target=webbrowser.open, daemon=True,
+                             args=(f'{_scheme}://localhost:{PORT}/hq.html',)).start()
         _stale = _ui_bundle_stale()
         if _stale:
             # flush: stdout is BLOCK-buffered whenever it is not a terminal —
@@ -8701,7 +9047,7 @@ if __name__ == '__main__':
             # the code, and sitting in an unflushed buffer. A warning that only
             # appears on a tty is not a warning.
             print('  ⚠  ' + _ui_stale_sentence(_stale), flush=True)
-        if lan:
+        if lan and _bind_host not in ('127.0.0.1', 'localhost', '::1'):
             print(f'  📱 Mobile / LAN  -> {_scheme}://{lan}:{PORT}/hq.html')
         if _tls_on and _local_deploy:
             if _tls_trusted:
@@ -8748,10 +9094,19 @@ if __name__ == '__main__':
         # Quitting is not the end of a Home job: its programs are ended here, and
         # the next office picks it up. A signal lands on this thread, inside
         # serve_forever.
+        # Started in the background by a script (the Linux package does), a program
+        # ignores Ctrl+C, and so would every terminal opened from here.
+        for name in ('SIGINT', 'SIGQUIT'):
+            if hasattr(signal, name) and signal.getsignal(getattr(signal, name)) == signal.SIG_IGN:
+                signal.signal(getattr(signal, name), signal.default_int_handler if name == 'SIGINT' else signal.SIG_DFL)
+
         def _asked_to_leave(*_a):
             raise SystemExit(0)
         signal.signal(signal.SIGTERM, _asked_to_leave)
-        _bench.recover()
+        try:
+            _bench.recover()
+        except Exception as e:                                      # noqa: BLE001
+            print('  ⚠  could not look for unfinished jobs: %s: %s' % (type(e).__name__, e), flush=True)
         _crew.begin()          # after recover: those jobs have their places back first
         try:
             httpd.serve_forever()

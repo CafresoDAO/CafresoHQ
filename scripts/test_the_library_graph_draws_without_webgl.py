@@ -41,6 +41,15 @@ const [base, mode, shots] = process.argv.slice(1);
   const p = await b.newPage({ viewport: { width: 1500, height: 900 }, deviceScaleFactor: 2 });
   p.setDefaultTimeout(15000);
   p.on('pageerror', e => errors.push(e.message));
+  // A browser that hands out some WebGL contexts and then refuses: `n` are given, the rest are null
+  const given = { scarce: 1, late: 3 }[mode];
+  if (given) await p.addInitScript((n) => {
+    const real = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (kind, ...a) {
+      if (/webgl/.test(kind) && n-- <= 0) return null;
+      return real.call(this, kind, ...a);
+    };
+  }, given);
   await p.goto(base + '/hq.html');
   await p.getByRole('button', { name: /Library/ }).first().click();
   await p.waitForSelector('canvas.sigma-mouse, :text("Graph failed to load")');
@@ -48,7 +57,7 @@ const [base, mode, shots] = process.argv.slice(1);
   out.webgl = await p.evaluate(() => !!document.createElement('canvas').getContext('webgl2'));
   out.failed = await p.locator('text=Graph failed to load').count();
   if (shots) await p.screenshot({ path: `${shots}/graph-webgl-${mode}.png` });
-  if (mode === 'off' && !out.failed) {
+  if (mode !== 'on' && !out.failed) {
     // How much of a layer is painted, and the middle of the topmost painted row's first dot
     const look = (sel) => p.evaluate((s) => {
       const c = document.querySelector(s), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
@@ -113,15 +122,17 @@ def main():
                 break
             except OSError:
                 time.sleep(0.25)
-        off = walk(base, 'off')
-        if off:
-            check('this browser really has no WebGL', off['webgl'] is False)
-            check('no "Graph failed to load"', off['failed'] == 0)
-            check('the dots are drawn', off.get('dots', 0) > 100, off)
-            check('the links are drawn', off.get('links', 0) > 100, off)
-            check('pointing at a dot marks it', off.get('ring', 0) > 20, off)
-            check('a click opens its note', 'note body' in off.get('opened', ''), off)
-            check('and nothing broke on the way', not off['errors'], off['errors'])
+        for mode, what in (('off', 'none'), ('scarce', 'only one context'), ('late', 'refused after the check')):
+            off = walk(base, mode)
+            if not off:
+                continue
+            check(f'{what}: this browser really has no WebGL to give', off['webgl'] is False)
+            check(f'{what}: no "Graph failed to load"', off['failed'] == 0)
+            check(f'{what}: the dots are drawn', off.get('dots', 0) > 100, off)
+            check(f'{what}: the links are drawn', off.get('links', 0) > 100, off)
+            check(f'{what}: pointing at a dot marks it', off.get('ring', 0) > 20, off)
+            check(f'{what}: a click opens its note', 'note body' in off.get('opened', ''), off)
+            check(f'{what}: and nothing broke on the way', not off['errors'], off['errors'])
         on = walk(base, 'on')
         if on:
             check('with WebGL the graph still loads', on['failed'] == 0 and not on['errors'], on)

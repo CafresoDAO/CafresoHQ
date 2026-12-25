@@ -147,7 +147,8 @@ class Office:
         self.port = free_port()
         self.base = f'http://localhost:{self.port}'
         self.proc = subprocess.Popen([sys.executable, 'serve.py'], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={
-            'HOME': str(self.home), 'PATH': f'{bin_}:/usr/bin:/bin', 'PORT': str(self.port),
+            **{k: os.environ[k] for k in ('SYSTEMROOT',) if k in os.environ},      # Windows starts nothing without it
+            'HOME': str(self.home), 'USERPROFILE': str(self.home), 'PATH': f'{bin_}:/usr/bin:/bin', 'PORT': str(self.port),
             'CAFRESOHQ_HQ_STATE_DIR': str(self.tmp / 'state'), 'HERMES_HOME': str(self.home / '.hermes'),
             'HERMES_API_PORT': str(free_port()), 'CAFRESOHQ_OPENROUTER_URL': fake,
             'CAFRESOHQ_OLLAMA_URL': (fake if ollama else 'http://127.0.0.1:9') + '/v1',
@@ -285,7 +286,7 @@ def browser(fake):
             for s in steps:
                 press(ws, s)
             # Home puts the step away and has an AI, and its model, picked for the first job.
-            door = "!document.querySelector('.connect-ai') && !!document.querySelector('.hm-ideas') && !document.querySelector('.hm-pick.warn')"
+            door = "!document.querySelector('.connect-ai') && !!document.querySelector('.hm-box') && !document.querySelector('.hm-pick.warn')"
             again = "(([...document.querySelectorAll('.connect-ai a')].find(a => a.textContent.includes('Open it again')) || {}).href) || ''"
             if name == 'Start free':
                 # A headless browser may refuse the new window, since this press is not a person's.

@@ -56,7 +56,7 @@ def main():
 
     # ── 1. the <img> that renders a chat-embedded screenshot ────────────
     img = re.search(
-        r"<img key=\{'img'\+i\} src=\{b\.src\}[\s\S]{0,300}?/>",
+        r"<img src=\{src\} alt=\{alt[\s\S]{0,300}?/>",
         CHAT)
     check('MessageProse\'s screenshot <img> found', img is not None)
     if not img:
@@ -72,7 +72,7 @@ def main():
     check('the <img> now carries an onClick handler',
           'onClick={' in tag, tag)
     check('...that opens b.src (the same data: URL the image itself renders)',
-          re.search(r'onClick=\{[^}]*window\.open\(\s*b\.src\b', tag) is not None,
+          re.search(r'onClick=\{[^}]*window\.open\(\s*src\b', tag) is not None,
           tag)
     check('...as a new tab, not the same window',
           re.search(r"window\.open\([^)]*'_blank'", tag) is not None, tag)

@@ -207,6 +207,8 @@ class Book(object):
         except (OSError, ValueError) as e:
             # Never saved over: what is in it may still be saved by hand.
             raise RuntimeError('crew.json cannot be read: %s' % e)
+        if not isinstance(doc, dict):
+            raise RuntimeError('crew.json cannot be read: it is not a list of jobs')
         for k, v in (('limit', LIMIT_DEFAULT), ('dayLimit', 0), ('queue', []), ('schedules', [])):
             doc.setdefault(k, v)
         return doc
@@ -279,7 +281,7 @@ class Crew(object):
     def _limit(n):
         try:
             return max(1, min(LIMIT_MAX, int(n)))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return LIMIT_DEFAULT
 
     # ── the loop ─────────────────────────────────────────────────────────────
@@ -339,12 +341,15 @@ class Crew(object):
                 self._advance(s, now)
                 if late and not s['catchUp']:
                     s['note'] = 'Missed once while the office was off.'
-                elif s['id'] in busy or any(self._from(it, s['id']) for it in doc['queue']):
+                elif s['id'] in busy or any(self._from(it, s['id']) and not it.get('held') for it in doc['queue']):
                     s['note'] = 'Skipped once: the one before it was still going.'
                 elif len(doc['queue']) >= QUEUE_MAX:
                     s['note'] = 'Skipped once: too many jobs were waiting.'
                 else:
                     s['note'] = 'Started late, when the office came back.' if late else ''
+                    # A start that got stuck (its folder was away, say) makes way for this
+                    # one. Left in the list it would hold back every start after it.
+                    doc['queue'] = [it for it in doc['queue'] if not self._from(it, s['id'])]
                     doc['queue'].append(self._from_schedule(s, now))
 
     @staticmethod
@@ -372,6 +377,8 @@ class Crew(object):
         old = next((s for s in self.book.read()['schedules'] if s['id'] == sid), None)
         if sid and not old:
             return 404, {'error': 'That repeating job is not there any more.'}
+        if old and set(req) <= {'id', 'enabled'} and not req.get('enabled'):
+            return self._pause(sid)          # always possible, whatever has happened to its folder or its AI
         want = dict(old or {'access': 'look', 'model': '', 'until': '', 'tz': '', 'commands': [], 'catchUp': True,
                             'enabled': True, 'cwd': ''})
         want.update({k: req[k] for k in ('prompt', 'driver', 'model', 'cwd', 'access', 'cron', 'tz', 'until', 'commands',
@@ -407,6 +414,16 @@ class Crew(object):
                 rest.append(s)
         self._news.set()
         return 200, {'schedule': s}
+
+    def _pause(self, sid):
+        with self.book.edit() as doc:
+            s = next((x for x in doc['schedules'] if x['id'] == sid), None)
+            if not s:
+                return 404, {'error': 'That repeating job is not there any more.'}
+            s.update(enabled=False, note='')
+            doc['queue'] = [it for it in doc['queue'] if not self._from(it, sid) or it.get('starting')]
+            out = dict(s)
+        return 200, {'schedule': out}
 
     def drop_schedule(self, sid):
         with self.book.edit() as doc:
@@ -445,7 +462,7 @@ class Crew(object):
         now = _ms()
         try:
             start_at = int(req.get('startAt') or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return 400, {'error': 'That start time cannot be read.'}
         if start_at > now + 366 * 86400000:
             return 400, {'error': 'Pick a time within a year.'}
@@ -577,7 +594,7 @@ class Crew(object):
                     if not 0 <= dollars <= 100000:
                         raise ValueError
                     doc['dayLimit'] = round(dollars, 2)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 return 400, {'error': 'That is not a number this office can use.'}
             self.bench.max_live = doc['limit']
             out = {'limit': doc['limit'], 'dayLimit': doc['dayLimit']}
