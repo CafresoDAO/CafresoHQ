@@ -47,7 +47,7 @@ app.isQuitting = false;
 // Worked out once the app is ready (macOS answers wasOpenedAtLogin then).
 let startHidden = process.argv.includes('--hidden');
 
-const appUrl = () => `http://localhost:${port}/hq.html`;
+const appUrl = () => `http://localhost:${port}/`;
 
 // ─── Linux AppImage sandbox ───────────────────────────────────────────────────
 // An AppImage cannot carry Chromium's setuid sandbox helper, and Ubuntu 24.04

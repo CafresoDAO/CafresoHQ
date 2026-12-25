@@ -34,7 +34,7 @@ function Asking({ app, os, reload }) {
   );
 }
 
-function AppCard({ app, os, reload, lit }) {
+export function AppCard({ app, os, reload, lit }) {
   const [run, busy] = useAction();
   const [tone, word] = STATES[app.state] || ['', app.state];
   const put = () => run(() => api.post(`/cos/chain/online/${app.id}/put-online`).then(reload));

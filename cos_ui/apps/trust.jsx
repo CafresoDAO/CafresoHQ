@@ -437,7 +437,7 @@ function DoorIcon({ kind }) {
 }
 
 registerApp({
-  id: 'trust', name: 'Trust', icon: TrustIcon, order: 80, component: TrustApp, summary: TrustSummary, size: { w: 980, h: 700 },
+  id: 'trust', name: 'Trust', tab: 'Trust and limits', icon: TrustIcon, order: 80, component: TrustApp, summary: TrustSummary, size: { w: 980, h: 700 },
   badge: (os) => { const e = [...os.events].reverse().find(x => x.kind === 'trust.checked'); return e && e.data && e.data.failed ? e.data.failed : 0; },
   commands: (os) => [
     { id: 'trust:stop', title: 'Stop everything', hint: 'Trust', run: () => os.open('trust', 'stop') },

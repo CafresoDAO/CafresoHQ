@@ -8,7 +8,7 @@ that advice the server comes up on **https**, while the README hands out
 an http:// address. The one line that would settle it is the startup
 banner, which prints the live scheme and port:
 
-    CafresoHQ -> https://localhost:8787/hq.html
+    CafresoHQ -> https://localhost:8787/
 
 That line was a bare print(). Python block-buffers stdout in 8 KiB
 chunks whenever it is not a tty, and every launch a tester actually
@@ -139,7 +139,7 @@ def main():
         check('a cold start comes up at all', False, err)
         return 1
 
-    url = 'http://localhost:%d/hq.html' % port
+    url = 'http://localhost:%d/' % port
     check('a redirected cold-start log is not empty', bool(text.strip()),
           'stdout was block-buffered and an idle server never fills 8 KiB')
     check('...and it names the address to open', url in text,

@@ -575,6 +575,17 @@ def _about(req):
             'desk': importlib.util.find_spec('desk') is not None, 'links': LINKS, 'holds': HOLDS}
 
 
+# -- for the Build place (cos/build.py) ----------------------------------------
+def app_of(kernel, folder):
+    """The id this folder's app has under /cos/chain/online, or ''."""
+    return _state(kernel).online.app_of(folder)
+
+
+def new_app(kernel, name, files):
+    """Make an app from {path: text}. -> its folder"""
+    return _state(kernel).online.new_app(name, files)
+
+
 def mount(kernel):
     s = _states[id(kernel)] = State(kernel)
 

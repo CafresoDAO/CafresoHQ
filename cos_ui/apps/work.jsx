@@ -6,6 +6,7 @@ import { useLoad, useAction, api } from '../kernel/os.jsx';
 import { Page, Card, Button, Pill, StatePill, Avatar, Stack, Row, Grow, Hint, Label, Field, Input, TextArea, Select, Toggle,
          Meter, Empty, Tabs, Sheet, Banner, Loaded, money, clock } from '../design/ui.jsx';
 import { DoorCard } from '../shell/shell.jsx';
+import { JobNotes } from './library_facts.jsx';
 import './work.css';
 
 const OVER = ['done', 'failed', 'stopped', 'interrupted'];
@@ -403,6 +404,7 @@ function JobPage({ id, os }) {
         <Card flat><Row gap={3} wrap><Grow><strong>This job changed {plural(job.changes, 'file')} in the project itself</strong><Hint>It did not work in a room. You can put the files back as they were.</Hint></Grow>
           <Button disabled={busy} onClick={() => act('undo', 'The files are back as they were')}>Put the files back</Button></Row></Card>
       ) : null}
+      {os.has('kit') ? <JobNotes id={job.id} os={os} /> : null}
       <Stack gap={2}>
         <Label>What happened</Label>
         {feed.length ? <div className="work-feed">{feed.map((row, i) => <FeedRow key={i} row={row} />)}</div> : <Hint>{job.state === 'waiting' ? 'Nothing yet. It has not started.' : 'Nothing to show yet.'}</Hint>}
@@ -512,7 +514,7 @@ function needing(os) {
 }
 
 registerApp({
-  id: 'work', name: 'Work', icon: WorkIcon, order: 10, component: WorkApp, summary: WorkSummary, size: { w: 1080, h: 720 },
+  id: 'work', name: 'Work', tab: 'Jobs', icon: WorkIcon, order: 10, component: WorkApp, summary: WorkSummary, size: { w: 1080, h: 720 },
   badge: (os) => needing(os),
   commands: (os) => [
     { id: 'work:new', title: 'Start a new job', hint: 'Work', run: () => os.open('work', 'new') },

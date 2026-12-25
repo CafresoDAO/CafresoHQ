@@ -3,9 +3,10 @@
    against an edge or a corner to snap, double-click the bar to fill the desk.
    Every app remembers its own size and place on this computer. */
 import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { appById } from '../kernel/apps.js';
+import { appById, placeWith } from '../kernel/apps.js';
 import { Button, Grow } from '../design/ui.jsx';
 import { stored, store } from './store.js';
+import { PlaceTabs } from './dock.jsx';
 import { MinIcon, MaxIcon, RestoreIcon, CloseIcon, LetterIcon } from './icons.jsx';
 
 /* A snapped window is a part of the desk: [left, top, width, height] as fractions. */
@@ -92,6 +93,12 @@ export function useWindows() {
       return ws.filter(w => w.id !== id).concat([old ? { ...old, params: String(params || ''), min: false } : fresh(id, params)]);
     });
   }, []);
+  /* Another tab of the same place: the same window, showing the other app. */
+  const turn = useCallback((from, to, rect) => setWins(ws => {
+    const old = ws.find(w => w.id === from), had = ws.find(w => w.id === to);
+    if (!old || !appById(to)) return ws;
+    return ws.filter(w => w !== old && w !== had).concat([{ ...fresh(to, had ? had.params : ''), rect: rect || old.rect, snap: old.snap }]);
+  }), []);
   const focus = useCallback((id) => setWins(ws => {
     const old = ws.find(w => w.id === id);
     if (!old || (ws[ws.length - 1] === old && !old.min)) return ws;
@@ -136,7 +143,7 @@ export function useWindows() {
     return () => window.removeEventListener('hashchange', fn);
   }, [open]);
 
-  return { wins, front, open, focus, close, minimise, change, snap, toggleMax, tile, isMax };
+  return { wins, front, open, turn, focus, close, minimise, change, snap, toggleMax, tile, isMax };
 }
 
 /* The desk: Home lies on it, windows float above. */
@@ -215,6 +222,10 @@ function Window({ win, wm, os, desk, deskEl, phone, front, z, setGhost }) {
       window.removeEventListener('pointercancel', up);
       deskNode.classList.remove('moving');
       if (!moved) return;
+      /* A window dragged by one of its tabs must not turn to that tab on letting go. */
+      const eat = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
+      window.addEventListener('click', eat, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener('click', eat, { capture: true }), 0);
       Object.assign(node.style, before);
       node.className = cls;
       onEnd();
@@ -225,7 +236,7 @@ function Window({ win, wm, os, desk, deskEl, phone, front, z, setGhost }) {
   };
 
   const startDrag = (e) => {
-    if (phone || e.button !== 0 || e.target.closest('button')) return;
+    if (phone || e.button !== 0 || (e.target.closest('button') && !e.target.closest('.sh-place'))) return;
     let cur = g, zone = null, base = null;
     track(e, (ev, o, node) => {
       if (!base) {
@@ -267,21 +278,24 @@ function Window({ win, wm, os, desk, deskEl, phone, front, z, setGhost }) {
   if (!app) return null;
   const App = app.component;
   const Icon = app.icon;
+  const place = placeWith(win.id);
+  const tabs = place && place.apps.length > 1 ? <PlaceTabs id={win.id} wm={wm} os={os} rect={phone || win.snap ? null : g} /> : null;
   return (
     <section ref={el} data-win={win.id} tabIndex={-1} aria-label={app.name} hidden={win.min || (phone && !front)}
              className={'sh-win' + (front ? ' front' : '') + (max ? ' max' : '') + (win.snap ? ' snapped' : '')}
              style={phone ? undefined : { ...box(g), zIndex: z }}
              onPointerDownCapture={() => { if (!front) wm.focus(win.id); }}>
       {phone ? null : (
-        <header className="sh-win-bar" onPointerDown={startDrag} onDoubleClick={(e) => { if (!e.target.closest('button')) wm.toggleMax(win.id); }}>
+        <header className="sh-win-bar" onPointerDown={startDrag} onDoubleClick={(e) => { if (!e.target.closest('button') || e.target.closest('.sh-place')) wm.toggleMax(win.id); }}>
           <span className="sh-win-ico">{Icon ? <Icon /> : <LetterIcon name={app.name} />}</span>
-          <strong>{app.name}</strong>
+          {tabs || <strong>{app.name}</strong>}
           <Grow />
           <button aria-label={'Put ' + app.name + ' away in the dock'} title="Put away" onClick={() => wm.minimise(win.id)}><MinIcon /></button>
           <button aria-label={max ? 'Make ' + app.name + ' smaller' : 'Fill the desk with ' + app.name} title={max ? 'Smaller' : 'Fill the desk'} onClick={() => wm.toggleMax(win.id)}>{max ? <RestoreIcon /> : <MaxIcon />}</button>
           <button className="shut" aria-label={'Close ' + app.name} title="Close" onClick={() => wm.close(win.id)}><CloseIcon /></button>
         </header>
       )}
+      {phone ? tabs : null}
       <div className="sh-win-body"><Boundary name={app.name}><App params={win.params} os={os} /></Boundary></div>
       {phone || max ? null : HANDLES.map(d => <i key={d} className={'sh-grip ' + d} onPointerDown={startResize(d)} />)}
     </section>
