@@ -66,3 +66,6 @@ frontend/
 electron/app-files/
 electron/python-runtime/
 electron/.cache/
+
+# also when it is a link to a folder
+node_modules

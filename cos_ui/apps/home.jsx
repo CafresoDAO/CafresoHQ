@@ -8,7 +8,15 @@ import { Card, Button, Stack, Row, Grow, Label, Hint, Avatar, StatePill, Pill, B
 import { NeedsYou, GiveOptions, AlertOffer, sayState } from '../shell/shell.jsx';
 import { stored, store } from '../shell/store.js';
 import { TalkIcon, RoomIcon, DoorIcon, SendIcon, CloseIcon } from '../shell/icons.jsx';
+import { Component } from 'react';
 import './home.css';
+
+/* One app's card breaking never takes Home with it. */
+class QuietCard extends Component {
+  constructor(p) { super(p); this.state = { broke: false }; }
+  static getDerivedStateFromError() { return { broke: true }; }
+  render() { return this.state.broke ? <Hint>Open it to see more.</Hint> : this.props.children; }
+}
 
 const hello = () => { const h = new Date().getHours(); return h < 5 ? 'Still up' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; };
 const TRY = ['Tidy up the README in my project', 'Find the slowest page of my website and make it faster', 'Write this week’s note from what changed'];
@@ -121,7 +129,7 @@ function Home({ os }) {
                 <div className="home-cards">
                   {cards.map(a => { const S = a.summary, Icon = a.icon; return (
                     <Card key={a.id} onPress={() => os.open(a.id)} aria-label={'Open ' + a.name}>
-                      <Stack gap={2}><Row gap={2} className="home-card-head">{Icon ? <Icon /> : null}<strong>{a.name}</strong></Row><S os={os} /></Stack>
+                      <Stack gap={2}><Row gap={2} className="home-card-head">{Icon ? <Icon /> : null}<strong>{a.name}</strong></Row><QuietCard><S os={os} /></QuietCard></Stack>
                     </Card>); })}
                 </div>
               </section>
