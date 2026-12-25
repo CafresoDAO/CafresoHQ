@@ -59,7 +59,7 @@ def call(mid, params):
     token = (params.get('_meta') or {}).get('progressToken')
     out = office('/os/call', {'tool': params.get('name'), 'args': params.get('arguments') or {},
                               'agent': os.environ.get('CAFRESOHQ_AGENT', ''),
-                              'job': bool(os.environ.get('CAFRESOHQ_JOB')),
+                              'job': bool(os.environ.get('CAFRESOHQ_HOME_JOB')),
                               'cwd': os.environ.get('CAFRESOHQ_CWD', '')})
     n = 0
     while out.get('pending'):

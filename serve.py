@@ -1485,7 +1485,7 @@ def _computer_for_cli(agent, cwd, job=False):
     return {'command': sys.executable,
             'args': [os.path.join(os.path.dirname(os.path.abspath(__file__)), 'os_mcp.py')],
             'env': {'CAFRESOHQ_HQ_URL': f'{_OFFICE_SCHEME}://127.0.0.1:{PORT}',
-                    'CAFRESOHQ_AGENT': agent, 'CAFRESOHQ_CWD': cwd or '', **({'CAFRESOHQ_JOB': '1'} if job else {})}}
+                    'CAFRESOHQ_AGENT': agent, 'CAFRESOHQ_CWD': cwd or '', **({'CAFRESOHQ_HOME_JOB': '1'} if job else {})}}
 
 
 # ---- CafresoHQ OS (cos/, docs/os/CONTRACTS.md) ---------------------------------
