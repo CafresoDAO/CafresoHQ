@@ -8,6 +8,7 @@ import { Page, Card, Button, Pill, StatePill, Avatar, Stack, Row, Grow, Hint, La
 import { DoorCard } from '../shell/shell.jsx';
 import { JobNotes } from './library_facts.jsx';
 import { Talk } from './work_talk.jsx';
+import { KeepSheet, keepRoom } from './rooms.jsx';
 import { Repeats, RepeatSheet } from './work_repeats.jsx';
 import './work.css';
 
@@ -203,16 +204,23 @@ function PlanGraph({ plan, os }) {
   );
 }
 
+/* What the room holds is read when Keep is pressed, and that is what the yes is for. */
 function RoomButtons({ room, state, over, os, run, busy, what = 'job' }) {
+  const [ask, setAsk] = useState(null);         // the room and its changes, as GET /cos/rooms/<id> gave them
+  const [look, looking] = useAction();
+  const press = async () => { const out = await look(() => api.get('/cos/rooms/' + encodeURIComponent(room))); if (out) setAsk(out); };
+  const keep = async () => { await run(() => keepRoom(room, ask.changes), 'The changes are in your project'); setAsk(null); };
   if (!room || !os.has('rooms')) return null;
   if (state) return <Hint>{state === 'kept' ? 'You kept this room’s changes.' : 'This room was thrown away.'}</Hint>;
   return (
     <Row gap={2} wrap>
       <Button small onClick={() => os.open('rooms', room)}>Look inside the room</Button>
       {!over ? <Button small onClick={() => os.open('watch', room)}>Watch</Button> : null}
-      {over ? <Button small kind="primary" disabled={busy} onClick={() => run(() => api.post(`/cos/rooms/${room}/keep`), 'The changes are in your project')}>Keep the changes</Button> : null}
+      {over ? <Button small kind="primary" disabled={busy || looking} onClick={press}>Keep the changes</Button> : null}
       {over ? <Button small kind="danger" disabled={busy} onClick={() => run(() => api.post(`/cos/rooms/${room}/throw-away`), 'The room is gone')}>Throw this room away</Button> : null}
       {!over ? <Hint>You can keep or throw away the room when the {what} is over.</Hint> : null}
+      {ask ? <KeepSheet room={ask.room} changes={ask.changes} busy={busy} onClose={() => setAsk(null)} onKeep={keep}
+                        onLook={() => { setAsk(null); os.open('rooms', room); }} /> : null}
     </Row>
   );
 }
