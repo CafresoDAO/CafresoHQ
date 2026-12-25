@@ -62,7 +62,7 @@ app.isQuitting = false;
 // Worked out once the app is ready (macOS answers wasOpenedAtLogin then).
 let startHidden = process.argv.includes('--hidden');
 
-const appUrl = () => `http://localhost:${port}/hq.html`;
+const appUrl = () => `http://localhost:${port}/`;
 
 /** Is this address the office's own? Compared as an origin: the text
  * "http://localhost:8787@somewhere.else" starts the same way. */

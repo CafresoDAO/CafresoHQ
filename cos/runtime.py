@@ -809,11 +809,13 @@ class Runtime(object):
         kit = self.piece('kit')
         if kit is not None and hasattr(kit, 'brief') and job.get('coworker'):
             try:
-                note = str(kit.brief(self.k, job['coworker']) or '').strip()
+                note = str(kit.brief(self.k, job['coworker'], job=job['id'], about='%s\n%s' % (job['title'], job['prompt'][:4000]),
+                                     project=self._project_name(job.get('project')), budget=6000) or '').strip()
                 if note:
-                    parts.append(note[:6000])
-            except Exception:                                       # noqa: BLE001
-                pass
+                    parts.append(note)
+                parts.append(kit.HOW_TO_KEEP)
+            except Exception as e:                                  # noqa: BLE001
+                print('[runtime] no brief for %s: %s: %s' % (job['id'], type(e).__name__, e), flush=True)
         if job.get('continue_from'):
             parts.append('Carry on with this job from where it was left. Look at how things are now before doing a step again.')
         before = []
@@ -1018,6 +1020,12 @@ class Runtime(object):
             if not quiet:
                 self._charge(job)
                 self._budget_watch()
+                kit = self.piece('kit')
+                if kit is not None and hasattr(kit, 'heard') and job.get('coworker'):
+                    try:
+                        kit.heard(self.k, job['coworker'], e.get('text'), job['id'])
+                    except Exception as err:                        # noqa: BLE001 - a note must never end a job
+                        print('[runtime] nothing kept from %s: %s' % (job['id'], err), flush=True)
         elif t == 'approval':
             needs = words.wants(e.get('name'), e.get('arg'))
             with self.lock:
@@ -1388,8 +1396,11 @@ class Runtime(object):
                         got = rooms.run(self.k, room, cmd, timeout=secs, stop=job.get('stop'))
                         return 'exit code %s\n%s' % (got.get('code'), str(got.get('out') or '')[-12000:])
                     out['room_command'] = (ROOM_COMMAND, room_command)
+                kit = self.piece('kit')
+                if mine is not None and mine.get('coworker') and kit is not None and hasattr(kit, 'tools_for'):
+                    out.update(kit.tools_for(self.k, mine['coworker'], mine['id'], self._project_name(mine.get('project')), job.get('stop')))
             except Exception as e:                                  # noqa: BLE001
-                print('[runtime] room tools: %s' % e, flush=True)
+                print('[runtime] room and Library tools: %s' % e, flush=True)
             return out
         b.allowed, b.on_finish, b.more_tools = allowed_too, finished, tools
 
@@ -1866,6 +1877,12 @@ def jobs(kernel):
         return []
     v = _rt[0].view()
     return v['jobs'] + v['waiting']
+
+
+def title(kernel, jid):
+    """What a job is called, or ''."""
+    job = _rt[0].find(jid) if _rt[0] is not None else None
+    return job['title'] if job else ''
 
 
 def start(kernel, prompt, coworker='', brain=None, project='', room=True, after=''):
