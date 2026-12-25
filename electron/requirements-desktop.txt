@@ -11,3 +11,5 @@ hermes-agent==0.15.1; sys_platform != "win32"
 aiohttp; sys_platform != "win32"
 # The Projects terminal on native Windows (pty_server.py).
 pywinpty; sys_platform == "win32"
+# Windows has no table of time zones of its own; repeating jobs need one.
+tzdata; sys_platform == "win32"
