@@ -93,6 +93,7 @@ def fence():
 
 _ROOMS = {
     'container': 'Each job gets a computer of its own. The coworker is in charge inside it and cannot see yours.',
+    'linux': 'Each job gets a computer of its own, inside a Cafreso Linux on this one. The coworker is in charge inside it and cannot see yours.',
     'sandbox': 'Each job works on its own copy of the project, fenced in by this computer. It is not a separate computer.',
     'folder': 'Each job works on its own copy of the project, but nothing on this computer fences it in.',
 }
@@ -380,7 +381,7 @@ def run(kernel, logbook=None):
                     except Exception:
                         pass
             checks += _checks_from(got, 'room', 'Until this is fixed, treat rooms on this computer as a tidy place to work, not as a wall.'
-                                   if rm['kind'] != 'container' else 'Tell Cafreso about this: a room should hold this in.', untried)
+                                   if rm['kind'] not in ('container', 'linux') else 'Tell Cafreso about this: a room should hold this in.', untried)
     except Exception:
         checks.append({'id': 'commands.reach', 'where': 'commands', 'title': 'A command a coworker runs cannot reach the office.',
                        'ok': None, 'result': 'The check itself could not be set up, so nothing was tried.', 'todo': ''})

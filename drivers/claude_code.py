@@ -194,6 +194,7 @@ class ClaudeCodeDriver(Driver):
         # The office's computer tools replace the CLI's own hands: same machine,
         # but in the office's sandbox and behind the office's approvals.
         computer = task.get('computer') if tools else None
+        room = task.get('room') if tools and not computer else None
         cmd = [bin_, '--print',
                '--output-format', 'stream-json',
                '--verbose',
@@ -211,6 +212,9 @@ class ClaudeCodeDriver(Driver):
             edits = any(t in tools for t in ('Edit', 'Write', 'MultiEdit', 'NotebookEdit'))
             cmd += ['--permission-mode', 'acceptEdits' if edits else 'default']
             free = [t for t in tools if t not in _FILE_TOOLS]
+            if room:            # its commands run in the job's room, never here
+                cmd += ['--mcp-config', json.dumps({'mcpServers': {'cafreso-room': room}})]
+                free.append('mcp__cafreso-room')
             if free:
                 cmd += ['--allowed-tools', ','.join(free)]
             # The member's own Claude settings may allow more than this task does.
@@ -229,7 +233,7 @@ class ClaudeCodeDriver(Driver):
             cmd += ['--append-system-prompt', system]
 
         env = dict(os.environ)
-        if computer:        # a person may take half an hour to answer
+        if computer or room:        # a person may take half an hour to answer
             env.setdefault('MCP_TOOL_TIMEOUT', '2400000')
             # These are its only hands: load them, rather than leave them to be looked for.
             env.setdefault('ENABLE_TOOL_SEARCH', 'false')

@@ -894,6 +894,8 @@ class Linux(object):
 
     def run(self, room, command, env, timeout, stop=None, frozen=lambda: False):
         """→ {'code', 'out'[, 'note']}"""
+        while frozen() and not (stop and stop.is_set()):
+            time.sleep(0.1)                         # nothing can start in a frozen room
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
             p = subprocess.Popen([*self.host.podman, 'exec', '-i', self._box(room), '/usr/local/lib/cafreso/run'],
                                  stdin=subprocess.PIPE, stdout=out, stderr=err, env=_env(), cwd=str(home()), **_QUIET)
@@ -939,9 +941,10 @@ class Linux(object):
     # ── while the office runs, and when it closes ───────────────────────────
     def tick(self):
         """Now and then: say the office is still here, or let the machine rest."""
-        if not self.there or self.setup['state'] == 'working':
+        if not self.there:
             return
-        if not self.on and time.monotonic() - self.quiet_since > REST_AFTER:
+        busy = self.on or self.setup['state'] == 'working'
+        if not busy and time.monotonic() - self.quiet_since > REST_AFTER:
             with self.lock:
                 if not self.on:
                     self.host.rest()

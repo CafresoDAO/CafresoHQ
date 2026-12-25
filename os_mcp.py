@@ -9,6 +9,8 @@ office checks every call, asks the person when it should, and runs it.
               CAFRESOHQ_API_KEY   if the office has one
               CAFRESOHQ_AGENT     the coworker's name, shown when asking
               CAFRESOHQ_CWD       the coworker's folder
+              CAFRESOHQ_TOOLS     whose tools: /os, this computer's (default), or a
+                                  room's (cos/runtime_hands.py)
 
 Standard library only.
 """
@@ -22,6 +24,7 @@ import urllib.parse
 import urllib.request
 
 URL = os.environ.get('CAFRESOHQ_HQ_URL', 'http://127.0.0.1:8787').rstrip('/')
+TOOLS = os.environ.get('CAFRESOHQ_TOOLS', '/os')
 _out = threading.Lock()
 # The office is on this machine; a proxy set for the brain must not see this.
 _handlers = [urllib.request.ProxyHandler({})]
@@ -57,7 +60,7 @@ def send(msg):
 
 def call(mid, params):
     token = (params.get('_meta') or {}).get('progressToken')
-    out = office('/os/call', {'tool': params.get('name'), 'args': params.get('arguments') or {},
+    out = office(TOOLS + '/call', {'tool': params.get('name'), 'args': params.get('arguments') or {},
                               'agent': os.environ.get('CAFRESOHQ_AGENT', ''),
                               'cwd': os.environ.get('CAFRESOHQ_CWD', '')})
     n = 0
@@ -66,7 +69,7 @@ def call(mid, params):
         if token is not None:       # keeps the brain from giving up on the wait
             send({'method': 'notifications/progress', 'params': {
                 'progressToken': token, 'progress': n, 'message': 'Waiting for the person to answer'}})
-        out = office('/os/result?id=' + urllib.parse.quote(out['pending']))
+        out = office(TOOLS + '/result?id=' + urllib.parse.quote(out['pending']))
     text = out.get('result') if out.get('ok') else f'Not done: {out.get("error")}.'
     send({'id': mid, 'result': {'content': [{'type': 'text', 'text': str(text)}],
                                 'isError': not out.get('ok') or bool(out.get('failed'))}})
@@ -78,7 +81,7 @@ def handle(msg):
         return                      # a notification, or an answer to nothing
     if method == 'initialize':
         me = urllib.parse.quote(os.environ.get('CAFRESOHQ_AGENT', ''))
-        about = office('/os/tools?agent=' + me, timeout=10).get('about') or 'Tools for this computer.'
+        about = office(TOOLS + '/tools?agent=' + me, timeout=10).get('about') or 'Tools for this computer.'
         send({'id': mid, 'result': {
             'protocolVersion': params.get('protocolVersion') or '2025-06-18',
             'capabilities': {'tools': {}},
@@ -89,7 +92,7 @@ def handle(msg):
     elif method == 'ping':
         send({'id': mid, 'result': {}})
     elif method == 'tools/list':
-        send({'id': mid, 'result': {'tools': office('/os/tools', timeout=10).get('tools', [])}})
+        send({'id': mid, 'result': {'tools': office(TOOLS + '/tools', timeout=10).get('tools', [])}})
     elif method == 'tools/call':
         threading.Thread(target=call, args=(mid, params), daemon=True).start()
     else:

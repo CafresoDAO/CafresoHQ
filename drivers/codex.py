@@ -103,19 +103,23 @@ def sandbox_args(bin_, cwd, add_dirs=(), read_only=False):
     return args if ok else list(NO_HANDS)
 
 
+def _server(name, spec):
+    """One of the office's own tool servers (os_mcp.py), for Codex."""
+    q = json.dumps
+    return ['-c', 'mcp_servers.%s = {%s}' % (name, ', '.join([
+        f'command = {q(spec["command"])}', 'args = [%s]' % ', '.join(map(q, spec['args'])),
+        'env = {%s}' % ', '.join(f'{k} = {q(v)}' for k, v in spec['env'].items()),
+        # Named, not written out: a command line can be read by others.
+        'env_vars = ["CAFRESOHQ_API_KEY"]',
+        'required = true', 'startup_timeout_sec = 30',
+        'tool_timeout_sec = 2400',       # a person may take half an hour to answer
+        'default_tools_approval_mode = "approve"']))]
+
+
 def computer_args(computer):
     """The office's computer tools (os_mcp.py) in place of Codex's own hands:
     the same machine, in the office's sandbox and behind the office's questions."""
-    q = json.dumps
-    table = ', '.join([f'command = {q(computer["command"])}',
-                       'args = [%s]' % ', '.join(map(q, computer['args'])),
-                       'env = {%s}' % ', '.join(f'{k} = {q(v)}' for k, v in computer['env'].items()),
-                       # Named, not written out: a command line can be read by others.
-                       'env_vars = ["CAFRESOHQ_API_KEY"]',
-                       'required = true', 'startup_timeout_sec = 30',
-                       'tool_timeout_sec = 2400',       # a person may take half an hour to answer
-                       'default_tools_approval_mode = "approve"'])
-    return [*NO_HANDS, '-c', 'mcp_servers.cafreso-computer = {%s}' % table]
+    return [*NO_HANDS, *_server('cafreso-computer', computer)]
 
 
 def _windows_left_open(*folders):
@@ -356,6 +360,8 @@ class CodexDriver(Driver):
                 sandbox_args(bin_, cwd, task.get('addDirs') or [], bool(task.get('readOnly'))))
         if held == NO_HANDS:
             system = (system + '\n\n' + NO_HANDS_NOTE).strip()
+        if task.get('room') and not computer and not task.get('readOnly'):
+            held = [*held, *_server('cafreso-room', task['room'])]
         if system:
             prompt = system + '\n\n' + prompt
 

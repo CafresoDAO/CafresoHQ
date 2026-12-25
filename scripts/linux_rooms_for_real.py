@@ -81,7 +81,7 @@ def main():
     sh('echo "<h1>New</h1>" > index.html; mkdir -p new; echo hi > new/a.txt; chmod +x src/app.py; ln -s a.txt new/link')
     here = pathlib.Path(rooms.path(k, rid))
     check('what it writes is on this computer, in the room\'s copy', (here / 'index.html').read_text().strip() == '<h1>New</h1>')
-    (here / 'from-outside.txt').write_text('to you\n')
+    (here / 'from-outside.txt').write_bytes(b'to you\n')
     check('and the other way round', sh('cat from-outside.txt')['out'] == 'to you\n')
     check('the real project did not change', 'Old price' in (pathlib.Path(project) / 'index.html').read_text())
     got = sh('git init -q . && git add -A && git commit -qm one && git log --oneline | wc -l')

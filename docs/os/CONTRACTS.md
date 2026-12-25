@@ -90,7 +90,7 @@ Kinds: `keep`, `publish`, `send`, `spend` (with `amount`, `currency`), `install`
 
 - Coworker: its name as shown (`'Mara'`). Job: the run id the workbench gave it (`rid`). Room: `room_<12 hex>`.
 - A job as the runtime lists it (`GET /cos/work`): `{id, title, coworker, brain, state, room, started, ended, cost, steps, needs}` with `state` one of `waiting, working, asks, done, failed, stopped, interrupted, paused`.
-- A room (`GET /cos/rooms`): `{id, name, job, coworker, state, kind, project, made, size, restore_points: [{id, at, label}], changes: {files, added, removed}, screen: bool}` with `state` one of `ready, working, asleep, kept, thrown_away` and `kind` one of `container, sandbox, folder` (strongest the machine can do, said plainly on screen).
+- A room (`GET /cos/rooms`): `{id, name, job, coworker, state, kind, project, made, size, restore_points: [{id, at, label}], changes: {files, added, removed}, screen: bool}` with `state` one of `ready, working, asleep, kept, thrown_away` and `kind` one of `container, linux, sandbox, folder` (strongest the machine can do, said plainly on screen).
 - Money: `{amount: number, currency: 'USD' | 'ICP' | 'ckUSDC' | 'cycles' | ...}`.
 
 ### Calls between pieces (stable; ask the lead before changing)
@@ -102,6 +102,8 @@ rooms.path(kernel, room_id) -> folder of the room's copy of the project (for a j
 rooms.save(kernel, room_id, label) -> restore point dict
 rooms.rewind(kernel, room_id, point_id)
 rooms.changes(kernel, room_id) -> {'files': [{'path', 'kind'}], 'diff': str}
+rooms.could(kernel, room_id) -> bool                      # a copy of a project now, that can still get a Linux computer
+rooms.give_linux(kernel, room_id, stop=None) -> '' or why not   # asks the `install` door the first time, then sets it up
 rooms.keep(kernel, room_id, stop=None) -> Decision        # asks the `keep` door itself
 rooms.throw_away(kernel, room_id)
 rooms.screen(kernel, room_id) -> {'kind': 'vnc'|'none', 'host', 'port'} or None
