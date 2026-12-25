@@ -323,11 +323,11 @@ function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects,
 
 /* ── One job ─────────────────────────────────────────────────────────────── */
 const DID = {
-  ask_helpers: 'Asked helpers', hand_off: 'Handed on', list_files: 'Looked in', read_file: 'Read', search_files: 'Searched for', write_file: 'Wrote', edit_file: 'Edited', run_command: 'Ran',
+  ask_helpers: 'Asked helpers', hand_off: 'Handed on', list_files: 'Looked in', read_file: 'Read', search_files: 'Searched for', write_file: 'Wrote', edit_file: 'Edited', run_command: 'Ran', put_online: 'Put online',
   Read: 'Read', Write: 'Wrote', Edit: 'Edited', MultiEdit: 'Edited', Glob: 'Looked for', Grep: 'Searched for', Bash: 'Ran', WebFetch: 'Opened', WebSearch: 'Searched the web for',
 };
 /* No result yet is not done yet, and may be waiting on a yes. */
-const DOING = { ask_helpers: 'Asking helpers', write_file: 'Write', edit_file: 'Edit', run_command: 'Run', Write: 'Write', Edit: 'Edit', MultiEdit: 'Edit', Bash: 'Run' };
+const DOING = { ask_helpers: 'Asking helpers', write_file: 'Write', edit_file: 'Edit', run_command: 'Run', put_online: 'Put online', Write: 'Write', Edit: 'Edit', MultiEdit: 'Edit', Bash: 'Run' };
 export const verb = (s) => (s.text === undefined && DOING[s.name]) || DID[s.name] || s.name;
 const STATUS = { running: 'Working', done: 'Done', error: 'Stopped', cancelled: 'Stopped by you', out_of_turns: 'Out of steps', interrupted: 'Interrupted' };
 export const statusOf = (r) => (r.waiting ? 'Needs you' : STATUS[r.status] || r.status);
@@ -370,11 +370,11 @@ function Ask({ ev, onAnswer }) {
     try { await api('/approvals/external/decide', { id: ev.id, decision, reason: decision === 'deny' ? why.trim() : '' }); onAnswer(); }
     catch (e) { setErr(e.message); setBusy(false); }
   };
-  const cmd = ev.name === 'run_command', join = ev.name === 'bring_in';
+  const cmd = ev.name === 'run_command', join = ev.name === 'bring_in', online = ev.name === 'put_online';
   return (
     <div className="hm-ask" role="group" aria-label="Needs your yes">
-      <b>{cmd ? 'Run this command?' : join ? `Bring ${ev.arg} into this job?` : `${/^@@ -0,0 /.test(ev.detail) ? 'Create' : 'Change'} ${ev.arg}?`}</b>
-      {cmd ? <pre className="hm-cmd">{ev.detail}</pre> : join ? <p>{ev.detail}</p> : <DiffText text={ev.detail} />}
+      <b>{online ? `${ev.arg}?` : cmd ? 'Run this command?' : join ? `Bring ${ev.arg} into this job?` : `${/^@@ -0,0 /.test(ev.detail) ? 'Create' : 'Change'} ${ev.arg}?`}</b>
+      {cmd || online ? <pre className="hm-cmd">{ev.detail}</pre> : join ? <p>{ev.detail}</p> : <DiffText text={ev.detail} />}
       {cmd && <p className="hm-dim">{reach} A yes also covers this exact command again in this job.</p>}
       {cmd && <TurnOnSandbox onChange={s => setReach(s.reach)} />}
       <div className="hm-row">

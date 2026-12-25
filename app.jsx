@@ -6743,7 +6743,7 @@ ${d.text}` : d.text,
                    copies into the audit trail, so it outlives the row. */
                 title: approvalTitle(p.tool, p.summary, p.input),
                 by: p.agent || 'claude-code',
-                kind: desk ? 'connect a desktop' : p.tool === 'This computer' ? 'this computer' : 'claude-code · tool use',
+                kind: desk ? 'connect a desktop' : p.tool === 'This computer' ? 'this computer' : p.tool === 'Internet Computer' ? 'goes online' : 'claude-code · tool use',
                 elevated: !desk,          // red border + "agent waiting" treatment
                 external: true,
                 cwd: p.cwd,
