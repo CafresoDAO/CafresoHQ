@@ -15,6 +15,8 @@ an ordinary account:
     copies exactly the changes; a file the person edited meanwhile stops the
     whole Keep and is named; nothing is ever written outside the project
   · Keep pressed in the app is the person's yes and asks nobody
+  · what is kept is what was shown: a room that changes meanwhile stops it, and
+    a link put in a file's place is never followed
   · Throw away leaves nothing: no folder, no process, no mount
 
 Run: python3 scripts/test_a_room_rewinds_whole_keeps_only_what_changed_and_throws_away_clean.py
@@ -25,11 +27,14 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
+import time
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rooms_test_kit as kit_mod                        # noqa: E402
 from rooms_test_kit import check, rooms                 # noqa: E402
+import cos                                              # noqa: E402
 from cos import rooms_files                             # noqa: E402
 
 
@@ -216,6 +221,75 @@ def suite(kit, kind):
     st, body = k.call('POST', '/cos/rooms/%s/keep' % rid)
     check('Keep pressed in the app is the person\'s yes: it asks nobody and copies the change',
           st == 200 and body['kept'] == 1 and asked() == n and read('index.html').endswith('<p>Second round</p>\n'), body)
+
+    # ── a room that changes under the person's eyes ─────────────────────────
+    secret = os.path.join(kit.folder('private'), 'id_key')
+    with open(secret, 'w') as f:
+        f.write('PRIVATE KEY\n')
+    copy = os.path.join(here, 'project')
+    sh('echo fine > swap.txt; mkdir -p way; echo fine > way/in.txt')
+    st, body = k.call('GET', '/cos/rooms/' + rid)
+    seen = body['changes']['seen']
+    sh('echo not-shown > late.txt')
+    st, body = k.call('POST', '/cos/rooms/%s/keep' % rid, body={'seen': seen})
+    check('Keep is for the changes on the screen: one made since then stops it', st == 409 and 'changed after' in body['error']
+          and not os.path.exists(os.path.join(project, 'late.txt')), body)
+    out = []
+    t = threading.Thread(target=lambda: out.append(rooms.keep(k, rid)))
+    count = len(kit.asks.entries)
+    t.start()
+    while len(kit.asks.entries) == count:
+        time.sleep(0.05)
+    sh('echo other words > swap.txt')
+    kit.asks.entries[-1]['decision'] = 'allow'
+    kit.asks.entries[-1]['event'].set()
+    t.join(20)
+    check('and a yes is for what the card said', out and not out[0].allowed and 'changed after' in out[0].reason
+          and not os.path.exists(os.path.join(project, 'swap.txt')), out and out[0].reason)
+
+    def swapped(label, swap, back):
+        """What a program in the room can do between the office's look and its copy."""
+        with box.lock_of(rid):
+            found, why = box.keep_plan(box.rooms[rid])
+            swap()
+            try:
+                box.keep_now(box.rooms[rid], found)
+                said = 'kept'
+            except cos.Problem as e:
+                said = str(e)
+        got = ''.join(open(os.path.join(d, n), errors='replace').read() for d, _, names in os.walk(project) for n in names)
+        check(label, 'changed after' in said and 'PRIVATE' not in got and not os.path.exists(os.path.join(project, 'late.txt')), why or said)
+        back()
+    f1, d1 = os.path.join(copy, 'swap.txt'), os.path.join(copy, 'way')
+
+    def link(at, to):
+        os.rename(at, at + '.away')
+        os.symlink(to, at)
+
+    def unlink(at):
+        os.unlink(at)
+        os.rename(at + '.away', at)
+    swapped('a file swapped for a link to a private one is not followed', lambda: link(f1, secret), lambda: unlink(f1))
+    os.rename(secret, os.path.join(os.path.dirname(secret), 'in.txt'))
+    swapped('nor a folder swapped for one', lambda: link(d1, os.path.dirname(secret)), lambda: unlink(d1))
+    link(d1, os.path.dirname(secret))
+    check('nothing behind a link is read for a restore point', not any(
+        rel.startswith('way/') for rel in rooms_files.scan(copy, store=rooms_files.Store(os.path.join(here, 'store')))))
+    try:
+        rooms_files.open_in(copy, 'way/in.txt').close()
+        check('or for the changes on the screen', False)
+    except OSError:
+        check('or for the changes on the screen', True)
+    unlink(d1)
+    os.symlink(os.path.join(outside, 'planted'), os.path.join(project, 'swap.txt.cafreso-part'))
+    n = os.path.join(copy, '.GIT')          # .git itself, on a Mac or on Windows
+    os.makedirs(n + '/hooks')
+    with open(n + '/hooks/post-commit', 'w') as f:
+        f.write('#!/bin/sh\n')
+    st, body = k.call('POST', '/cos/rooms/%s/keep' % rid, body={'seen': k.call('GET', '/cos/rooms/' + rid)[1]['changes']['seen']})
+    check('what is shown is kept', st == 200 and read('swap.txt') == 'other words\n' and read('late.txt') == 'not-shown\n', body)
+    check('never through a link left in the real folder', os.listdir(outside) == [])
+    check('and nothing for git to run, however its folder is spelled', not os.path.exists(os.path.join(project, '.GIT')))
 
     # ── restore points by hand, and Throw away ──────────────────────────────
     st, body = k.call('POST', '/cos/rooms/%s/save' % rid, body={'label': 'Looks good'})

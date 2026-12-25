@@ -10,11 +10,19 @@ This check needs no key and spends no operator funds. It reads the public
 canister refuses with "sign in", a frozen one with IC0207.
 .github/workflows/cycles.yml runs it, and GitHub emails the owner when it fails.
 
-Only canisters with a public `cycle_balance` are here. For the rest, a
-controller runs scripts/check-canister-cycles.sh.
+Most Cafreso canisters do not publish a balance. For those listed in
+scripts/canister_readings.json it checks two things:
+
+  * the canister still takes calls. Calling a method that does not exist costs
+    nothing: a live canister says so, a dry or erased one answers IC0207 or
+    IC0537. This catches an outage, not a low balance.
+  * a controller has read the balance recently enough. `read_again_by` is half
+    the days left at idle use, and at most 180 days, because real use is faster.
+    After a top-up, run `dfx canister status` and move the date.
 
     python3 scripts/check_public_cycles.py
 """
+import datetime
 import json
 import sys
 import time
@@ -68,7 +76,25 @@ def sign_in_answers(agent, canister):
     return 'it gave a pass to a caller who had not signed in'
 
 
-def main(agent=None):
+STOPPED = ('out of cycles', 'no wasm module', 'IC0207', 'IC0537')
+NO_SUCH_METHOD = 'cafreso_cycles_check'
+NOTICE_DAYS = 14
+
+
+def takes_calls(agent, canister):
+    """None when the canister is up, else what it said."""
+    try:
+        steady(lambda: agent.call(canister, NO_SUCH_METHOD))
+    except CanisterReject as e:
+        said = f'{e.error_code or ""} {e}'
+        return said.strip() if any(s.lower() in said.lower() for s in STOPPED) else None
+    except Exception as e:
+        return f'no answer: {e}'
+    return None
+
+
+def main(agent=None, today=None):
+    today = today or datetime.date.today()
     agent = agent or Agent(HOST)
     ids = {n: v['ic'] for n, v in json.loads((ROOT / 'canister_ids.json').read_text()).items()}
     problems = []
@@ -86,6 +112,16 @@ def main(agent=None):
     print('ok   sign-in answers' if said is None else f'DOWN sign-in: {said}')
     if said is not None:
         problems.append(f'Sign-in is not working: {said}')
+    for cid, c in json.loads((ROOT / 'scripts' / 'canister_readings.json').read_text()).items():
+        down = takes_calls(agent, cid)
+        due = datetime.date.fromisoformat(c['read_again_by'])
+        late = today >= due - datetime.timedelta(days=NOTICE_DAYS)
+        print(f"{'DOWN' if down else 'READ' if late else 'ok  '} {c['name']} ({cid}): read its balance by {due}")
+        if down:
+            problems.append(f"{c['name']} ({cid}) has stopped: {down}")
+        elif late:
+            problems.append(f"{c['name']} ({cid}) may be getting low. Read its balance by {due} with dfx canister "
+                            'status, top it up if needed, then move its date in scripts/canister_readings.json')
     for p in problems:
         print('::error::' + ' '.join(p.split()))
     return 1 if problems else 0
