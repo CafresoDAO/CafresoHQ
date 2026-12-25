@@ -6,6 +6,7 @@ import UIKit
 enum Link: Equatable {
     case practice          // no office set: sample coworkers, nothing is sent anywhere
     case connecting
+    case waking            // a hosted office sleeps when nobody uses it, and takes a minute or two to start
     case live
     case failed(String)
 }
@@ -20,6 +21,8 @@ final class OfficeStore {
     private(set) var visit = 0
 
     private var loop: Task<Void, Never>?
+    /// One try at waking a sleeping hosted office each time the app is opened.
+    private var mayWake = true
 
     /// The address of a real office, for showing. Empty for the practice one.
     private(set) var address = ""
@@ -64,6 +67,7 @@ final class OfficeStore {
     func coworker(_ id: String) -> Coworker? { everyone.first { $0.id == id } }
 
     func start() {
+        mayWake = true
         loop?.cancel()
         loop = Task { [weak self] in
             while !Task.isCancelled {
@@ -87,6 +91,14 @@ final class OfficeStore {
         // The code is spent now, so the key it bought is kept before anything else can fail.
         remembered = ConnectionStore.save(office.connection)
         try await enter(office)
+    }
+
+    /// Opens Cafreso's own sign-in page and moves in to the person's hosted office.
+    func signIn(window: UIWindow) async throws {
+        let hosted = try await HostedSignIn(window: window).connect(phoneName: UIDevice.current.model)
+        remembered = ConnectionStore.save(hosted.connection)
+        // It may be asleep, so move in now and let the office screen say so while it wakes.
+        move(to: hosted, address: hosted.connection.address.absoluteString, floor: Floor(creatures: []), link: .connecting)
     }
 
     private func enter(_ office: LiveOffice) async throws {
@@ -135,8 +147,25 @@ final class OfficeStore {
             if link != .practice { link = .live }
         } catch {
             guard asked == visit, !Self.wasCancelled(error) else { return }
+            if mayWake, isHosted, Self.mayBeAsleep(error), let hosted = api as? LiveOffice {
+                mayWake = false
+                link = .waking
+                do {
+                    try await hosted.wake()
+                    if asked == visit { await refresh() }
+                } catch {
+                    guard asked == visit, !Self.wasCancelled(error) else { return }
+                    link = .failed(OfficeError.words(error))
+                }
+                return
+            }
             link = .failed(OfficeError.words(error))
         }
+    }
+
+    private static func mayBeAsleep(_ error: Error) -> Bool {
+        if case OfficeError.answered(let status, _) = error { return status >= 500 }
+        return error as? OfficeError == .unreachable
     }
 
     /// Yes or no to something a coworker is waiting on. Returns a sentence when it did not get through.
