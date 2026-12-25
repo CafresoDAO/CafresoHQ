@@ -20,7 +20,7 @@ function useSettingsStore() {
    has per-fetch AbortController timeouts on slow local services (LM Studio,
    Ollama) so it resolves quickly. Falls back to static lists only if the
    whole function rejects (shouldn't happen in normal use). */
-function ModelPicker({ value, onChange, refreshKey }) {
+function ModelPicker({ value, onChange, refreshKey, lead = [], omit = '', label }) {
   const [groups, setGroups] = useStateM([]);
   const [loading, setLoading] = useStateM(true);
   const [error, setError] = useStateM(false);
@@ -53,10 +53,11 @@ function ModelPicker({ value, onChange, refreshKey }) {
            something. Static lists only; nothing here is detected, so the
            CLI goes first on the chance that it is there. */
         
-        const EXPERTS = ['sonnet', 'opus', 'pro', 'gpt-4o', 'llama-3.3-70b'];
-        const FAST = ['haiku', 'flash', 'gpt-4o-mini', '8b'];
+        const EXPERTS = ['sonnet', 'opus', 'pro', 'gpt-oss-120b', 'llama-3.3-70b'];
+        const FAST = ['haiku', 'flash', '-mini', '8b'];
         const tagTier = (id, baseLabel) => {
           const s = id.toLowerCase();
+          if (s === 'default') return 'its own pick (recommended)';
           if (EXPERTS.some(t => s.includes(t))) return baseLabel + ' ⚡️ Expert';
           if (FAST.some(t => s.includes(t))) return baseLabel + ' 🚀 Fast';
           return baseLabel;
@@ -78,7 +79,7 @@ function ModelPicker({ value, onChange, refreshKey }) {
   }, [refreshKey, retryNonce]);
 
   const flat = groups.flatMap(g => g.options);
-  const known = flat.some(o => o.id === value);
+  const known = flat.some(o => o.id === value) || lead.some(o => o.id === value);
   /* The fallback is a SUBSTITUTION, and it used to be announced only in a
      `title` tooltip — which does not exist on touch and which almost nobody
      hovers. What actually happened: detection failed, so the list stopped
@@ -89,9 +90,10 @@ function ModelPicker({ value, onChange, refreshKey }) {
      Said out loud now, with the way back next to it. */
   return (
     <>
-      <select value={known ? value : ''} onChange={e => onChange(e.target.value)}>
+      <select value={known ? value : ''} aria-label={label || 'Model'} onChange={e => onChange(e.target.value)}>
         {!known && <option value="">{loading ? 'loading…' : (value || '— pick a model —')}</option>}
-        {groups.map(g => (
+        {lead.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+        {groups.filter(g => g.provider !== omit).map(g => (
           <optgroup key={g.provider} label={g.label}>
             {g.options.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
           </optgroup>

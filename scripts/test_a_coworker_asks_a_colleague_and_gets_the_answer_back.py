@@ -60,6 +60,7 @@ export const CafresoHQClient = {
   vaultList: async () => [], vaultStatus: async () => ({}), vaultRead: nope, vaultWrite: nope, vaultSearch: nope,
   parseModelId: (id) => ({ provider: String(id || '').split(':')[0], model: String(id || '') }),
   localModelOptions: () => [], toolExec: nope, braveSearch: nope,
+  kitTools: async () => [], kitBrief: async () => '',
   exportPptx: nope, exportDocx: nope, exportPdf: nope, generateImage: nope, generateVideo: nope,
   stream: async (req) => globalThis.__brain(req),
 };

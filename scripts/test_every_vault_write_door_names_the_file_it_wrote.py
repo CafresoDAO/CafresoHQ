@@ -187,7 +187,7 @@ def round1_live_server():
     print('Round 1 — every 2xx success body names a path the Library holds')
     key = 'vault-filedas-test-key'
     port = free_port()
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         vault = os.path.join(td, 'vault')
         os.makedirs(vault)
         env = dict(os.environ)

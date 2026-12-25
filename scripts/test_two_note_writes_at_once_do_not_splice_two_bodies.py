@@ -205,7 +205,7 @@ def sanity_checks(base):
 def main():
     print('two note writes at once do not splice two bodies')
     structure_checks()
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         state = Path(td) / 'state'
         base, kill = boot(state)
         if not base:

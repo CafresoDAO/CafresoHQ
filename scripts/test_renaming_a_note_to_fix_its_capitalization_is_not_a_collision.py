@@ -107,7 +107,7 @@ def main():
     check('the fs rename collision check consults samefile',
           'samefile' in serve and 'target already exists' in serve)
 
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         vault = Path(td)
         (vault / 'meeting.md').write_text(
             'Notes from the Q3 sync.\n', encoding='utf-8')

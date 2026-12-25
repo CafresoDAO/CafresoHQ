@@ -736,7 +736,7 @@ class IcpApps(object):
 
     # ── for a job in an app's folder ────────────────────────────────────────
     def tools(self, cwd, access, ask):
-        """Extra tools for workbench's own loop: [(spec, run(args))]."""
+        """Extra tools for a job in an app's folder: [(spec, run(args))]."""
         app = self.of_folder(cwd)
         if not app or access == 'look':
             return []

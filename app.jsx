@@ -6,6 +6,7 @@ import { CafresoHQMissions } from './missions.jsx';
 import { CafresoHQModals } from './modals.jsx';
 import { CafresoHQUI, TelemetryBar } from './ui.jsx';
 import { CafresoHQViews } from './views.jsx';
+import { askHome } from './views/home.jsx';
 import { downgradeElevatedModel } from './app/agents.jsx';
 import { keepOfficeAI } from './ui/connect.jsx';
 import { brainName, emptyOfficeNote, officeHasBrain, otherBrains, withRouteOut } from './app/cast.jsx';
@@ -28,7 +29,7 @@ const { HireModal, HermesImport, SettingsModal, WorkflowModal, MeetingRoomModal,
         StarterTasksModal, DeliverySheet } = CafresoHQModals;
 const { TaskBoard, MeetingRoom, MeetingPicker, FocusMode, ApprovalTray, ReceiptTray, ReceiptsModal, MorningReportModal, StandupModal, SEED_TASKS, SEED_MEMORY } = CafresoHQV2;
 const { MissionsModal, useMissionRunner } = CafresoHQMissions;
-const { HomeView, TasksView, MemoryPage, TeamView, CalendarView, VaultView, GraphView, ProjectsView, WorkspaceView, TerminalView, MarketView, VIEW_LABELS, CanistersView, ComputerView } = CafresoHQViews;
+const { HomeView, TasksView, MemoryPage, TeamView, CalendarView, VaultView, GraphView, ProjectsView, WorkspaceView, TerminalView, MarketView, VIEW_LABELS, CanistersView, ComputerView, KitView } = CafresoHQViews;
 
 /* How much of a brief a message record keeps. Module scope so the check
    that the trim reports itself can lift the cap instead of restating the
@@ -549,6 +550,7 @@ function App() {
     if (tourSeen) return;
     if (!welcomeHere) return;
     let cancelled = false;
+    hireSeenRef.current = hireOpenRef.current;
     const t = setTimeout(async () => {
       const isNewOffice = await decideFirstRunWelcome({
         agentsCount: firstRunAgentsRef.current.length,
@@ -593,8 +595,9 @@ function App() {
       setFirstRunQuiet(true);
       setTimeout(() => {
         /* Faster than us: the boss already opened the hire sheet from an
-           empty desk. Leave the board they asked for alone. */
-        if (cancelled || hireOpenRef.current || firstRunAgentsRef.current.length > 0) { setFirstRunQuiet(false); return; }
+           empty desk. Leave the board they asked for alone, and if they
+           have closed it again, leave it closed. */
+        if (cancelled || hireSeenRef.current || firstRunAgentsRef.current.length > 0) { setFirstRunQuiet(false); return; }
         setHireWelcome(true); setHireOpen(true);
       }, 1600);
     /* The wait is for the roster to be read at start-up. Someone who came
@@ -663,7 +666,10 @@ function App() {
     return () => ch.close();
   }, []);
   const [hireOpen, setHireOpen] = useStateA(false);
+  /* They have been in the hire sheet: a welcome that comes late (a slow start)
+     must not open over them, nor pop up again just after they closed it. */
   const hireOpenRef = useRefA(false); hireOpenRef.current = hireOpen;
+  const hireSeenRef = useRefA(false); if (hireOpen) hireSeenRef.current = true;
   /* The coworker being offered a first assignment (null = sheet closed).
      Set by onHire on a genuinely first hire — see OFFICE_AS_INTERFACE §3.4. */
   const [starterFor, setStarterFor] = useStateA(null);
@@ -993,7 +999,7 @@ function App() {
     () => tasks.some(t => t.assignedTo)
       || activity.some(e => e.action === 'assigned' && e.taskId),
     [tasks, activity]);
-  const coachMark = React.useMemo(() => {
+  const nextCoachMark = React.useMemo(() => {
     if (gsDismissed) return null;
     const seen = coachSeen || {};
     const hired = agents.length > 0;
@@ -1004,11 +1010,11 @@ function App() {
        before any chat, and "say hi and brief them" to a boss who just did
        exactly that reads as if the office missed it. */
     if (hired && !chatted && !assigned && !seen.chat)
-      return { k: 'chat', text: 'Your first hire is at their desk — say hi and brief them.', cta: 'Open chat', act: () => goTo('chat') };
+      return { k: 'chat', text: 'Your first hire is at their desk — say hi and brief them.', cta: 'Open chat', at: 'chat', act: () => goTo('chat') };
     if (chatted && !assigned && !seen.task)
-      return { k: 'task', text: 'Give them something real: drop a task on their desk.', cta: 'Open tasks', act: () => goTo('tasks') };
+      return { k: 'task', text: 'Give them something real: drop a task on their desk.', cta: 'Open tasks', at: 'tasks', act: () => goTo('tasks') };
     if (assigned && !sawWork && !seen.watch)
-      return { k: 'watch', text: 'Work is in flight — watch the desk light up.', cta: 'Open office', act: () => goTo('visual') };
+      return { k: 'watch', text: 'Work is in flight — watch the desk light up.', cta: 'Open office', at: 'visual', act: () => goTo('visual') };
     return null;
     /* `taskDelegated`, not `tasks` — the body no longer reads `tasks`
        directly, and a deps list that names a value the body doesn't use
@@ -5255,7 +5261,7 @@ ${d.text}` : d.text,
                    copies into the audit trail, so it outlives the row. */
                 title: approvalTitle(p.tool, p.summary, p.input),
                 by: p.agent || 'claude-code',
-                kind: desk ? 'connect a desktop' : p.tool === 'This computer' ? 'this computer' : p.tool === 'Internet Computer' ? 'goes online' : 'claude-code · tool use',
+                kind: desk ? 'connect a desktop' : p.tool === 'This computer' ? 'this computer' : p.tool === 'Internet Computer' ? 'goes online' : p.agent === 'claude-code' ? 'claude-code · tool use' : 'a job on Home',
                 elevated: !desk,          // red border + "agent waiting" treatment
                 external: true,
                 cwd: p.cwd,
@@ -5771,7 +5777,7 @@ ${d.text}` : d.text,
       const last = new Date(lastStandup || 0);
       const sameDay = last.toDateString() === now.toDateString();
       if (!sameDay && agents.length > 0 && !standupOpen) {
-        say('🌅 End-of-day stand-up ready (press U)', 'STAND-UP');
+        say(window.matchMedia('(max-width: 768px)').matches ? '🌅 End-of-day stand-up ready (Tools → Stand-up)' : '🌅 End-of-day stand-up ready (press U)', 'STAND-UP');
         setLastStandup(Date.now()); // suppress repeat-toasts within the same day
       }
     };
@@ -5811,6 +5817,38 @@ ${d.text}` : d.text,
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  /* The desktop app (electron/preload.js): its menu, tray and notifications
+     choose things here, and its window frame follows the office's colours. */
+  useEffectA(() => {
+    const desktop = window.cafresoDesktop;
+    if (!desktop) return undefined;
+    return desktop.onCommand((c) => {
+      if (c.id === 'go') goTo(c.view);
+      else if (c.id === 'new-job' || c.id === 'open-job') { askHome({ job: c.job || '' }); goTo('home'); }
+      else if (c.id === 'settings') openSettings();
+      else if (c.id === 'hire') setHireOpen(true);
+      else if (c.id === 'night') setNight(v => !v);
+      else if (c.id === 'shortcuts') setShortcutsOpen(true);
+      else if (c.id === 'palette') { if (window.cafresohqPalette) window.cafresohqPalette.open(); }
+      else if (c.id === 'restarted') {
+        setBackendProbeNonce(n => n + 1);
+        if (window.cafresohqToast) window.cafresohqToast.info('Your office stopped and was started again. Jobs that were running pick up where they were.');
+      }
+    });
+  }, []);
+  useEffectA(() => {
+    if (!window.cafresoDesktop) return;
+    const probe = document.createElement('i');
+    probe.style.background = 'var(--paper)';
+    document.body.appendChild(probe);
+    window.cafresoDesktop.look(getComputedStyle(probe).backgroundColor);
+    probe.remove();
+  }, [night, theme]);
+  useEffectA(() => {
+    const name = activeView === 'chat' ? 'Chat' : (NAV_ITEMS.find(n => n[0] === activeView) || [])[1];
+    document.title = name ? `${name} · CafresoHQ` : 'CafresoHQ';
+  }, [activeView]);
 
   // Shared ChatPanel — used both inline (mobile chat view) and inside the
   // floating ChatWindow (desktop). Defined here so both branches share the
@@ -5979,6 +6017,8 @@ ${d.text}` : d.text,
         return <CanistersView active={activeView} />;
       case 'computer':
         return <ComputerView />;
+      case 'kit':
+        return <KitView />;
       case 'market':
         return <MarketView agents={agents} />;
       default:
@@ -5994,7 +6034,7 @@ ${d.text}` : d.text,
     home: { w: 900, h: 620 },
     tasks: { w: 600, h: 500 }, memory: { w: 560, h: 540 }, team: { w: 640, h: 520 },
     calendar: { w: 660, h: 540 }, vault: { w: 720, h: 560 }, projects: { w: 760, h: 580 },
-    terminal: { w: 680, h: 440 }, canisters: { w: 680, h: 540 }, visual: { w: 680, h: 500 }, market: { w: 760, h: 600 }, computer: { w: 860, h: 600 },
+    terminal: { w: 680, h: 440 }, canisters: { w: 680, h: 540 }, visual: { w: 680, h: 500 }, market: { w: 760, h: 600 }, computer: { w: 860, h: 600 }, kit: { w: 760, h: 620 },
   };
   const openOrRaise = useCallbackA((view) => {
     if (!view || view === 'chat') return;
@@ -6237,6 +6277,14 @@ ${d.text}` : d.text,
   const vocab = getVocab(theme);
   /* A job asks inside its own page on Home, with the full change to read. */
   const onHome = !desktopMode && activeView === 'home';
+  /* Not on the view it points at: on a phone "say hi" sat on the message box,
+     next to a button that opened the chat already on screen. A phone has no
+     spare corner on any page but the office floor, so there it hangs only
+     over the floor. */
+  const coachMark = nextCoachMark && (desktopMode
+    || (isNarrowViewport ? activeView === 'visual' : activeView !== nextCoachMark.at)) ? nextCoachMark : null;
+  /* Skills and tools is forms all the way down, and the hints would sit on their buttons. */
+  const noHints = onHome || (!desktopMode && activeView === 'kit');
   const trayApprovals = onHome ? approvals.filter(a => !a.job) : approvals;
   /* The floor's own instruments, shown on the floor. */
   const onFloor = desktopMode || activeView === 'visual';
@@ -6351,26 +6399,15 @@ ${d.text}` : d.text,
           meetingCount={meetings.length}
         />
       ) : null}
-      {/* Mobile floating approvals badge — always visible when pending */}
-      {trayApprovals.length > 0 && isNarrowViewport && (
-        <button className="mobile-approvals-fab" onClick={() => {
-          // Scroll to top of view-area where the ApprovalTray lives
-          const va = document.querySelector('.view-area');
-          if (va) va.scrollTo({ top: 0, behavior: 'smooth' });
-        }}>
-          <span>🔔</span>
-          <span className="maf-count">{trayApprovals.length}</span>
-          <span className="maf-label">APPROVAL{trayApprovals.length > 1 ? 'S' : ''}</span>
-        </button>
-      )}
       {!(onHome && isNarrowViewport) && <PaletteFab />}
-      <div className="main">
+      <div className="main" role="main">
         <div className="topbar">
           <div className="crumbs">
             <span><Ico kind={activeView}/></span>
             <span>HQ</span>
             <span className="sep">/</span>
-            <span style={{color:'var(--ink-2)'}}>{VIEW_LABELS[activeView] || activeView.toUpperCase()}</span>
+            {/* The page's heading, except on Home, which has its own. */}
+            <span role={onHome ? undefined : 'heading'} aria-level={onHome ? undefined : 1} style={{color:'var(--ink-2)'}}>{VIEW_LABELS[activeView] || activeView.toUpperCase()}</span>
           </div>
           <div className="status">
             {onFloor && <TokenHUD tokens={totalTokens} className="mobile-hidden" />}
@@ -6461,14 +6498,14 @@ ${d.text}` : d.text,
             {!onHome && !officeCanWork && agents.length === 0 && (
               <button className="chip chip-warn" onClick={()=>setHireOpen(true)}
                 title={emptyOfficeNote(frontDeskBrains)}
-                style={{cursor:'pointer', background:'rgba(232,169,169,0.16)', borderColor:'rgba(232,169,169,0.5)', color:'#E8A9A9'}}>
+                style={{cursor:'pointer'}}>
                 ⚠ NOBODY HIRED
               </button>
             )}
             {!officeCanWork && agents.length > 0 && (
               <button className="chip chip-warn" onClick={()=>openSettings('keys')}
                 title="No brain is signed in yet — your coworkers are hired, but nobody can start work until you add one. Click to open Settings → Connections."
-                style={{cursor:'pointer', background:'rgba(232,169,169,0.16)', borderColor:'rgba(232,169,169,0.5)', color:'#E8A9A9'}}>
+                style={{cursor:'pointer'}}>
                 ⚠ ADD AI KEY
               </button>
             )}
@@ -6494,7 +6531,7 @@ ${d.text}` : d.text,
               <div role="alert" style={{ display:'flex', alignItems:'center', gap:10, flexWrap:'wrap',
                 margin:'0 0 10px', padding:'9px 13px', borderRadius:10,
                 background:'rgba(245,210,93,0.12)', border:'1px solid rgba(245,210,93,0.5)',
-                color:'#F5D25D', font:'13px Inter, system-ui, sans-serif' }}>
+                color:'var(--ink)', font:'13px Inter, system-ui, sans-serif' }}>
                 {/* Same lesson the offline banner below already learned, and for
                     the same reason: this fires off ANY 401 from the API origin,
                     and on a self-hosted office most of those are an upstream the
@@ -6516,22 +6553,22 @@ ${d.text}` : d.text,
                         then try again.</>
                     : <><b>🔑 Your session expired.</b> Reopen HQ from{' '}
                         <a href="https://hq.cafreso.com/hq" target="_blank" rel="noopener noreferrer"
-                           style={{color:'#F5D25D', fontWeight:700, textDecoration:'underline'}}>hq.cafreso.com → Launch HQ</a>
+                           style={{color:'var(--ink)', fontWeight:700, textDecoration:'underline'}}>hq.cafreso.com → Launch HQ</a>
                         {' '}to sign back in — your work here is saved.</>}
                 </span>
                 <button onClick={()=>{ if (runsLocally) { setSessionExpired(false); openSettings('keys'); } else { window.location.reload(); } }}
                   style={{ cursor:'pointer', background:'rgba(245,210,93,0.16)', border:'1px solid rgba(245,210,93,0.6)',
-                    color:'#F5D25D', borderRadius:6, padding:'2px 10px', fontSize:12, fontWeight:700 }}>{runsLocally ? 'Open Connections' : 'Reload'}</button>
-                <button onClick={()=>{ setSessionExpired(false); }} title="Hide"
+                    color:'var(--ink)', borderRadius:6, padding:'2px 10px', fontSize:12, fontWeight:700 }}>{runsLocally ? 'Open Connections' : 'Reload'}</button>
+                <button onClick={()=>{ setSessionExpired(false); }} title="Hide" aria-label="Hide"
                   style={{ cursor:'pointer', background:'none', border:'1px solid rgba(245,210,93,0.4)',
-                    color:'#F5D25D', borderRadius:6, padding:'2px 8px', fontSize:12 }}>✕</button>
+                    color:'var(--ink)', borderRadius:6, padding:'2px 8px', fontSize:12 }}>✕</button>
               </div>
             )}
             {backendDown && !backendBannerHidden && (
               <div role="status" style={{ display:'flex', alignItems:'center', gap:10, flexWrap:'wrap',
                 margin:'0 0 10px', padding:'9px 13px', borderRadius:10,
                 background:'rgba(232,169,169,0.14)', border:'1px solid rgba(232,169,169,0.5)',
-                color:'#E8A9A9', font:'13px Inter, system-ui, sans-serif' }}>
+                color:'var(--ink)', font:'13px Inter, system-ui, sans-serif' }}>
                 <span style={{flex:1, minWidth:200, lineHeight:1.45}}>
                   <b>⚠ Your office is offline.</b> Chat, the Library and your projects all need it
                   running.{' '}
@@ -6544,7 +6581,7 @@ ${d.text}` : d.text,
                     ? <>Start it back up on this computer, then hit Retry.</>
                     : <>Open HQ from{' '}
                         <a href="https://hq.cafreso.com/hq" target="_blank" rel="noopener noreferrer"
-                           style={{color:'#E8A9A9', fontWeight:700, textDecoration:'underline'}}>hq.cafreso.com → Launch HQ</a>
+                           style={{color:'var(--ink)', fontWeight:700, textDecoration:'underline'}}>hq.cafreso.com → Launch HQ</a>
                         {' '}so it can reach your private office.</>}
                   <span style={{opacity:0.7}}> {window._API_BASE
                     ? `(looking for it at ${window._API_BASE})`
@@ -6557,12 +6594,12 @@ ${d.text}` : d.text,
                 </span>
                 <button onClick={()=>{ setBackendProbeNonce(n => n + 1); }} disabled={backendProbing}
                   style={{ cursor:'pointer', background:'rgba(232,169,169,0.18)', border:'1px solid rgba(232,169,169,0.6)',
-                    color:'#E8A9A9', borderRadius:6, padding:'2px 10px', fontSize:12, fontWeight:700 }}>
+                    color:'var(--ink)', borderRadius:6, padding:'2px 10px', fontSize:12, fontWeight:700 }}>
                   {backendProbing ? 'Checking…' : 'Retry'}
                 </button>
-                <button onClick={()=>{ setBackendBannerHidden(true); }} title="Hide"
+                <button onClick={()=>{ setBackendBannerHidden(true); }} title="Hide" aria-label="Hide"
                   style={{ cursor:'pointer', background:'none', border:'1px solid rgba(232,169,169,0.4)',
-                    color:'#E8A9A9', borderRadius:6, padding:'2px 8px', fontSize:12 }}>✕</button>
+                    color:'var(--ink)', borderRadius:6, padding:'2px 8px', fontSize:12 }}>✕</button>
               </div>
             )}
             {trayApprovals.length > 0 && <ApprovalTray pending={trayApprovals} onApprove={onApprove} onReject={onReject}/>}
@@ -6856,7 +6893,7 @@ ${d.text}` : d.text,
         onClear={() => { setNotifClearedAt(Date.now()); setNotifSeenAt(Date.now()); }}
         emptyHint="Nothing pending. Approvals, your team's activity, and receipts will land here."
       />
-      {!gsDismissed && !tourOpen && !firstRunQuiet && !onHome && (
+      {!gsDismissed && !tourOpen && !firstRunQuiet && !noHints && (
         <GettingStarted
           /* The step is "Your AI brain", and a local brain doing real
              work satisfies it — see officeCanWork. */
@@ -6926,7 +6963,7 @@ ${d.text}` : d.text,
           checklist is expanded, full stop. The class still carries the
           mobile geometry (see styles.css) for the collapsed-pill-vs-pill
           case; these inline styles are the shape wherever it renders. */}
-      {!tourOpen && coachMark && !onHome && !(!gsDismissed && !gsCollapsed) && (
+      {!tourOpen && coachMark && !noHints && !(!gsDismissed && !gsCollapsed) && (
         <div className="coach-mark" style={{
           position: 'fixed', bottom: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 45,
           display: 'flex', alignItems: 'center', gap: 10,
@@ -7016,8 +7053,8 @@ ${d.text}` : d.text,
             {
               id: 'palette',
               title: 'Tools & command palette',
-              body: 'Tap 🛠️ for the Tools drawer (Inbox, Memory, Stand-up, Settings…) or the corner button for the command palette — search any action, view, or coworker.',
-              target: '.palette-fab',
+              body: 'Tap 🛠️ Tools for the drawer (Search, Inbox, Memory, Stand-up, Settings…). Search opens the command palette — find any action, view, or coworker.',
+              target: '.mtab-tools',
             },
             {
               id: 'hire',

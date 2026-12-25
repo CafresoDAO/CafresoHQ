@@ -108,6 +108,7 @@ COPY runs.py                  ./runs.py
 COPY phone.py                 ./phone.py
 COPY workbench.py job_state.py crew.py prices.py on_windows.py ./
 COPY icp_apps.py              ./icp_apps.py
+COPY coworker_kit.py mcp_client.py ./
 COPY wrist.py                 ./wrist.py
 COPY hermes_import.py         ./hermes_import.py
 # The hiring hall's side of the container (#427): the coworker's own IC

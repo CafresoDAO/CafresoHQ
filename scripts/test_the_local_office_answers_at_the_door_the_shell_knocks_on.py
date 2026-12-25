@@ -57,7 +57,7 @@ def free_port():
 
 
 def run(args, env_extra=None, lsof=FAKE_LSOF_FREE):
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         binp = Path(d) / 'bin'
         binp.mkdir()
         (binp / 'launchctl').write_text(FAKE_LAUNCHCTL)
@@ -120,7 +120,7 @@ def main():
     # After `PORT=8789 install`, a bare `status`/`restart` must look at 8789,
     # not the default — measured: the first restart reported 8787 "down"
     # while the office was up on 8789.
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         agents = Path(d) / 'agents'
         agents.mkdir()
         (agents / 'com.cafreso.hq.plist').write_text(
@@ -135,7 +135,7 @@ def main():
         r = subprocess.run(['bash', str(SCRIPT), 'status'], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
         check('a bare status looks at the port the installed office uses', f':{dead}/health' in r.stdout, r.stdout[:200])
 
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         agents = Path(d) / 'agents'
         agents.mkdir()
         (agents / 'com.cafreso.hq.plist').write_text('<plist/>')

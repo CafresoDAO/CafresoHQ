@@ -29,8 +29,10 @@ Access is one of
     ask    every file change and every command waits for a yes
     auto   files are changed freely; every command still waits for a yes
            (a command said yes to once may be repeated in the same job)
-The office enforces these in its own loop. A command-line agent has look and
-auto only, by its own rules: see _their_loop.
+The office enforces these in its own loop. A command-line agent keeps look and
+auto by its own rules. For ask it is started with no hands of its own and is
+given these same tools instead, so the office asks, acts and refuses for it in
+exactly the same way: see _their_loop and _Hands.
 
 What a job changed is known by comparing the folder before and after, not by
 what the brain says. The originals are kept beside the run, so a job can be
@@ -46,6 +48,7 @@ off, and the brain looks before it does it again.
 import contextlib
 import difflib
 import fnmatch
+import functools
 import hashlib
 import json
 import os
@@ -60,6 +63,8 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
+import uuid
 
 import job_state
 import os_sandbox
@@ -67,8 +72,8 @@ import on_windows
 import os_sandbox_win
 import prices
 import runs
-from drivers.base import DriverError, home_tools, secret_names
-from drivers.local_http import ToolsUnsupported, hang_up
+from drivers.base import HANDS, DriverError, home_tools, secret_names
+from drivers.local_http import NoRoom, ToolsUnsupported, hang_up
 
 ACCESS = ('look', 'ask', 'auto')
 MAX_TURNS = 200
@@ -82,6 +87,9 @@ RESUME_MAX = 3                   # a job that keeps taking the office down with 
 PULSE_SLACK_S = 5                # how far a job's pulse may trail what it really did
 READ_MAX = 24000                 # characters of one file handed to the brain at once
 OUTPUT_MAX = 12000               # characters of a command's output kept
+SCRATCH = 'cafreso-job-'         # the empty folder a command-line agent on an "ask" job starts in
+WORDS_FIRST_S = 0.2              # what an agent said before a step comes another way, and may be just behind it
+HAND_WAIT_S = 20                 # how long one request for a tool's answer is held open
 KEEP_FILES_FOR = 100             # newest jobs whose originals are kept for undo
 HISTORY_JOBS = 8                 # earlier jobs a follow-up is told about
 
@@ -706,7 +714,7 @@ def _arg_of(name, args):
     """The one line a person reads about a step."""
     if name == 'update_plan':
         return ''
-    for k in ('command', 'questions', 'task', 'path', 'file_path', 'pattern', 'query', 'url', 'cmd', 'notebook_path', 'description'):
+    for k in ('command', 'questions', 'task', 'path', 'file_path', 'pattern', 'query', 'name', 'text', 'url', 'cmd', 'notebook_path', 'description'):
         if isinstance(args, dict) and args.get(k):
             v = args[k]
             return ' '.join(v) if isinstance(v, list) else str(v)
@@ -811,13 +819,20 @@ class Toolbox(object):
         self.own_home, self.record = own_home, record
         self.allowed_commands = set()
         self.extra = {}          # name -> function(args), tools the office adds to this job
+        self.kit = {}            # the same for the coworker's own, which say themselves when they touch the folder
+        self.tools = tools_for(access)       # what the brain is offered: these and the added ones
+        self.read_max = READ_MAX # less for a model that was loaded with little room
 
     def run(self, name, args):
+        if name in self.kit:
+            return self.kit[name](args)
         if name in self.extra:
             with self.checkpoint.anything() if self.checkpoint else contextlib.nullcontext():
                 return self.extra[name](args)
         if name not in {t['function']['name'] for t in tools_for(self.access)}:
-            raise Refused('There is no tool called %s here.' % (name or '(unnamed)'))
+            have = [t['function']['name'] for t in tools_for(self.access)] + list(self.extra) + list(self.kit)
+            raise Refused('There is no tool called %s here. There are: %s. If the job is finished, say in plain '
+                          'words what you did.' % (name or '(unnamed)', ', '.join(have)))
         return getattr(self, '_' + name)(args)
 
     def _list_files(self, a):
@@ -848,9 +863,9 @@ class Toolbox(object):
             start = 1
         out, size, n = [], 0, start - 1
         for line in lines[start - 1:]:
-            if out and size + len(line) > READ_MAX:
+            if out and size + len(line) > self.read_max:
                 break
-            out.append(line[:READ_MAX])
+            out.append(line[:self.read_max])
             size += len(line)
             n += 1
         body = ''.join(out)
@@ -1200,12 +1215,36 @@ def text_protocol(tools):
 _BLOCK = re.compile(r'```(?:tool|tool_call|json)?\s*(?=\{\s*"(?:tool|name)")|<tool_call>\s*(?=\{)|<\|tool_call\|>\s*(?=\{)')
 
 
+_BARE = re.compile(r'^[ \t]*(?=\{\s*")', re.M)
+
+
+def _bare_call(text):
+    """A small model's call with no fence or tag around it, as the last thing it
+    wrote: {"name": "serve", "parameters": {"path": "index.html"}}. Llama 3.1 8B
+    ended a member's first job that way, and it was shown as the answer. Only
+    an object that is a call and nothing else counts, so an answer that is
+    JSON stays an answer."""
+    for m in _BARE.finditer(text):
+        try:
+            doc, end = json.JSONDecoder(strict=False).raw_decode(text[m.end():])
+        except ValueError:
+            continue
+        if text[m.end() + end:].strip(' \t\r\n;`'):
+            continue
+        name = doc.get('tool') or doc.get('name')
+        args = [doc[k] for k in ('args', 'arguments', 'parameters') if k in doc]
+        if isinstance(name, str) and len(args) == 1 and isinstance(args[0], dict) \
+                and not set(doc) - {'tool', 'name', 'args', 'arguments', 'parameters', 'type', 'id'}:
+            return [(name, args[0])], text[:m.start()]
+    return [], text
+
+
 def calls_in_text(text):
     """A tool call written out as text: our own block, or the <tool_call> tag
     several open models fall back to. → ([(name, args)], the words before it)"""
     m = _BLOCK.search(text or '')
     if not m:
-        return [], text
+        return _bare_call(text or '')
     try:
         doc, _end = json.JSONDecoder(strict=False).raw_decode(text[m.end():])
     except ValueError:
@@ -1218,6 +1257,38 @@ def calls_in_text(text):
         except ValueError:
             args = None
     return [(str(name), args)], text[:m.start()]
+
+
+_LINKED = re.compile(r'<(?:link|script|img)\b[^>]*?\s(?:href|src)\s*=\s*["\']([^"\'<>{}]+)["\']', re.I)
+
+
+def page_fault(cwd, changes):
+    """One sentence when a web page this job made will not look right, else ''.
+    A small model wrote "Changed index.html." over its own page, and named a
+    stylesheet it never made; both jobs ended as Done. Only certain faults are
+    named: links to other sites, from the site's root or in a template are not
+    looked at."""
+    root = os.path.realpath(cwd)
+    pages = [c['path'] for c in changes if c['status'] != 'deleted' and c['path'].lower().endswith(('.html', '.htm'))]
+    for rel in pages[:20]:
+        full = os.path.realpath(os.path.join(root, rel))
+        if not full.startswith(root + os.sep):
+            continue
+        try:
+            with open(full, encoding='utf-8', errors='replace') as f:
+                text = f.read(1 << 20)
+        except OSError:
+            continue
+        if not re.search(r'<[a-zA-Z!]', text):
+            return '%s is not a web page: it has no HTML in it. Continue the job and ask for it again.' % rel
+        for link in _LINKED.findall(text):
+            path = urllib.parse.unquote(link.strip().split('#')[0].split('?')[0])
+            if not path or path.startswith('/') or re.match(r'[a-zA-Z][\w+.-]*:', path):
+                continue
+            other = os.path.realpath(os.path.join(os.path.dirname(full), path))
+            if other.startswith(root + os.sep) and not os.path.exists(other):
+                return '%s uses %s, which does not exist, so the page may look wrong.' % (rel, path[:120])
+    return ''
 
 
 # ── The bench ────────────────────────────────────────────────────────────────
@@ -1234,6 +1305,75 @@ ACCESS_TEXT = {
 }
 
 
+# For a command-line agent on an "ask" job. It is started in an empty folder, so
+# nothing it finds in the job's folder (its own settings, hooks, tool servers)
+# can act before anybody was asked. That also hides the project's notes from it.
+HANDS_TEXT = '''
+Your only tools for this job's files and commands are the ones from %(server)s: %(tools)s. They work in the job's folder, and paths are relative to it. The folder you were started in is empty and is not the job's.
+If the job's folder has AGENTS.md, CLAUDE.md or GEMINI.md at its top, read it first: it holds the project's own notes.'''
+
+
+class _Hands(object):
+    """The office's tools, held by a command-line agent for one job.
+
+    The agent reaches them through os_mcp.py and /runs/<id>/tool. One step at a
+    time, however many it asks for at once: a person answers one question at a
+    time, and two changes to one file must not cross."""
+
+    def __init__(self, box, step, flush, give_up):
+        self.box, self.step, self.flush, self.give_up = box, step, flush, give_up
+        self.names = {t['function']['name'] for t in box.tools}
+        self._one, self._lock = threading.Lock(), threading.Lock()
+        self._calls = {}            # id -> [Event, answer]
+
+    def call(self, name, args):
+        cid, slot = uuid.uuid4().hex, [threading.Event(), None]
+        with self._lock:
+            self._calls[cid] = slot
+        threading.Thread(target=self._do, name='hand', daemon=True, args=(slot, name, args)).start()
+        return self.wait(cid)
+
+    def wait(self, cid):
+        with self._lock:
+            slot = self._calls.get(cid)
+        if slot is None:
+            return {'ok': False, 'error': 'there is no such step'}
+        if not slot[0].wait(HAND_WAIT_S):
+            return {'ok': True, 'pending': cid}
+        with self._lock:
+            self._calls.pop(cid, None)
+        return slot[1]
+
+    def _do(self, slot, name, args):
+        text, ok = 'The job is over.', False
+        try:
+            with self._one:
+                time.sleep(WORDS_FIRST_S)
+                if not self.box.stop.is_set():
+                    if isinstance(args, dict):
+                        self.flush()
+                        text, ok = self.step(name, args, lambda: self.box.run(name, args))
+                    else:
+                        text = 'That tool call was not valid, so nothing was done. Send it again.'
+        except _NobodyThere as e:
+            text = 'Nobody answered, so the job is over.'
+            self.give_up(e)
+        except _Closing:                    # its log stays open for the next office
+            text = 'The office is closing.'
+        except Exception as e:                                      # noqa: BLE001
+            print('[workbench] %s: %s: %s' % (name, type(e).__name__, e))
+            text = 'Something went wrong in the office, so this was not done.'
+        finally:
+            slot[1] = {'ok': True, 'result': text, 'failed': not ok}
+            slot[0].set()
+
+    def close(self):
+        """No more steps, and the one under way has ended."""
+        self.box.stop.set()
+        with self._one:
+            pass
+
+
 class Bench(object):
     """Starts jobs and owns their threads. Shares runs.Store with runs.Engine.
 
@@ -1244,6 +1384,7 @@ class Bench(object):
     drop_approval(id) -> None, the job no longer needs an answer
     cli_tools() -> tool names a command-line agent may use here
     touch() -> the office is busy (a hosted one is not stopped as idle)
+    hands(id) -> how a command-line agent reaches this job's own tools
     extras(cwd, access, ask) -> [(tool, run(args))] only this folder's jobs get
 
     crew.py fills in two more: `on_finish(summary)`, told about each job that
@@ -1251,10 +1392,13 @@ class Bench(object):
     """
 
     def __init__(self, store, get_driver, allowed, home, new_approval, drop_approval, cli_tools, touch,
-                 computer=lambda agent, cwd: None, extras=lambda cwd, access, ask: []):
+                 computer=lambda agent, cwd: None, hands=lambda rid: None,
+                 extras=lambda cwd, access, ask: [], kit=None, kit_for_cli=lambda agent, look: None):
         self.store, self.get_driver, self.allowed, self.home = store, get_driver, allowed, home
         self.new_approval, self.drop_approval = new_approval, drop_approval
-        self.cli_tools, self.touch, self.computer, self.extras = cli_tools, touch, computer, extras
+        self.cli_tools, self.touch, self.computer = cli_tools, touch, computer
+        self.hands, self.extras = hands, extras
+        self.kit, self.kit_for_cli = kit, kit_for_cli       # memory, skills, connectors: coworker_kit.py
         self.machine = lambda agent='': ''      # what a job is told about the computer; the office sets it
         self._lock = threading.Lock()
         self.max_live, self.on_finish, self.more_tools = MAX_LIVE, None, None
@@ -1277,6 +1421,43 @@ class Bench(object):
         with self._lock:
             j = self._live.get(rid)
             return ''.join(j['partial'])[-8000:] if j else ''
+
+    def follow(self, rid, after=-1, beat=15.0, every=0.3):
+        """A job as it happens, until it ends, told the way runs.Runs.follow tells
+        a chat run: the log's events after `after`, `typing` for the reply being
+        written, and None after `beat` quiet seconds. The phone listens to this."""
+        replied = max([e.get('turn') or 0 for e in self.store.events(rid) if e.get('type') == 'reply'
+                       and e.get('n', -1) <= after] or [0])       # KeyError when there is no such run
+        draft, told, spoke = None, 0, time.monotonic()
+        while True:
+            with self._lock:             # both read before the log is
+                job = self._live.get(rid)
+                words = job['partial'] if job else []
+                pieces = words[:]
+            fresh = self.store.events(rid, after) if self.store.has_after(rid, after) else []
+            for e in fresh:
+                after = e.get('n', after)
+                if e.get('type') == 'reply':
+                    replied = e.get('turn') or replied
+                yield e
+                if e.get('type') == 'finished':
+                    return
+            if fresh:
+                spoke = time.monotonic()
+                continue                 # a draft read before its reply was logged is old news
+            if not job:
+                return
+            if len(pieces) > (told if words is draft else 0):
+                ev = {'type': 'typing', 'turn': replied + 1}
+                if words is not draft:
+                    draft, told, ev['reset'] = words, 0, True
+                ev['text'] = ''.join(pieces[told:])
+                told, spoke = len(pieces), time.monotonic()
+                yield ev
+            elif time.monotonic() - spoke >= beat:
+                spoke = time.monotonic()
+                yield None
+            job['over'].wait(every)
 
     # ── starting ────────────────────────────────────────────────────────────
     def plan(self, req, later=False):
@@ -1304,10 +1485,6 @@ class Bench(object):
         access = str(req.get('access') or last.get('access') or 'ask')
         if access not in ACCESS:
             return (400, {'error': 'Unknown access.'}), None
-        own_loop = hasattr(drv, 'converse')
-        if access == 'ask' and not own_loop:
-            return (400, {'error': '%s runs its own steps and cannot stop to ask here. Pick "Look only" or '
-                                   '"Edit files", or another AI.' % drv.MANIFEST['displayName']}), None
         cwd = str(req.get('cwd') or last.get('cwd') or '').strip()
         if cwd or not later:
             cwd, err = self._folder(cwd, prompt)
@@ -1326,6 +1503,8 @@ class Bench(object):
             return err
         extra = {k: v for k, v in (extra or {}).items() if v}
         drv, access, cwd = p['drv'], p['access'], p['cwd']
+        last = p['earlier'][-1][0] if p['earlier'] else {}      # a follow-up is the same coworker's, unless it says ''
+        agent = str((last if req.get('agentId') is None else req).get('agentId') or '')[:80]
         with self._lock:
             # A helper's asker is waiting for it, so it must not wait for a place.
             if not extra.get('helperOf') and self._full():
@@ -1337,11 +1516,12 @@ class Bench(object):
                 rid = self.store.create()
             except OSError as e:
                 return 503, {'error': CANNOT_SAVE % (e.strerror or e)}
-            job = self._live[rid] = self._job(rid, cwd, access, extra)
-        name = str(req.get('agentName') or '').strip()[:80] or drv.MANIFEST['displayName']
+            job = self._live[rid] = self._job(rid, cwd, access, extra, agent)
+        name = str(req.get('agentName') or (last.get('agentName') if agent and agent == last.get('agentId') else '') or '').strip()[:80] \
+            or drv.MANIFEST['displayName']
         try:
             job['record'].take()
-            self.store.append(rid, 'started', work=True, agentId=str(req.get('agentId') or '')[:80], agentName=name,
+            self.store.append(rid, 'started', work=True, agentId=agent, agentName=name,
                               prompt=p['prompt'], driver=p['did'], model=p['model'], cwd=cwd, access=access,
                               continues=p['prior'], maxTurns=MAX_TURNS, billing=prices.billing(drv.MANIFEST, p['model'] or getattr(drv, 'DEFAULT_MODEL', '')), **extra)
             job['thread'] = threading.Thread(target=self._run, name='job-' + rid, daemon=True,
@@ -1370,8 +1550,11 @@ class Bench(object):
         with self._lock:
             return self._busy_folder(cwd)
 
-    def _job(self, rid, cwd, access, extra):
-        return {'stop': threading.Event(), 'hold': {}, 'cwd': cwd, 'access': access, 'partial': [], 'waiting': False,
+    def _job(self, rid, cwd, access, extra, agent=''):
+        # `stop` is the person's, or the office quitting. `halt` is that, or an
+        # agent that has gone. `over` is the end of the job itself.
+        return {'stop': threading.Event(), 'halt': threading.Event(), 'hold': {}, 'cwd': cwd, 'access': access,
+                'agent': agent, 'partial': [], 'waiting': False,
                 'record': job_state.Record(self._keep_dir(rid)), 'over': threading.Event(),
                 'extra': extra}
 
@@ -1463,6 +1646,7 @@ class Bench(object):
     @staticmethod
     def _halt(job):
         job['stop'].set()
+        job['halt'].set()
         hang_up(job['hold'])
         if job.get('handle') is not None:
             job['driver'].cancel(job['handle'])
@@ -1506,7 +1690,8 @@ class Bench(object):
             return
         died = max(record.last_beat(), evs[-1].get('at', 0) / 1000.0)
         job = self._job(rid, evs[0].get('cwd') or '', evs[0].get('access') or 'look',
-                        {k: evs[0][k] for k in ('via', 'helperOf', 'hops', 'commands') if evs[0].get(k)})
+                        {k: evs[0][k] for k in ('via', 'helperOf', 'hops', 'commands') if evs[0].get(k)},
+                        evs[0].get('agentId') or '')
         job['record'] = record
         job['thread'] = threading.Thread(target=self._take_up, name='job-' + rid, daemon=True,
                                          args=(rid, job, evs, died, readable))
@@ -1522,6 +1707,9 @@ class Bench(object):
             procs = record.doc['procs']
             for p in procs:
                 job_state.end(p)
+            left = str(record.doc.get('scratch') or '')
+            if os.path.basename(left).startswith(SCRATCH):
+                shutil.rmtree(left, ignore_errors=True)
             evs = self._tie_off(rid, evs)
             gap = time.time() - died
             drv, earlier = self.get_driver(first.get('driver')), []
@@ -1530,7 +1718,7 @@ class Bench(object):
                 checkpoint = Checkpoint.load(Folder(job['cwd']), record.dir)
             # A program it had running may have worked on for a while after the
             # office died, so what changed soon after is still the job's.
-            if checkpoint and not (procs and gap <= RESUME_WITHIN_S):
+            if checkpoint and not (any(p.get('acts', True) for p in procs) and gap <= RESUME_WITHIN_S):
                 theirs = checkpoint.leave_be(died + PULSE_SLACK_S)
             if record.doc['stopped']:
                 end['status'] = 'cancelled'
@@ -1568,6 +1756,8 @@ class Bench(object):
         step, ask, answer = None, None, None
         for e in evs:
             t = e.get('type')
+            if ask and not answer and t in ('tool', 'tool_result'):
+                continue            # a web search beside the step that is waiting for its answer
             if t == 'tool':
                 step, ask, answer = e, None, None
             elif t == 'tool_result':
@@ -1633,10 +1823,11 @@ class Bench(object):
                 checkpoint = Checkpoint(folder, record.dir)
             system = SYSTEM % {'name': name or drv.MANIFEST['displayName'], 'cwd': job['cwd'],
                                'access': ACCESS_TEXT[job['access']]}
+            system = '\n\n'.join(x for x in (system, self._brief(job, drv, prompt)) if x)
             messages = self._recap(earlier) + [{'role': 'user', 'content': prompt}]
             work = self._own_loop if hasattr(drv, 'converse') else self._their_loop
-            if checkpoint and so_far is None and hasattr(drv, 'converse'):
-                checkpoint.tell_apart()          # the other kind change files on their own
+            if checkpoint and so_far is None and (hasattr(drv, 'converse') or job['access'] == 'ask'):
+                checkpoint.tell_apart()          # the rest change files on their own
             work(rid, job, drv, model, system, messages, folder, checkpoint, end, so_far)
         except _Closing:
             pass
@@ -1664,6 +1855,9 @@ class Bench(object):
             except Exception as e:                                  # noqa: BLE001
                 print('[workbench] could not compare the folder: %s' % e)
                 end['warning'] = 'The office could not work out which files changed.'
+            fault = page_fault(job['cwd'], changes) if end['status'] == 'done' else ''
+            if fault:
+                end['warning'] = ('%s %s' % (end['warning'], fault)).strip()
             new = [k for k, v in git_runs(job['cwd']).items() if checkpoint.git.get(k) != v]
             if new:
                 end['warning'] = (end['warning'] + ' This job set up something git runs by itself in this folder (.git/%s). '
@@ -1683,6 +1877,35 @@ class Bench(object):
             except Exception as e:                                  # noqa: BLE001
                 print('[workbench] after %s: %s: %s' % (rid, type(e).__name__, e))
         self._tidy()
+
+    def _brief(self, job, drv, prompt):
+        """What this coworker brings along. The work goes on without it."""
+        if self.kit is None:
+            return ''
+        try:
+            return self.kit.brief(job['agent'], prompt, tools=job['access'] == 'ask' or hasattr(drv, 'converse') or bool(drv.MANIFEST['capabilities'].get('mcp')))
+        except Exception as e:                                      # noqa: BLE001
+            print('[workbench] no brief: %s: %s' % (type(e).__name__, e))
+            return ''
+
+    def _kit_tools(self, job):
+        if self.kit is None:
+            return []
+        try:
+            return [{'type': 'function', 'function': {'name': t['name'], 'description': t['description'],
+                                                      'parameters': t['inputSchema']}}
+                    for t in self.kit.listing(job['agent'], job['access'] == 'look')]
+        except Exception as e:                                      # noqa: BLE001
+            print('[workbench] no kit: %s: %s' % (type(e).__name__, e))
+            return []
+
+    def _use_kit(self, job, ask, name, args, checkpoint):
+        text, failed = self.kit.do(name, args, job['agent'], job['access'] == 'look',
+                                   lambda question, detail: ask(name, question, detail, title=question),
+                                   checkpoint.anything if checkpoint else None)     # a connector may write in the folder
+        if failed:
+            raise Refused(text)
+        return text
 
     def _step(self, rid, turn, name, args, act, call=0, broken=False):
         """Log a step, do it, log what came of it. → the text for the brain."""
@@ -1709,11 +1932,11 @@ class Bench(object):
         return text, ok
 
     def _asker(self, rid, job, name):
-        def ask(tool, arg, detail):
+        def ask(tool, arg, detail, title=''):
             if len(detail) > SHOWN_MAX:     # never a yes to something out of sight without saying so
                 detail = detail[:SHOWN_MAX] + '\n… %d more characters are not shown here. Say no to see it in smaller pieces.' % (
                     len(detail) - SHOWN_MAX)
-            reach = {'reach': command_reach()} if tool == 'run_command' else {}
+            reach = {'reach': command_reach()} if tool == 'run_command' else {'title': title} if title else {}
             entry = self.new_approval({'tool': tool, 'summary': arg[:300], 'cwd': job['cwd'], 'agent': name,
                                        'sessionId': rid, 'ttl': APPROVAL_WAIT_S, 'input': {'command' if tool == 'run_command' else 'change': detail, **reach}})
             self.store.append(rid, 'approval', id=entry['id'], name=tool, arg=arg[:500], detail=detail, **reach)
@@ -1721,7 +1944,7 @@ class Bench(object):
             job['waiting'] = True
             try:
                 while not entry['event'].wait(0.25):
-                    if job['stop'].is_set() or time.time() > since + APPROVAL_WAIT_S:
+                    if job['halt'].is_set() or time.time() > since + APPROVAL_WAIT_S:
                         decision = 'withdrawn'
                         break
                     if time.time() < since + AWAKE_S:
@@ -1737,7 +1960,7 @@ class Bench(object):
                 decision = 'withdrawn'
             self.store.append(rid, 'approval_done', id=entry['id'], decision=decision, reason=why)
             if decision == 'withdrawn':
-                raise (Refused('stopped') if job['stop'].is_set() else _NobodyThere())
+                raise (Refused('stopped') if job['halt'].is_set() else _NobodyThere())
             if decision != 'allow':
                 raise Refused('The person said no to this.' + (' They said: %s' % why if why else ''))
             return True
@@ -1787,15 +2010,44 @@ class Bench(object):
             raise box['err']
         return box['ok']
 
-    def _own_loop(self, rid, job, drv, model, system, messages, folder, checkpoint, end, so_far):
+    def _toolbox(self, rid, job, drv, model, folder, checkpoint, so_far):
         ask = self._asker(rid, job, drv.MANIFEST['displayName'])
-        box = Toolbox(folder, job['access'], checkpoint, ask, job['stop'],
+        box = Toolbox(folder, job['access'], checkpoint, ask, job['halt'],
                       pathlib.Path(self.store.root).parent / 'os-home', job['record'])     # the coworkers' own, os_tools.py
         box.allowed_commands.update(job['extra'].get('commands') or [])
+        yes = {e.get('id') for e in so_far or [] if e.get('type') == 'approval_done' and e.get('decision') == 'allow'}
+        box.allowed_commands |= {e['detail'] for e in so_far or [] if e.get('type') == 'approval' and e.get('id') in yes
+                                 and e.get('name') == 'run_command' and len(e['detail']) < SHOWN_MAX}
         more = self.more_tools(rid, job, drv, model, ask) if self.more_tools else {}
         more.update((t['function']['name'], (t, run)) for t, run in self.extras(job['cwd'], job['access'], ask))
         box.extra = {n: fn for n, (_schema, fn) in more.items()}
-        tools = tools_for(job['access']) + [schema for schema, _fn2 in more.values()]
+        kit = self._kit_tools(job)
+        box.kit = {t['function']['name']: functools.partial(self._use_kit, job, ask, t['function']['name'], checkpoint=checkpoint)
+                   for t in kit}
+        box.tools = tools_for(job['access']) + [schema for schema, _fn2 in more.values()] + kit
+        return box
+
+    # ── a command-line agent's way to this job's tools ──────────────────────
+    def _hands(self, rid):
+        with self._lock:
+            return (self._live.get(rid) or {}).get('hands')
+
+    def hand_list(self, rid):
+        h = self._hands(rid)
+        return {'tools': [{'name': f['name'], 'description': f['description'], 'inputSchema': f['parameters']}
+                          for f in (t['function'] for t in h.box.tools)] if h else []}
+
+    def hand_call(self, rid, name, args):
+        h = self._hands(rid)
+        return h.call(name, args) if h else {'ok': False, 'error': 'that job is over'}
+
+    def hand_wait(self, rid, cid):
+        h = self._hands(rid)
+        return h.wait(cid) if h else {'ok': False, 'error': 'that job is over'}
+
+    def _own_loop(self, rid, job, drv, model, system, messages, folder, checkpoint, end, so_far):
+        box = self._toolbox(rid, job, drv, model, folder, checkpoint, so_far)
+        tools = box.tools
         if job['access'] != 'look':
             system += self.machine()
         native = True
@@ -1808,15 +2060,12 @@ class Bench(object):
         if talk and 'done' in talk[-1]:                  # it had answered; only the last line was missing
             end['status'], end['summary'] = 'done', talk[-1]['done']
             return
-        yes = {e.get('id') for e in so_far or [] if e.get('type') == 'approval_done' and e.get('decision') == 'allow'}
-        box.allowed_commands |= {e['detail'] for e in so_far or [] if e.get('type') == 'approval' and e.get('id') in yes
-                                 and e.get('name') == 'run_command' and len(e['detail']) < SHOWN_MAX}
 
         def say(msg, **more):
             msgs.append(msg)
             record.say(m=msg, **more)
         budget = 60000 if drv.MANIFEST.get('costHint') == 'free-local' else 400000
-        repeats, silent, broken = {}, 0, 0
+        repeats, silent, broken, made_up, wrote = {}, 0, 0, 0, False
         while end['turns'] < MAX_TURNS:
             if job['stop'].is_set():
                 return
@@ -1827,6 +2076,14 @@ class Bench(object):
                 native = False
                 msgs[0] = {'role': 'system', 'content': system + '\n\n' + text_protocol(tools)}
                 record.say(plain=True)
+                continue
+            except NoRoom as e:
+                # A model on this computer is often loaded with a few thousand
+                # tokens of room, less than one file. Carry on with less in hand.
+                budget = _less(msgs, tools if native else None, e, budget)
+                if not budget:
+                    raise
+                box.read_max = max(1500, min(box.read_max, budget // 3))
                 continue
             if job['stop'].is_set():
                 return
@@ -1848,9 +2105,18 @@ class Bench(object):
             if not calls:
                 found, words = calls_in_text(r['text'])
                 calls = [(None, n, a) for n, a in found]
+                # A small model can go on asking for tools nobody has. When the
+                # files are written, that is a job without a summary, not a failure.
+                known = {t['function']['name'] for t in tools}
+                made_up = made_up + 1 if calls and calls[0][1] and calls[0][1] not in known else 0
+                if made_up > 2:
+                    if not wrote:
+                        raise DriverError('It kept asking for tools that do not exist. Try another AI.')
+                    calls, words = [], 'The files are written, but the AI did not say what it did.'
+                    end['warning'] = 'The AI did not finish with a summary. Check the files before you use them.'
+            job['partial'] = []          # before the log has it, so nobody hears it twice (follow)
             self.store.append(rid, 'reply', turn=end['turns'], text=words.strip(), tokens=used,
                               inTokens=r['inTokens'], outTokens=r['outTokens'], cost=cost)
-            job['partial'] = []
             if not calls:
                 if not words.strip():
                     silent += 1
@@ -1886,6 +2152,7 @@ class Bench(object):
                 else:
                     broken = 0
                     text, ok = self._step(rid, end['turns'], tname, args, lambda: box.run(tname, args), n)
+                    wrote = wrote or (ok and tname in ('write_file', 'edit_file'))
                     # The same step failing the same way is a brain going in circles.
                     key = '' if ok else tname + json.dumps(args, sort_keys=True)
                     if key:
@@ -1897,7 +2164,10 @@ class Bench(object):
         end['error'] = 'Stopped after %d steps without finishing. Continue it to give it more.' % MAX_TURNS
 
     def _their_loop(self, rid, job, drv, model, system, messages, folder, checkpoint, end, so_far):
-        """Claude Code, Codex or Gemini's own agent, in the same folder."""
+        """Claude Code, Codex or Gemini's own agent, in the same folder.
+
+        On an "ask" job it has only the office's tools for that job (_Hands),
+        which are the ones _own_loop uses: same questions, same refusals."""
         look = job['access'] == 'look'
         # Claude Code gets no shell here: a command waits for a yes, and its own
         # loop has nobody to ask. Codex keeps its sandbox and Gemini its own
@@ -1905,14 +2175,17 @@ class Bench(object):
         names = [t for t in self.cli_tools() if t != 'Bash' and (not look or t in ('Read', 'Glob', 'Grep'))]
         task = {'system': system, 'model': model, 'cwd': job['cwd'], 'tools': names, 'addDirs': [job['cwd']],
                 'readOnly': look, 'agentName': drv.MANIFEST['displayName']}
-        if drv.MANIFEST['id'] == 'codex' and not look:
+        if drv.MANIFEST['id'] == 'codex' and job['access'] == 'auto':
             # In Cafreso Linux Codex cannot build its own sandbox. The office's
             # computer tools do its work there, and ask in the approval tray.
             task['computer'] = self.computer(drv.MANIFEST['displayName'], job['cwd'])
             if task['computer']:
                 task['system'] += '\n' + self.machine(drv.MANIFEST['displayName'])
-        if not task.get('computer'):
-            task['room'] = self.room(rid, job, drv.MANIFEST['displayName'])
+        if job['access'] != 'ask':          # then they are among its hands
+            if not task.get('computer'):
+                task['room'] = self.room(rid, job, drv.MANIFEST['displayName'])
+            if drv.MANIFEST['capabilities'].get('mcp'):
+                task['kit'] = self.kit_for_cli(job['agent'], look)
         if so_far:
             messages = messages + [
                 {'role': 'assistant', 'content': _last_words(so_far)[-4000:] + _steps_of(so_far)},
@@ -1922,32 +2195,54 @@ class Bench(object):
             task['messages'] = messages
         else:
             task['prompt'] = messages[0]['content']
-        handle = drv.start_task(task)
-        job['driver'], job['handle'] = drv, handle
-        pid = getattr(handle.proc, 'pid', None)
-        if pid:
-            job['record'].started(pid)
-        if job['stop'].is_set():             # Stop came while it was starting
-            drv.cancel(handle)
-        open_calls = {}
+        open_calls, writing, gave_up = {}, threading.Lock(), []
 
         def flush():
-            text = ''.join(job['partial']).strip()
-            job['partial'] = []
-            if text:
-                end['turns'] += 1
-                end['summary'] = text[-600:]
-                self.store.append(rid, 'reply', turn=end['turns'], text=text, tokens=0)
+            with writing:
+                text = ''.join(job['partial']).strip()
+                job['partial'] = []
+                if text:
+                    end['turns'] += 1
+                    end['summary'] = text[-600:]
+                    self.store.append(rid, 'reply', turn=end['turns'], text=text, tokens=0)
+
+        hands = scratch = handle = pid = None
+
+        def give_up(why):
+            gave_up.append(why)
+            job['halt'].set()
+            if handle is not None:
+                drv.cancel(handle)
 
         failed = ''
         try:
+            if job['access'] == 'ask':
+                hands = job['hands'] = _Hands(self._toolbox(rid, job, drv, model, folder, checkpoint, so_far),
+                                              lambda n, a, act: self._step(rid, end['turns'], n, a, act), flush, give_up)
+                way = self.hands(rid)
+                if not way:                     # never start one with its own tools instead
+                    raise DriverError('This office cannot ask first for a command-line AI. Pick another AI.')
+                scratch = os.path.realpath(tempfile.mkdtemp(prefix=SCRATCH))
+                job['record'].scratch(scratch)
+                task.update(cwd=scratch, addDirs=[], hands=way, tools=[t for t in names if t.startswith('Web')],
+                            system=system + self.machine() + HANDS_TEXT % {'server': HANDS, 'tools': ', '.join(sorted(hands.names))})
+            handle = drv.start_task(task)
+            job['driver'], job['handle'] = drv, handle
+            pid = getattr(handle.proc, 'pid', None)
+            if pid:
+                job['record'].started(pid, acts=not hands)
+            if job['halt'].is_set():            # stopped while it was starting
+                drv.cancel(handle)
             for ev in drv.events(handle):
                 if job['stop'].is_set():
                     break
                 self.touch()
                 kind = ev['event']
                 if kind == 'token':
-                    job['partial'].append(ev['text'])
+                    with writing:
+                        job['partial'].append(ev['text'])
+                elif hands and kind == 'tool_call' and _of_hands(ev['name'], hands.names):
+                    pass                        # logged where it is done, by _Hands
                 elif kind == 'tool_call':
                     flush()
                     args = ev['args']
@@ -1959,7 +2254,7 @@ class Bench(object):
                     arg = _arg_of(ev['name'], args).replace(job['cwd'] + os.sep, '')
                     open_calls[ev['id']] = ev['name']
                     self.store.append(rid, 'tool', turn=end['turns'], name=ev['name'], arg=arg[:500])
-                elif kind == 'tool_result':
+                elif kind == 'tool_result' and (not hands or ev['id'] in open_calls):
                     self.store.append(rid, 'tool_result', turn=end['turns'], name=open_calls.get(ev['id'], ''),
                                       text=ev['summary'][:runs.RESULT_MAX], ok=ev['ok'])
                 elif kind == 'usage':
@@ -1970,13 +2265,26 @@ class Bench(object):
                 elif kind == 'done':
                     failed = ''
         finally:
-            drv.cancel(handle)
+            if handle is not None:
+                drv.cancel(handle)
             if pid:
                 job['record'].ended(pid)
+            if hands:
+                hands.close()
+            if scratch:
+                shutil.rmtree(scratch, ignore_errors=True)
         flush()
+        if gave_up:
+            raise gave_up[0]
         if failed:
             raise DriverError(failed)
         end['status'] = 'done'
+
+
+def _of_hands(name, names):
+    """Whether an agent's own word for a tool means one of the office's:
+    mcp__cafreso-job__read_file, mcp_cafreso-job_read_file, or bare from Codex."""
+    return name in names or HANDS in name
 
 
 class _NobodyThere(Exception):
@@ -2051,6 +2359,37 @@ def _conversation(talk, evs):
         out.append(m)
     fill()
     return out
+
+
+LEFT_OUT = '\n[the rest did not fit in this model\'s memory; read it in smaller parts, or search it]'
+
+
+def _size(msgs):
+    return sum(len(m.get('content') or '') + len(json.dumps(m.get('tool_calls') or '')) for m in msgs)
+
+
+def _less(msgs, tools, full, budget):
+    """The model said the conversation does not fit. Cut tool output, the newest
+    included, until it should, and return the new budget; 0 when what is left is
+    the job itself, which nobody may cut."""
+    size, fixed = _size(msgs), len(json.dumps(tools or []))
+    if full.need and full.room:
+        # A quarter of the room is kept for its thinking and its answer.
+        target = int((size + fixed) * full.room / full.need * .75) - fixed
+    else:
+        target = min(size, budget) // 2
+    _shorten(msgs, target)
+    over = _size(msgs) - target
+    for m in sorted((m for m in msgs if m['role'] == 'tool' or (m.get('content') or '').startswith('RESULT of ')),
+                    key=lambda m: -len(m['content'])):
+        if over <= 0:
+            break
+        c = m['content']
+        keep = max(400, len(c) - over - len(LEFT_OUT))
+        if keep + len(LEFT_OUT) < len(c):
+            m['content'] = c[:keep] + LEFT_OUT
+            over -= len(c) - len(m['content'])
+    return max(target, 1) if _size(msgs) < size else 0
 
 
 def _shorten(msgs, budget):

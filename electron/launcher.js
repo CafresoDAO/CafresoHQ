@@ -6,7 +6,7 @@
  */
 'use strict';
 
-const { spawn, execFileSync } = require('child_process');
+const { spawn, execFile, execFileSync } = require('child_process');
 const { EventEmitter } = require('events');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -32,12 +32,12 @@ function isPortFree(port, host = '127.0.0.1') {
   });
 }
 
-function getJson(url, timeoutMs = 1500) {
+function getJson(url, timeoutMs = 1500, headers = {}) {
   return new Promise(resolve => {
-    const req = http.get(url, { timeout: timeoutMs }, res => {
+    const req = http.get(url, { timeout: timeoutMs, headers }, res => {
       let body = '';
       res.setEncoding('utf8');
-      res.on('data', c => { body += c; if (body.length > 65536) req.destroy(); });
+      res.on('data', c => { body += c; if (body.length > 4 << 20) req.destroy(); });
       res.on('end', () => {
         try { resolve({ status: res.statusCode, json: JSON.parse(body) }); }
         catch (_) { resolve({ status: res.statusCode, json: null }); }
@@ -46,6 +46,14 @@ function getJson(url, timeoutMs = 1500) {
     req.on('timeout', () => req.destroy());
     req.on('error', () => resolve(null));
   });
+}
+
+/** The office's newest jobs. Throws when it does not answer. */
+async function recentJobs(port) {
+  const key = process.env.CAFRESOHQ_API_KEY;
+  const r = await getJson(`http://127.0.0.1:${port}/runs?limit=40`, 5000, key ? { 'X-API-Key': key } : {});
+  if (!(r && r.status === 200 && r.json && Array.isArray(r.json.runs))) throw new Error('no answer');
+  return r.json.runs;
 }
 
 /** True when a CafresoHQ office (serve.py) answers on this port. Asks
@@ -72,18 +80,21 @@ async function findOfficePort({ ports = OFFICE_PORTS, free = isPortFree, office 
  * bare system PATH, not the one the member's terminal has. The office looks
  * for claude, codex, gemini, ollama and node on PATH, so without this every
  * brain the member already has reads "not installed" (the same trap the
- * LaunchAgent hit, docs/LOCAL_HQ.md). Ask the login shell, briefly. */
+ * LaunchAgent hit, docs/LOCAL_HQ.md). Ask the login shell, briefly, and
+ * without holding the app up: a shell with nvm in it takes a second or more,
+ * and the splash could not even be drawn while this waited. */
 function loginShellPath() {
-  if (IS_WIN) return '';
+  if (IS_WIN) return Promise.resolve('');
   const shell = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
-  try {
-    const out = execFileSync(shell, ['-ilc', 'printf "__CAFRESO_PATH__%s" "$PATH"'],
-      { encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] });
-    const i = out.lastIndexOf('__CAFRESO_PATH__');
-    return i >= 0 ? out.slice(i + '__CAFRESO_PATH__'.length).trim() : '';
-  } catch (_) {
-    return '';
-  }
+  return new Promise(resolve => {
+    const child = execFile(shell, ['-ilc', 'printf "__CAFRESO_PATH__%s" "$PATH"'],
+      { encoding: 'utf8', timeout: 4000, killSignal: 'SIGKILL' }, (err, out) => {
+        const i = err ? -1 : out.lastIndexOf('__CAFRESO_PATH__');
+        resolve(i >= 0 ? out.slice(i + '__CAFRESO_PATH__'.length).trim() : '');
+      });
+    child.stdin.on('error', () => {});
+    child.stdin.end(); // a shell start-up file that asks something gets no answer, not a wait
+  });
 }
 
 function buildPath({ first = [], inherited = process.env.PATH || '', shellPath = '' } = {}) {
@@ -130,8 +141,53 @@ function systemPython() {
 // ─── Hermes ───────────────────────────────────────────────────────────────────
 const HERMES_PORT = Number(process.env.HERMES_API_PORT || 8642);
 
-function hermesHome() {
-  return process.env.HERMES_HOME || path.join(os.homedir(), '.hermes');
+/** The office's Hermes keeps its own folder. It used to work inside ~/.hermes,
+ * where a member who also runs Hermes keeps theirs: usually a different
+ * version, so two programs shared one database, one settings file and one set
+ * of keys, and whichever was newer rewrote them under the other. */
+function hermesHome(userData) {
+  return process.env.HERMES_HOME || path.join(userData, 'hermes');
+}
+
+const OFFICE_KEYS = ['OPENROUTER_API_KEY', 'GOOGLE_API_KEY', 'GROQ_API_KEY', 'CAFRESOHQ_OPENAI_KEY',
+  'CAFRESOHQ_ANTHROPIC_KEY', 'CAFRESOHQ_CUSTOM_URL', 'CAFRESOHQ_CUSTOM_KEY'];
+
+/** An office from before that change saved its connections in ~/.hermes. Bring
+ * those over once, so an update does not disconnect it: the keys this app
+ * saves, and which model it was on. Everything else there may belong to the
+ * member's own Hermes, and ~/.hermes itself is only read. A new office brings
+ * nothing: it was never told it may use those keys. */
+function adoptOldHermes({ home, before, old = path.join(os.homedir(), '.hermes') }) {
+  if (fs.existsSync(home)) return false;
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  if (!before || path.resolve(home) === path.resolve(old)) return false;
+  const read = name => { try { return fs.readFileSync(path.join(old, name), 'utf8'); } catch (_) { return ''; } };
+  const keys = read('.env').split(/\r?\n/).filter(l => OFFICE_KEYS.some(k => l.startsWith(k + '=')));
+  if (keys.length) fs.writeFileSync(path.join(home, '.env'), keys.join('\n') + '\n', { mode: 0o600 });
+  const model = /^model:[ \t]*\r?\n(?:[ \t]+.*(?:\r?\n|$))+/m.exec(read('config.yaml'));
+  // docker/hermes-bootstrap.py builds the new settings file around this.
+  if (model) fs.writeFileSync(path.join(home, 'model.yaml'), model[0].trimEnd() + '\n', { mode: 0o600 });
+  return keys.length > 0 || !!model;
+}
+
+/** Does the gateway on this port open to our key? */
+function answersKey(port, key) {
+  return new Promise(resolve => {
+    const req = http.get({ host: '127.0.0.1', port, path: '/v1/models', timeout: 3000,
+      headers: { Authorization: `Bearer ${key}` } }, res => { res.resume(); resolve(res.statusCode === 200); });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve(false));
+  });
+}
+
+/** Hermes's usual port, unless the member's own Hermes is on it: that one
+ * has another key, so the office would be turned away. Then the next free. */
+async function findHermesPort(key, { from = HERMES_PORT, taken = canConnect, ours = answersKey } = {}) {
+  if (process.env.HERMES_API_PORT || process.env.HERMES_HOME) return from;
+  for (let port = from; port < from + 10; port++) {
+    if (!(await taken(port)) || await ours(port, key)) return port;
+  }
+  return from;
 }
 
 function canConnect(port, host = '127.0.0.1', timeoutMs = 800) {
@@ -148,7 +204,7 @@ function canConnect(port, host = '127.0.0.1', timeoutMs = 800) {
  * HERMES_HOME/.env when Hermes has one; otherwise make a fresh random one on
  * this machine for the bootstrap to write there. It only ever guards a
  * loopback port; it is not a provider key and never leaves the machine. */
-function hermesServerKey(home = hermesHome()) {
+function hermesServerKey(home) {
   try {
     const m = /^API_SERVER_KEY\s*=\s*([^\r\n]+)/m.exec(fs.readFileSync(path.join(home, '.env'), 'utf8'));
     if (m && m[1].trim()) return m[1].trim();
@@ -240,18 +296,18 @@ class HermesBrain extends EventEmitter {
     if (!bin) return this.set('missing');
     this.bin = bin;
     this.set('starting');
-    this.bootstrap();
+    await this.bootstrap();
     return this.launch();
   }
 
   bootstrap() {
-    if (!this.bootstrapPy || !fs.existsSync(this.bootstrapPy)) return;
-    try {
-      execFileSync(this.pythonExe, [this.bootstrapPy],
-        { env: this.env, timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });
-    } catch (e) {
-      this.log(`[launcher] hermes bootstrap failed (continuing): ${e.message}\n`);
-    }
+    if (!this.bootstrapPy || !fs.existsSync(this.bootstrapPy)) return undefined;
+    return new Promise(resolve => {
+      execFile(this.pythonExe, [this.bootstrapPy], { env: this.env, timeout: 20000, windowsHide: true }, err => {
+        if (err) this.log(`[launcher] hermes bootstrap failed (continuing): ${err.message}\n`);
+        resolve();
+      }).stdin.end();
+    });
   }
 
   log(text) {
@@ -355,6 +411,7 @@ function repointDesktopEntry(text, appImage) {
 }
 
 module.exports = {
+  recentJobs,
   signedByATeam,
   diskImageFor,
   sha512,
@@ -369,6 +426,8 @@ module.exports = {
   bundledPython,
   systemPython,
   hermesHome,
+  adoptOldHermes,
+  findHermesPort,
   hermesServerKey,
   resolveOnPath,
   canConnect,

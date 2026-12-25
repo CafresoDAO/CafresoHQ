@@ -111,7 +111,7 @@ def practice_card(headers=None):
 
 def routes():
     """Every route the office's OS has, read from the same code it runs."""
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         k = cos.Kernel(tmp, cos.Office()).load()
         out = sorted({p for _, _, _, p in k.routes})
         k.shutdown()

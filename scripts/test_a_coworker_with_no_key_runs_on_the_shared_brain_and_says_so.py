@@ -39,6 +39,7 @@ def lift(src, name):
 
 harness = '\n'.join([
     lift(CLIENT, 'parseModelId'),
+    'const fullModelId = (id) => id, _restingFor = () => null;   // no brain has failed here',
     lift(CLIENT, 'effectiveModel'),
     """
 let _settings = {}; let _managedBrain = null;
@@ -74,7 +75,7 @@ print('the streams use it before choosing a tool format')
 agent_body = RUNTIME[RUNTIME.index('async function agentStream('):]
 ceo_body = RUNTIME[RUNTIME.index('async function ceoStream('):]
 check('agentStream applies effectiveModel before useJson',
-      0 <= agent_body.find('effectiveModel(agent.model)') < agent_body.find('const useJson'))
+      0 <= agent_body.find('effectiveModel(agent.model') < agent_body.find('const useJson'))
 check('ceoStream applies effectiveModel before useJsonCeo',
       0 <= ceo_body.find('effectiveModel(model)') < ceo_body.find('const useJsonCeo'))
 check('both show the note out of band (onHint), not in the reply text',

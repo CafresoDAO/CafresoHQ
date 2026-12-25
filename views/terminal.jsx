@@ -438,6 +438,10 @@ function TerminalSession({ project, cli, sessionId, visible, ptySupported, spawn
   const [busy,      setBusy]      = useSV(false);
   const [err,       setErr]       = useSV(null);
   const [model,     setModel]     = useStoredV(sKey('model'), '');
+  const [codexList, setCodexList] = useSV([]);      // what this Codex offers
+  React.useEffect(() => {
+    if (cli === 'codex') CafresoHQClient.codexModels().then(setCodexList);
+  }, [cli]);
   // 'subscription' = CLI's own OAuth login, 'apikey' = BYOK API key. Claude and
   // Gemini default to their subscription/OAuth login; codex defaults to apikey.
   const [authMethod, setAuthMethod] = useStoredV(sKey('auth'), (cli === 'claude' || cli === 'gemini') ? 'subscription' : 'apikey');
@@ -540,6 +544,7 @@ function TerminalSession({ project, cli, sessionId, visible, ptySupported, spawn
           model: model.trim() ? 'hermes:' + model.trim() : 'hermes:',
           messages: wireMessages,
           signal: ctrl.signal,
+          noBackup: true,      // this tab is Hermes, not whoever is awake
           onToken: (t) => appendChunk(t, 'text'),
         });
       } else {
@@ -654,26 +659,20 @@ function TerminalSession({ project, cli, sessionId, visible, ptySupported, spawn
               {cli === 'claude' ? (
                 <>
                   <option value="">model (default)</option>
-                  <option value="claude-sonnet-4-6">Sonnet 4.6</option>
-                  <option value="claude-opus-4-7">Opus 4.7</option>
-                  <option value="claude-haiku-4-5-20251001">Haiku 4.5</option>
-                  <option value="claude-sonnet-4-5-20250514">Sonnet 4.5</option>
+                  <option value="claude-sonnet-5-6">Sonnet 5.6</option>
+                  <option value="claude-opus-5-6">Opus 5.6</option>
+                  <option value="claude-haiku-5-5">Haiku 5.5</option>
                 </>
               ) : cli === 'gemini' ? (
                 <>
                   <option value="">model (default)</option>
-                  <option value="gemini-2.5-pro">Gemini 2.5 Pro</option>
-                  <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
-                  <option value="gemini-1.5-pro">Gemini 1.5 Pro</option>
-                  <option value="gemini-1.5-flash">Gemini 1.5 Flash</option>
+                  <option value="gemini-3.1-pro-preview">Gemini 3.1 Pro</option>
+                  <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
                 </>
               ) : (
                 <>
                   <option value="">model (default)</option>
-                  <option value="o3">o3</option>
-                  <option value="o4-mini">o4-mini</option>
-                  <option value="gpt-4.1">GPT-4.1</option>
-                  <option value="gpt-4.1-mini">GPT-4.1 Mini</option>
+                  {codexList.filter(m => m !== 'default').map(m => <option key={m} value={m}>{m}</option>)}
                 </>
               )}
             </select>
@@ -1318,6 +1317,24 @@ function HqShell({ sessionId, visible }) {
   );
 }
 
+/* Which command line a first tab opens on: the office's own brain when that is
+   a command line, else one that is installed and starts, else a plain shell.
+   It used to be Hermes always, so an office without Hermes opened its Terminal
+   on a chat that could only fail. `agents` is GET /agents, null when the
+   office did not say. */
+const CLI_OF = { 'claude-code': 'claude', codex: 'codex', gemini: 'gemini', hermes: 'hermes' };
+function firstCli(agents, provider, pty) {
+  if (!agents) return pty ? 'shell' : 'hermes';
+  const works = agents.filter(a => CLI_OF[a.id] && a.installed && !a.probeError);
+  const own = { claudecode: 'claude-code', cafresohq: 'claude-code', codex: 'codex', gemini: 'gemini' }[provider];
+  const pick = works.find(a => a.id === own)
+    || works.find(a => a.id === 'hermes' && a.running)
+    || works.find(a => a.authenticated && a.id !== 'hermes');
+  if (pick) return CLI_OF[pick.id];
+  if (pty) return 'shell';
+  return works.length ? CLI_OF[works[0].id] : 'hqsh';
+}
+
 function ProjectTerminal({ project, visible }) {
   /* Sessions persist per-project so closing the project (or reloading) doesn't
      wipe the user's terminal tabs. Keyed on project.id; if the project has no
@@ -1330,7 +1347,7 @@ function ProjectTerminal({ project, visible }) {
      addSession's ordinal. A seed session with no ordinal is the reason two
      tabs could carry the same name. */
   const [sessions, setSessions] = useStoredV(sessKey, () => {
-    return [{ id: 's1', cli: 'hermes', sessionId: _uuid(), n: 1 }];
+    return [{ id: 's1', cli: '', sessionId: _uuid(), n: 1 }];
   });
   const [activeId, setActiveId] = useStoredV(activeKey, () => sessions[0]?.id);
 
@@ -1338,7 +1355,7 @@ function ProjectTerminal({ project, visible }) {
      snap to the first available session. */
   React.useEffect(() => {
     if (sessions.length === 0) {
-      const fresh = [{ id: 's1', cli: 'hermes', sessionId: _uuid(), n: 1 }];
+      const fresh = [{ id: 's1', cli: '', sessionId: _uuid(), n: 1 }];
       setSessions(fresh);
       setActiveId(fresh[0].id);   // was a bare `id` — ReferenceError when this path ran
       return;
@@ -1355,15 +1372,37 @@ function ProjectTerminal({ project, visible }) {
   const addBtnRef = React.useRef(null);
   const addMenuRef = React.useRef(null);
 
+  /* What this machine can run. null until it has answered. */
+  const [found, setFound] = React.useState(null);
   React.useEffect(() => {
-    fetch((window._API_BASE || '') + '/terminal/status')
-      .then(r => r.json())
-      .then(j => {
-        setSpawnSupported(!!j.spawn_supported);
-        setPtySupported(!!j.pty_supported);
-      })
-      .catch(() => { setSpawnSupported(false); setPtySupported(false); });
+    let live = true;
+    const status = fetch((window._API_BASE || '') + '/terminal/status').then(r => r.json()).catch(() => ({}));
+    const agents = CafresoHQClient.agentsStatus().then(j => (j && j.agents && j.agents.length ? j.agents : null)).catch(() => null);
+    status.then(j => {
+      if (!live) return;
+      setSpawnSupported(!!j.spawn_supported);
+      setPtySupported(!!j.pty_supported);
+    });
+    Promise.all([status, agents]).then(([j, list]) => { if (live) setFound({ pty: !!j.pty_supported, agents: list }); });
+    return () => { live = false; };
   }, []);
+  const defaultCli = found ? firstCli(found.agents, CafresoHQClient.getSettings().provider, found.pty) : '';
+  const missing = (cli) => {
+    const a = ((found && found.agents) || []).find(x => CLI_OF[x.id] === cli);
+    return !!a && !a.installed;
+  };
+  /* The first tab waits for that answer. One saved by an older office as
+     Hermes, on a machine that has no Hermes, is moved off it too. */
+  React.useEffect(() => {
+    if (!defaultCli) return;
+    const stuck = (s) => !s.cli || (sessions.length === 1 && s.id === 's1' && s.cli === 'hermes' && missing('hermes'));
+    if (sessions.some(stuck)) setSessions(prev => prev.map(s => {
+      if (!stuck(s)) return s;
+      // A tab added while we waited may already hold number one.
+      const n = prev.reduce((m, o) => (o.cli === defaultCli ? Math.max(m, o.n || 0) : m), 0) + 1;
+      return { ...s, cli: defaultCli, n };
+    }));
+  }, [defaultCli, sessions]);
 
   React.useEffect(() => {
     if (!addMenuOpen) return;
@@ -1444,8 +1483,8 @@ function ProjectTerminal({ project, visible }) {
     } catch (_e) {}
   }, [sessions, pid]);
 
-  const cliName = (cli) => cli === 'hermes' ? 'Hermes' : cli === 'claude' ? 'Claude' : cli === 'gemini' ? 'Gemini' : cli === 'hqsh' ? 'hqsh' : cli === 'shell' ? 'Shell' : 'Codex';
-  const cliIcon = (cli) => cli === 'hermes' ? '☼' : cli === 'claude' ? '✦' : cli === 'gemini' ? '✧' : cli === 'hqsh' ? '⛓' : cli === 'shell' ? '$' : '◈';
+  const cliName = (cli) => cli === 'hermes' ? 'Hermes' : cli === 'claude' ? 'Claude' : cli === 'gemini' ? 'Gemini' : cli === 'hqsh' ? 'hqsh' : cli === 'shell' ? 'Shell' : cli ? 'Codex' : 'Terminal';
+  const cliIcon = (cli) => cli === 'hermes' ? '☼' : cli === 'claude' ? '✦' : cli === 'gemini' ? '✧' : cli === 'hqsh' ? '⛓' : cli === 'codex' ? '◈' : '$';
 
   const getLabel = (session) => {
     const name = cliName(session.cli);
@@ -1543,7 +1582,7 @@ function ProjectTerminal({ project, visible }) {
               borderRadius: 10, boxShadow: '0 8px 32px rgba(0,0,0,0.6)',
               padding: 6, minWidth: 170,
             }}>
-              {[['shell', '$', 'Shell — dfx, git, npm', false], ['hermes', '☼', 'Hermes', true], ['claude', '✦', 'Claude Code', false], ['codex', '◈', 'Codex CLI', false], ['gemini', '✧', 'Gemini CLI', false], ['hqsh', '⛓', 'hqsh — HQ chain shell', false]].map(([c, ico, label, isDefault]) => (
+              {[['shell', '$', 'Shell — dfx, git, npm'], ['hermes', '☼', 'Hermes'], ['claude', '✦', 'Claude Code'], ['codex', '◈', 'Codex CLI'], ['gemini', '✧', 'Gemini CLI'], ['hqsh', '⛓', 'hqsh — HQ chain shell']].map(([c, ico, label]) => (
                 <div key={c}
                   onClick={() => addSession(c)}
                   style={{
@@ -1557,7 +1596,8 @@ function ProjectTerminal({ project, visible }) {
                 >
                   <span style={{ fontSize: 15, color: '#7c6bff' }}>{ico}</span>
                   <span>{label}</span>
-                  {isDefault && (
+                  {missing(c) && <span style={{ marginLeft: 'auto', fontSize: 11, color: '#9aa0b8' }}>not installed</span>}
+                  {c === defaultCli && (
                     <span style={{
                       marginLeft: 'auto', fontSize: 9, fontWeight: 700, letterSpacing: '0.04em',
                       color: '#7c6bff', background: 'rgba(124,107,255,0.16)',
@@ -1579,7 +1619,9 @@ function ProjectTerminal({ project, visible }) {
           display: s.id === activeId ? 'flex' : 'none',
           flexDirection: 'column',
         }}>
-          {s.cli === 'hqsh' ? (
+          {!s.cli ? (
+            <div role="status" style={{ padding: 24, color: 'var(--ink-3)', fontSize: 13 }}>Looking for what this computer can run…</div>
+          ) : s.cli === 'hqsh' ? (
             /* hqsh is a browser-side canister REPL — no PTY spawn. */
             <HqShell sessionId={s.sessionId} visible={visible && s.id === activeId} />
           ) : s.cli === 'shell' ? (

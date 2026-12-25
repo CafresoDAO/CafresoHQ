@@ -73,7 +73,7 @@ def main():
     # namespace a real lock, or the rewriter can't find either name.
     fn_src = (lift_function(serve, '_vault_write_local') + '\n\n'
               + lift_function(serve, '_vault_rewrite_wikilinks'))
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         vault = pathlib.Path(td)
         (vault / 'Research').mkdir()
         (vault / 'linker.md').write_text(

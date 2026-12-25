@@ -13,3 +13,7 @@ aiohttp; sys_platform != "win32"
 pywinpty; sys_platform == "win32"
 # Windows has no table of time zones of its own; repeating jobs need one.
 tzdata; sys_platform == "win32"
+# Word, PowerPoint and PDF files a coworker files in the Library (exporters.py).
+python-docx==1.2.0
+python-pptx==1.0.2
+reportlab==5.0.1

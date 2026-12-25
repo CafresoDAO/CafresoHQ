@@ -140,6 +140,17 @@ def shift_end(text, start_ms, tz=''):
     return min(end, start_ms + SHIFT_MAX_MS)
 
 
+def _patient(act):
+    """Windows refuses to open or replace a file for the moment somebody else
+    has it open, and the board is read all the time. → what `act` returns"""
+    for _n in range(40):
+        try:
+            return act()
+        except PermissionError:
+            time.sleep(0.025)
+    return act()
+
+
 # ── The book ─────────────────────────────────────────────────────────────────
 def _lock_file(f, wait):
     """An operating system lock, gone when its process is. → whether it is ours"""
@@ -173,7 +184,7 @@ class Book(object):
 
     def read(self):
         try:
-            with open(str(self.path), 'r', encoding='utf-8') as f:
+            with _patient(lambda: open(str(self.path), 'r', encoding='utf-8')) as f:
                 doc = json.load(f)
         except FileNotFoundError:
             doc = {}
@@ -201,7 +212,7 @@ class Book(object):
                     json.dump(doc, out, ensure_ascii=False, indent=1)
                     out.flush()
                     os.fsync(out.fileno())
-                os.replace(tmp, str(self.path))
+                _patient(lambda: os.replace(tmp, str(self.path)))
 
     def leads(self):
         """Whether this process is the one that starts things."""
@@ -290,10 +301,12 @@ class Crew(object):
         if any(self._soon(it, now) for it in doc['queue']) or \
                 any(s['enabled'] and s['nextAt'] and s['nextAt'] - now < 15 * 60 * 1000 for s in doc['schedules']):
             self.touch()
+        # Read once: it looks at every job there is.
+        cost = self.spent(now)['cost'] if doc['dayLimit'] and doc['queue'] else 0
         for qid in [it['id'] for it in doc['queue']]:
             if self.bench.full():
                 break
-            self._start(qid, now)
+            self._start(qid, now, cost)
 
     @staticmethod
     def _soon(it, now):
@@ -341,7 +354,7 @@ class Crew(object):
         end = shift_end(s['until'], now, s['tz'])
         if end:
             via['until'] = end
-        return self._item({k: s[k] for k in ('prompt', 'driver', 'model', 'cwd', 'access')},
+        return self._item({k: s.get(k, '') for k in ('prompt', 'driver', 'model', 'cwd', 'access', 'agentId', 'agentName')},
                           {'via': via, 'commands': s['commands']})
 
     def save_schedule(self, req):
@@ -355,7 +368,7 @@ class Crew(object):
         want = dict(old or {'access': 'look', 'model': '', 'until': '', 'tz': '', 'commands': [], 'catchUp': True,
                             'enabled': True, 'cwd': ''})
         want.update({k: req[k] for k in ('prompt', 'driver', 'model', 'cwd', 'access', 'cron', 'tz', 'until', 'commands',
-                                         'catchUp', 'enabled') if k in req})
+                                         'catchUp', 'enabled', 'agentId', 'agentName') if k in req})
         try:
             nxt = Cron(want.get('cron')).after(now, str(want['tz'] or ''))
             if not nxt:
@@ -372,6 +385,7 @@ class Crew(object):
              'driver': p['did'], 'model': p['model'], 'cwd': p['cwd'], 'access': p['access'],
              'cron': ' '.join(want['cron'].split()), 'tz': str(want['tz'] or '')[:60], 'until': str(want['until'] or ''),
              'commands': _commands(want['commands']), 'catchUp': bool(want['catchUp']), 'enabled': bool(want['enabled']),
+             'agentId': str(want.get('agentId') or '')[:80], 'agentName': str(want.get('agentName') or '').strip()[:80],
              'nextAt': nxt, 'madeAt': (old or {}).get('madeAt') or now, 'fails': 0, 'note': '',
              'lastRun': (old or {}).get('lastRun', '')}
         with self.book.edit() as doc:
@@ -471,8 +485,9 @@ class Crew(object):
         self._news.set()
         return 202, {'queued': it['id'], 'reason': why}
 
-    def _waits(self, it, doc, now):
-        """→ (why it does not start yet, whether only a person can move it)"""
+    def _waits(self, it, doc, now, cost):
+        """`cost` is what today has cost so far.
+        → (why it does not start yet, whether only a person can move it)"""
         if it.get('held'):
             return it['held'], True
         if it.get('starting'):
@@ -489,20 +504,30 @@ class Crew(object):
                 return 'The job it follows is gone.', True
             if r['status'] == 'running':
                 return 'After the job before it', False
-            if r['status'] != 'done' and not it.get('anyway'):
+            if r['status'] != 'done' and not it.get('anyway') and not it.get('goesOn'):
                 return 'The job before it did not finish, so this waited for you.', True
-        if doc['dayLimit'] and not it.get('anyway') and self.spent(now)['cost'] >= doc['dayLimit']:
+        if doc['dayLimit'] and not it.get('anyway') and cost >= doc['dayLimit']:
             return 'Today\'s spending limit is reached', False
         if it['req'].get('access') != 'look' and it['req'].get('cwd') and self.bench.busy(it['req']['cwd']):
             return 'Another job is changing files in that folder', False
         return '', False
 
-    def _start(self, qid, now):
+    @staticmethod
+    def _too_late(it, now):
+        """A further round of a night shift that waited past the shift's end."""
+        via = it['extra'].get('via') or {}
+        return int(via.get('round') or 1) > 1 and via.get('until', 0) <= now and not it.get('anyway') and not it.get('held')
+
+    def _start(self, qid, now, cost):
         with self.book.edit() as doc:
             it = next((x for x in doc['queue'] if x['id'] == qid), None)
             if not it:
                 return
-            why, stuck = self._waits(it, doc, now)
+            if self._too_late(it, now):
+                doc['queue'].remove(it)
+                self.alert('done', self._name(it), it['req'].get('continueFrom') or '')
+                return
+            why, stuck = self._waits(it, doc, now, cost)
             if stuck and not it['held']:
                 it['held'] = why
                 self.alert('needs_you', self._name(it), '')
@@ -587,6 +612,8 @@ class Crew(object):
                 if s['fails'] >= FAILS_TO_PAUSE and s['enabled']:
                     s['enabled'] = False
                     s['note'] = 'Paused: it stopped early %d times in a row. Last time: %s' % (s['fails'], run['error'][:200])
+            if via.get('kind') == 'schedule' and not any(s['id'] == via.get('id') for s in doc['schedules']):
+                more = None                   # the person removed it while it worked
             if more:
                 doc['queue'].insert(0, more)
         if via and not run.get('helperOf') and not more and run['status'] != 'cancelled':
@@ -609,7 +636,7 @@ class Crew(object):
         return self._item({'prompt': CARRY_ON, 'continueFrom': run['id'], 'driver': run['driver'], 'model': run['model'],
                            'access': run['access'], 'cwd': run['cwd'], 'agentName': run['agentName']},
                           {'via': dict(via, round=n + 1), 'commands': first.get('commands') or []},
-                          anyway=run['status'] == 'out_of_turns')
+                          goesOn=run['status'] == 'out_of_turns')
 
     # ── agents and each other ────────────────────────────────────────────────
     def tools(self, rid, job, drv, model, ask):
@@ -659,6 +686,8 @@ class Crew(object):
             who, its_model = colleague(args.get('ai'))
             req = {'prompt': task, 'continueFrom': rid, 'driver': who.MANIFEST['id'], 'model': its_model,
                    'access': job['access'], 'cwd': job['cwd']}
+            if who is not drv:
+                req['agentId'] = ''       # the yes was for this folder, not for the coworker's memory and connectors
             err, _p = self.bench.plan(req, later=True)
             if err:
                 raise Refused(err[1]['error'])
@@ -681,7 +710,7 @@ class Crew(object):
 
         def one(n, question):
             while not self._helping.acquire(timeout=0.5):
-                if job['stop'].is_set():
+                if job['halt'].is_set():
                     return
             try:
                 code, body = self.bench.start(
@@ -692,9 +721,9 @@ class Crew(object):
                     return
                 until = time.time() + HELPER_S
                 while self.bench.owns(body['id']):
-                    if job['stop'].wait(0.2) or time.time() > until:
+                    if job['halt'].wait(0.2) or time.time() > until:
                         self.bench.cancel(body['id'])
-                        if job['stop'].is_set():
+                        if job['halt'].is_set():
                             return
                         out[n] = 'No answer: it took too long.'
                         return
@@ -714,7 +743,7 @@ class Crew(object):
             t.start()
         for t in crew:
             t.join()
-        if job['stop'].is_set():
+        if job['halt'].is_set():
             raise Refused('stopped')
         return '\n\n'.join('ANSWER %d (%s)\n%s' % (n + 1, asked[n][:120], a) for n, a in enumerate(out))
 
@@ -748,10 +777,11 @@ class Crew(object):
     def view(self):
         now, doc = _ms(), self.book.read()
         every = list(self._runs())
+        today = self.spent(now, every)
         by_id = {r['id']: r for r in every}
         queue = []
         for it in doc['queue']:
-            why, stuck = self._waits(it, doc, now)
+            why, stuck = self._waits(it, doc, now, today['cost'])
             queue.append({'id': it['id'], 'at': it['at'], 'startAt': it['notBefore'], 'why': why or 'Waiting for a free place',
                           'needsYou': stuck, 'via': it['extra'].get('via') or {},
                           **{k: it['req'].get(k) or '' for k in ('prompt', 'driver', 'model', 'cwd', 'access', 'continueFrom', 'agentName')}})
@@ -761,7 +791,7 @@ class Crew(object):
             plans.append(dict(s, last={k: last[k] for k in ('id', 'status', 'startedAt', 'waiting')} if last else None))
         return {'now': sorted((r for r in every if r['status'] == 'running'), key=lambda r: r['startedAt']),
                 'queue': queue, 'schedules': plans, 'limit': self._limit(doc['limit']), 'limitMax': LIMIT_MAX,
-                'dayLimit': doc['dayLimit'], 'today': self.spent(now, every)}
+                'dayLimit': doc['dayLimit'], 'today': today}
 
 
 def _commands(rows):

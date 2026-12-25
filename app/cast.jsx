@@ -35,10 +35,10 @@ const CAST_CLASSES = [
   // is the right answer for it.)
   { re: /haiku|\bmini\b|flash|small|nano/,
                                     speed: 4, depth: 2, code: 2, cost: 3, tag: 'quick with the small stuff' },
-  { re: /gpt-5|o[13]|codex/,        speed: 2, depth: 4, code: 4, cost: 2, tag: 'ships serious code' },
+  { re: /gpt-[5-9]|\bo[13]|codex/,    speed: 2, depth: 4, code: 4, cost: 2, tag: 'ships serious code' },
   { re: /claude-code/,              speed: 2, depth: 4, code: 4, cost: 2, tag: 'ships serious code' },
   { re: /gemini/,                   speed: 3, depth: 3, code: 3, cost: 2, tag: 'strong all-rounder' },
-  { re: /llama|mistral|qwen|gemma|phi|deepseek|hermes/,
+  { re: /llama|mistral|qwen|gemma|phi|deepseek|hermes|gpt-oss/,
                                     speed: 3, depth: 2, code: 2, cost: 4, tag: 'cheap and tireless' },
 ];
 const CAST_DEFAULT = { speed: 3, depth: 3, code: 2, cost: 3, tag: 'steady generalist' };
@@ -68,12 +68,12 @@ const CANDIDATE_BRAINS = [
   { id: 'lmstudio',    model: 'lmstudio:local-model' },
   { id: 'ollama',      model: 'ollama:llama3.1' },
   { id: 'claude-code', model: 'claudecode:sonnet' },
-  { id: 'codex',       model: 'codex:gpt-4.1' },
-  { id: 'gemini',      model: 'gemini:gemini-2.5-pro' },
+  { id: 'codex',       model: 'codex:default' },
+  { id: 'gemini',      model: 'gemini:default' },
   { id: 'hermes',      model: 'hermes:hermes-agent' },
   { id: 'openrouter',  model: 'openrouter:openrouter/free' },
-  { id: 'groq',        model: 'groq:llama-3.3-70b-versatile' },
-  { id: 'gemini-api',  model: 'gemini-api:gemini-2.5-flash' },
+  { id: 'groq',        model: 'groq:openai/gpt-oss-120b' },
+  { id: 'gemini-api',  model: 'gemini-api:gemini-3.8-flash' },
 ];
 
 function candidateBrain(ready) {
@@ -116,6 +116,7 @@ function poweredBy(agent) {
 function brainName(agent) {
   const core = _modelCore(agent && agent.model);
   if (!core) return 'not set yet';
+  if (core === 'default') return `${poweredBy(agent)}’s pick`;   // their app chooses it
   const bare = core.split('/').pop()
     .replace(/[:@](free|latest|preview|beta)$/i, '')
     .replace(/-(instruct|it|chat|latest|preview)$/i, '')
@@ -132,7 +133,9 @@ function brainName(agent) {
 
 /* The four bars + the class tagline. Bars are 1..4 by construction. */
 function statBars(agent) {
-  const core = _modelCore(agent && agent.model);
+  let core = _modelCore(agent && agent.model);
+  // `codex:default` leaves the model to the app, so the app is what we know.
+  if (core === 'default') core = String(agent.model).toLowerCase();
   const row = CAST_CLASSES.find(c => c.re.test(core)) || CAST_DEFAULT;
   return { speed: row.speed, depth: row.depth, code: row.code, cost: row.cost, tag: row.tag };
 }

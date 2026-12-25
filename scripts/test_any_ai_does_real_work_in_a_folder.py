@@ -190,6 +190,28 @@ def main():
             except OSError:
                 time.sleep(0.1)
 
+        print('a phone listening to a job')
+        rid = job([[('write_file', {'path': 'live.txt', 'content': 'x'})], 'Wrote it, as you asked.'], access='ask')
+        heard = []
+
+        def listen(after=-1, into=heard):
+            with urllib.request.urlopen('%s/runs/%s/stream?after=%d' % (base, rid, after), timeout=30) as r:
+                into.extend(json.loads(ln[6:]) for ln in r if ln.startswith(b'data: '))
+        ear = threading.Thread(target=listen, daemon=True)
+        ear.start()
+        wait(rid, lambda r: r['run'].get('waiting'))
+        ear.join(1.5)
+        check('it stays on the line while the job waits for a yes', ear.is_alive() and heard is not None)
+        answer(rid, 'allow')
+        ear.join(20)
+        kinds = [e['type'] for e in heard if e['type'] != 'typing']
+        check('and hears every step, once, to the end', not ear.is_alive() and kinds == [e['type'] for e in wait(rid)['events']]
+              and kinds[-1] == 'finished', kinds)
+        late = []
+        listen(heard[0]['n'], late)
+        check('a line picked up later goes on from where it was', [e['n'] for e in late] == [e['n'] for e in wait(rid)['events']][1:], late)
+        (proj / 'live.txt').unlink()
+
         print('a model with tools')
         rid = job([[('update_plan', {'steps': [{'text': 'Fix the typo', 'done': False}]})],
                    [('read_file', {'path': 'index.html'})],
@@ -231,6 +253,38 @@ def main():
               and (proj / 'a.txt').read_text() == 'line ``` one\ntwo', r)
         check('the block is not shown as its words', all('```' not in e['text'] for e in r['events'] if e['type'] == 'reply'))
         check('tools are not offered again', 'tools' not in ASKED[-1])
+
+        print('a small model that writes its calls bare')
+        serve = '{"name": "serve", "parameters": {"path": "index.html"}}'
+        rid = job([[('write_file', {'path': 'bare.txt', 'content': 'x'})], serve, 'I wrote bare.txt.'])
+        r = wait(rid)
+        check('a call to a made-up tool is not shown as the answer',
+              r['run']['status'] == 'done' and r['run']['summary'] == 'I wrote bare.txt.', r['run'])
+        check('it is told which tools there are', any('no tool called serve' in t and 'write_file' in t for t in results(r)), results(r))
+        rid = job(['Now the file.\n{"name": "write_file", "parameters": {"path": "bare2.txt", "content": "y"}}', 'Written.'])
+        r = wait(rid)
+        check('a bare call to a real tool is done', (proj / 'bare2.txt').read_text() == 'y' and r['run']['status'] == 'done', r)
+        rid = job([[('write_file', {'path': 'bare3.txt', 'content': 'z'})]] + [serve] * 3)
+        r = wait(rid)
+        check('files with no summary: done, and it says to check them', r['run']['status'] == 'done'
+              and 'Check the files' in r['run'].get('warning', '') and 'serve' not in r['run']['summary'], r['run'])
+        r = wait(job([serve] * 3))
+        check('nothing done and only made-up tools is not done', r['run']['status'] == 'error', r['run'])
+        def page(html, **files):
+            steps = [('write_file', {'path': 'p.html', 'content': html})]
+            steps += [('write_file', {'path': n.replace('_', '.'), 'content': 'x'}) for n in files]
+            (proj / 'p.html').unlink(missing_ok=True)
+            return wait(job([steps, 'Made it.']))['run'].get('warning', '')
+        check('a page with no HTML in it is said', 'no HTML' in page('Changed index.html.'))
+        check('a page whose stylesheet was never made is said', 'gone.css' in page('<link rel="stylesheet" href="gone.css"><p>hi'))
+        check('a page that is fine is left alone', page(
+            '<link rel="stylesheet" href="here.css?v=1"><script src="https://x.example/a.js"></script>'
+            '<img src="/logo.png"><img src="{{ pic }}"><img src="data:image/gif;base64,AA"><p>hi', here_css=1) == '')
+        for said in ('{"name": "Ana", "age": 3}', '{"name": "x", "parameters": {}, "description": "a schema"}',
+                     'Use this:\n{"name": "serve", "parameters": {}}\nin your config.'):
+            r = wait(job([said]))
+            check('an answer that is JSON stays an answer: ' + said[:30], r['run']['status'] == 'done'
+                  and r['run']['summary'] == said, r['run'])
 
         print('asking first')
         rid = job([[('write_file', {'path': 'b.txt', 'content': 'no'})], [('run_command', {'command': 'env; echo ran >> c.txt'})],
@@ -343,7 +397,6 @@ def main():
         check('it was told what came before', 'Write the notes' in said and 'notes.md (added)' in said and 'Now improve them' in said, said)
         check('it was given no shell', re.search(r'--disallowed-tools \S*Bash', said) and 'Bash' not in said.split('--allowed-tools ')[1].split()[0], said)
         check('its steps read the same way', any(e['type'] == 'tool' and e['arg'] == 'from-claude.txt' for e in r['events']), r['events'])
-        check('it cannot promise to ask first', http_('/runs', {'driver': 'claude-code', 'prompt': 'x', 'cwd': str(proj), 'access': 'ask'})[0] == 400)
 
         print('a job with no folder')
         code, r2 = http_('/runs', {'driver': 'ollama', 'prompt': 'Make me a page!', 'access': 'auto'})

@@ -32,6 +32,9 @@ from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error,
 # prompt" sends the person to the wrong fix: theirs was already one line.
 _NO_ROOM = re.compile(r'context (length|size|window)|n_keep|n_ctx|tokens to keep|context[^\n]{0,20}overflow'
                       r'|prompt is too long', re.I)
+ONLY_THOUGHT = 'that model spent its whole answer thinking — ask again, or allow longer answers'
+NO_ADDRESS = 'that brain has no address yet — add it in Settings'
+NO_KEY = 'that brain has no key yet — add it in Settings'
 CUT_OFF = 'the reply stopped part-way — ask again'
 NO_ROOM = 'that model ran out of room — load it again with a larger context length'
 
@@ -41,6 +44,20 @@ def _refusal(status: int, body: str) -> str:
     if status in (400, 413, 422, 500) and _NO_ROOM.search(body or ''):
         return NO_ROOM
     return _upstream_refusal(status)
+
+
+class NoRoom(DriverError):
+    """The conversation is longer than this model was loaded to hold. Asking the
+    same again cannot work; asking with less can. `room` is what it can hold in
+    tokens and `need` what it was sent, 0 where it did not say."""
+    def __init__(self, said, sentence=NO_ROOM):
+        super().__init__(sentence, status=502, upstream=400)
+        n = _SIZES.search(said or '')
+        self.need, self.room = (int(n.group(1)), int(n.group(2))) if n else (0, 0)
+
+
+# "request (5295 tokens) exceeds the available context size (4096 tokens)"
+_SIZES = re.compile(r'\((\d+) tokens\) exceeds[^\n]{0,40}\((\d+) tokens\)')
 
 
 def _upstream_refusal(status: int) -> str:
@@ -80,6 +97,10 @@ class OpenAICompatDriver(Driver):
     hermes config.yaml + .env): a private instance with explicit base_url /
     api_key leaves the registry singletons' env-derived state untouched."""
     DEFAULT_MODEL = ''
+    NO_ROOM = NO_ROOM         # where to make more of it depends on the app
+    # Hosted brains think before they answer, and count it against the ceiling
+    # the office sets for the answer. This much is added so both fit.
+    THINKING = 4096
     CONNECT_TIMEOUT = 300     # generous read window — local models can be slow
 
     def __init__(self, base_url='', api_key=''):
@@ -154,9 +175,14 @@ class OpenAICompatDriver(Driver):
                 reachable = False
             if models:
                 models = self._best_first(models)
+        in_memory = self.in_memory() if reachable and models else {}
         return {'installed': bool(base), 'authenticated': bool(key) if needs_key else True,
                 'auth': 'api-key' if key else ('' if needs_key else 'local-daemon'),
                 'version': 'reachable' if reachable else '', 'detail': base,
+                # loaded: ready to answer with no wait. room: how many tokens
+                # each was loaded with, where the app says.
+                'loaded': [m for m in (models or []) if m in in_memory],
+                'room': {m: n for m, n in in_memory.items() if n},
                 'models': models}
 
     @staticmethod
@@ -169,6 +195,23 @@ class OpenAICompatDriver(Driver):
             return [i for i in ids if 'embed' not in i.lower()][:50]
         except Exception:
             return None
+
+    def in_memory(self):
+        """{model: context length or 0} for what a local app has loaded."""
+        return {}
+
+    def _native(self, path):
+        """A local app's own list, which says more than /v1/models. [] when it
+        has none: an older version, or something else on that port."""
+        url = re.sub(r'/v\d+$', '', self.base_url()) + path
+        try:
+            req = urllib.request.Request(url, headers=self._headers(json_body=False))
+            with urllib.request.urlopen(req, timeout=2) as r:
+                doc = json.loads(r.read(1 << 20).decode('utf-8', 'replace'))
+            rows = doc.get('data') or doc.get('models')
+            return [m for m in (rows or []) if isinstance(m, dict)]
+        except Exception:
+            return []
 
     def _best_first(self, ids):
         """The order to offer models in. The first is the one a new office
@@ -183,6 +226,35 @@ class OpenAICompatDriver(Driver):
             raise DriverError('this driver has no runtime settings', status=400)
         return self.detect()
 
+    def _model(self, model):
+        """The model to ask for when nobody named one. An app on this computer
+        only has what was downloaded to it, so the first of those, not a name
+        written here."""
+        model = (model or '').strip()
+        if model:
+            return model
+        if self.MANIFEST.get('authMode') == 'local-daemon':
+            have = self.list_models()
+            if have and self.DEFAULT_MODEL not in have:
+                return have[0]
+        return self.DEFAULT_MODEL
+
+    # A name that used to be DEFAULT_MODEL. Coworkers were hired on it by the
+    # office, not by the person, so when the service has dropped it they move on.
+    OLD_DEFAULT = ''
+
+    def _second_try(self, code, said, body):
+        """The same request, minus the one thing it was refused for, or None."""
+        if code in (400, 422) and 'stream_options' in said:
+            return {k: v for k, v in body.items() if k != 'stream_options'}
+        if code == 400 and 'max_completion_tokens' in said and 'max_tokens' in body:
+            other = dict(body)                    # OpenAI's newer models renamed it
+            other['max_completion_tokens'] = other.pop('max_tokens')
+            return other
+        if code in (400, 404) and self.OLD_DEFAULT and body['model'] == self.OLD_DEFAULT and _GONE.search(said):
+            return dict(body, model=self.DEFAULT_MODEL)
+        return None
+
     def _headers(self, json_body=True):
         h = {'Content-Type': 'application/json'} if json_body else {}
         key = self.api_key()
@@ -193,11 +265,9 @@ class OpenAICompatDriver(Driver):
     def start_task(self, task):
         base = self.base_url()
         if not base:
-            raise DriverError(f"{self.MANIFEST['id']}: no base URL configured",
-                              status=503)
+            raise DriverError(NO_ADDRESS, status=503)
         if self.MANIFEST.get('authMode') == 'api-key' and not self.api_key():
-            raise DriverError(f"{self.MANIFEST['id']}: no API key configured",
-                              status=503)
+            raise DriverError(NO_KEY, status=503)
 
         messages = []
         system = (task.get('system') or '').strip()
@@ -216,26 +286,38 @@ class OpenAICompatDriver(Driver):
             raise DriverError('no prompt', status=400)
 
         body = {
-            'model': (task.get('model') or '').strip() or self.DEFAULT_MODEL,
+            'model': self._model(task.get('model')),
             'messages': messages,
             'stream': True,
+            # Without this a stream never says what it used.
+            'stream_options': {'include_usage': True},
         }
         max_tokens = (task.get('limits') or {}).get('maxTokens')
         if max_tokens:
-            body['max_tokens'] = int(max_tokens)
-        req = urllib.request.Request(base + '/chat/completions',
-                                     data=json.dumps(body).encode('utf-8'),
-                                     method='POST', headers=self._headers())
+            hosted = self.MANIFEST.get('authMode') == 'api-key'
+            body['max_tokens'] = int(max_tokens) + (self.THINKING if hosted else 0)
+        def ask(b):
+            return urllib.request.urlopen(urllib.request.Request(
+                base + '/chat/completions', data=json.dumps(b).encode('utf-8'),
+                method='POST', headers=self._headers()), timeout=self.CONNECT_TIMEOUT)
         try:
             self._reach(base)
-            resp = urllib.request.urlopen(req, timeout=self.CONNECT_TIMEOUT)
+            try:
+                resp = ask(body)
+            except urllib.error.HTTPError as e:
+                # Read once, kept for the handler below.
+                e.said = e.read(4000).decode('utf-8', 'replace')
+                other = self._second_try(e.code, e.said, body)
+                if other is None:
+                    raise
+                resp = ask(other)
         except urllib.error.HTTPError as e:
             # #411: the body goes to the LOG, never to the boss. See the note
             # on _upstream_refusal — this relay handed a provider key back to
             # the browser when the upstream echoed the request it refused.
-            detail = ''
+            detail = getattr(e, 'said', '')
             try:
-                detail = e.read().decode('utf-8', 'replace')[:300]
+                detail = detail or e.read(4000).decode('utf-8', 'replace')
             except Exception:
                 pass
             _log_upstream(self.MANIFEST['id'], e.code, detail or e.reason,
@@ -247,6 +329,8 @@ class OpenAICompatDriver(Driver):
             except (TypeError, ValueError):
                 pass
             why = _refusal(e.code, detail)
+            if why == NO_ROOM:
+                why = self.NO_ROOM
             raise DriverError(why,
                               status=502, upstream=e.code,
                               retry_after=retry_after)
@@ -276,7 +360,7 @@ class OpenAICompatDriver(Driver):
         resp = handle.private['resp']
         yield ev_status('starting')
         in_tok = out_tok = 0
-        emitted = False
+        emitted = thought = False
         # Every OpenAI-compatible backend opens with a 200 and then fails
         # LATER, in-band — that is what SSE is for. This loop only ever asked
         # for `choices` and `usage`, so an error frame matched nothing and was
@@ -313,7 +397,11 @@ class OpenAICompatDriver(Driver):
                         break
                 for choice in (chunk.get('choices') or []):
                     ended = ended or bool(choice.get('finish_reason'))
-                    text = (choice.get('delta') or {}).get('content') or ''
+                    delta = choice.get('delta') or {}
+                    # LM Studio says reasoning_content; Ollama and OpenRouter
+                    # say reasoning. Neither is part of the answer.
+                    thought = thought or bool(delta.get('reasoning_content') or delta.get('reasoning'))
+                    text = delta.get('content') or ''
                     if text:
                         emitted = True
                         yield ev_token(text)
@@ -351,7 +439,7 @@ class OpenAICompatDriver(Driver):
         elif emitted:
             yield ev_done()
         else:
-            yield ev_error('provider returned no content')
+            yield ev_error(ONLY_THOUGHT if thought else 'provider returned no content')
 
     def cancel(self, handle):
         handle.cancelled.set()
@@ -377,10 +465,10 @@ class OpenAICompatDriver(Driver):
         the caller can fall back to asking in plain text."""
         base = self.base_url()
         if not base:
-            raise DriverError('that brain has no address yet — add it in Settings', status=503)
+            raise DriverError(NO_ADDRESS, status=503)
         if self.MANIFEST.get('authMode') == 'api-key' and not self.api_key():
-            raise DriverError('that brain has no key yet — add it in Settings', status=503)
-        body = {'model': (model or '').strip() or self.DEFAULT_MODEL,
+            raise DriverError(NO_KEY, status=503)
+        body = {'model': self._model(model),
                 'messages': messages, 'stream': True,
                 'stream_options': {'include_usage': True}}
         if tools:
@@ -388,6 +476,8 @@ class OpenAICompatDriver(Driver):
         try:
             resp = self._open_turn(base, body)
         except _Rejected as e:
+            if _refusal(e.code, e.body) == NO_ROOM:
+                raise NoRoom(e.body, self.NO_ROOM)
             if not tools:
                 raise DriverError(_refusal(e.code, e.body), status=502, upstream=e.code)
             if _TOOLS_REFUSED.search(e.body):
@@ -416,8 +506,9 @@ class OpenAICompatDriver(Driver):
                 except Exception:
                     detail = ''
                 _log_upstream(self.MANIFEST['id'], e.code, detail or e.reason, self.api_key())
-                if attempt == 0 and e.code in (400, 422) and 'stream_options' in detail:
-                    body = {k: v for k, v in body.items() if k != 'stream_options'}
+                other = self._second_try(e.code, detail, body)
+                if attempt == 0 and other is not None:
+                    body = other
                     continue
                 if e.code in (400, 404, 422):
                     raise _Rejected(e.code, detail)
@@ -426,6 +517,8 @@ class OpenAICompatDriver(Driver):
                 except (TypeError, ValueError, AttributeError):
                     wait = None
                 why = _refusal(e.code, detail)
+                if why == NO_ROOM:
+                    raise NoRoom(detail, self.NO_ROOM)
                 raise DriverError(why, status=502, upstream=e.code, retry_after=wait)
             except (urllib.error.URLError, TimeoutError, OSError) as e:
                 _log_upstream(self.MANIFEST['id'], 'unreachable', '%s: %s' % (base, e), self.api_key())
@@ -510,6 +603,8 @@ class OpenAICompatDriver(Driver):
                 if err:
                     if _TOOLS_REFUSED.search(err):
                         raise ToolsUnsupported()
+                    if _NO_ROOM.search(err):
+                        raise NoRoom(err, self.NO_ROOM)
                     raise DriverError(self._said(err), status=502)
                 take(chunk)
         except (TimeoutError, OSError, ValueError, AttributeError) as e:
@@ -529,7 +624,7 @@ class OpenAICompatDriver(Driver):
     def _said(self, err):
         """The backend's own sentence, with the key we hold taken out of it."""
         if _NO_ROOM.search(err):
-            return NO_ROOM
+            return self.NO_ROOM
         k = (self.api_key() or '').strip()
         if len(k) >= 8:
             err = err.replace(k, '<redacted>')
@@ -551,6 +646,7 @@ class _Rejected(Exception):
 _TOOLS_REFUSED = re.compile(r'(tool|function.?call)[^\n]{0,80}(not|n.t|un)[ -]?(be )?(support|allow|available|enabled)'
                             r'|(not|n.t) support[^\n]{0,40}(tool|function)|no endpoints[^\n]{0,60}tool'
                             r'|enable-auto-tool-choice', re.I)
+_GONE = re.compile(r'decommission|no longer (available|supported)|not[ _]found|does not exist|deprecated', re.I)
 _NOT_CHAT = re.compile(r'embed|whisper|tts|dall-e|moderation|transcri|rerank|imagen|image|veo-|audio|realtime'
                        r'|guard|sora|aqa|computer-use|babbage|davinci', re.I)
 
@@ -610,16 +706,13 @@ class LMStudioDriver(OpenAICompatDriver):
         (LMSTUDIO_MODEL, as on Cafreso Linux): what happens to be in memory
         changes, and Home would start a job on whichever came first."""
         chosen = os.environ.get('LMSTUDIO_MODEL', '').strip()
-        url = re.sub(r'/v\d+$', '', self.base_url()) + '/api/v0/models'
-        try:
-            req = urllib.request.Request(url, headers=self._headers(json_body=False))
-            with urllib.request.urlopen(req, timeout=2) as r:
-                rows = json.loads(r.read(1 << 20).decode('utf-8', 'replace')).get('data')
-            info = {m['id']: m for m in (rows or []) if isinstance(m, dict) and m.get('id')}
-        except Exception:
-            info = {}       # an older LM Studio, or something else on that port
+        info = {m['id']: m for m in self._native('/api/v0/models') if m.get('id')}
         ids = [i for i in ids if (info.get(i) or {}).get('type') not in ('embeddings', 'embedding')]
         return sorted(ids, key=lambda i: (i != chosen, (info.get(i) or {}).get('state') != 'loaded'))
+
+    def in_memory(self):
+        return {m['id']: int(m.get('loaded_context_length') or 0) for m in self._native('/api/v0/models')
+                if m.get('id') and m.get('state') == 'loaded'}
 
 
 class OllamaDriver(OpenAICompatDriver):
@@ -635,6 +728,8 @@ class OllamaDriver(OpenAICompatDriver):
         'costHint': 'free-local',
     }
     DEFAULT_MODEL = 'llama3.1'
+    # Ollama loads with 4,096 tokens on most computers, whatever the model can do.
+    NO_ROOM = 'that model ran out of room — raise the context length in Ollama\'s settings'
 
     def base_url(self):
         # Ollama serves the OpenAI-compat surface under /v1.
@@ -642,6 +737,16 @@ class OllamaDriver(OpenAICompatDriver):
                 or os.environ.get('CAFRESOHQ_OLLAMA_URL', '').strip()
                 or 'http://localhost:11434/v1')
         return base.rstrip('/')
+
+    def in_memory(self):
+        return {m['name']: int(m.get('context_length') or 0) for m in self._native('/api/ps') if m.get('name')}
+
+    def _best_first(self, ids):
+        """What is in memory answers at once, so it leads. Models that run on
+        Ollama's own servers go last: they need an account there, and the
+        person who installed Ollama to stay local did not ask for them."""
+        ready = self.in_memory()
+        return sorted(ids, key=lambda i: (i.endswith(('-cloud', ':cloud')), i not in ready))
 
 
 class OpenRouterDriver(OpenAICompatDriver):
@@ -680,7 +785,8 @@ class GroqDriver(OpenAICompatDriver):
         'costHint': 'metered',
     }
 
-    DEFAULT_MODEL = 'llama-3.3-70b-versatile'     # same as hermes.PROVIDERS
+    DEFAULT_MODEL = 'openai/gpt-oss-120b'         # same as hermes.PROVIDERS
+    OLD_DEFAULT = 'llama-3.3-70b-versatile'       # shut down 2026-08-16, enterprise accounts aside
 
     def base_url(self):
         return self._base_override or 'https://api.groq.com/openai/v1'
@@ -705,7 +811,8 @@ class GeminiDriver(OpenAICompatDriver):
         'costHint': 'metered',
     }
 
-    DEFAULT_MODEL = 'gemini-2.5-flash'            # same as hermes.PROVIDERS
+    DEFAULT_MODEL = 'gemini-3.8-flash'            # same as hermes.PROVIDERS
+    OLD_DEFAULT = 'gemini-2.5-flash'              # Google keeps it for people who already used it
 
     def base_url(self):
         # The exact URL night_runner's _PROVIDER_ENDPOINTS uses — bootstrap

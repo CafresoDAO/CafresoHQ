@@ -81,7 +81,7 @@ def premise_checks() -> None:
 
 def resolver_checks(exporters) -> None:
     print('the shared resolver, straight from exporters.py')
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         exporters._vault_root = lambda: td
         exporters._vault_hidden_part = real_hidden_part
         root = pathlib.Path(td).resolve()
@@ -166,6 +166,13 @@ def full_door_checks(exporters) -> None:
     fake_docx.Document = _FakeDoc
     sys.modules['docx'] = fake_docx
 
+    def plain_document(content):
+        doc = _FakeDoc()
+        for line in content.splitlines():
+            doc.add_paragraph(line)
+        return doc
+    exporters._docx_of = plain_document       # where the file goes is the matter here, not what is in it
+
     class Handler:
         _vault_binary_path = exporters._vault_binary_path
 
@@ -180,7 +187,7 @@ def full_door_checks(exporters) -> None:
             self.resp = (code, obj)
 
     try:
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             exporters._vault_root = lambda: td
             exporters._vault_hidden_part = real_hidden_part
             root = pathlib.Path(td).resolve()
