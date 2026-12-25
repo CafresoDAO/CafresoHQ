@@ -950,16 +950,18 @@ class Bench(object):
     drop_approval(id) -> None, the job no longer needs an answer
     cli_tools() -> tool names a command-line agent may use here
     touch() -> the office is busy (a hosted one is not stopped as idle)
+    extras(cwd, access, ask) -> [(tool, run(args))] only this folder's jobs get
 
     crew.py fills in two more: `on_finish(summary)`, told about each job that
     ends, and `more_tools(rid, job, drv, model, ask)` -> {name: (schema, function)}.
     """
 
     def __init__(self, store, get_driver, allowed, home, new_approval, drop_approval, cli_tools, touch,
-                 computer=lambda agent, cwd: None, kit=None, kit_for_cli=lambda agent, look: None):
+                 computer=lambda agent, cwd: None, extras=lambda cwd, access, ask: [],
+                 kit=None, kit_for_cli=lambda agent, look: None):
         self.store, self.get_driver, self.allowed, self.home = store, get_driver, allowed, home
         self.new_approval, self.drop_approval = new_approval, drop_approval
-        self.cli_tools, self.touch, self.computer = cli_tools, touch, computer
+        self.cli_tools, self.touch, self.computer, self.extras = cli_tools, touch, computer, extras
         self.kit, self.kit_for_cli = kit, kit_for_cli       # memory, skills, connectors: coworker_kit.py
         self.machine = lambda agent='': ''      # what a job is told about the computer; the office sets it
         self._lock = threading.Lock()
@@ -1506,6 +1508,7 @@ class Bench(object):
                       pathlib.Path(self.store.root).parent / 'os-home', job['record'])     # the coworkers' own, os_tools.py
         box.allowed_commands.update(job['extra'].get('commands') or [])
         more = self.more_tools(rid, job, drv, model, ask) if self.more_tools else {}
+        more.update((t['function']['name'], (t, run)) for t, run in self.extras(job['cwd'], job['access'], ask))
         box.extra = {n: fn for n, (_schema, fn) in more.items()}
         kit = self._kit_tools(job)
         kit_names = {t['function']['name'] for t in kit}
