@@ -122,7 +122,7 @@ const step = (name, value) => { out.steps[name] = value; };
     step('team note saved', true);
 
     // one press: what does Mara know?
-    await p.getByRole('button', { name: /Mara/ }).first().click();
+    await p.locator('.library-who', { hasText: 'Mara' }).first().click();
     await p.getByText('What Mara knows').waitFor();
     const mara = await text();
     const maraLow = mara.toLowerCase();
@@ -138,7 +138,7 @@ const step = (name, value) => { out.steps[name] = value; };
     step('kai in one command', true);
 
     // tell Mara something, in place
-    await p.getByRole('button', { name: /Mara/ }).first().click();
+    await p.locator('.library-who', { hasText: 'Mara' }).first().click();
     await p.getByLabel('Something to remember').fill('Highlight the Team plan on the pricing page.');
     await p.getByRole('button', { name: 'Remember this' }).click();
     await p.locator('.library-text', { hasText: 'Highlight the Team plan' }).waitFor();
@@ -239,7 +239,7 @@ const step = (name, value) => { out.steps[name] = value; };
     let sent = 0;
     d.on('request', r => { if (r.url().includes('/cos/')) sent += 1; });
     await d.goto(base + '/cos.html?demo#library'); await d.getByText('Team notes').first().waitFor();
-    await d.getByRole('button', { name: /Mara/ }).first().click(); await d.getByText('What Mara knows').waitFor();
+    await d.locator('.library-who', { hasText: 'Mara' }).first().click(); await d.getByText('What Mara knows').waitFor();
     await d.getByRole('tab', { name: /Skills/ }).click(); await d.locator('.library-grid .library-name', { hasText: 'seo-booster' }).click();
     await d.getByText('What the check found').waitFor();
     await d.getByRole('button', { name: 'Yes, coworkers may follow this' }).click();
