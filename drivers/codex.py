@@ -17,7 +17,7 @@ import threading
 
 from .base import (HANDS, HANDS_WAIT_MS, Driver, DriverError, TaskHandle, ev_done, ev_error, explain_failure,
                    ev_status, ev_token, ev_tool_call, ev_tool_result, ev_usage,
-                   home_tools, probe_cli, secret_names)
+                   home_tools, probe_cli, secret_names, said_on_stderr)
 
 _GIT_BASH_DIRS = (r'C:\Program Files\Git\usr\bin',
                   r'C:\Program Files\Git\bin',
@@ -520,7 +520,9 @@ class CodexDriver(Driver):
                     stderr_buf.append(line)
             except Exception:
                 pass
-        threading.Thread(target=_drain, daemon=True).start()
+        reader = threading.Thread(target=_drain, daemon=True)
+        reader.start()
+        handle.private['stderrReader'] = reader
         handle.private['stderr'] = stderr_buf
         return handle
 
@@ -632,7 +634,7 @@ class CodexDriver(Driver):
                     proc.kill()
                 except Exception:
                     pass
-        stderr_text = (''.join(handle.private.get('stderr') or [])).strip()
+        stderr_text = said_on_stderr(handle)
         rc = proc.returncode
         # Three endings that all used to look like a silent successful run:
         # non-zero exit, zero exit with no events, zero exit + stderr noise.

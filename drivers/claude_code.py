@@ -15,7 +15,7 @@ import threading
 
 from .base import (HANDS, HANDS_WAIT_MS, Driver, DriverError, TaskHandle, ev_done, ev_error, explain_failure,
                    ev_status, ev_token, ev_tool_call, ev_tool_result, ev_usage,
-                   probe_cli)
+                   probe_cli, said_on_stderr)
 
 # Tool names the CLI accepts for --disallowed-tools when a task runs with
 # tools off. --allowed-tools '' (empty string) is rejected by the CLI; a
@@ -330,7 +330,9 @@ class ClaudeCodeDriver(Driver):
                     stderr_buf.append(line)
             except Exception:
                 pass
-        threading.Thread(target=_drain, daemon=True).start()
+        reader = threading.Thread(target=_drain, daemon=True)
+        reader.start()
+        handle.private['stderrReader'] = reader
         handle.private['stderr'] = stderr_buf
         handle.private['talkOnly'] = talk_only
         return handle
@@ -473,7 +475,7 @@ class ClaudeCodeDriver(Driver):
         if err:
             yield ev_error(err[:600], recoverable=bool(emitted))
         elif proc.returncode:
-            stderr_text = ''.join(handle.private.get('stderr') or []).strip()
+            stderr_text = said_on_stderr(handle)
             yield ev_error(explain_failure('Claude', stderr_text, proc.returncode),
                            recoverable=bool(emitted))
         else:
