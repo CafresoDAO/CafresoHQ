@@ -1089,7 +1089,7 @@ class Rooms(object):
                         'clashes': len(found['clashes'])}
         r['changes_at'] = time.time()
         return {'files': found['files'], 'diff': found['diff'], 'added': found['added'], 'removed': found['removed'],
-                'clashes': found['clashes']}
+                'clashes': found['clashes'], 'seen': files.seen(found)}
 
     @staticmethod
     def _names(paths, most=6):
@@ -1111,9 +1111,11 @@ class Rooms(object):
     def keep_now(self, r, found):
         d = self.at(r['id'])
         try:
-            done = files.bring_out(found, str(d / 'project'), r['project'])
+            done = files.bring_out(found, str(d / 'project'), r['project'], files.Store(d / 'store'))
         except files.Outside:
             raise cos.Problem('Nothing was kept: one of the changes would have landed outside the project folder.', 409)
+        except files.Moved:
+            raise cos.Problem(_CHANGED, 409)
         except ValueError:
             raise cos.Problem('Nothing was kept, because these files changed in your real folder as well: %s.'
                               % self._names(found['clashes']), 409)
@@ -1274,6 +1276,9 @@ class Rooms(object):
 
 
 # ── the calls other pieces make (docs/os/CONTRACTS.md) ──────────────────────
+_CHANGED = 'Nothing was kept, because the room changed after you were shown what is in it. Look at the changes again.'
+
+
 def _of(kernel):
     rooms = _ALL.get(id(kernel))
     if rooms is None:
@@ -1371,9 +1376,10 @@ def keep(kernel, room_id, stop=None):
     if not d.allowed:
         return d
     with rooms.lock_of(room_id):
+        shown = files.seen(found)
         found, why = rooms.keep_plan(r)             # the yes may have taken a while
-        if why:
-            return no(why)
+        if why or files.seen(found) != shown:       # and it was for what the card said
+            return no(why or _CHANGED)
         try:
             rooms.keep_now(r, found)
         except cos.Problem as e:
@@ -1456,8 +1462,8 @@ def mount(kernel):
         r = one(req)
         with rooms.lock_of(r['id']):
             found, why = rooms.keep_plan(r)
-            if why:
-                raise cos.Problem(why, 409)
+            if why or req.body.get('seen') not in (None, files.seen(found)):
+                raise cos.Problem(why or _CHANGED, 409)
             done = rooms.keep_now(r, found)
         return {'room': rooms.shown(r), 'kept': len(done)}
 

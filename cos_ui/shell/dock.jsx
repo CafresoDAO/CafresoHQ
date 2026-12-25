@@ -54,7 +54,7 @@ export function Dock({ os, wm, onLauncher, launcherOpen }) {
           <div className="sh-crew" role="group" aria-label="Coworkers">
             {people.map(p => (
               <button key={p.name} className={'sh-crew-one ' + (p.state || '')} data-tip={sayState(p)} aria-label={sayState(p)}
-                      onClick={() => (p.state === 'asks' && !p.job ? os.openTray() : appById('work') ? os.open('work', p.job) : os.openTray())}>
+                      onClick={() => (p.state === 'asks' && !p.job ? os.openTray() : appById('work') ? os.open('work', p.job || 'talk/' + p.name) : os.openTray())}>
                 <Avatar name={p.name} size={30} /><i aria-hidden="true" />
               </button>
             ))}
