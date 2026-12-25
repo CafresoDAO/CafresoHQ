@@ -119,6 +119,7 @@ function Home({ os }) {
                         <div className="c-hint home-person-does">{p.state === 'asks' && p.asks ? 'Asks: ' + p.asks : p.title || sayState(p).replace(p.name + ' ', '').replace(/^./, c => c.toUpperCase())}{p.brain ? ' · ' + p.brain : ''}</div></Grow>
                       {p.state && p.state !== 'done' ? <StatePill state={p.state} /> : <Pill>Free</Pill>}
                       {p.room && os.has('watch') && appById('watch') && p.state === 'working' ? <Button small onClick={() => os.open('watch', p.room)}>Watch</Button> : null}
+                      {!p.job && appById('work') ? <Button small kind="ghost" onClick={() => os.open('work', 'talk/' + p.name)}>Talk</Button> : null}
                       {p.job && appById('work') ? <Button small kind="ghost" onClick={() => os.open('work', p.job)}>Open</Button> : null}
                     </div>
                   ))}

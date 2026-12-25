@@ -2041,7 +2041,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._serve_cwd_file(os.path.join('assets', 'favicon-32.png'), 'image/png')
         if _p0 in ('/cos.html', '/os'):
             return self._serve_cwd_file('cos.html', 'text/html; charset=utf-8')
-        if _p0 in ('/cos-shell.js', '/cos-shell.css'):
+        if _p0 in ('/cos-shell.js', '/cos-shell.css', '/cos-terminal.js', '/cos-terminal.css'):
             return self._serve_dist_file(_p0[1:], ('application/javascript' if _p0.endswith('.js') else 'text/css')
                                          + '; charset=utf-8')
         if _p0 == '/graph-viewer.html':

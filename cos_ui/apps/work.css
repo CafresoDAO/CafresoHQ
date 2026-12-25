@@ -87,3 +87,23 @@
 .work-role { min-height: 36px; padding: 0 var(--s-3); border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--paper-3); color: var(--ink); font: 500 var(--t-sm)/1 var(--font); cursor: pointer; }
 .work-role[aria-pressed="true"] { border-color: var(--accent, var(--ink)); background: var(--quiet-soft); }
 .sh.phone .work-role { min-height: 44px; }
+
+/* Talking with a coworker */
+.work-talk { display: flex; flex-direction: column; gap: var(--s-4); max-width: 760px; width: 100%; margin: 0 auto; }
+.work-talk-rows { display: flex; flex-direction: column; gap: var(--s-4); }
+.work-talk-you { align-self: flex-end; max-width: 82%; text-align: right; }
+.work-talk-you > div:first-child { display: inline-block; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--accent-soft); border-radius: var(--r-md); padding: var(--s-2) var(--s-3); }
+.work-talk-them { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: var(--s-3); max-width: 92%; }
+.work-talk-said { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.work-talk-them.bad .work-talk-said { color: var(--ink-3); }
+.work-talk-job { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); margin: var(--s-2) 0; padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--paper-3); }
+.work-talk-job > .c-grow { min-width: 200px; }
+.work-talk-say { position: sticky; bottom: 0; display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3) 0; background: var(--paper-2); }
+.sh.phone .work-talk-say { background: var(--paper); }
+.work-talk-say .c-select { width: auto; max-width: 60%; }
+.sh.phone .work-talk-say .c-select { max-width: 122px; }
+.work-talk-rows > :last-child { scroll-margin-bottom: 170px; }
+
+/* Repeating jobs */
+.work-repeat-last { display: flex; align-items: center; gap: var(--s-2); min-height: 36px; width: 100%; padding: var(--s-2) 0 0; border: 0; border-top: 1px solid var(--line); background: none; color: var(--ink-2); font: inherit; font-size: var(--t-sm); text-align: left; cursor: pointer; }
+.work-repeat-last > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

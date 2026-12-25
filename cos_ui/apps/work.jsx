@@ -7,6 +7,8 @@ import { Page, Card, Button, Pill, StatePill, Avatar, Stack, Row, Grow, Hint, La
          Meter, Empty, Tabs, Sheet, Banner, Loaded, money, clock } from '../design/ui.jsx';
 import { DoorCard } from '../shell/shell.jsx';
 import { JobNotes } from './library_facts.jsx';
+import { Talk } from './work_talk.jsx';
+import { Repeats, RepeatSheet } from './work_repeats.jsx';
 import './work.css';
 
 const OVER = ['done', 'failed', 'stopped', 'interrupted'];
@@ -62,6 +64,7 @@ function Lanes({ data, os, onNew, onHire, onChange }) {
                 <Hint>{[c.role, c.brain].filter(Boolean).join(' · ')}</Hint>
                 <Row gap={2} style={{ marginTop: 4 }}>
                   {c.state === 'free' ? <Pill>Free</Pill> : <StatePill state={c.state} />}
+                  <Button small kind="ghost" onClick={() => os.open('work', 'talk/' + c.name)}>Talk</Button>
                   {c.cost_today.amount ? <Hint>{money(c.cost_today.amount)} today</Hint> : null}
                 </Row>
               </Grow>
@@ -408,6 +411,7 @@ function JobPage({ id, os }) {
   if (load.error && !load.data) return <Page title="This job" actions={back}><Banner tone="bad">{load.error}</Banner></Page>;
   if (!load.data) return <Page title="This job" actions={back}><Loaded load={load} /></Page>;
   const { job, feed, typing, ask, plan } = load.data;
+  if (job.talk) return <Talk key={job.coworker} name={job.coworker} os={os} Change={Coworker} />;
   const over = OVER.includes(job.state);
   const doors = os.doors.filter(d => d.job === job.id);
   const answer = (yes) => run(() => (os.demo ? api.post(`/cos/work/jobs/${id}/answer`, { yes }) : os.answer({ id: ask.id, approval: ask.id }, yes)).then(load.reload), yes ? 'You said yes' : 'You said no');
@@ -466,24 +470,25 @@ function JobPage({ id, os }) {
 }
 
 function WorkApp({ params, os }) {
-  const isJob = params && !['new', 'new-plan', 'hire', 'plans', 'board', 'finished'].includes(params) && !params.startsWith('plan_');
+  const isJob = params && !['new', 'new-plan', 'hire', 'plans', 'board', 'finished', 'repeats'].includes(params) && !params.startsWith('plan_');
   if (!os.has('runtime') && os.about.version) {
     return <Page title="Work"><Empty title="Jobs cannot run right now">The part of the office that runs jobs did not start. Close CafresoHQ and open it again. Your coworkers and their rooms are safe.</Empty></Page>;
   }
+  if (params.startsWith('talk/')) return <Talk key={params} name={decodeURIComponent(params.slice(5))} os={os} Change={Coworker} />;
   return isJob ? <JobPage key={params} id={params} os={os} /> : <Everyone params={params} os={os} />;
 }
 
 function Everyone({ params, os }) {
   const load = useLoad('/cos/work', { on: 'job.,budget.,room.,door.,people.', every: 5000 });
   const [run, busy] = useAction();
-  const [tab, setTab] = useState(params === 'board' ? 'board' : params === 'finished' ? 'finished' : params.startsWith('plan') ? 'plans' : 'lanes');
+  const [tab, setTab] = useState(params === 'board' ? 'board' : params === 'finished' || params === 'repeats' ? params : params.startsWith('plan') ? 'plans' : 'lanes');
   const [sheet, setSheet] = useState(params === 'new' ? { kind: 'job' } : params === 'new-plan' ? { kind: 'plan' } : params === 'hire' ? { kind: 'hire' } : null);
   useEffect(() => {
     if (params === 'new') setSheet({ kind: 'job' });
     else if (params === 'new-plan') setSheet({ kind: 'plan' });
     else if (params === 'hire') setSheet({ kind: 'hire' });
     else if (params.startsWith('plan')) setTab('plans');
-    else if (params === 'board' || params === 'finished') setTab(params);
+    else if (['board', 'finished', 'repeats'].includes(params)) setTab(params);
   }, [params]);
   const d = load.data;
   const act = (path, done, body) => run(() => api.post(path, body).then(load.reload), done);
@@ -517,12 +522,14 @@ function Everyone({ params, os }) {
               <Hint>{d.limits.day.amount ? `of ${money(d.limits.day.amount, d.limits.day.currency)}` : 'No limit for the day is set'}</Hint></Row>
             {d.limits.day.amount ? <Meter value={d.limits.spent_today.amount} max={d.limits.day.amount} label="Spent of today's limit" /> : null}</div>
         </div>
-        <div className="work-tabs"><Tabs value={tab} onChange={setTab} tabs={[['lanes', 'By coworker'], ['board', 'Board'], ['plans', `Plans${d.plans.length ? ` (${d.plans.length})` : ''}`], ['finished', 'Finished today']]} /></div>
+        <div className="work-tabs"><Tabs value={tab} onChange={setTab} tabs={[['lanes', 'By coworker'], ['board', 'Board'], ['plans', `Plans${d.plans.length ? ` (${d.plans.length})` : ''}`], ['repeats', `Repeating${(d.repeats || []).length ? ` (${d.repeats.length})` : ''}`], ['finished', 'Finished today']]} /></div>
         {tab === 'lanes' ? <Lanes data={d} os={os} onNew={(who) => setSheet({ kind: 'job', who: typeof who === 'string' ? who : '' })} onHire={() => setSheet({ kind: 'hire' })} onChange={(mate) => setSheet({ kind: 'hire', mate })} /> : null}
         {tab === 'board' ? <Board data={d} os={os} /> : null}
         {tab === 'plans' ? <Plans data={d} os={os} onNew={() => setSheet({ kind: 'plan' })} focus={params} /> : null}
+        {tab === 'repeats' ? <Repeats data={d} os={os} reload={load.reload} onNew={() => setSheet({ kind: 'repeat' })} onChange={(was) => setSheet({ kind: 'repeat', was })} /> : null}
         {tab === 'finished' ? <Finished data={d} os={os} /> : null}
         {sheet && sheet.kind === 'job' ? <NewJob data={d} os={os} onClose={close} who={sheet.who} /> : null}
+        {sheet && sheet.kind === 'repeat' ? <RepeatSheet data={d} was={sheet.was} onClose={close} /> : null}
         {sheet && sheet.kind === 'hire' ? <Coworker mate={sheet.mate} people={d.coworkers} os={os} onClose={close} /> : null}
         {sheet && sheet.kind === 'plan' ? <NewPlan data={d} os={os} onClose={close} /> : null}
       </> : null}</Loaded>
@@ -570,6 +577,8 @@ registerApp({
   id: 'work', name: 'Work', tab: 'Jobs', icon: WorkIcon, order: 10, component: WorkApp, summary: WorkSummary, size: { w: 1080, h: 720 },
   badge: (os) => needing(os),
   commands: (os) => [
+    ...(os.people || []).map(p => ({ id: 'work:talk:' + p.name, title: 'Talk with ' + p.name, hint: 'Work', run: () => os.open('work', 'talk/' + p.name) })),
+    { id: 'work:repeats', title: 'Jobs that repeat', hint: 'Work', run: () => os.open('work', 'repeats') },
     { id: 'work:new', title: 'Start a new job', hint: 'Work', run: () => os.open('work', 'new') },
     { id: 'work:plan', title: 'Make a plan for several coworkers', hint: 'Work', run: () => os.open('work', 'new-plan') },
     { id: 'work:hire', title: 'Hire a coworker', hint: 'Work', run: () => os.open('work', 'hire') },

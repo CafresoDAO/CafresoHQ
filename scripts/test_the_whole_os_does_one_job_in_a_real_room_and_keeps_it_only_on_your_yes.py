@@ -145,6 +145,41 @@ def main():
         check('letting someone go works, and their old jobs do not bring them back',
               code == 200 and 'Nora' not in [c['name'] for c in p.get('/cos/work')['coworkers']], r)
 
+        # Talking: an answer, nothing changed, and a job only when the person starts it.
+        for ai in p.brains.values():
+            ai.answer = lambda task, turn, was=ai.answer: (
+                'You asked about the page.' if 'did I ask' in task else 'The page is index.html.\nJob: write talked.txt' if 'which page' in task else was(task, turn))
+        before = sorted(f.name for f in p.site.iterdir())
+
+        def settled(name='Mara'):
+            return rt.until(lambda: (lambda t: t if not t['answering'] and t['messages'] and t['messages'][-1]['by'] == 'them' else None)(p.get('/cos/work/talk/' + name)), 60) or p.get('/cos/work/talk/' + name)
+        code, r = p.call('/cos/work/talk/Mara', {'text': 'which page is it', 'project': 'Website'})
+        check('a message is taken', code == 202 and r['messages'][-1]['text'] == 'which page is it', r)
+        t = settled()
+        check('it is answered, and what should be done is offered as a job', [(m['by'], m['text'], m.get('suggests', '')) for m in t['messages']]
+              == [('you', 'which page is it', ''), ('them', 'The page is index.html.', 'write talked.txt')], t)
+        work = p.get('/cos/work')
+        check('a conversation is not listed as a job, and changes nothing',
+              not any('which page' in j['title'] for j in work['jobs'] + work['waiting']) and sorted(f.name for f in p.site.iterdir()) == before)
+        p.call('/cos/work/talk/Mara', {'text': 'what did I ask'})
+        t = settled()
+        asked = [a['all'] for ai in p.brains.values() for a in ai.asked if 'did I ask' in a['task']]
+        check('the coworker is reminded of what was said', t['messages'][-1]['text'] == 'You asked about the page.' and bool(asked) and 'which page is it' in asked[0], t)
+        code, r = p.call('/cos/work/talk/Nobody', {'text': 'hello'})
+        check('nobody answers for a coworker who is not here', code == 404, r)
+        code, r = p.call('/cos/work/talk/Mara/forget', {})
+        check('a conversation can be started over', code == 200 and r['messages'] == [], r)
+
+        # A repeating job: set up, started now, and its result is kept with it.
+        code, r = p.call('/cos/work/repeats', {'prompt': 'what is on the page', 'coworker': 'Mara', 'project': 'Website', 'every': 'weekdays', 'at': '08:00'})
+        rep = (r.get('repeats') or [{}])[0]
+        check('a repeating job says when it starts', code == 200 and rep.get('says') == 'Monday to Friday at 08:00' and rep['next'] > 0, r)
+        p.call('/cos/work/repeats/%s/start' % rep['id'], {})
+        rep = rt.until(lambda: next((x for x in p.get('/cos/work')['repeats'] if x['last'] and x['last']['state'] == 'done'), None), 60)
+        check('it can be started now, and shows what it found', bool(rep), p.get('/cos/work')['repeats'])
+        code, r = p.call('/cos/work/repeats/%s/off' % rep['id'], {})
+        check('and paused', code == 200 and not r['repeats'][0]['on'] and not r['repeats'][0]['next'], r)
+
         code, r = p.call('/cos/work/stop-everything', {})
         check('stop everything answers', code in (200, 202), (code, r))
     finally:
