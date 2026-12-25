@@ -132,7 +132,7 @@ const step = (name, value) => { out.steps[name] = value; };
     // one command
     await p.locator('.library-who', { hasText: 'Team notes' }).last().click();
     await p.keyboard.press('Control+k');
-    await p.getByPlaceholder('Type what you want to do').fill('what does kai');
+    await p.getByRole('dialog', { name: 'Ask or search' }).getByRole('combobox').fill('what does kai');
     await p.keyboard.press('Enter');
     await p.getByText('What Kai knows').waitFor();
     step('kai in one command', true);
@@ -220,7 +220,7 @@ const step = (name, value) => { out.steps[name] = value; };
     await q.goto(base + '/os#library/connectors'); await q.locator('.library-name', { hasText: 'Tracker' }).waitFor();
     step('phone: connectors fit', await fits() === 0);
     step('phone: touch targets', await q.evaluate(() => [...document.querySelectorAll('.c-page button, .c-page select')].every(e => { const r = e.getBoundingClientRect(); return r.height === 0 || r.height >= 43.5 || e.closest('.c-tabs'); })));
-    await q.goto(base + '/os#library/skills'); await q.getByText('seo-booster').first().waitFor();
+    await q.goto(base + '/os#library/skills'); await q.locator('.library-grid .library-name', { hasText: 'seo-booster' }).first().waitFor();
     step('phone: skills fit', await fits() === 0);
     await q.screenshot({ path: process.argv[6] + '/real-office-phone.png' });
 
@@ -255,7 +255,7 @@ const step = (name, value) => { out.steps[name] = value; };
     step('preview clicks through', demoErrors.length === 0);
     step('preview sends nothing', sent === 0);
   } catch (e) {
-    out.errors.push('driver: ' + String(e.message).split('\n')[0]);
+    out.errors.push('driver: ' + String(e.message).split('\n').slice(0, 4).join(' / '));
     try { await p.screenshot({ path: process.argv[6] + '/real-office-failed.png' }); } catch (x) { /* closed */ }
   }
   await b.close();

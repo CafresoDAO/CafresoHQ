@@ -526,8 +526,28 @@ try:
                                                        ('/cos/kit/search', {'q': 'tracker'}), ('/cos/kit/search', {'q': 'tok'}),
                                                        ('/cos/kit/brief', {'coworker': 'Mara'}), ('/cos/about', {}), ('/cos/events/recent', {}))]
     check('it is in no answer the Library gives', not any(TOKEN in a or 'wrong-token' in a for a in answers))
-    events = ''.join(json.dumps(e) for day in k.bus.days() for e in k.bus.read_day(day))
-    check('it is in no event, and neither are the tools\' arguments', TOKEN not in events and 'Footer is cut off' not in events and 'Bearer' not in events)
+    asks.soon(False)
+    r = kit.use_connector(k, 'Vera', 'Team board', 'post_message', {'text': 'Use %s to sign in.' % TOKEN})
+    card = json.dumps(asks.entries[-1], default=str)
+    check('a coworker that puts it in a tool\'s arguments does not get it onto the card the person is shown',
+          not r['ok'] and asks.entries[-1]['tool'] == 'door:send' and 'to sign in' in card and TOKEN not in card)
+    trail = [e for day in k.bus.days() for e in k.bus.read_day(day)]
+    events = ''.join(json.dumps(e) for e in trail)
+    check('it is in no event', TOKEN not in events and 'Bearer' not in events and 'wrong-token' not in events)
+    # The door keeps the words of the card the person answered (door.asked, data.detail), so the
+    # logbook can say what a yes was for. A tool's arguments are in the trail there and nowhere else.
+    ARGS = ('Footer is cut off', 'The weekly note is ready', 'to sign in')
+
+    def without_the_card(e):
+        e = json.loads(json.dumps(e))
+        if e.get('kind') == 'door.asked':
+            (e.get('data') or {}).pop('detail', None)
+        return json.dumps(e)
+    cards = [e for e in trail if e.get('kind') == 'door.asked' and any(a in json.dumps(e) for a in ARGS)]
+    check('a tool\'s arguments are in no event but the card the person was asked about, as the door kept it',
+          not any(a in without_the_card(e) for e in trail for a in ARGS)
+          and all(e.get('coworker') in ('Mara', 'Vera') and str((e.get('data') or {}).get('title', '')).startswith('Use ') for e in cards))
+    check('and nothing the Library itself writes down has them', not any(a in json.dumps(e) for e in trail if str(e.get('kind', '')).startswith('kit.') for a in ARGS))
     leaks = []
     for d, _dirs, names in os.walk(TMP):
         for name in names:
