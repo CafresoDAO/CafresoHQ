@@ -12,12 +12,16 @@ failed before.
                  readable by all, and missed a change that put the date back.
   a command      could read git's and uv's saved passwords, and an address with
                  a password in it from the office's own settings.
+  a coworker     told so by a page it read could open the office itself and the
+                 person's own network, and with that a terminal window.
   a folder       with its own .gemini or .codex settings could start programs.
 
 Run: python3 scripts/test_a_hostile_page_or_folder_does_not_get_past_the_office.py
 """
 import base64
 import http.client
+import http.server
+import json
 import os
 import pathlib
 import socket
@@ -26,9 +30,12 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+import os_sandbox                                         # noqa: E402
+import web_tools                                          # noqa: E402
 import workbench as wb                                     # noqa: E402
 from drivers import base, codex, gemini_cli                # noqa: E402
 
@@ -62,7 +69,7 @@ def the_port(tmp):
         try:
             c.request(method, path, headers={k.replace('_', '-'): v for k, v in headers.items()})
             r = c.getresponse()
-            r.read()
+            r.said = r.read()
             return r
         finally:
             c.close()
@@ -89,6 +96,12 @@ def the_port(tmp):
         check('nor does it send the office to an address', ask('/browser/fetch?url=x', Sec_Fetch_Site='cross-site').status == 403)
         check('the office can', [ask(spawn, Sec_Fetch_Site='same-origin').status,
                                  ask(spawn, Origin='https://hq.cafreso.com', Sec_Fetch_Site='cross-site').status] == [400, 400])
+        check('and a browser sent here by a link or a redirect opens none either',
+              ask(spawn, Sec_Fetch_Site='none', Sec_Fetch_Mode='navigate').status == 403)
+        for url in (f'http://127.0.0.1:{port}/hq/state/tasks', f'http://localhost:{port}{spawn}', f'http://[::1]:{port}/',
+                    'http://127.1/', 'http://10.0.0.1/', 'http://192.168.1.1/', 'http://169.254.169.254/latest/meta-data/'):
+            said = json.loads(ask('/browser/fetch?url=' + urllib.parse.quote(url, safe='')).said)
+            check('a coworker is not taken to %s' % url[:44], 'its own network' in said.get('error', '') and not said.get('text'), str(said))
         root = base64.urlsafe_b64encode(str(work).encode()).decode().rstrip('=')
         for path in (f'/fs/site/{root}/page.html', f'/fs/file?path={work}/page.html', f'/fs/file?path={work}/pic.svg'):
             r = ask(path)
@@ -101,6 +114,68 @@ def the_port(tmp):
         p.terminate()
         p.wait(10)
         log.close()
+
+
+def the_way_out(_tmp):
+    """An address on the internet that leads back inside."""
+    print('A page that sends a coworker on')
+
+    class Site(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.path)
+            self.send_response(302 if self.path == '/on' else 200)
+            self.send_header('Location', 'http://127.0.0.1:%d/secret' % site.server_port)
+            self.end_headers()
+            self.wfile.write(b'<title>Hi</title><p>words</p>')
+
+        def log_message(self, *_a):
+            pass
+
+    class Office:
+        def __init__(self, url):
+            self.path = '/browser/x?url=' + urllib.parse.quote(url, safe='')
+
+        def _send_json(self, _code, body):
+            self.said = body
+
+        def _browser_cdp_probe(self):
+            return True, {'base': 'http://127.0.0.1:1'}
+
+        def _cdp_screenshot(self, *_a):
+            opened.append(self.path)
+            return ''
+    seen, opened = [], []
+    site = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Site)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    real = os_sandbox.public_address
+    os_sandbox.public_address = lambda host, port: (
+        (socket.AF_INET, ('127.0.0.1', site.server_port)) if host == 'site.example' else real(host, port))
+
+    def go(route, url):
+        office = Office(url)
+        route(office)
+        return office.said
+    try:
+        said = go(web_tools._browser_fetch, 'http://site.example/')
+        check('an ordinary page still opens', (said.get('status'), said.get('title'), said.get('text')) == (200, 'Hi', 'Hi words'), str(said))
+        said = go(web_tools._browser_fetch, 'http://site.example/on')
+        check('one that sends it to this computer does not', 'its own network' in said.get('error', '') and '/secret' not in seen, str(said))
+        for url in ('http://127.0.0.1/', 'file:///etc/passwd', 'chrome://settings'):
+            check('no picture is taken of ' + url, 'its own network' in go(web_tools._browser_screenshot, url).get('error', '') and not opened)
+        check('one of an ordinary page is', 'png' in go(web_tools._browser_screenshot, 'http://site.example/'))
+        inside = {'frame': {'url': 'http://site.example/'}, 'childFrames': [{'frame': {'url': 'about:blank'}},
+                                                                           {'frame': {'url': 'http://192.168.1.1/'}}]}
+        for name, tree in (('a page that shows one from inside', inside), ('a page that ended up inside', inside['childFrames'][1])):
+            try:
+                web_tools._all_public(tree)
+                check(name + ' is not pictured', False)
+            except PermissionError:
+                check(name + ' is not pictured', True)
+        web_tools._all_public({'frame': {'url': 'chrome-error://chromewebdata/'}})
+    finally:
+        os_sandbox.public_address = real
+        site.shutdown()
+        site.server_close()
 
 
 def the_question(tmp):
@@ -252,6 +327,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='hq-hostile-', ignore_cleanup_errors=True) as t:
         tmp = pathlib.Path(t).resolve()
         the_port(tmp)
+        the_way_out(tmp)
         the_question(tmp)
         the_command(tmp)
     print(f'\n{len(FAILS)} FAILED' if FAILS else '\nall passed')
