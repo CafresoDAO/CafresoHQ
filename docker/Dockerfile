@@ -106,7 +106,7 @@ COPY cos/                     ./cos/
 COPY night_runner.py          ./night_runner.py
 COPY runs.py                  ./runs.py
 COPY phone.py                 ./phone.py
-COPY workbench.py job_state.py crew.py prices.py ./
+COPY workbench.py job_state.py crew.py prices.py on_windows.py ./
 COPY wrist.py                 ./wrist.py
 # The hiring hall's side of the container (#427): the coworker's own IC
 # client and worker loop. serve.py imports market_worker lazily, so a
