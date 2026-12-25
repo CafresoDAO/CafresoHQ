@@ -8852,5 +8852,10 @@ if __name__ == '__main__':
             httpd.serve_forever()
         except (SystemExit, KeyboardInterrupt):
             _bench.shutdown()
+            # The new desktop's pieces end what they started (rooms, a check
+            # half way), so nothing of theirs is left writing after the office.
+            _leaving = threading.Thread(target=_cos.shutdown, daemon=True)
+            _leaving.start()
+            _leaving.join(5)
             sys.stdout.flush()
             os._exit(0)      # as before: no waiting on whatever else was going
