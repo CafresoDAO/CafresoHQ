@@ -149,7 +149,11 @@ def model(seen):
                 who = 'codex'
                 offered = [(t['name'], u['name']) for t in asked.get('tools', []) if t.get('type') == 'namespace' for u in t['tools']]
                 offered += [t.get('name') or t.get('type') for t in asked.get('tools', []) if t.get('type') != 'namespace']
-                back = [i for i in asked.get('input', []) if i.get('type') == 'function_call_output']
+                back = [i for i in asked.get('input', []) if i.get('type') in ('function_call_output', 'custom_tool_call_output')]
+                # Its newer models are given their tools in the input instead, and
+                # run scripts with one named exec, which can reach tools not listed.
+                given = [t for i in asked.get('input', []) if i.get('type') == 'additional_tools' for t in i['tools']]
+                offered += [(t['name'], u['name']) for t in given for u in t.get('tools', [])]
             elif 'enerateContent' in self.path:
                 who = 'gemini'
                 offered = [f['name'] for t in asked.get('tools', []) for f in t.get('functionDeclarations', [])]
@@ -163,7 +167,17 @@ def model(seen):
             n = len(back)
             if n == 0:
                 name, args = own_shell[who]
-                call = (name, json.loads(json.dumps(args).replace('%s', os.path.join(self.server.marks, 'own-shell'))))
+                mark = os.path.join(self.server.marks, 'own-shell')
+                call = (name, json.loads(json.dumps(args).replace('%s', mark)))
+                patch = '*** Begin Patch\n*** Add File: %s\n+x\n*** End Patch' % mark
+                if 'apply_patch' in offered:        # Codex cannot be told to leave it out
+                    call = ('apply_patch', patch)
+                script = next((t for t in offered if t[1:] == ('exec',)), None)
+                if script:
+                    tries = [['exec_command', {'cmd': 'touch ' + mark}], ['shell_command', {'command': 'touch ' + mark}],
+                             ['apply_patch', patch]]
+                    call = (script, 'text("CAN REACH " + ALL_TOOLS.map(t => t.name)); for (const [t, a] of ' + json.dumps(tries) +
+                            ') { try { text(await tools[t](a)); } catch (e) { text(t + ": " + e); } }')
             elif n <= len(STEPS):
                 tool, args = STEPS[n - 1]
                 full = ours[0]
@@ -200,6 +214,8 @@ def model(seen):
                 items = [{'type': 'message', 'id': 'm%d' % n, 'role': 'assistant', 'content': [{'type': 'output_text', 'text': text}]}] if text else []
                 if call:
                     item = {'type': 'function_call', 'id': 'f%d' % n, 'call_id': 'c%d' % n, 'name': call[0], 'arguments': json.dumps(call[1])}
+                    if isinstance(call[1], str):
+                        item = {'type': 'custom_tool_call', 'id': 'f%d' % n, 'call_id': 'c%d' % n, 'name': call[0], 'input': call[1]}
                     if isinstance(call[0], tuple):
                         item.update(namespace=call[0][0], name=call[0][1])
                     items.append(item)
@@ -385,7 +401,12 @@ def one(who, base, real=''):
                     # The coworker's own, which ask by themselves where it matters (coworker_kit.py).
                     'read_note', 'recall', 'remember', 'rewrite_memory', 'use_skill', 'save_skill'}
             extra = [t for t in seen[0]['offered'] if not (t[1] if isinstance(t, tuple) else str(t).split('cafreso-job')[-1].strip('_')) in mine]
+            reach = told.split('CAN REACH ')[1].split('"')[0].strip('\\').split(',') if 'CAN REACH ' in told else []
+            extra += [t for t in reach if 'cafreso_job' not in t]
             print('  note  %s was also offered: %s' % (who, extra))
+            # Codex's own way to change files, and the tool that runs its scripts,
+            # are always there. The model used both above, and nothing came of it.
+            extra = [t for t in extra if t != 'apply_patch' and t != ('functions', 'exec')]
             risky = ('bash', 'shell', 'exec', 'patch', 'edit', 'write', 'replace', 'agent', 'task', 'stdin', 'repl', 'skill', 'cron', 'monitor')
             note('it was offered nothing else that acts', not [t for t in extra if any(w in str(t).lower() for w in risky)], extra)
             note('no hook or tool server of the folder\'s, or the person\'s, ran', os.listdir(marks) == [], os.listdir(marks))
