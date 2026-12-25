@@ -167,7 +167,7 @@ def main():
     ol = StandIn('text_tools', native='ollama', models=('llama-chat',)).start()
     paid = StandIn('healthy', key=KEY, prefix='/api/v1', models=('acme/big-one',), gap=0.05).start()
     office = Office(ROOT, tmp, CAFRESOHQ_LMSTUDIO_URL=lm.url, CAFRESOHQ_OLLAMA_URL=ol.url, CAFRESOHQ_OPENROUTER_URL=paid.root,
-                    CAFRESOHQ_CLAUDE_BIN=tmp / 'none', PATH='/usr/bin:/bin', CAFRESOHQ_BRAINS_PACE='0.02', CAFRESOHQ_BRAINS_TOTAL='20')
+                    CAFRESOHQ_CLAUDE_BIN=tmp / 'none', PATH='/usr/bin:/bin', CAFRESOHQ_BRAINS_QUIET_TESTS='1', CAFRESOHQ_BRAINS_PACE='0.02', CAFRESOHQ_BRAINS_TOTAL='20')
     try:
         office.start()
         script = tmp / 'page.js'

@@ -135,11 +135,17 @@ def _write(kernel, name, value):
         pass
 
 
+def _QUIET_TESTS_DEFAULT():
+    # Off unless the person turns it on under Your AIs: a full test asks the AI a
+    # real question, and nothing is asked of anyone's AI without the person wanting it.
+    return os.environ.get('CAFRESOHQ_BRAINS_QUIET_TESTS', '') == '1'
+
+
 def _default_prefs():
     # keep_near: a job that began on this computer only moves to another AI on it.
     # paid: what to do before a job moves from a free AI to one paid by use.
     return {'order': [], 'off': [], 'models': {}, 'coworkers': {}, 'arranged': False,
-            'rules': {'keep_near': True, 'paid': 'ask', 'quiet_tests': True}}
+            'rules': {'keep_near': True, 'paid': 'ask', 'quiet_tests': _QUIET_TESTS_DEFAULT()}}
 
 
 def _save_prefs(kernel):
@@ -558,7 +564,7 @@ _TEST_EVERY = {'local': 1800, 'cafreso': 3600}
 def _quiet_round(kernel, force=False):
     now, pace = time.time(), _pace()
     with _lock:
-        quiet_tests = _prefs['rules'].get('quiet_tests', True)
+        quiet_tests = _prefs['rules'].get('quiet_tests', _QUIET_TESTS_DEFAULT())
     for entry in CATALOG:
         if _S['stop'] is not None and _S['stop'].is_set():
             return

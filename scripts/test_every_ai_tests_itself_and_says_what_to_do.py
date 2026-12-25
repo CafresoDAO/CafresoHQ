@@ -67,7 +67,7 @@ def main():
                    prices={'acme/big-one': (3e-6, 15e-6), 'acme/free-one:free': (0, 0)}, holds=200000).start()
     other = StandIn('mute', models=('house-ai',)).start()
     office = Office(ROOT, tmp, CAFRESOHQ_LMSTUDIO_URL=lm.url, CAFRESOHQ_OLLAMA_URL=ol.url, CAFRESO_BRAIN_URL=gpu.url,
-                    CAFRESOHQ_OPENROUTER_URL=paid.root, CAFRESOHQ_BRAINS_PACE='0.01', CAFRESOHQ_BRAINS_FIRST='5',
+                    CAFRESOHQ_OPENROUTER_URL=paid.root, CAFRESOHQ_BRAINS_QUIET_TESTS='1', CAFRESOHQ_BRAINS_PACE='0.01', CAFRESOHQ_BRAINS_FIRST='5',
                     CAFRESOHQ_BRAINS_TOTAL='8', CAFRESOHQ_BRAINS_LOOK='3')
     fake_app = None
     try:
