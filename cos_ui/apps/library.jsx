@@ -5,6 +5,7 @@ import { registerApp } from '../kernel/apps.js';
 import { useLoad, useAction, api } from '../kernel/os.jsx';
 import { Page, Card, Button, Pill, Avatar, Stack, Row, Grow, Hint, Label, Field, Input, TextArea, Select, Toggle, Meter,
          Empty, Tabs, Sheet, List, Item, Spinner, Banner, Loaded, ago } from '../design/ui.jsx';
+import { KnownBy, Everything, JobKnowledge, History } from './library_facts.jsx';
 import './library.css';
 
 const enc = encodeURIComponent;
@@ -21,12 +22,14 @@ const remember = (d) => {
   seen.connectors = (d.connectors || []).length;
 };
 
-/* #library/memory/coworker:Mara · #library/knows/Mara · #library/skills/<id> · #library/connectors/<id> */
+/* #library/memory/coworker:Mara · #library/knows/Mara · #library/job/<id> · #library/history · #library/skills/<id> · #library/connectors/<id> */
 function placeOf(params) {
   const [head, ...rest] = String(params || '').split('/');
   const tail = rest.join('/');
   if (head === 'knows' && tail) return { tab: 'memory', who: 'coworker:' + tail };
   if (head === 'memory') return { tab: 'memory', who: tail || 'team' };
+  if (head === 'job' && tail) return { tab: 'memory', who: 'all', job: tail };
+  if (head === 'history') return { tab: 'history' };
   if (head === 'skills') return { tab: 'skills', skill: tail, add: tail === 'add' };
   if (head === 'connectors') return { tab: 'connectors', connector: tail, add: tail === 'add' };
   if (head === 'search') return { tab: 'memory', who: 'team', q: tail };
@@ -53,17 +56,18 @@ function LibraryApp({ params, os }) {
   }
   const d = load.data;
   return (
-    <Page title="Library" sub={os.phone ? '' : 'What your coworkers remember, know how to do and are connected to. It stays with them on any AI.'}
-          actions={<Button small={os.phone} onClick={() => os.open('classic', 'library')}>{os.phone ? 'Library map' : 'Open the Library map'}</Button>}>
+    <Page title="Library" sub={os.phone ? '' : 'What your office knows, where it came from, and who may use it. The same on any AI.'}
+          actions={<Button small={os.phone} onClick={() => os.open('classic', 'library')}>{os.phone ? 'Map' : 'See it as a map'}</Button>}>
       <SearchBox q={q} setQ={setQ} />
       <Loaded load={load}>
         {d ? (q.trim() ? <SearchResults q={q.trim()} onOpen={openHit} /> : (
           <>
             <Waiting d={d} os={os} go={go} />
             <div className="library-tabs"><Tabs value={place.tab} onChange={(tab) => go({ tab, who: place.who })}
-                  tabs={[['memory', 'Memory'], ['skills', `Skills${d.skills.length ? ' · ' + d.skills.length : ''}`],
-                         ['connectors', `Connectors${d.connectors.length ? ' · ' + d.connectors.length : ''}`]]} /></div>
+                  tabs={[['memory', os.phone ? 'Facts' : 'What they know'], ['skills', `Skills${d.skills.length && !os.phone ? ' · ' + d.skills.length : ''}`],
+                         ['connectors', `Connectors${d.connectors.length && !os.phone ? ' · ' + d.connectors.length : ''}`], ['history', 'History']]} /></div>
             {place.tab === 'memory' ? <MemoryTab d={d} place={place} go={go} os={os} /> : null}
+            {place.tab === 'history' ? <History /> : null}
             {place.tab === 'skills' ? <SkillsTab d={d} place={place} go={go} os={os} reload={load.reload} /> : null}
             {place.tab === 'connectors' ? <ConnectorsTab d={d} place={place} go={go} os={os} reload={load.reload} /> : null}
           </>
@@ -147,7 +151,7 @@ function Waiting({ d, os, go }) {
 
 /* ---- memory ---- */
 function MemoryTab({ d, place, go, os }) {
-  const who = place.who || (os.phone ? '' : 'team');
+  const who = place.who || (os.phone ? '' : 'all');
   const [adding, setAdding] = useState(false);
   const pick = (w) => go({ tab: 'memory', who: w });
   const some = (n, word) => n ? many(n, word) : '';
@@ -155,9 +159,13 @@ function MemoryTab({ d, place, go, os }) {
   return (
     <div className={'library-split' + (who ? ' in' : '')}>
       <nav className="library-side" aria-label="Whose memory">
+        <button className="library-who" aria-current={who === 'all'} onClick={() => pick('all')}>
+          <span className="library-mark"><AllIcon /></span>
+          <Grow><b>Everything</b><small>All of it, newest first</small></Grow>
+        </button>
         <button className="library-who" aria-current={who === 'team'} onClick={() => pick('team')}>
           <span className="library-mark team"><TeamIcon /></span>
-          <Grow><b>Team notes</b><small>What every coworker knows</small></Grow>
+          <Grow><b>Every coworker</b><small>What all of them know</small></Grow>
         </button>
         <div className="c-label">Coworkers</div>
         {d.coworkers.map(c => (
@@ -179,8 +187,10 @@ function MemoryTab({ d, place, go, os }) {
       <div className="library-main">
         {who ? <Button small kind="ghost" className="library-back" onClick={() => pick('')}>Back to everyone</Button> : null}
         {!who ? <Empty title="Whose memory?">Pick the team, a coworker or a project. Everything here is a plain note in your Library folder that you can read and change.</Empty>
+          : place.job ? <JobKnowledge key={place.job} id={place.job} d={d} os={os} onBack={() => pick('all')} />
+          : who === 'all' ? <Everything d={d} os={os} />
           : who.startsWith('coworker:') ? <Knows key={who} name={who.slice(9)} place={place} go={go} os={os} d={d} />
-            : <ScopeView key={who} who={who} place={place} go={go} d={d} />}
+            : <ScopeView key={who} who={who} place={place} go={go} d={d} os={os} />}
       </div>
       {adding ? <AddProject onClose={() => setAdding(false)} onDone={(name) => { setAdding(false); pick('project:' + name); }} /> : null}
     </div>
@@ -203,160 +213,66 @@ function AddProject({ onClose, onDone }) {
   );
 }
 
-/* The short list that is always in mind: read it, change it in place. */
-function CoreEditor({ who, core, max, label, hint, empty }) {
-  const [text, setText] = useState(null);
-  const [run, busy] = useAction();
-  const editing = text !== null;
-  const save = () => run(() => api.post('/cos/kit/memory', { who, text }), 'Saved').then(ok => ok && setText(null));
-  return (
-    <Card>
-      <Stack gap={3} className="library-edit">
-        <Row gap={2}><Grow><Label>{label}</Label></Grow>
-          {editing ? <><Button small onClick={() => setText(null)}>Leave it</Button><Button small kind="primary" disabled={busy || text.length > max} onClick={save}>Save</Button></>
-            : <Button small onClick={() => setText(core || '')}>{core ? 'Change' : 'Write'}</Button>}
-        </Row>
-        {editing ? <>
-          <TextArea value={text} onChange={e => setText(e.target.value)} autoFocus aria-label={label} />
-          <Row gap={3}><Grow><Meter value={text.length} max={max} label="How full the list is" /></Grow><Hint>{text.length.toLocaleString()} of {max.toLocaleString()} characters</Hint></Row>
-          <Hint>The list this replaces is kept as a note, so nothing is lost. Passwords and keys are never saved here.</Hint>
-        </> : core ? <div className="library-text">{core}</div> : <Hint>{empty}</Hint>}
-        {!editing && hint ? <Hint>{hint}</Hint> : null}
-      </Stack>
-    </Card>
-  );
-}
-
-function AddFact({ who, placeholder }) {
-  const [text, setText] = useState('');
-  const [topic, setTopic] = useState('');
-  const [run, busy] = useAction();
-  const add = async () => { const out = await run(() => api.post('/cos/kit/remember', { who, text, topic })); if (out) { setText(''); setTopic(''); } };
-  return (
-    <Row gap={2} wrap>
-      <Grow style={{ minWidth: 200 }}><Input value={text} onChange={e => setText(e.target.value)} placeholder={placeholder} aria-label="Something to remember"
-                  onKeyDown={e => { if (e.key === 'Enter' && text.trim()) add(); }} /></Grow>
-      <Input value={topic} onChange={e => setTopic(e.target.value)} placeholder="Topic (optional)" aria-label="Topic" style={{ width: 150 }} />
-      <Button kind="primary" disabled={busy || !text.trim()} onClick={add}>Remember this</Button>
-    </Row>
-  );
-}
-
-function Notes({ who, notes, open, onOpen }) {
-  const [fresh, setFresh] = useState(false);
-  return (
-    <Card>
-      <Stack gap={2}>
-        <Row gap={2}><Grow><Label>Notes, looked up when they matter</Label></Grow><Button small onClick={() => setFresh(true)}>Write a note</Button></Row>
-        {notes.length ? <List>{notes.map(n => (
-          <Item key={n.path} title={n.title} sub={`${n.size.toLocaleString()} characters · changed ${ago(n.changed)}`} onPress={() => onOpen(n.path)}
-                trail={<Hint>Open</Hint>} />
-        ))}</List> : <Hint>No notes yet.</Hint>}
-      </Stack>
-      {open ? <NoteSheet who={who} path={open} onClose={() => onOpen('')} /> : null}
-      {fresh ? <NoteSheet who={who} path="" onClose={() => setFresh(false)} /> : null}
-    </Card>
-  );
-}
-
-function NoteSheet({ who, path, onClose }) {
-  const load = useLoad(path ? `/cos/kit/memory/note?who=${enc(who)}&path=${enc(path)}` : '');
-  const [text, setText] = useState(path ? null : '');
-  const [topic, setTopic] = useState('');
-  const [run, busy] = useAction();
-  useEffect(() => { if (load.data && text === null) setText(load.data.text); }, [load.data]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const save = () => run(() => api.post('/cos/kit/memory/note', path ? { who, path, text } : { who, topic, text }), 'Saved').then(ok => ok && onClose());
-  const remove = () => run(() => api.post('/cos/kit/memory/note/remove', { who, path }), 'Note removed').then(ok => ok && onClose());
-  return (
-    <Sheet title={path ? (load.data ? load.data.title : 'Note') : 'Write a note'} onClose={onClose}
-           actions={<>{path ? <Button kind="danger" disabled={busy} onClick={remove}>Remove this note</Button> : null}<Grow />
-             <Button onClick={onClose}>Leave it</Button>
-             <Button kind="primary" disabled={busy || text === null || !String(text).trim() || (!path && !topic.trim())} onClick={save}>Save</Button></>}>
-      {path ? null : <Field label="What it is about"><Input value={topic} onChange={e => setTopic(e.target.value)} placeholder="Pricing history" autoFocus /></Field>}
-      {path && !load.data ? <Loaded load={load}><span /></Loaded>
-        : <div className="library-edit"><TextArea value={text || ''} onChange={e => setText(e.target.value)} aria-label="The note" style={{ minHeight: 260 }} /></div>}
-      <Hint>This is a plain Markdown file in your Library folder. You can also open it in any editor.</Hint>
-    </Sheet>
-  );
-}
-
 /* The team's memory, or a project's. */
-function ScopeView({ who, place, go }) {
-  const load = useLoad(`/cos/kit/memory?who=${enc(who)}`, { on: 'kit.' });
+function ScopeView({ who, place, go, d, os }) {
   const team = who === 'team';
+  const name = team ? 'What every coworker knows' : 'What is known about ' + who.slice(8);
   return (
-    <Loaded load={load}>{load.data ? (
-      <>
-        <Row gap={3}>
-          <span className={'library-mark' + (team ? ' team' : '')}>{team ? <TeamIcon /> : <FolderIcon />}</span>
-          <Grow><div className="library-name">{team ? 'Team notes' : load.data.name}</div>
-            <Hint>{team ? 'Facts every coworker should know about you and your projects. Each of them is told this before every job.'
-              : 'What this project knows. A coworker is told this before a job on it.'}</Hint></Grow>
-        </Row>
-        <CoreEditor who={who} core={load.data.core} max={load.data.core_max} label={team ? 'What every coworker knows' : 'What this project knows'}
-                    empty={team ? 'Nothing yet. Write what you would tell a new coworker on their first day: how you like things done, what your projects are, what never to do.'
-                      : 'Nothing yet. Write what anyone working on this project should know first.'} />
-        <AddFact who={who} placeholder={team ? 'Add a fact for every coworker' : 'Add a fact about this project'} />
-        <Notes who={who} notes={load.data.notes} open={place.note} onOpen={(note) => go({ ...place, note })} />
-        <Hint>Kept in your Library, in the folder {load.data.folder}.</Hint>
-      </>
-    ) : null}</Loaded>
+    <>
+      <Row gap={3}>
+        <span className={'library-mark' + (team ? ' team' : '')}>{team ? <TeamIcon /> : <FolderIcon />}</span>
+        <Grow><div className="library-name">{name}</div>
+          <Hint>{team ? 'You and your projects, as you would explain them to someone new.' : 'Told to whoever works on this project.'}</Hint></Grow>
+      </Row>
+      <KnownBy who={who} d={d} os={os} note={place.note} onNote={(note) => go({ ...place, note })}
+               placeholder={team ? 'Tell every coworker something' : 'Add a fact about this project'}
+               empty={team ? 'Nothing yet. Start with how you like things done, what your projects are, and what never to do.' : 'Nothing yet. Start with what anyone working on it should know first.'} />
+    </>
   );
 }
 
 /* What does Mara know? Everything, on one screen. */
-function Knows({ name, place, go, os }) {
+function Knows({ name, place, go, os, d }) {
   const [about, setAbout] = useState('');
   const [asked, setAsked] = useState('');
   const load = useLoad(`/cos/kit/knows?coworker=${enc(name)}${asked ? '&about=' + enc(asked) : ''}`, { on: 'kit.' });
   const k = load.data;
-  const who = 'coworker:' + name;
   return (
     <Loaded load={load}>{k ? (
       <>
         <Row gap={3}>
           <Avatar name={k.name} size={44} />
           <Grow><div className="library-name">What {k.name} knows</div>
-            <Hint>{k.role ? k.role + '. ' : ''}{k.name} keeps this on any AI: change the AI and the memory, skills and connectors stay.</Hint></Grow>
+            <Hint>{k.role ? k.role + '. ' : ''}It stays with {k.name} on any AI.{k.team ? ` ${k.name} also knows what every coworker knows.` : ''}</Hint></Grow>
+          {os.has('runtime') ? <Button small onClick={() => os.open('work', name)}>See {k.name}'s work</Button> : null}
         </Row>
-        <CoreEditor who={who} core={k.core} max={k.core_max} label={`Always in ${k.name}'s mind`}
-                    empty={`${k.name} has not written anything down yet. You can start the list yourself.`}
-                    hint={k.team ? `${k.name} also knows the team notes.` : ''} />
-        <AddFact who={who} placeholder={`Tell ${k.name} something to remember`} />
-        <Notes who={who} notes={k.notes} open={place.note} onOpen={(note) => go({ ...place, note })} />
-        <Card>
+        <KnownBy who={'coworker:' + name} d={d} os={os} note={place.note} onNote={(note) => go({ ...place, note })}
+                 placeholder={`Tell ${k.name} something to remember`} empty={`${k.name} has not written anything down yet. You can start.`} />
+        <section>
+          <Label>Knows how to</Label>
+          {k.skills.length ? <div className="library-chips">{k.skills.map(s => (
+            <button key={s.id} className="library-chip plain" title={s.about} onClick={() => go({ tab: 'skills', skill: s.id })}>{s.name}{s.owner ? ' · own' : ''}</button>
+          ))}</div> : <Hint>No skills yet.</Hint>}
+          {k.skills_waiting.length ? <Hint>{many(k.skills_waiting.length, 'skill')} of {k.name}'s own {k.skills_waiting.length === 1 ? 'waits' : 'wait'} for your yes.</Hint> : null}
+        </section>
+        <section>
+          <Label>Can reach</Label>
+          {k.connectors.length ? <div className="library-chips">{k.connectors.map(c => (
+            <button key={c.id} className="library-chip plain" onClick={() => go({ tab: 'connectors', connector: c.id })}>{c.name} · {many(c.tools, 'tool')}</button>
+          ))}</div> : <Hint>Nothing outside the office. Give {k.name} something under Connectors.</Hint>}
+        </section>
+        <details className="library-try">
+          <summary>Try it: what would {k.name} be told before a job?</summary>
           <Stack gap={3}>
-            <Label>Skills {k.name} can follow</Label>
-            {k.skills.length ? <div className="library-chips">{k.skills.map(s => (
-              <button key={s.id} className="library-chip plain" title={s.about} onClick={() => go({ tab: 'skills', skill: s.id })}>{s.name}{s.owner ? ' · own' : ''}</button>
-            ))}</div> : <Hint>None yet.</Hint>}
-            {k.skills_waiting.length ? <Hint>{many(k.skills_waiting.length, 'skill')} of {k.name}'s own {k.skills_waiting.length === 1 ? 'waits' : 'wait'} for your yes.</Hint> : null}
-            <Label>Connectors {k.name} may use</Label>
-            {k.connectors.length ? <div className="library-chips">{k.connectors.map(c => (
-              <button key={c.id} className="library-chip plain" onClick={() => go({ tab: 'connectors', connector: c.id })}>{c.name} · {many(c.tools, 'tool')}</button>
-            ))}</div> : <Hint>None. Give {k.name} one under Connectors.</Hint>}
-            {k.used.length ? <><Label>Skills followed lately</Label>
-              <Stack gap={1}>{k.used.slice(0, 5).map((u, i) => <Row key={i} gap={2}><Grow>{u.name}</Grow><Hint>{ago(u.at)}</Hint></Row>)}</Stack></> : null}
-          </Stack>
-        </Card>
-        <Card>
-          <Stack gap={3}>
-            <Label>What {k.name} is told before a job</Label>
-            <Row gap={2} wrap>
-              <Grow style={{ minWidth: 200 }}><Input value={about} onChange={e => setAbout(e.target.value)} placeholder="Try a job, like: rebuild the pricing page"
+            <Row gap={2}>
+              <Grow><Input value={about} onChange={e => setAbout(e.target.value)} placeholder="Rebuild the pricing page"
                           aria-label="A job to try" onKeyDown={e => { if (e.key === 'Enter') setAsked(about.trim()); }} /></Grow>
-              <Button onClick={() => setAsked(about.trim())}>Show what {k.name} would be told</Button>
+              <Button onClick={() => setAsked(about.trim())}>Show it</Button>
             </Row>
             {k.brief.text ? <pre className="library-pre">{k.brief.text}</pre> : <Hint>Nothing yet: there is no memory or skill to give.</Hint>}
-            <Row gap={3}><Grow><Meter value={k.brief.size} max={k.brief.budget} label="How much of the room is used" /></Grow>
-              <Hint>{k.brief.size.toLocaleString()} of {k.brief.budget.toLocaleString()} characters</Hint></Row>
-            {k.brief.left_out.length ? <Banner tone="info">Left out to keep it short: {k.brief.left_out.join('; ')}.</Banner>
-              : k.brief.text ? <Hint>Nothing was left out.</Hint> : null}
+            {k.brief.left_out.length ? <Banner tone="info">Left out to keep it short: {k.brief.left_out.join('; ')}.</Banner> : null}
           </Stack>
-        </Card>
-        <Row gap={2} wrap>
-          {os.has('runtime') ? <Button onClick={() => os.open('work', name)}>See {k.name}'s work</Button> : null}
-        </Row>
+        </details>
       </>
     ) : null}</Loaded>
   );
@@ -638,21 +554,23 @@ const small = (children) => <svg width="18" height="18" viewBox="0 0 24 24" fill
 const LibraryIcon = () => svg(<><path d="M5 4h3v16H5z" /><path d="M10.5 4h3v16h-3z" /><path d="m16 6.2 2.9-.8 3 13.6-2.9.8z" /></>);
 const SearchIcon = () => small(<><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></>);
 const TeamIcon = () => small(<><circle cx="9" cy="9" r="3.2" /><path d="M3 19c.6-3 2.9-4.8 6-4.8s5.4 1.8 6 4.8" /><circle cx="17" cy="8" r="2.4" /><path d="M17.5 13.5c2 .4 3.2 1.8 3.600 3.8" /></>);
+const AllIcon = () => small(<><path d="M5 6h14M5 12h14M5 18h9" /></>);
 const FolderIcon = () => small(<path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.2h8A1.5 1.5 0 0 1 20.5 9.200v8.300A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z" />);
 const PlugIcon = () => small(<><path d="M9 3v5M15 3v5" /><path d="M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0z" /><path d="M12 17v4" /></>);
 
 registerApp({
-  id: 'library', name: 'Library', icon: LibraryIcon, order: 50, component: LibraryApp, size: { w: 1040, h: 700 },
+  id: 'library', name: 'Library', icon: LibraryIcon, order: 20, component: LibraryApp, size: { w: 1080, h: 740 },
   summary: LibrarySummary,
   badge: () => seen.waiting,
   commands: (os) => {
     const names = seen.coworkers.length ? seen.coworkers : [...new Set(os.events.map(e => e.coworker).filter(Boolean))];
     return [
       ...names.map(n => ({ id: 'library:knows:' + n, title: `What does ${n} know?`, run: () => os.open('library', 'knows/' + n) })),
-      { id: 'library:team', title: 'Open the team notes', run: () => os.open('library', 'memory/team') },
+      { id: 'library:team', title: 'What does every coworker know?', run: () => os.open('library', 'memory/team') },
       { id: 'library:skill', title: 'Add a skill', run: () => os.open('library', 'skills/add') },
       { id: 'library:connector', title: 'Add a connector', run: () => os.open('library', 'connectors/add') },
       { id: 'library:skills', title: 'See every skill', run: () => os.open('library', 'skills') },
+      { id: 'library:history', title: 'See what changed in the Library', run: () => os.open('library', 'history') },
       { id: 'library:map', title: 'Open the Library map', run: () => os.open('classic', 'library') },
     ];
   },

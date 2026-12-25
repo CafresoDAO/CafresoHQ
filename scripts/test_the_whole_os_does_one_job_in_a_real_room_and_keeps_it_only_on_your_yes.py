@@ -49,8 +49,8 @@ def main():
     try:
         p.open()
         about = p.get('/cos/about')
-        check('all nine pieces start in one office, with no problems',
-              sorted(about.get('pieces', [])) == ['brains', 'chain', 'doors', 'kit', 'machine', 'rooms', 'runtime', 'trust', 'watch']
+        check('all ten pieces start in one office, with no problems',
+              sorted(about.get('pieces', [])) == ['brains', 'build', 'chain', 'doors', 'kit', 'machine', 'rooms', 'runtime', 'trust', 'watch']
               and not about.get('problems'), about)
         rt.cast(p)
 
@@ -100,6 +100,34 @@ def main():
         check('a second room can be thrown away', code in (200, 202), code)
         rt.until(lambda: 'room.thrown_away' in [e['kind'] for e in p.heard('room.')], 15)
         check('and nothing of it reaches the real folder', not (p.site / 'scrap.txt').exists())
+
+        # The Library: one coworker writes a fact for everyone, another is told it.
+        for ai in p.brains.values():
+            ai.answer = lambda task, turn, was=ai.answer: (
+                ('library_save', {'fact': 'Prices are in whole euros.', 'for': 'everyone'}) if 'note the prices' in task and turn == 0
+                else 'Noted.\n\nRemember: Anthony reads the short version first.' if 'note the prices' in task else was(task, turn))
+        jid3 = p.job('note the prices', coworker='Mara')
+        p.wait(jid3, secs=90)
+        wait = p.get('/cos/kit').get('waiting') or []
+        check('a fact for everyone waits for the person, by name',
+              [(w['coworker'], 'whole euros' in w['text']) for w in wait] == [('Mara', True)]
+              and not p.get('/cos/kit/facts?who=team').get('facts'), wait)
+        for door in p.get('/cos/doors')['waiting']:
+            p.call('/approvals/external/decide', {'id': door['approval'], 'decision': 'allow'})
+        rt.until(lambda: p.get('/cos/kit/facts?who=team').get('facts'), 15)
+        knows = p.get('/cos/kit/jobs/' + jid3)
+        learned = {f['text']: (f['who'], f['by']) for f in knows.get('learned', [])}
+        check('what a coworker saved while it worked is in the Library, for everyone, with its name on it',
+              learned.get('Prices are in whole euros.') == ('team', 'Mara'), knows)
+        check('and what it said to remember at the end is in its own memory',
+              learned.get('Anthony reads the short version first.') == ('coworker:Mara', 'Mara'), knows)
+        jid4 = p.job('write euros.txt', coworker='Kai')
+        p.wait(jid4, secs=90)
+        asked = [a['all'] for ai in p.brains.values() for a in ai.asked if 'euros.txt' in a['task']]
+        check('the next coworker is really told the fact for everyone, and not what is only in Mara\'s memory',
+              bool(asked) and 'Prices are in whole euros.' in asked[0] and 'short version first' not in asked[0], asked[:1])
+        told = [f['text'] for f in ((p.get('/cos/kit/jobs/' + jid4).get('told') or {}).get('facts') or [])]
+        check('and the Library says that job was told it', told == ['Prices are in whole euros.'], told)
 
         code, r = p.call('/cos/work/stop-everything', {})
         check('stop everything answers', code in (200, 202), (code, r))

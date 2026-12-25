@@ -18,7 +18,7 @@ Read `docs/os/VISION.md` first. This file is what lets ten people build at once.
 | `cos.html`, `dist-ui/cos-shell.{js,css}` | The page and its bundle (`npm run build`) |
 | `scripts/test_*.py` | Tests, hand-rolled style: `check(name, cond)`, print `N FAILED` or `all passed`, exit 1 on failure |
 
-The new desktop is at `/os` (or `/cos.html`); add `?demo` for the clickable preview with no office behind it.
+The new desktop is at `/os` (or `/cos.html`), and `/` goes there unless the person chose the old office (`GET`/`POST /cos/front`) or the office is hosted. `/hq.html` is always the old office; add `?demo` for the clickable preview with no office behind it.
 
 ## Who owns what
 
@@ -117,8 +117,10 @@ trust.limits(kernel, coworker='') -> {'day': money, 'job': money, 'spent_today':
 trust.charge(kernel, coworker, job, amount, currency, what) -> bool            # False when a limit stops it
 trust.can(kernel, coworker, what) -> bool                                      # standing permissions
 
-kit.brief(kernel, coworker) -> str             # memory and skills to put in front of a job
-kit.remember(kernel, coworker, note, shared=False)
+kit.brief(kernel, coworker, job='', about='', project='', budget=...) -> str   # what a job is told; with a job id, that is written down
+kit.remember(kernel, coworker, note, shared=False, topic='', project='', job='')   # shared=True asks the person first
+kit.heard(kernel, coworker, said, job='') -> int          # keeps the "Remember:" lines of any AI's answer
+kit.tools_for(kernel, coworker, job='', project='') -> {name: (tool, run)}         # for AIs that can use tools
 
 watch.record(kernel, room_id, seconds=20) -> path of a short recording, or None
 machine.capacity(kernel) -> {'rooms_max': int, 'memory_free_mb': int, 'cpus': int, 'gpu': bool, 'kind': str}
@@ -140,9 +142,19 @@ POST /cos/rooms/<id>/keep | /throw-away | /rewind { point } | /save { label }
 GET  /cos/watch/<room>         -> { screen: bool, mode: 'watching'|'driving', by, text: [recent lines] }
 POST /cos/watch/<room>/take-over | /hand-back
 GET  /cos/brains               -> { brains: [{id, label, kind, state, speed, why}], order: [id] }
+GET  /cos/kit/facts?who=       -> { facts: [{id, text, who, by, job, job_title, at, always, topic, used, jobs}], total, core_max }
+POST /cos/kit/facts/change | forget | always | give       { who, id, ... }
+GET  /cos/kit/changes          -> { changes, days };  POST /cos/kit/changes/<id>/undo
+GET  /cos/kit/jobs/<id>        -> { title, told: {coworker, at, facts, left_out}, learned: [fact] }
+GET  /cos/build                -> { projects };  POST /cos/build makes one;  GET /cos/build/<id>
+GET  /cos/build/<id>/file?path= -> { path, text, hash };  POST the same with the hash you read, or it is refused
 GET  /cos/trust                -> { limits, standing: [...], protection: {...}, checks: [...] }
 GET  /cos/machine              -> { kind, name, memory, disk, cpus, gpu, rooms_max, checks: [...] }
 ```
+
+### How the Library keeps a fact
+
+The words are plain Markdown in the Library folder, and the person may edit them in any editor. `cos/kit_facts.py` reads facts out of those files: one line of `MEMORY.md` (told before every job), or one paragraph of a note (told when a job is about it). A fact's id is made from its place and its words. What Markdown cannot hold (who wrote it, in which job, which jobs were told it, and the log for putting things back) is kept beside the office's own state, never in the notes. Lose that record and every fact is still there; it only no longer says where it came from.
 
 ## Frontend
 
@@ -165,6 +177,7 @@ registerApp({ id: 'rooms', name: 'Rooms', icon: RoomsIcon, order: 20, component:
 - Use only the building blocks in `cos_ui/design/ui.jsx` and the tokens in `tokens.css`. Need a new block or token? Ask the design owner (or add a class prefixed with your app's id in a CSS file beside your app, using tokens only: `apps/rooms.css` imported from `apps/rooms.jsx`).
 - Every app must work on a phone (360 px wide, 44 px touch targets), in light and dark, with the keyboard alone, and when its piece is missing (`os.has('rooms')` false: say so in a sentence).
 - Every app must be complete in the preview: fill `cos_ui/demo/<piece>.js` with answers shaped exactly like your real routes, lively enough to click through (state that changes when buttons are pressed, a few events over time through `start(emit)`). The preview cast is: **Mara** (web builder, Claude Code), **Otto** (looks after Internet Computer apps, Cafreso GPU), **Vera** (research and writing, LM Studio), **Kai** (tests and reviews, Codex). Projects: Website, ckBAT Pulse, Weekly note.
+- The dock holds five places, listed in `PLACES` in `cos_ui/kernel/apps.js`: Home, Work, Library, Build and Settings. An app belongs to a place and shows as a tab in its window's title bar; `tab` is its short name there. An app no place lists gets a button of its own in the dock, so think before adding one.
 - Give your app `summary` (a small card for Home), `commands` (for the command bar) and `icon` (24x24 svg, `stroke="currentColor"`, 1.8 wide, no fill).
 - Links to a place inside an app: `os.open('rooms', roomId)`; your app receives it as `params`.
 

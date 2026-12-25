@@ -213,7 +213,7 @@ cmd_status() {
   local port scheme
   port="$(current_port)"
   if scheme="$(health "$port")"; then
-    say "Your office is running at $scheme://localhost:$port/hq.html"
+    say "Your office is running at $scheme://localhost:$port/"
   else
     say "Your office is not answering on port $port. Start it with: cafresohq start"
     say "To see why it stopped: cafresohq logs"
@@ -260,7 +260,7 @@ cmd_open() {
   local port scheme url
   port="$(current_port)"
   scheme="$(health "$port")" || scheme=http
-  url="$scheme://localhost:$port/hq.html"
+  url="$scheme://localhost:$port/"
   command -v xdg-open >/dev/null && exec xdg-open "$url"
   say "Open $url in your browser."
 }
