@@ -5794,12 +5794,28 @@ class PhoneHandler(Handler):
     call needs a paired phone's key, and only the routes in phone.may exist."""
     timeout = 40        # a phone that goes quiet mid-call does not hold a thread
 
+    def _refuse(self, status, body):
+        """Answer, then take in what is still being sent. Hanging up on a body
+        half way shows the phone a broken connection instead of the answer."""
+        self._send_json(status, body)
+        try:
+            left = int(self.headers.get('content-length', 0) or 0)
+            until = time.monotonic() + 5
+            self.connection.settimeout(2)
+            while 0 < left <= 4 * _phone.BODY_MAX and time.monotonic() < until:
+                got = self.rfile.read1(min(left, 65536))
+                if not got:
+                    break
+                left -= len(got)
+        except (ValueError, OSError):
+            pass                # the phone has gone, or had nothing more to say
+
     def _enter(self, method):
         self.device = None
         path = self.path.split('?', 1)[0]
         if self.headers.get('Origin'):
             # The app sends none; a web page always does, and none belongs here.
-            self._send_json(403, {'error': 'not allowed'})
+            self._refuse(403, {'error': 'not allowed'})
             return False
         try:
             # Below zero would mean "read until I hang up", from someone with no key.
@@ -5807,7 +5823,7 @@ class PhoneHandler(Handler):
         except ValueError:
             too_big = True
         if too_big:
-            self._send_json(413, {'error': 'That is too long.'})
+            self._refuse(413, {'error': 'That is too long.'})
             return False
         if method == 'GET' and path == '/health':
             self._send_json(200, {'status': 'ok', 'apiVersion': API_VERSION})
@@ -5817,10 +5833,10 @@ class PhoneHandler(Handler):
             return False
         self.device = _devices.check(self.headers.get(_phone.HEADER, ''))
         if not self.device:
-            self._send_json(401, {'error': 'This phone is not paired with the office.'})
+            self._refuse(401, {'error': 'This phone is not paired with the office.'})
             return False
         if not _phone.may(method, self.path):
-            self._send_json(404, {'error': 'not found'})
+            self._refuse(404, {'error': 'not found'})
             return False
         return True
 
@@ -5859,7 +5875,7 @@ class PhoneHandler(Handler):
             super().do_DELETE()
 
     def _shut(self):
-        self._send_json(404, {'error': 'not found'})
+        self._refuse(404, {'error': 'not found'})
 
     do_HEAD = do_PUT = do_OPTIONS = _shut
 

@@ -318,6 +318,34 @@ def server_suite(relay):
             check('its key does not open %s %s' % (m, p), knock(m, p, {} if m in ('POST', 'PUT') else None, key)[0] == 404)
         check('a web page with the key is refused', knock('GET', '/wrist', key=key, headers={'Origin': 'https://evil.example'})[0] == 403)
         check('a huge body is refused', knock('POST', '/runs', {'prompt': 'x' * 300000}, key)[0] == 413)
+        # Sent slowly, as a phone does: the answer still arrives, not a dropped connection.
+        slow = any_cert.wrap_socket(socket.create_connection(('127.0.0.1', door), 15))
+        try:
+            slow.sendall(b'POST /runs HTTP/1.1\r\nHost: x\r\nContent-Length: 300000\r\n\r\n')
+            for _ in range(10):
+                time.sleep(0.05)
+                slow.sendall(b'x' * 30000)
+            said = slow.recv(64)
+        except OSError as e:
+            said = repr(e).encode()
+        slow.close()
+        check('a huge body sent slowly is told so', b' 413 ' in said, said)
+        # What is read after the answer has a limit, for someone with no key.
+        for size, within in ((1000000, 9), (50000000, 2)):
+            drip, began = any_cert.wrap_socket(socket.create_connection(('127.0.0.1', door), 15)), time.monotonic()
+            try:
+                drip.sendall(b'POST /runs HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n' % size)
+                drip.settimeout(0.5)
+                while time.monotonic() - began < 15:
+                    try:
+                        if not drip.recv(4096):
+                            break
+                    except socket.timeout:
+                        drip.sendall(b'x')
+            except OSError:
+                pass
+            drip.close()
+            check('one that keeps dribbling %d bytes is let go' % size, time.monotonic() - began < within, time.monotonic() - began)
         # A length below zero used to mean "read until I hang up", key or no key.
         check('a length below zero is refused', knock('POST', '/devices/claim', headers={'Content-Length': '-1'})[0] == 413)
 
