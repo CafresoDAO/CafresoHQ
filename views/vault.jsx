@@ -1013,12 +1013,13 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
     setBusy(true); setErr(null); setSaveState('');
     try {
       let text;
+      const seen = {};        // which version of the note this is
       if (_bridge) {
         const id = _pathToId.current[path];
         if (!id) throw new Error('File not found in the Library index: ' + path);
         text = await _bridge.read(id);
       } else {
-        text = await CafresoHQClient.vaultRead(path);
+        text = await CafresoHQClient.vaultRead(path, seen);
       }
       /* The far side of the read. `flushBeforeLeave` answered "nothing to
          lose" BEFORE this trip, and both halves of that answer can expire
@@ -1043,7 +1044,8 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
         if (!(await flushBeforeLeave())) { setBusy(false); return; }
         if (openSeqRef.current !== seq) { setBusy(false); return; }
       }
-      setOpenNote({ path, id: _pathToId.current[path] || null, content: text, dirty: false });
+      setOpenNote({ path, id: _pathToId.current[path] || null, content: text, hash: seen.hash || '', dirty: false });
+      setClash(false);
       /* Only ever OFF, never back on: a boss who unchecked Preview meant it,
          and an empty note is no reason to overrule them in the other
          direction. */
@@ -1081,9 +1083,19 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
   const lastLinkSigRef = React.useRef({});
   openNoteRef.current = openNote;
 
+  /* A coworker changed the note that is open here. Their words are in the
+     file and yours are on screen; you say which stays. */
+  const [clash, setClash] = React.useState(false);
+  const savingRef = React.useRef(null);
+
   const saveNote = async (opts) => {
+    /* One save at a time: a second one, sent before the first has answered,
+       would be refused as if somebody else had changed the note. */
+    while (savingRef.current) await savingRef.current;
     const note = openNoteRef.current;
     if (!note || !note.dirty) return;
+    let settled;
+    savingRef.current = new Promise(r => { settled = r; });
     /* A brand-new note is only ever filed by the QUIET autosave (newNote
        opens a dirty buffer; nothing else saves it), and quiet used to skip
        refresh() entirely — so the note existed on the server, sat open in
@@ -1097,6 +1109,7 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
     const creating = _bridge ? !note.id : !files.some(f => f.path === note.path);
     setBusy(true); setSaveState('saving');
     try {
+      let hash = note.hash || '';
       if (_bridge) {
         if (note.id) {
           await _bridge.write(note.id, note.content);
@@ -1105,11 +1118,13 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
           setOpenNote(n => (n && n.path === note.path ? { ...n, id: meta.id } : n));
         }
       } else {
-        await CafresoHQClient.vaultWrite(note.path, note.content, 'write');
+        const r = await CafresoHQClient.vaultWrite(note.path, note.content, 'write', { was: opts && opts.force ? '' : hash });
+        hash = (r && r.hash) || '';
+        setClash(false);
       }
       // Clear dirty only if nothing was typed while the save was in flight.
       setOpenNote(n => (n && n.path === note.path && n.content === note.content)
-        ? { ...n, dirty: false } : n);
+        ? { ...n, dirty: false, hash } : (n && n.path === note.path) ? { ...n, hash } : n);
       setSaveState('saved');
       const linkSig = ((note.content || '').match(/\[\[[^\]]+\]\]/g) || []).sort().join('|');
       const linksChanged = lastLinkSigRef.current[note.path] !== linkSig;
@@ -1125,9 +1140,51 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
          fixed this file's alerts — I had grepped for alert() and
          setErr(), and this is neither. */
       setSaveState('error: ' + officeCause(e && e.message));
+      if (e && e.changed) setClash(true);
+      /* Nobody is left to ask, so both are kept: theirs under the note's name,
+         yours beside it. */
+      if (e && e.changed && opts && opts.leaving) {
+        const copy = note.path.replace(/(\.[^./]+)?$/, ` (your edit ${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')})$1`);
+        try {
+          await CafresoHQClient.vaultWrite(copy, note.content, 'write');
+          say(`"${note.path}" was changed by someone else while you were editing it. Your words are in "${copy}".`, 'info');
+        } catch (_e) { /* the office is away too; the note itself is unharmed */ }
+      }
     }
+    savingRef.current = null; settled();
     setBusy(false);
   };
+  const takeTheirs = async () => {
+    const n = openNoteRef.current;
+    if (!n) return;
+    try {
+      const seen = {};
+      const text = await CafresoHQClient.vaultRead(n.path, seen);
+      setOpenNote(o => (o && o.path === n.path ? { ...o, content: text, hash: seen.hash || '', dirty: false } : o));
+      setClash(false); setSaveState('');
+    } catch (e) { snag("Couldn't open that note", e); }
+  };
+  const clashBar = clash && openNote && (
+    <div className="ws-conflict" role="alert">⚠ This note was changed while you were editing it. Your words are not saved yet.
+      <button onClick={takeTheirs}>Use the changed note</button>
+      <button onClick={() => saveNote({ force: true })}>Keep mine</button>
+    </div>
+  );
+  /* An open note you are not editing follows the file, so what you start to
+     change is what is there. Only where the office can tell versions apart. */
+  React.useEffect(() => {
+    if (!openNote || openNote.dirty || openNote.binary || !openNote.hash) return;
+    const { path, hash } = openNote;
+    const t = setInterval(async () => {
+      if (document.hidden || savingRef.current) return;
+      try {
+        const seen = {};
+        const text = await CafresoHQClient.vaultRead(path, seen);
+        if (seen.hash && seen.hash !== hash) setOpenNote(o => (o && o.path === path && !o.dirty && o.hash === hash ? { ...o, content: text, hash: seen.hash } : o));
+      } catch (_e) { /* gone or away: the next save says so */ }
+    }, 4000);
+    return () => clearInterval(t);
+  }, [openNote && openNote.path, openNote && openNote.hash, openNote && openNote.dirty]);
   const saveNoteRef = React.useRef(saveNote);
   saveNoteRef.current = saveNote;
 
@@ -1142,7 +1199,7 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
   // fires a final save of any dirty buffer.
   React.useEffect(() => () => {
     const n = openNoteRef.current;
-    if (n && n.dirty) saveNoteRef.current({ quiet: true });
+    if (n && n.dirty) saveNoteRef.current({ quiet: true, leaving: true });
   }, []);
 
   // Closing or switching notes flushes the dirty buffer first — and a
@@ -2002,6 +2059,7 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
                 )}
                 <button className="px-btn ghost" onClick={async () => { if (await closeNote()) setVaultTab('tree'); }} title="Close" style={{fontSize:11}}>{'✕'}</button>
               </div>
+              {clashBar}
               {openNote.binary ? (
                 <FiledFilePanel path={openNote.path} size={openNote.size} />
               ) : preview ? (
@@ -2098,6 +2156,7 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
               style={{fontSize:11}}
             >✕</button>
           </div>
+          {clashBar}
           {openNote.binary ? (
             <FiledFilePanel path={openNote.path} size={openNote.size} />
           ) : preview ? (

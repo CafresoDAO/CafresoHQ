@@ -302,7 +302,7 @@ function InspectPanel({ agent, activity = [], experience = [], onClose, onUpdate
         <button className="px-btn secondary" style={{fontSize:8,flex:1}}
                 title="Stops anything they're running and clears their desk for the next job"
                 onClick={()=>(onCoffee ? onCoffee(agent) : onUpdate(agent.id, { tokens: 0, recent: 'back from a coffee break — desk clear' }))}>☕ COFFEE BREAK</button>
-        <button className="px-btn danger" style={{fontSize:8}} onClick={()=>{onDismiss(agent.id); onClose();}}>LET GO</button>
+        <button className="px-btn danger" style={{fontSize:8}} onClick={async ()=>{ await onDismiss(agent.id); onClose(); }}>LET GO</button>
       </div>
     </div>
   );
@@ -537,6 +537,20 @@ function TopbarMenu({ label, title, items, className = '' }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   const btnRef = useRef(null);
+  /* The bar scrolls sideways when it is full, so anything hanging below it
+     was cut off and the menu opened unseen. Placed on the window instead. */
+  const [at, setAt] = useState(null);
+  const toggle = () => {
+    const r = btnRef.current && btnRef.current.getBoundingClientRect();
+    if (r) setAt({ position: 'fixed', top: r.bottom + 6, right: Math.max(8, Math.min(window.innerWidth - r.right, window.innerWidth - 216)) });
+    setOpen(v => !v);
+  };
+  useEffect(() => {
+    if (!open) return;
+    const gone = () => setOpen(false);
+    window.addEventListener('resize', gone);
+    return () => window.removeEventListener('resize', gone);
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const onDoc = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
@@ -562,11 +576,11 @@ function TopbarMenu({ label, title, items, className = '' }) {
         title={total > 0
           ? `${title} — ${live.map(i => `${i.count} ${i.label.toLowerCase()}`).join(', ')}`
           : title}
-        onClick={() => setOpen(v => !v)}>
+        onClick={toggle}>
         {label} ▾{total > 0 ? <span className="topbar-menu-badge">{total}</span> : null}
       </button>
       {open && (
-        <div className="topbar-menu-pop" role="menu">
+        <div className="topbar-menu-pop" role="menu" style={at || undefined}>
           {items.map(i => (
             <button key={i.key} role="menuitem" className="topbar-menu-item"
               title={i.title || ''}

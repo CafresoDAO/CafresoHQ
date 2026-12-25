@@ -698,8 +698,8 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
       computerGrantWords()
         ? `${c.name} gets ${computerGrantWords()} Bring them aboard?`
         : `${c.name} works with computer access — reading and writing files and ` +
-          `running commands on this machine. Every action is logged and pauses ` +
-          `for your approval. Bring them aboard?`,
+          `running commands on this machine. What they do is logged, but most of it ` +
+          `does not wait for your yes. Bring them aboard?`,
       { okLabel: `Hire ${c.name}` }))) return;
     onHire({
       id: c.id, name: c.name, role: c.role, color: c.color,
@@ -727,7 +727,7 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
       `· Reachable by teammate DMs — each handoff is noted in the Team thread.\n` +
       `· Research missions are blocked unless you explicitly authorize unattended access.\n` +
       `· Every tool call they make will be logged to Receipts.\n` +
-      (computerGrantWords() ? '\n' : `· Their actions will pause for your approval before executing.\n\n`) +
+      (computerGrantWords() ? '\n' : `· Most of what they do will not wait for your yes. You can take this access back at any time.\n\n`) +
       `Continue?`, { danger: true, okLabel: 'Hire' }
     ))) return;
     onHire({

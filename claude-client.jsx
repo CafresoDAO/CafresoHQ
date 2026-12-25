@@ -2186,22 +2186,28 @@ async function vaultList() {
   const j = await r.json();
   return j.files || [];
 }
-async function vaultRead(path) {
+/* `meta.hash`, when asked for, is what the note was when it was read. Handing
+   it back to vaultWrite as `was` refuses the write if someone changed the note
+   in between (`e.changed`), rather than erasing what they wrote. */
+async function vaultRead(path, meta) {
   const r = await fetch(_API_BASE + '/vault/note?path=' + encodeURIComponent(path));
   if (!r.ok) {
     const j = await r.json().catch(() => ({}));
     throw new Error(j.error || `HTTP ${r.status}`);
   }
+  if (meta) meta.hash = r.headers.get('X-Note-Hash') || '';
   return r.text();
 }
-async function vaultWrite(path, content, mode = 'write') {
-  const r = await fetch(_API_BASE + '/vault/note?path=' + encodeURIComponent(path) + '&mode=' + mode, {
+async function vaultWrite(path, content, mode = 'write', { was = '' } = {}) {
+  const r = await fetch(_API_BASE + '/vault/note?path=' + encodeURIComponent(path) + '&mode=' + mode + (was ? '&was=' + encodeURIComponent(was) : ''), {
     method: 'PUT', headers: { 'content-type': 'text/markdown' },
     body: content,
   });
   if (!r.ok) {
     const j = await r.json().catch(() => ({}));
-    throw new Error(j.error || `HTTP ${r.status}`);
+    const e = new Error(j.error || `HTTP ${r.status}`);
+    e.changed = r.status === 409;
+    throw e;
   }
   return r.json();
 }
@@ -2920,7 +2926,7 @@ async function publishSite(path, opts = {}) {
     let html = null;
     try { html = await vaultRead(path); } catch (_e) { html = null; }
     if (html == null) {
-      try { html = (await fsReadText(path)).content; } catch (_e) { html = null; }
+      try { const t = await fsReadText(path); html = t.binary ? null : t.content; } catch (_e) { html = null; }
     }
     if (html != null) {
       const r = await _publishOnePage(html, _splitOsPath(path).base, opts);
@@ -3032,8 +3038,30 @@ async function _publishOnePage(html, base, opts = {}) {
 async function fsReadText(path) {
   const r = await fetch(_API_BASE + '/fs/file?path=' + encodeURIComponent(path), { cache: 'no-store' });
   if (!r.ok) { let j = {}; try { j = await r.json(); } catch (_e) {} throw new Error(j.error || `HTTP ${r.status}`); }
-  const content = await r.text();
-  return { content, mtime: r.headers.get('X-File-Mtime') || '', hash: r.headers.get('X-File-Hash') || '' };
+  const meta = { mtime: r.headers.get('X-File-Mtime') || '', hash: r.headers.get('X-File-Hash') || '' };
+  /* Decoded strictly. A file in another encoding used to come back with its
+     letters turned into question marks, and Save wrote those over the
+     original. One that is not plain text is said to be so, and never saved. */
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  let content = '';
+  try {
+    if (bytes.includes(0)) throw new Error('not text');
+    content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch (_e) { return { ...meta, content: '', binary: true }; }
+  /* A text box drops the byte mark and turns Windows line ends into plain
+     ones, so remember how the file came and write it back the same way. */
+  const crlf = (content.match(/\r\n/g) || []).length;
+  _fileShape.set(path, { bom: bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF,
+    crlf: crlf > 0 && crlf * 2 > (content.match(/\n/g) || []).length });
+  return { ...meta, content };
+}
+const _fileShape = new Map();
+/* What an edit of a file read above should be on disk. */
+function fileAsItCame(path, content) {
+  const was = _fileShape.get(path);
+  if (!was) return content;
+  const body = was.crlf ? content.replace(/\r?\n/g, '\r\n') : content;
+  return was.bom && body[0] !== '\uFEFF' ? '\uFEFF' + body : body;
 }
 /* Cheap stat for the pre-save conflict check — {ok, mtime, hash, size}, no body. */
 async function fsStat(path) {
@@ -3075,8 +3103,8 @@ async function vaultOciSync(direction = 'push') {
    and every surface downstream was reading "got a result" as "it worked".
    Kept off the return value so the dozens of callers that just want the
    string are unaffected. */
-async function toolExec(tool, arg, { body = '', signal, cwd, meta } = {}) {
-  const payload = { tool, arg, body };
+async function toolExec(tool, arg, { body = '', edited = false, signal, cwd, meta } = {}) {
+  const payload = { tool, arg, body: edited ? fileAsItCame(arg, body) : body };
   if (cwd) payload.cwd = cwd;
   const r = await fetch(_API_BASE + '/tools/exec', {
     method: 'POST',
