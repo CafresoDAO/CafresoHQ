@@ -118,7 +118,7 @@ def main():
     check('the office has exactly one control that turns it on',
           settings.count('update({ elevated: !sel.elevated })') == 1,
           'a second one would need its own walk')
-    sw = "<div className={`pxswitch ${sel.elevated?'on':''}`} onClick={async ()=>{"
+    sw = "<div className={`pxswitch ${sel.elevated?'on':''}`} role=\"switch\""
     grant = settings[settings.index(sw):settings.index('update({ elevated: !sel.elevated })')]
     check('the walk is on the path, not merely in the file',
           'if (!sel.elevated) {' in grant,

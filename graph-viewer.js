@@ -36,7 +36,7 @@
  * they ride the live physics positions without touching sigma's render path.
  */
 import Graph from 'graphology';
-import Sigma from 'sigma';
+import { createRenderer, hasWebGL } from './graph-canvas.js';
 import forceAtlas2 from 'graphology-layout-forceatlas2';
 import louvain from 'graphology-communities-louvain';
 import { bidirectional } from 'graphology-shortest-path/unweighted';
@@ -98,8 +98,10 @@ const rgbaCss = (c, a) => 'rgba(' + (c[0] | 0) + ',' + (c[1] | 0) + ',' + (c[2] 
    hand the shader raw rgba out of floatColor(), and nothing premultiplies in
    between — so a plain alpha fade still paints its rgb at full strength, and
    "7% opacity" edges come out nearly white. Premultiply here for anything WebGL
-   draws (nodes, edges). Canvas2D layers — labels, halo — must NOT use this. */
-const glRgba = (c, a) => 'rgba(' + Math.round(c[0] * a) + ',' + Math.round(c[1] * a) + ',' + Math.round(c[2] * a) + ',' + a + ')';
+   draws (nodes, edges). Canvas2D layers — labels, halo — must NOT use this, and
+   where there is no WebGL (graph-canvas.js) everything is Canvas2D. */
+const PREMULTIPLY = hasWebGL();
+const glRgba = (c, a) => !PREMULTIPLY ? rgbaCss(c, a) : 'rgba(' + Math.round(c[0] * a) + ',' + Math.round(c[1] * a) + ',' + Math.round(c[2] * a) + ',' + a + ')';
 const lerp = (a, b, t) => a + (b - a) * t;
 const lerpRgb = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 
@@ -660,7 +662,7 @@ async function main() {
 
   let fadeStart = parseFloat(P('textfade', '8')) || 8;
 
-  const renderer = new Sigma(g, container, {
+  const renderer = createRenderer(g, container, {
     allowInvalidContainer: true,
     renderLabels: true,
     labelFont: 'Inter, system-ui, sans-serif',

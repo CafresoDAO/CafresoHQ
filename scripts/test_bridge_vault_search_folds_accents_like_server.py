@@ -87,7 +87,7 @@ def main():
     check("serve.py's _fold_accents still exists and still NFD-decomposes "
           "+ drops category Mn (confirms this test is comparing against "
           "the real current server behavior, not a stale assumption)",
-          "unicodedata.normalize('NFD', c)" in serve_src
+          "unicodedata.normalize('NFD', run)" in serve_src
           and "unicodedata.category(ch) == 'Mn'" in serve_src)
 
     bridge_m = re.search(

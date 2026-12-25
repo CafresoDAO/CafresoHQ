@@ -17,7 +17,9 @@ still ranks the brief with its snippet.
 Run: python3 scripts/test_search_finds_what_it_cannot_read.py
 """
 import ast
+import bisect
 import pathlib
+import re
 import sys
 import unicodedata
 
@@ -43,7 +45,7 @@ def lift(src, name):
 def main():
     print('search finds what it cannot read')
     serve = (ROOT / 'serve.py').read_text(encoding='utf-8')
-    ns = {'pathlib': pathlib, 'unicodedata': unicodedata}
+    ns = {'pathlib': pathlib, 'unicodedata': unicodedata, 're': re, 'bisect': bisect}
     exec(lift(serve, '_fold_accents'), ns)
     exec(lift(serve, '_vault_search_hit'), ns)
     hit = ns['_vault_search_hit']
@@ -72,7 +74,7 @@ def main():
           and oci_arm.index("_vault_search_hit(rel, '', ql, query)")
           < oci_arm.index('get_object('))
     check('dotted parts are still skipped before any scoring',
-          fs_arm.index("part.startswith('.')")
+          fs_arm.index('kg_builder.vault_walk(root)')
           < fs_arm.index("_vault_search_hit(rel, '', ql, query)"))
 
     print()

@@ -12,6 +12,8 @@ Vault proxy:  /vault/*              read/write Markdown notes under a configured
 root directory. Root set via CAFRESOHQ_VAULT env or POST /vault/configure.
 """
 import base64
+import bisect
+import errno
 import hashlib
 import http.client
 import http.server
@@ -41,6 +43,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+
+import on_windows
+on_windows.settle()
 
 # Load local .env if present
 _env_path = pathlib.Path(__file__).resolve().parent / '.env'
@@ -2063,14 +2068,23 @@ def _fold_accents(s: str):
     character and drop the combining marks (category Mn); the map is what
     lets the snippet come from the ORIGINAL text, accents intact, instead
     of showing the reader a folded copy of their own note."""
+    # Plain ASCII folds one to one, so it goes through in whole runs: a search
+    # reads every note, and one character at a time took 2.6s over 5,000.
+    if s.isascii():
+        return s.lower(), range(len(s))
     out, idx = [], []
-    for i, c in enumerate(s):
-        for ch in unicodedata.normalize('NFD', c):
+    for m in re.finditer(r'[\x00-\x7f]+|[^\x00-\x7f]', s):
+        i, run = m.start(), m.group()
+        if run.isascii():
+            out.append(run.lower())
+            idx.extend(range(i, m.end()))
+            continue
+        for ch in unicodedata.normalize('NFD', run):
             if unicodedata.category(ch) == 'Mn':
                 continue
-            for lc in ch.lower():       # a few lowerings expand (e.g. 'İ')
-                out.append(lc)
-                idx.append(i)
+            low = ch.lower()            # a few lowerings expand (e.g. 'İ')
+            out.append(low)
+            idx.extend([i] * len(low))
     return ''.join(out), idx
 
 
@@ -2116,6 +2130,10 @@ def _vault_search_hit(rel: str, text: str, ql: str, query: str):
         return None
     ftext, tmap = _fold_accents(text)
     fstem, _ = _fold_accents(stem)
+    # The snippet comes from the note, not from the `---` settings block on top
+    # of it, unless the block is the only place the word is.
+    top = re.match(r'---\r?\n.*?\n---[ \t]*(?:\r?\n|$)', text, re.S)
+    body = bisect.bisect_left(tmap, top.end()) if top else 0
     score = 0
     snip_idx, snip_len = -1, 0
     for fq in tokens:
@@ -2125,17 +2143,41 @@ def _vault_search_hit(rel: str, text: str, ql: str, query: str):
             return None  # AND: every word has to show up somewhere
         score += (3 if title_hit else 0) + count
         if count:
-            idx = ftext.find(fq)
-            if snip_idx == -1 or idx < snip_idx:
+            idx = ftext.find(fq, body)
+            if idx < 0:
+                idx = ftext.find(fq)
+            if snip_idx == -1 or (idx < body, idx) < (snip_idx < body, snip_idx):
                 snip_idx, snip_len = idx, len(fq)
     snippet = ''
     if snip_idx >= 0:
         o_start = tmap[snip_idx]
         o_end = tmap[snip_idx + snip_len - 1] + 1
-        s = max(0, o_start - 60)
+        s = max(top.end() if top and snip_idx >= body else 0, o_start - 60)
         e = min(len(text), o_end + 60)
         snippet = ('…' if s > 0 else '') + text[s:e].replace('\n', ' ').strip() + ('…' if e < len(text) else '')
     return {'path': rel, 'title': stem, 'score': score, 'snippet': snippet}
+
+
+def _vault_rank(hits: list, query: str) -> list:
+    """Best first. A note NAMED what was typed comes before notes that merely
+    say those words more often: in a full Library, "budget" listed ten long
+    notes that mention budgets and never the one called Budget. Then the most
+    matches, then by path so the same search always answers in one order."""
+    words = [w for w in (_fold_accents(x)[0] for x in query.split()) if w]
+    phrase = ' '.join(words)
+
+    def key(h):
+        name = _fold_accents(h['title'])[0]
+        near = (0 if name == phrase else 1 if phrase in name
+                else 2 if all(w in name for w in words) else 3)
+        return (near, -h['score'], h['path'])
+    return sorted(hits, key=key)
+
+
+# How many files one listing carries. It was 500 with nothing saying so: the
+# Library showed the newest 500 as "All notes", a map click on any other note
+# did nothing, and a coworker whose notes were older was told it had none.
+_VAULT_LIST_MAX = 20000
 
 
 def _oci_vault_search(query: str, ql: str, limit: int) -> dict:
@@ -2145,11 +2187,9 @@ def _oci_vault_search(query: str, ql: str, limit: int) -> dict:
     the exact same _vault_search_hit the fs arm uses."""
     cli = _oci_object_client()
     prefix = (_oci_vault_prefix.rstrip('/') + '/') if _oci_vault_prefix else ''
-    resp = cli.list_objects(
-        _oci_vault_namespace, _oci_vault_bucket,
-        prefix=prefix, fields='name', limit=1000)
     hits = []
-    for obj in resp.data.objects:
+    for obj in kg_builder.oci_list_all(
+            cli, _oci_vault_namespace, _oci_vault_bucket, prefix, 'name'):
         rel = obj.name[len(prefix):] if prefix else obj.name
         if not rel or rel.endswith('/'):
             continue
@@ -2169,8 +2209,7 @@ def _oci_vault_search(query: str, ql: str, limit: int) -> dict:
         hit = _vault_search_hit(rel, content.decode('utf-8', 'replace'), ql, query)
         if hit:
             hits.append(hit)
-    hits.sort(key=lambda h: h['score'], reverse=True)
-    return {'hits': hits[:limit], 'total': len(hits)}
+    return {'hits': _vault_rank(hits, query)[:limit], 'total': len(hits)}
 
 
 # Types a browser can safely render in place. Everything else — decks,
@@ -3061,7 +3100,7 @@ _PAGE_FETCH_CAUSES = (
     (('nodename nor servname', 'name or service not known', 'getaddrinfo failed',
       'temporary failure in name resolution', 'no address associated'),
      'there is no site at that address; check the spelling of the domain'),
-    (('connection refused',),
+    (('connection refused', 'actively refused'),        # the second is how Windows says it
      'nothing answered at that address, so the site may be down or that port '
      'may not be the right one'),
     (('certificate verify failed', 'certificate has expired', 'ssl:',
@@ -3070,7 +3109,8 @@ _PAGE_FETCH_CAUSES = (
      'rather than trust it'),
     (('timed out', 'timeout'),
      'that page took too long to answer, so I stopped waiting'),
-    (('network is unreachable', 'no route to host', 'connection reset'),
+    (('network is unreachable', 'no route to host', 'connection reset',
+      'unreachable network', 'unreachable host', 'forcibly closed'),
      'the office could not reach the network to get there; check the '
      'connection and try again'),
 )
@@ -6412,7 +6452,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 # memory read (#142) — likewise guard against a non-list body.
                 return self._send_json(200, None)
             try:
-                data = filepath.read_text(encoding='utf-8')
+                data = on_windows.read_text(filepath)
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')
                 self.end_headers()
@@ -6718,18 +6758,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path == '/vault/list' and method == 'GET':
             if _vault_backend == 'rest':
                 try:
-                    return self._send_json(200, {'files': _rest_list_all()[:500]})
+                    files = _rest_list_all()
+                    return self._send_json(200, {'files': files[:_VAULT_LIST_MAX],
+                                                 'total': len(files)})
                 except Exception as e:
                     return self._send_json(502, {'error': f'obsidian: {e}'})
             if _vault_backend == 'oci':
                 try:
                     cli = _oci_object_client()
                     prefix = (_oci_vault_prefix.rstrip('/') + '/') if _oci_vault_prefix else ''
-                    resp = cli.list_objects(
-                        _oci_vault_namespace, _oci_vault_bucket,
-                        prefix=prefix, fields='name,size,timeModified', limit=1000)
                     files = []
-                    for obj in resp.data.objects:
+                    for obj in kg_builder.oci_list_all(
+                            cli, _oci_vault_namespace, _oci_vault_bucket,
+                            prefix, 'name,size,timeModified'):
                         rel = obj.name[len(prefix):]  # strip user prefix
                         if not rel or rel.endswith('/'):
                             continue
@@ -6741,7 +6782,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                             except Exception: pass
                         files.append(_vault_entry(rel, mtime, obj.size or 0))
                     files.sort(key=lambda f: f['mtime'], reverse=True)
-                    return self._send_json(200, {'files': files[:500]})
+                    return self._send_json(200, {'files': files[:_VAULT_LIST_MAX],
+                                                 'total': len(files)})
                 except Exception as e:
                     return self._send_json(502, {'error': f'oci: {e}'})
             root = pathlib.Path(_vault_root).resolve()
@@ -6754,23 +6796,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # the front door and the Library showed two folders and nothing
             # else. §3.6 calls this surface the cabinet; a cabinet that hides
             # what you put in it is not one.
-            for p in root.rglob('*'):
-                if not p.is_file():
-                    continue
-                try:
-                    parts = p.relative_to(root).parts
-                except ValueError:
-                    continue
-                if any(part.startswith('.') for part in parts):
-                    continue
-                try:
-                    st = p.stat()
-                except OSError:
-                    continue
-                files.append(_vault_entry('/'.join(parts),
-                                          int(st.st_mtime * 1000), st.st_size))
+            for rel, st in kg_builder.vault_walk(root):
+                files.append(_vault_entry(rel, int(st.st_mtime * 1000), st.st_size))
             files.sort(key=lambda f: f['mtime'], reverse=True)
-            return self._send_json(200, {'files': files[:500]})
+            return self._send_json(200, {'files': files[:_VAULT_LIST_MAX],
+                                                 'total': len(files)})
 
         # ---------- Read ----------
         if path == '/vault/note' and method == 'GET':
@@ -6901,6 +6931,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             mode = qs.get('mode', ['write'])[0]
             length = int(self.headers.get('content-length', 0) or 0)
             body = self.rfile.read(length).decode('utf-8') if length else ''
+            if not rel.strip().strip('/\\'):
+                return self._send_json(400, {'error': 'that note has no name'})
             # Before any backend: a dotted path would be filed and then
             # never listed again, on every backend this door has. Refused
             # here so the boss, a coworker's VAULT_* tool and the night
@@ -7153,7 +7185,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                         same = False
                 if not same:
                     return self._send_json(409, {'error': 'target already exists'})
-            if s_path.is_dir() and (d_path == s_path
+                # Windows resolves a name to the spelling on disk, so the new
+                # capitals were gone before the move. Put them back.
+                typed = pathlib.PurePosixPath(dst.replace('\\', '/').strip('/')).name
+                for name in (typed, typed + '.md'):
+                    if name.lower() == d_path.name.lower():
+                        d_path = d_path.with_name(name)
+            # As text: to Windows "drawer" and "Drawer" are the same path.
+            if s_path.is_dir() and (str(d_path) == str(s_path)
                                     or s_path in d_path.parents):
                 # refuse before mkdir plants the target INSIDE the source
                 # and os.replace fails halfway
@@ -7161,7 +7200,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     400, {'error': 'cannot move a folder into itself'})
             try:
                 d_path.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(str(s_path), str(d_path))
+                # On Windows only rename can move a folder to its own name.
+                (os.rename if s_path.is_dir() else os.replace)(str(s_path), str(d_path))
             except Exception as e:
                 sys.stderr.write('[vault] POST /vault/rename %s: %s\n' % (src, e))
                 return self._send_json(500, {'error': 'that note could not be moved — '
@@ -7349,7 +7389,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # ---------- Search ----------
         if path == '/vault/search' and method == 'GET':
             query = qs.get('q', [''])[0].strip()
-            limit = int(qs.get('limit', ['10'])[0])
+            try:
+                limit = max(1, int(qs.get('limit', ['10'])[0]))
+            except ValueError:
+                limit = 10
             if not query:
                 return self._send_json(400, {'error': 'missing q'})
             ql = query.lower()
@@ -7381,15 +7424,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # "vendor" returned `vendor-summary.html`, and the file tree in the
             # same pane said no such file existed. One set now, shared with
             # /vault/list and /vault/file, so the two rooms agree.
-            for p in root.rglob('*'):
-                if not p.is_file():
-                    continue
-                try:
-                    rel = str(p.relative_to(root)).replace('\\', '/')
-                except ValueError:
-                    continue
-                if any(part.startswith('.') for part in p.relative_to(root).parts):
-                    continue
+            for rel, _st in kg_builder.vault_walk(root):
+                p = root / rel
                 if p.suffix.lower() not in _VAULT_TEXT_EXT:
                     # A deck's bytes can't be read, but its NAME can be
                     # found — searching "q3" must surface q3-deck.pptx, or
@@ -7406,8 +7442,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 hit = _vault_search_hit(rel, text, ql, query)
                 if hit:
                     hits.append(hit)
-            hits.sort(key=lambda h: h['score'], reverse=True)
-            return self._send_json(200, {'hits': hits[:limit], 'total': len(hits)})
+            return self._send_json(200, {'hits': _vault_rank(hits, query)[:limit],
+                                         'total': len(hits)})
 
         # ---------- Graph (nodes + wikilink edges) ----------
         if path == '/vault/graph' and method == 'GET':
@@ -8182,6 +8218,10 @@ class ThreadedServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
             return _loopback_peer_uid(client_address) == os.getuid()
         return True
 
+    def server_bind(self):
+        on_windows.own_the_port(self)
+        super().server_bind()
+
     allow_reuse_address = True
     daemon_threads = True
     # #419: TCPServer's stdlib default is a 5-connection accept backlog — fine
@@ -8214,7 +8254,7 @@ def _ui_sources(root=None):
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in skip and not d.startswith('.')]
         for fn in filenames:
-            if fn.endswith('.jsx') or fn in ('graph-engine.js', 'analytics.worker.js'):
+            if fn.endswith('.jsx') or fn in ('graph-engine.js', 'graph-canvas.js', 'analytics.worker.js'):
                 out.append(os.path.join(dirpath, fn))
     return out
 
@@ -8644,7 +8684,14 @@ if __name__ == '__main__':
                          name='hq-restore', daemon=True).start()
     else:
         _hq_restore_done.set()
-    with ThreadedServer((_bind_host, PORT), Handler) as httpd:
+    try:
+        _server = ThreadedServer((_bind_host, PORT), Handler)
+    except OSError as e:
+        if e.errno not in (errno.EADDRINUSE, 10048, 10013):     # the last two are Windows' own
+            raise
+        sys.exit(f'CafresoHQ did not start: port {PORT} is in use, perhaps by an office that is already '
+                 f'open. Open http://localhost:{PORT}/hq.html, or set PORT to another number.')
+    with _server as httpd:
         if _tls_on:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.load_cert_chain(_tls_cert, _tls_key)

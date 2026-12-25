@@ -7,6 +7,7 @@
  *   - build a graphology graph from the backend /vault/graph {nodes, edges}
  *   - ForceAtlas2 layout in a Web Worker (UI never blocks)
  *   - sigma WebGL rendering with hover/selection highlight via reducers
+ *     (on a 2D canvas where there is no WebGL: graph-canvas.js)
  *   - InfraNodus-style analytics (Louvain communities, betweenness, bc2, structure,
  *     gaps) computed in analytics.worker.js; betweenness → node/label size,
  *     community → color
@@ -16,7 +17,7 @@
  * Cross-file contract: window.CafresoGraphEngine.mount(container, data, opts) -> instance.
  */
 import { DirectedGraph } from 'graphology';
-import Sigma from 'sigma';
+import { createRenderer } from './graph-canvas.js';
 import FA2Layout from 'graphology-layout-forceatlas2/worker';
 import forceAtlas2 from 'graphology-layout-forceatlas2';
 
@@ -248,7 +249,7 @@ class GraphEngine {
       if (this._mode === 'static') { this._layoutNow(); this._gatherStrays(); }
     }
 
-    this.renderer = new Sigma(this.graph, container, {
+    this.renderer = createRenderer(this.graph, container, {
       allowInvalidContainer: true,                 // tolerate transient 0-height; resize() repaints
       renderLabels: true,
       labelDensity: 0.55,
