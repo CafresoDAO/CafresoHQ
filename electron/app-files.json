@@ -27,6 +27,8 @@
     "on_windows.py",
     "crew.py",
     "prices.py",
+    "coworker_kit.py",
+    "mcp_client.py",
     "wrist.py",
     "hermes_import.py",
     "ic_agent.py",

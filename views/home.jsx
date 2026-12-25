@@ -268,7 +268,7 @@ export function withIdea(typed, idea) {
   return /\s$/.test(idea) ? idea + own : idea + '\n\n' + own;
 }
 
-function Composer({ hasCrew, ais, looked, choice, setChoice, refresh, onSignIn, projects, continuing, onStarted, onLined, seed, newAccess, setNewAccess }) {
+function Composer({ hasCrew, ais, looked, choice, setChoice, refresh, onSignIn, projects, agents, continuing, onStarted, onLined, seed, newAccess, setNewAccess }) {
   const slot = continuing ? continuing.id : 'new';
   const [text, setText] = useState(() => readDraft(slot));
   useEffect(() => { keepDraft(slot, text); }, [slot, text]);
@@ -279,6 +279,8 @@ function Composer({ hasCrew, ais, looked, choice, setChoice, refresh, onSignIn, 
   const [once, setOnce] = useState('');
   const access = once || (continuing ? 'ask' : newAccess);
   const setAccess = (a) => { if (continuing) setOnce(a); else { setOnce(''); setNewAccess(a); } };
+  const [agentId, setAgentId] = useStored(k('homeCoworker'), '');
+  const coworker = (agents || []).find(a => a.id === agentId);
   const [busy, setBusy] = useState(false), [err, setErr] = useState('');
   const [when, setWhen] = useState(NOW);
   const going = !!continuing && continuing.going;      // then this waits for it to end
@@ -296,7 +298,7 @@ function Composer({ hasCrew, ais, looked, choice, setChoice, refresh, onSignIn, 
     setBusy(true); setErr('');
     try {
       const r = await sendJob({ prompt: text.trim(), driver: choice.driver, model: choice.model, access: real,
-        ...(continuing ? { continueFrom: continuing.id } : { cwd }) }, continuing ? NOW : when);
+        ...(continuing ? { continueFrom: continuing.id } : { cwd, ...(coworker ? { agentId, agentName: coworker.name } : {}) }) }, continuing ? NOW : when);
       setText(''); keepDraft(slot, ''); setOnce(o => (continuing ? o : '')); setWhen(NOW);
       if (r.id) onStarted(r.id); else onLined();
     } catch (e) { setErr(e.message); }
@@ -316,6 +318,14 @@ function Composer({ hasCrew, ais, looked, choice, setChoice, refresh, onSignIn, 
         {!continuing && (
           <Menu label="Folder" value={cwd ? baseName(cwd) : 'New folder'} title={cwd || 'A new folder is made for this job'}>
             {close => <FolderPicker {...{ cwd, setCwd, projects, close }} />}
+          </Menu>
+        )}
+        {!continuing && (agents || []).length > 0 && (
+          <Menu label="As" value={coworker ? coworker.name : 'Anyone'} title="Whose memory, skills and connectors it uses">
+            {close => [{ id: '', name: 'Anyone' }, ...agents].map(a => (
+              <button type="button" key={a.id} aria-pressed={a.id === (coworker ? agentId : '')} className={'hm-ai' + (a.id === (coworker ? agentId : '') ? ' on' : '')}
+                onClick={() => { setAgentId(a.id); close(); }}><b>{a.name}</b><span className="hm-dim">{a.id ? a.role : 'No coworker in particular'}</span></button>
+            ))}
           </Menu>
         )}
         <Menu label="Access" value={(ACCESS.find(a => a[0] === real) || [])[1]} title="What it may do without asking">
@@ -347,12 +357,16 @@ function Composer({ hasCrew, ais, looked, choice, setChoice, refresh, onSignIn, 
 /* ── One job ─────────────────────────────────────────────────────────────── */
 const DID = {
   ask_helpers: 'Asked helpers', hand_off: 'Handed on', list_files: 'Looked in', read_file: 'Read', search_files: 'Searched for', write_file: 'Wrote', edit_file: 'Edited', run_command: 'Ran', put_online: 'Put online',
+  recall: 'Looked back for', read_note: 'Read its note', remember: 'Will remember:', rewrite_memory: 'Tidied its memory', use_skill: 'Opened its skill', save_skill: 'Wrote the skill', find_tool: 'Looked for a tool to',
   Read: 'Read', Write: 'Wrote', Edit: 'Edited', MultiEdit: 'Edited', Glob: 'Looked for', Grep: 'Searched for', Bash: 'Ran', WebFetch: 'Opened', WebSearch: 'Searched the web for',
   web_search: 'Searched the web for', read_page: 'Opened',
 };
 /* No result yet is not done yet, and may be waiting on a yes. */
 const DOING = { ask_helpers: 'Asking helpers', write_file: 'Write', edit_file: 'Edit', run_command: 'Run', put_online: 'Put online', Write: 'Write', Edit: 'Edit', MultiEdit: 'Edit', Bash: 'Run' };
-export const verb = (s) => (s.text === undefined && DOING[s.name]) || DID[s.name] || s.name;
+export const verb = (s) => {
+  const name = s.name.replace(/^mcp__cafreso-office__/, ''), [app, tool] = name.split('__');
+  return (s.text === undefined && DOING[name]) || DID[name] || (tool ? `${app}: ${tool.replace(/_/g, ' ')}` : name);
+};
 const STATUS = { running: 'Working', done: 'Done', error: 'Stopped', cancelled: 'Stopped by you', out_of_turns: 'Out of steps', interrupted: 'Interrupted' };
 export const statusOf = (r) => (r.waiting ? 'Needs you' : STATUS[r.status] || r.status);
 export const toneOf = (r) => (r.waiting ? 'wait' : r.status === 'running' ? 'run' : r.status === 'done' ? 'ok' : r.status === 'cancelled' ? '' : 'bad');
@@ -397,8 +411,8 @@ function Ask({ ev, onAnswer }) {
   const cmd = ev.name === 'run_command', join = ev.name === 'bring_in', online = ['put_online', 'read_page'].includes(ev.name);
   return (
     <div className="hm-ask" role="group" aria-label="Needs your yes">
-      <b>{online ? `${ev.arg}?` : cmd ? 'Run this command?' : join ? `Bring ${ev.arg} into this job?` : `${/^@@ -0,0 /.test(ev.detail) ? 'Create' : 'Change'} ${ev.arg}?`}</b>
-      {cmd || online ? <pre className="hm-cmd">{ev.detail}</pre> : join ? <p>{ev.detail}</p> : <DiffText text={ev.detail} />}
+      <b>{online ? `${ev.arg}?` : cmd ? 'Run this command?' : ev.title ? ev.title + '?' : join ? `Bring ${ev.arg} into this job?` : `${/^@@ -0,0 /.test(ev.detail) ? 'Create' : 'Change'} ${ev.arg}?`}</b>
+      {cmd || online || ev.title ? <pre className="hm-cmd">{ev.detail}</pre> : join ? <p>{ev.detail}</p> : <DiffText text={ev.detail} />}
       {cmd && <p className="hm-dim">{reach} A yes also covers this exact command again in this job.</p>}
       {cmd && <TurnOnSandbox onChange={s => setReach(s.reach)} />}
       <div className="hm-row">
@@ -752,7 +766,7 @@ export function HomeView({ projects, agents }) {
   }, [jobs]);
   const onSignIn = () => setSigningIn(true);
   const connected = (driver, model) => { setSigningIn(false); if (driver) setChoice({ driver, model }); };
-  const shared = { hasCrew: !!crew, ais, looked, choice, setChoice, refresh, onSignIn, projects, newAccess, setNewAccess };
+  const shared = { hasCrew: !!crew, ais, looked, choice, setChoice, refresh, onSignIn, projects, agents, newAccess, setNewAccess };
   const started = (id) => { setOpen(id); load(); };
   const [setup, lookSetup] = useSetup(api, jobs ? jobs.filter(j => j.status !== 'running').length : -1);
   const lined = () => { load(); if (!open) setOpen('board'); };

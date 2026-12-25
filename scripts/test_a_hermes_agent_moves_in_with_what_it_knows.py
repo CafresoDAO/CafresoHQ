@@ -235,8 +235,11 @@ def office(tmp, shots):
         saved = json.loads(fetch(base, '/hq/memory/agents')[1])
         team = {a['name']: a for a in saved}
         brief = team.get('Hermes', {}).get('systemPrompt', '')
-        check('the brief carries the personality, the boss and the skill', all(w in brief for w in (
-            'calm editor', 'Prefers short answers', 'skills/weekly-letter/SKILL.md: Writes the weekly letter')), brief)
+        check('the brief carries the personality and the boss', all(w in brief for w in ('calm editor', 'Prefers short answers')), brief)
+        waiting = [(s['name'], s['state']) for s in json.loads(fetch(base, '/kit')[1])['skills']]
+        told = json.loads(fetch(base, '/kit/brief?agent=%s&about=weekly+letter' % team.get('Hermes', {}).get('id'))[1])['text']
+        check('a skill waits for the person, and nobody is told of it before', waiting == [('weekly-letter', 'new')]
+              and 'weekly-letter' not in brief + told and '1 skill waits for you' in got['done'], (waiting, told, got['done']))
         check('nobody arrives with computer access', team and not any(a.get('elevated') for a in team.values()))
         check('no key reached the office', KEY not in json.dumps(saved) and not any(
             KEY in p.read_text(encoding='utf-8') for p in vault.rglob('*.md')))

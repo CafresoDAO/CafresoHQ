@@ -367,6 +367,7 @@ export const CafresoHQClient = {
   vaultList: async () => [], vaultStatus: async () => ({}), vaultRead: nope, vaultWrite: nope, vaultSearch: nope,
   parseModelId: (id) => ({ provider: String(id || '').split(':')[0], model: String(id || '') }),
   localModelOptions: () => [], toolExec: nope, braveSearch: nope,
+  kitTools: async () => [], kitBrief: async () => '',
   computerTools: async () => globalThis.__tools,
   computerCall: async (tool, args, ctx) => { globalThis.__done.push({ tool, args, agent: ctx.agent, cwd: ctx.cwd }); ctx.meta.view = '0123456789abc001'; return 'RESULT-42'; },
   stream: async (req) => globalThis.__brain(req),

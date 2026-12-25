@@ -217,6 +217,7 @@ function MobileTabBar({ active, setActive, onOpenSettings, onOpenInbox, onOpenSt
        only drawn on a sideways phone, where it lives inside the tab bar. */
     { icon: '🔍', label: 'Search',   badge: 0,                  action: () => window.cafresohqPalette && window.cafresohqPalette.open() },
     { icon: '👥', label: 'Team',     badge: 0,                  action: () => setActive('team') },
+    { icon: '🧰', label: 'Skills and tools', badge: 0,          action: () => setActive('kit') },
     { icon: '📬', label: 'Inbox',    badge: inboxCount || 0,   action: onOpenInbox },
     { icon: '📁', label: 'Memory',   badge: 0,                  action: onOpenMemory },
     { icon: '🌅', label: 'Stand-up', badge: 0,                  action: onOpenStandup },

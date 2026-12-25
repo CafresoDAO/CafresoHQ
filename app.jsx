@@ -29,7 +29,7 @@ const { HireModal, HermesImport, SettingsModal, WorkflowModal, MeetingRoomModal,
         StarterTasksModal, DeliverySheet } = CafresoHQModals;
 const { TaskBoard, MeetingRoom, MeetingPicker, FocusMode, ApprovalTray, ReceiptTray, ReceiptsModal, MorningReportModal, StandupModal, SEED_TASKS, SEED_MEMORY } = CafresoHQV2;
 const { MissionsModal, useMissionRunner } = CafresoHQMissions;
-const { HomeView, TasksView, MemoryPage, TeamView, CalendarView, VaultView, GraphView, ProjectsView, WorkspaceView, TerminalView, MarketView, VIEW_LABELS, CanistersView, ComputerView } = CafresoHQViews;
+const { HomeView, TasksView, MemoryPage, TeamView, CalendarView, VaultView, GraphView, ProjectsView, WorkspaceView, TerminalView, MarketView, VIEW_LABELS, CanistersView, ComputerView, KitView } = CafresoHQViews;
 
 /* How much of a brief a message record keeps. Module scope so the check
    that the trim reports itself can lift the cap instead of restating the
@@ -665,6 +665,8 @@ function App() {
     return () => ch.close();
   }, []);
   const [hireOpen, setHireOpen] = useStateA(false);
+  /* They have been in the hire sheet: a welcome that comes late (a slow start)
+     must not open over them, nor pop up again just after they closed it. */
   const hireSeenRef = useRefA(false); if (hireOpen) hireSeenRef.current = true;
   /* The coworker being offered a first assignment (null = sheet closed).
      Set by onHire on a genuinely first hire — see OFFICE_AS_INTERFACE §3.4. */
@@ -6013,6 +6015,8 @@ ${d.text}` : d.text,
         return <CanistersView active={activeView} />;
       case 'computer':
         return <ComputerView />;
+      case 'kit':
+        return <KitView />;
       case 'market':
         return <MarketView agents={agents} />;
       default:
@@ -6028,7 +6032,7 @@ ${d.text}` : d.text,
     home: { w: 900, h: 620 },
     tasks: { w: 600, h: 500 }, memory: { w: 560, h: 540 }, team: { w: 640, h: 520 },
     calendar: { w: 660, h: 540 }, vault: { w: 720, h: 560 }, projects: { w: 760, h: 580 },
-    terminal: { w: 680, h: 440 }, canisters: { w: 680, h: 540 }, visual: { w: 680, h: 500 }, market: { w: 760, h: 600 }, computer: { w: 860, h: 600 },
+    terminal: { w: 680, h: 440 }, canisters: { w: 680, h: 540 }, visual: { w: 680, h: 500 }, market: { w: 760, h: 600 }, computer: { w: 860, h: 600 }, kit: { w: 760, h: 620 },
   };
   const openOrRaise = useCallbackA((view) => {
     if (!view || view === 'chat') return;
@@ -6277,6 +6281,8 @@ ${d.text}` : d.text,
      over the floor. */
   const coachMark = nextCoachMark && (desktopMode
     || (isNarrowViewport ? activeView === 'visual' : activeView !== nextCoachMark.at)) ? nextCoachMark : null;
+  /* Skills and tools is forms all the way down, and the hints would sit on their buttons. */
+  const noHints = onHome || (!desktopMode && activeView === 'kit');
   const trayApprovals = onHome ? approvals.filter(a => !a.job) : approvals;
   /* The floor's own instruments, shown on the floor. */
   const onFloor = desktopMode || activeView === 'visual';
@@ -6885,7 +6891,7 @@ ${d.text}` : d.text,
         onClear={() => { setNotifClearedAt(Date.now()); setNotifSeenAt(Date.now()); }}
         emptyHint="Nothing pending. Approvals, your team's activity, and receipts will land here."
       />
-      {!gsDismissed && !tourOpen && !firstRunQuiet && !onHome && (
+      {!gsDismissed && !tourOpen && !firstRunQuiet && !noHints && (
         <GettingStarted
           /* The step is "Your AI brain", and a local brain doing real
              work satisfies it — see officeCanWork. */
@@ -6955,7 +6961,7 @@ ${d.text}` : d.text,
           checklist is expanded, full stop. The class still carries the
           mobile geometry (see styles.css) for the collapsed-pill-vs-pill
           case; these inline styles are the shape wherever it renders. */}
-      {!tourOpen && coachMark && !onHome && !(!gsDismissed && !gsCollapsed) && (
+      {!tourOpen && coachMark && !noHints && !(!gsDismissed && !gsCollapsed) && (
         <div className="coach-mark" style={{
           position: 'fixed', bottom: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 45,
           display: 'flex', alignItems: 'center', gap: 10,

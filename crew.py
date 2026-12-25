@@ -354,7 +354,7 @@ class Crew(object):
         end = shift_end(s['until'], now, s['tz'])
         if end:
             via['until'] = end
-        return self._item({k: s[k] for k in ('prompt', 'driver', 'model', 'cwd', 'access')},
+        return self._item({k: s.get(k, '') for k in ('prompt', 'driver', 'model', 'cwd', 'access', 'agentId', 'agentName')},
                           {'via': via, 'commands': s['commands']})
 
     def save_schedule(self, req):
@@ -368,7 +368,7 @@ class Crew(object):
         want = dict(old or {'access': 'look', 'model': '', 'until': '', 'tz': '', 'commands': [], 'catchUp': True,
                             'enabled': True, 'cwd': ''})
         want.update({k: req[k] for k in ('prompt', 'driver', 'model', 'cwd', 'access', 'cron', 'tz', 'until', 'commands',
-                                         'catchUp', 'enabled') if k in req})
+                                         'catchUp', 'enabled', 'agentId', 'agentName') if k in req})
         try:
             nxt = Cron(want.get('cron')).after(now, str(want['tz'] or ''))
             if not nxt:
@@ -385,6 +385,7 @@ class Crew(object):
              'driver': p['did'], 'model': p['model'], 'cwd': p['cwd'], 'access': p['access'],
              'cron': ' '.join(want['cron'].split()), 'tz': str(want['tz'] or '')[:60], 'until': str(want['until'] or ''),
              'commands': _commands(want['commands']), 'catchUp': bool(want['catchUp']), 'enabled': bool(want['enabled']),
+             'agentId': str(want.get('agentId') or '')[:80], 'agentName': str(want.get('agentName') or '').strip()[:80],
              'nextAt': nxt, 'madeAt': (old or {}).get('madeAt') or now, 'fails': 0, 'note': '',
              'lastRun': (old or {}).get('lastRun', '')}
         with self.book.edit() as doc:
@@ -685,6 +686,8 @@ class Crew(object):
             who, its_model = colleague(args.get('ai'))
             req = {'prompt': task, 'continueFrom': rid, 'driver': who.MANIFEST['id'], 'model': its_model,
                    'access': job['access'], 'cwd': job['cwd']}
+            if who is not drv:
+                req['agentId'] = ''       # the yes was for this folder, not for the coworker's memory and connectors
             err, _p = self.bench.plan(req, later=True)
             if err:
                 raise Refused(err[1]['error'])

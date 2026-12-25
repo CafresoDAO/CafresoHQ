@@ -11741,6 +11741,56 @@ body.night .sn-item.active .sn-desc { color: var(--ink-2); }
 .hm-file .del { color: color-mix(in srgb, var(--error) 75%, var(--ink)); font-variant-numeric: tabular-nums; }
 .hm-tag { font-size: var(--text-12); color: var(--ink-2); width: 52px; flex: none; }
 
+/* Skills and tools (views/kit.jsx), in Home's clothes. */
+.hm.kt { display: block; overflow-y: auto; padding: 24px; box-sizing: border-box; }
+.kt-page { max-width: 760px; margin: 0 auto; }
+.kt h1 { font: 600 24px/1.25 'Inter', system-ui, sans-serif; letter-spacing: -0.02em; margin: 0 0 4px; }
+.kt h2 { font: 600 17px/1.35 'Inter', system-ui, sans-serif; margin: 0; }
+.kt section { display: grid; gap: var(--sp-4); margin-top: 28px; }
+.kt section > * { min-width: 0; }
+.kt-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-5); }
+.kt-who { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
+.kt-who button { min-height: 36px; padding: 6px 14px; border: 1px solid var(--rule); border-radius: var(--radius-pill); background: none; }
+.kt-who button:hover { background: var(--paper-2); }
+.kt-who button[aria-pressed=true] { background: var(--accent-sun); border-color: transparent; color: #241c10; font-weight: 600; }
+.kt :is(textarea, input:not([type=checkbox]), select) { box-sizing: border-box; border: 1px solid var(--rule); border-radius: var(--radius-3); background: var(--paper); color: inherit; padding: 8px 10px; }
+.kt :is(textarea, input:not([type=checkbox])) { width: 100%; }
+.kt textarea { resize: vertical; }
+.kt-list, .kt-tools { list-style: none; margin: 0; padding: 0; }
+.kt-list { border: 1px solid var(--rule); border-radius: 10px; }
+.kt-item + .kt-item { border-top: 1px solid var(--rule); }
+.kt-line { display: flex; align-items: center; gap: var(--sp-5); padding-right: 14px; }
+.kt-name { flex: 1; min-width: 0; display: flex; gap: var(--sp-4); padding: 12px 0 12px 14px; border: 0; background: none; text-align: left; }
+.kt-name > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.kt-name b { display: inline-block; }
+.kt-name b::first-letter, .kt-tools b::first-letter { text-transform: uppercase; }
+.kt-name .hm-dim, .kt-tools .hm-dim { display: block; }
+.kt-note { margin-left: 8px; font-size: var(--text-12); font-weight: 600; padding: 2px 8px; border-radius: var(--radius-pill); background: var(--paper-2); }
+.kt-switch { display: flex; align-items: center; gap: 6px; min-height: 36px; font-size: var(--text-13); cursor: pointer; }
+.kt-switch span { width: 22px; }
+.kt input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent-sun); }
+.kt-more { display: grid; gap: var(--sp-5); padding: 0 14px 14px 34px; }
+.kt-more > * { min-width: 0; }
+.kt-more code { overflow-wrap: anywhere; }
+.kt-steps { margin: 0; max-height: 360px; overflow: auto; padding: 12px 14px; border-radius: var(--radius-3); background: var(--paper-2); }
+pre.kt-steps { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-13); }
+.kt-tools { max-height: 360px; overflow-y: auto; }
+.kt-tools li { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-5); padding: 8px 0; border-top: 1px solid var(--rule); }
+.kt-tools li > span { min-width: 0; overflow-wrap: anywhere; }
+.kt-form { display: grid; gap: var(--sp-5); padding: 14px; border-radius: 10px; background: var(--paper-2); }
+.kt-form label { display: grid; gap: 6px; font-size: var(--text-13); font-weight: 500; }
+.kt-form .kt-check { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+.kt-starters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); }
+.kt-starters button { display: grid; gap: 2px; align-content: start; text-align: left; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--radius-3); background: var(--paper); }
+.kt-starters button[aria-pressed=true] { outline: 2px solid var(--accent-sun); }
+.kt-none { padding: 14px; border: 1px dashed var(--rule); border-radius: 10px; color: var(--ink-2); }
+@media (max-width: 768px) {
+  .hm.kt { padding: 20px 16px calc(96px + env(safe-area-inset-bottom)); }
+  .kt-starters { grid-template-columns: 1fr; }
+  .kt-who button, .kt-switch, .kt select { min-height: 44px; }
+  .kt :is(textarea, select) { font-size: 16px; }
+}
+
 @media (max-width: 900px) {
   .hm { grid-template-columns: minmax(0, 1fr); grid-template-rows: max-content max-content; align-content: start; overflow-y: auto; }
   .hm-side { order: 2; border: 0; border-top: 1px solid var(--rule); }

@@ -48,6 +48,7 @@ off, and the brain looks before it does it again.
 import contextlib
 import difflib
 import fnmatch
+import functools
 import hashlib
 import json
 import os
@@ -630,7 +631,7 @@ def _arg_of(name, args):
     """The one line a person reads about a step."""
     if name == 'update_plan':
         return ''
-    for k in ('command', 'questions', 'task', 'path', 'file_path', 'pattern', 'query', 'url', 'cmd', 'notebook_path', 'description'):
+    for k in ('command', 'questions', 'task', 'path', 'file_path', 'pattern', 'query', 'name', 'text', 'url', 'cmd', 'notebook_path', 'description'):
         if isinstance(args, dict) and args.get(k):
             v = args[k]
             return ' '.join(v) if isinstance(v, list) else str(v)
@@ -707,14 +708,17 @@ class Toolbox(object):
         self.own_home, self.record = own_home, record
         self.allowed_commands = set()
         self.extra = {}          # name -> function(args), tools the office adds to this job
+        self.kit = {}            # the same for the coworker's own, which say themselves when they touch the folder
         self.tools = tools_for(access)       # what the brain is offered: these and the added ones
 
     def run(self, name, args):
+        if name in self.kit:
+            return self.kit[name](args)
         if name in self.extra:
             with self.checkpoint.anything() if self.checkpoint else contextlib.nullcontext():
                 return self.extra[name](args)
         if name not in {t['function']['name'] for t in tools_for(self.access)}:
-            have = [t['function']['name'] for t in tools_for(self.access)] + list(self.extra)
+            have = [t['function']['name'] for t in tools_for(self.access)] + list(self.extra) + list(self.kit)
             raise Refused('There is no tool called %s here. There are: %s. If the job is finished, say in plain '
                           'words what you did.' % (name or '(unnamed)', ', '.join(have)))
         return getattr(self, '_' + name)(args)
@@ -1276,11 +1280,12 @@ class Bench(object):
 
     def __init__(self, store, get_driver, allowed, home, new_approval, drop_approval, cli_tools, touch,
                  computer=lambda agent, cwd: None, hands=lambda rid: None,
-                 extras=lambda cwd, access, ask: []):
+                 extras=lambda cwd, access, ask: [], kit=None, kit_for_cli=lambda agent, look: None):
         self.store, self.get_driver, self.allowed, self.home = store, get_driver, allowed, home
         self.new_approval, self.drop_approval = new_approval, drop_approval
         self.cli_tools, self.touch, self.computer = cli_tools, touch, computer
         self.hands, self.extras = hands, extras
+        self.kit, self.kit_for_cli = kit, kit_for_cli       # memory, skills, connectors: coworker_kit.py
         self.machine = lambda agent='': ''      # what a job is told about the computer; the office sets it
         self._lock = threading.Lock()
         self.max_live, self.on_finish, self.more_tools = MAX_LIVE, None, None
@@ -1384,6 +1389,8 @@ class Bench(object):
             return err
         extra = {k: v for k, v in (extra or {}).items() if v}
         drv, access, cwd = p['drv'], p['access'], p['cwd']
+        last = p['earlier'][-1][0] if p['earlier'] else {}      # a follow-up is the same coworker's, unless it says ''
+        agent = str((last if req.get('agentId') is None else req).get('agentId') or '')[:80]
         with self._lock:
             # A helper's asker is waiting for it, so it must not wait for a place.
             if not extra.get('helperOf') and self._full():
@@ -1395,11 +1402,12 @@ class Bench(object):
                 rid = self.store.create()
             except OSError as e:
                 return 503, {'error': CANNOT_SAVE % (e.strerror or e)}
-            job = self._live[rid] = self._job(rid, cwd, access, extra)
-        name = str(req.get('agentName') or '').strip()[:80] or drv.MANIFEST['displayName']
+            job = self._live[rid] = self._job(rid, cwd, access, extra, agent)
+        name = str(req.get('agentName') or (last.get('agentName') if agent and agent == last.get('agentId') else '') or '').strip()[:80] \
+            or drv.MANIFEST['displayName']
         try:
             job['record'].take()
-            self.store.append(rid, 'started', work=True, agentId=str(req.get('agentId') or '')[:80], agentName=name,
+            self.store.append(rid, 'started', work=True, agentId=agent, agentName=name,
                               prompt=p['prompt'], driver=p['did'], model=p['model'], cwd=cwd, access=access,
                               continues=p['prior'], maxTurns=MAX_TURNS, billing=prices.billing(drv.MANIFEST, p['model'] or getattr(drv, 'DEFAULT_MODEL', '')), **extra)
             job['thread'] = threading.Thread(target=self._run, name='job-' + rid, daemon=True,
@@ -1428,11 +1436,11 @@ class Bench(object):
         with self._lock:
             return self._busy_folder(cwd)
 
-    def _job(self, rid, cwd, access, extra):
+    def _job(self, rid, cwd, access, extra, agent=''):
         # `stop` is the person's, or the office quitting. `halt` is that, or an
         # agent that has gone. `over` is the end of the job itself.
-        return {'stop': threading.Event(), 'halt': threading.Event(), 'hold': {}, 'cwd': cwd, 'access': access, 'partial': [],
-                'waiting': False,
+        return {'stop': threading.Event(), 'halt': threading.Event(), 'hold': {}, 'cwd': cwd, 'access': access,
+                'agent': agent, 'partial': [], 'waiting': False,
                 'record': job_state.Record(self._keep_dir(rid)), 'over': threading.Event(),
                 'extra': extra}
 
@@ -1568,7 +1576,8 @@ class Bench(object):
             return
         died = max(record.last_beat(), evs[-1].get('at', 0) / 1000.0)
         job = self._job(rid, evs[0].get('cwd') or '', evs[0].get('access') or 'look',
-                        {k: evs[0][k] for k in ('via', 'helperOf', 'hops', 'commands') if evs[0].get(k)})
+                        {k: evs[0][k] for k in ('via', 'helperOf', 'hops', 'commands') if evs[0].get(k)},
+                        evs[0].get('agentId') or '')
         job['record'] = record
         job['thread'] = threading.Thread(target=self._take_up, name='job-' + rid, daemon=True,
                                          args=(rid, job, evs, died, readable))
@@ -1700,6 +1709,7 @@ class Bench(object):
                 checkpoint = Checkpoint(folder, record.dir)
             system = SYSTEM % {'name': name or drv.MANIFEST['displayName'], 'cwd': job['cwd'],
                                'access': ACCESS_TEXT[job['access']]}
+            system = '\n\n'.join(x for x in (system, self._brief(job, drv, prompt)) if x)
             messages = self._recap(earlier) + [{'role': 'user', 'content': prompt}]
             work = self._own_loop if hasattr(drv, 'converse') else self._their_loop
             if checkpoint and so_far is None and (hasattr(drv, 'converse') or job['access'] == 'ask'):
@@ -1754,6 +1764,35 @@ class Bench(object):
                 print('[workbench] after %s: %s: %s' % (rid, type(e).__name__, e))
         self._tidy()
 
+    def _brief(self, job, drv, prompt):
+        """What this coworker brings along. The work goes on without it."""
+        if self.kit is None:
+            return ''
+        try:
+            return self.kit.brief(job['agent'], prompt, tools=job['access'] == 'ask' or hasattr(drv, 'converse') or bool(drv.MANIFEST['capabilities'].get('mcp')))
+        except Exception as e:                                      # noqa: BLE001
+            print('[workbench] no brief: %s: %s' % (type(e).__name__, e))
+            return ''
+
+    def _kit_tools(self, job):
+        if self.kit is None:
+            return []
+        try:
+            return [{'type': 'function', 'function': {'name': t['name'], 'description': t['description'],
+                                                      'parameters': t['inputSchema']}}
+                    for t in self.kit.listing(job['agent'], job['access'] == 'look')]
+        except Exception as e:                                      # noqa: BLE001
+            print('[workbench] no kit: %s: %s' % (type(e).__name__, e))
+            return []
+
+    def _use_kit(self, job, ask, name, args, checkpoint):
+        text, failed = self.kit.do(name, args, job['agent'], job['access'] == 'look',
+                                   lambda question, detail: ask(name, question, detail, title=question),
+                                   checkpoint.anything if checkpoint else None)     # a connector may write in the folder
+        if failed:
+            raise Refused(text)
+        return text
+
     def _step(self, rid, turn, name, args, act, call=0, broken=False):
         """Log a step, do it, log what came of it. → the text for the brain."""
         if name == 'update_plan' and not broken:
@@ -1779,11 +1818,11 @@ class Bench(object):
         return text, ok
 
     def _asker(self, rid, job, name):
-        def ask(tool, arg, detail):
+        def ask(tool, arg, detail, title=''):
             if len(detail) > SHOWN_MAX:     # never a yes to something out of sight without saying so
                 detail = detail[:SHOWN_MAX] + '\n… %d more characters are not shown here. Say no to see it in smaller pieces.' % (
                     len(detail) - SHOWN_MAX)
-            reach = {'reach': command_reach()} if tool == 'run_command' else {}
+            reach = {'reach': command_reach()} if tool == 'run_command' else {'title': title} if title else {}
             entry = self.new_approval({'tool': tool, 'summary': arg[:300], 'cwd': job['cwd'], 'agent': name,
                                        'sessionId': rid, 'ttl': APPROVAL_WAIT_S, 'input': {'command' if tool == 'run_command' else 'change': detail, **reach}})
             self.store.append(rid, 'approval', id=entry['id'], name=tool, arg=arg[:500], detail=detail, **reach)
@@ -1868,7 +1907,10 @@ class Bench(object):
         more = self.more_tools(rid, job, drv, model, ask) if self.more_tools else {}
         more.update((t['function']['name'], (t, run)) for t, run in self.extras(job['cwd'], job['access'], ask))
         box.extra = {n: fn for n, (_schema, fn) in more.items()}
-        box.tools = tools_for(job['access']) + [schema for schema, _fn2 in more.values()]
+        kit = self._kit_tools(job)
+        box.kit = {t['function']['name']: functools.partial(self._use_kit, job, ask, t['function']['name'], checkpoint=checkpoint)
+                   for t in kit}
+        box.tools = tools_for(job['access']) + [schema for schema, _fn2 in more.values()] + kit
         return box
 
     # ── a command-line agent's way to this job's tools ──────────────────────
@@ -2017,6 +2059,8 @@ class Bench(object):
             task['computer'] = self.computer(drv.MANIFEST['displayName'], job['cwd'])
             if task['computer']:
                 task['system'] += '\n' + self.machine(drv.MANIFEST['displayName'])
+        if drv.MANIFEST['capabilities'].get('mcp') and job['access'] != 'ask':     # then they are among its hands
+            task['kit'] = self.kit_for_cli(job['agent'], look)
         if so_far:
             messages = messages + [
                 {'role': 'assistant', 'content': _last_words(so_far)[-4000:] + _steps_of(so_far)},
