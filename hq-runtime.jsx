@@ -1499,7 +1499,10 @@ function honestyNotes(raw, opts) {
    so their "above" and the bubble's "above" were two different texts. One
    rule, one place; both surfaces now read the same body. */
 function shownBody(text, selfName) {
-  return stripOrphanTags(stripAcks(stripBlocks(stripSelfLabel(String(text || ''), selfName))))
+  /* The other way an AI writes a tool call. The office ran it, or said it could
+     not; the call itself is machine talk, also when it was cut off. */
+  const said = String(text || '').replace(/<<<TOOL>>>[\s\S]*?(?:<<<END_TOOL>>>|$)/g, '');
+  return stripOrphanTags(stripAcks(stripBlocks(stripSelfLabel(said, selfName))))
     .replace(/\n{3,}/g, '\n\n').trim();
 }
 
@@ -1560,7 +1563,7 @@ function visibleReply(text, selfName) {
        someone BACK -- so Nano answering Gemma's question rendered as
        "Asked Gemma - I'll come back to you", which inverts who asked whom.
        State the fact and point at where the reply actually goes. */
-    return `Sent this to ${names} — their reply lands in the team room.`;
+    return `Sent this to ${names} — their reply will show up here in the chat.`;
   }
   /* Same shape as the hand-off placeholder, one door over: a reply that
      was ONLY an approval ask. The strip understood the marker and removed
@@ -1609,7 +1612,7 @@ function visibleReply(text, selfName) {
    cannot know about (drop it beside its own DM bubble in the team room;
    upgrade it to a promise in the thread the report-back will land in). */
 function isHandoffPlaceholder(text) {
-  return /^Sent this to [^\n]+ — their reply lands in the team room\.$/
+  return /^Sent this to [^\n]+ — their reply (?:will show up here in the chat|lands in the team room)\.$/
     .test(String(text || '').trim());
 }
 

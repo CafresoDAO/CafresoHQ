@@ -90,7 +90,7 @@ if [ ! -f dist-ui/manifest.json ]; then
     echo "        (https://nodejs.org), then run: npm install && npm run build"
     exit 1
   fi
-  if [ ! -d node_modules ]; then
+  if [ ! -d node_modules/esbuild ]; then   # an install that was cut short leaves the folder behind
     echo "[start] installing UI dependencies (npm install) — first run only…"
     npm install || { echo "[start] ERROR npm install failed — see the output above"; exit 1; }
   fi
