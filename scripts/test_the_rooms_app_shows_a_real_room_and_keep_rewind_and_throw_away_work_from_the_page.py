@@ -50,7 +50,8 @@ const { chromium } = require('playwright');
   await p.getByRole('button', { name: 'Save a restore point' }).click();
   await p.getByRole('dialog').getByRole('textbox').fill('Looks right');
   await p.getByRole('button', { name: 'Save it' }).click();
-  await p.getByText('Looks right').first().waitFor({ timeout: 20000 });
+  // the shell also says 'Restore point saved ...: Looks right.' in its own notices, so wait for the point in the Rooms list itself
+  await p.locator('.rooms-point').filter({ hasText: 'Looks right' }).first().waitFor({ timeout: 20000 });
   out.points = await p.locator('.rooms-point').allInnerTexts();
   console.log('STEP ' + JSON.stringify({ step: 'saved' }));
   await new Promise(r => process.stdin.once('data', r));          // the test changes the room again
