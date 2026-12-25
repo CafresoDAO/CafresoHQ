@@ -12,6 +12,7 @@ import { useAgentSignin } from '../ui/signin.jsx';
 import { FirstRun, FirstRunDone, useSetup } from '../ui/first-run.jsx';
 import { TurnOnSandbox } from '../ui/sandbox.jsx';
 import { Modal } from '../modals/base.jsx';
+import { HermesStep } from '../modals/hermes-import.jsx';
 import { Board, NOW, UpNext, WhenForm, sayWhen, sendJob, tally } from './crew.jsx';
 import { renderMarkdown } from './ide.jsx';
 
@@ -606,7 +607,7 @@ function Connect({ refresh, onDone, prefer = '' }) {
   );
 }
 
-export function HomeView({ projects }) {
+export function HomeView({ projects, agents }) {
   const [ais, setAis] = useState([]), [looked, setLooked] = useState(false);
   const [choice, setChoice] = useStored(k('homeAI'), { driver: '', model: '' });
   const [newAccess, setNewAccess] = useStored(k('homeAccess'), 'ask');
@@ -743,6 +744,7 @@ export function HomeView({ projects }) {
             <FirstRun api={api} setup={setup} onLook={lookSetup} jobs={rows.length}
               ai={none ? '' : aiLabel(choice.driver)} aiTitle={waiting ? `Connect ${aiLabel(first)}` : 'Connect an AI'}
               connect={<Connect refresh={refresh} onDone={connected} prefer={waiting ? first : ''} />}
+              extra={<HermesStep agents={agents} />}
               hasModel={!!choice.model || !!(AI[choice.driver] || {}).rules} picking={picking} access={access}
               onStarted={async (prompt) => started((await api('/runs', { prompt, driver: choice.driver, model: choice.model, access, cwd: '' })).id)} />
           )}
