@@ -215,7 +215,7 @@ def server_checks(base, vault):
 def main():
     print('the upload door asks the hidden question the other write doors ask')
     premise_checks()
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         td = Path(td)
         vault, state, work = td / 'vault', td / 'state', td / 'work'
         for d in (vault, state, work):

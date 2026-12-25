@@ -179,7 +179,7 @@ def main():
         # dependency preflight instead — which is exactly the pass-through
         # this check is asserting, with no build performed.
         import tempfile
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             sandbox = Path(td)
             (sandbox / 'scripts').mkdir()
             shutil.copy2(PKG, sandbox / 'package.json')

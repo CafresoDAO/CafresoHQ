@@ -47,7 +47,7 @@ def lift(name, src):
 
 src = server_source()
 
-with tempfile.TemporaryDirectory() as tmp:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     # .resolve() up front: on macOS the temp root is itself a symlink, and
     # the code under test resolves, so the expectations must too.
     workspace = (pathlib.Path(tmp) / 'workspace').resolve()

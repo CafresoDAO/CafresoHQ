@@ -81,7 +81,7 @@ def premise_checks() -> None:
 
 def resolver_checks(exporters) -> None:
     print('the shared resolver, straight from exporters.py')
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         exporters._vault_root = lambda: td
         exporters._vault_hidden_part = real_hidden_part
         root = pathlib.Path(td).resolve()
@@ -180,7 +180,7 @@ def full_door_checks(exporters) -> None:
             self.resp = (code, obj)
 
     try:
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             exporters._vault_root = lambda: td
             exporters._vault_hidden_part = real_hidden_part
             root = pathlib.Path(td).resolve()

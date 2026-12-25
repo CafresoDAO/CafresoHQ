@@ -492,10 +492,10 @@ if __name__ == '__main__':
         print('skipped: the stand-in icp is a script with a #! line')
         sys.exit(0)
     sys.path.insert(0, str(ROOT))
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
         with_a_stand_in(pathlib.Path(t).resolve())
     if os.environ.get('CAFRESOHQ_ICP_NETWORK_URL'):
-        with tempfile.TemporaryDirectory() as t:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
             on_a_real_network(pathlib.Path(t).resolve())
     print('\n%s' % ('ALL PASSED' if not FAILS else '%d FAILED: %s' % (len(FAILS), FAILS)))
     sys.exit(1 if FAILS else 0)

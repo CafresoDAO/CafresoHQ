@@ -102,7 +102,7 @@ class FakeRuntime(object):
 
 # ── 1. the piece itself, no server ───────────────────────────────────────────
 print('the piece, measured on this machine')
-with tempfile.TemporaryDirectory() as tmp:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     gpu = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Gpu)
     threading.Thread(target=gpu.serve_forever, daemon=True).start()
     fake = os.path.join(tmp, 'cafreso')
@@ -198,7 +198,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
 # ── 2. a real office, started from this folder ───────────────────────────────
 print('a real office from this folder')
-with tempfile.TemporaryDirectory() as tmp:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     port = free_port()
     env = dict(os.environ, PORT=str(port), CAFRESOHQ_HQ_STATE_DIR=os.path.join(tmp, 'state'), CAFRESOHQ_API_KEY='test-key-for-the-machine-piece',
                CAFRESO_MACHINE_TICK_S='0.5', CAFRESO_MACHINE_LOW_DISK_MB=str(10 ** 9), HOME=os.path.join(tmp, 'home'))
