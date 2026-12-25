@@ -36,9 +36,8 @@ def check(name, cond, detail=''):
 
 def main():
     html = (ROOT / 'hq.html').read_text(encoding='utf-8')
-    fonts = re.findall(r'<link [^>]*fonts\.googleapis\.com/css2[^>]*>', html)
-    check('Google Fonts cannot hold the page back',
-          len(fonts) == 1 and 'media="print"' in fonts[0] and "this.media='all'" in fonts[0], fonts)
+    check('no other site can hold the page back', not re.findall(r'<(?:link|script) [^>]*(?:href|src)="(?:https?:)?//[^>]*>', html),
+          re.findall(r'<(?:link|script) [^>]*(?:href|src)="(?:https?:)?//[^>]*>', html))
 
     css = re.sub(r'/\*.*?\*/', '', (ROOT / 'styles.css').read_text(encoding='utf-8'), flags=re.S)
     for name in ('bob', 'px-drift', 'px-sway', 'px-patrol', 'px-twinkle', 'px-think', 'scroll', 'hm-pulse', 'pulse'):

@@ -135,11 +135,15 @@ def main():
     check('.coach-mark drops the 999px radius on mobile',
           any_rule_has(mob, '.coach-mark', r'border-radius:\s*14px'),
           'styles.css: a 999px radius on a wrapped two-line box is a blob')
-    check('...and is allowed to wrap onto its own line',
-          any_rule_has(mob, '.coach-mark', r'flex-wrap:\s*wrap')
-          and '.coach-mark > span' in mob,
-          'styles.css: the text needs its own row at 375px or the CTA is '
-          'squeezed to a few characters wide')
+    # The text used to have a row of its own, which made the card twice as tall
+    # over the page. Beside its button now: the text wraps, the button never does.
+    check('...its text wraps beside the button, and the button keeps its width',
+          any_rule_has(mob, '.coach-mark > span', r'min-width:\s*0')
+          and any_rule_has(mob, '.coach-mark > button', r'flex:\s*none'),
+          'styles.css: at 375px the CTA is squeezed to a few characters wide')
+    check('...and it stays off every phone page but the office floor',
+          "isNarrowViewport ? activeView === 'visual' : activeView !== nextCoachMark.at" in app,
+          'app.jsx: "say hi" sat on the message box it was pointing at')
 
     # ── (2) the pill stands down while the checklist is expanded ───────────
     check('app.jsx tracks whether the checklist is collapsed',

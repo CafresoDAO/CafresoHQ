@@ -27,6 +27,7 @@ import os
 import random
 import re
 import ssl
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -35,11 +36,11 @@ import urllib.request
 # LLM calls ride the driver contract (docs/DRIVER_CONTRACT.md §5 step 4) —
 # night missions inherit every OpenAI-compat backend the drivers support,
 # including keyless LOCAL daemons the old private client refused outright.
+from drivers import brains as _brains
 from drivers.base import DriverError as _DriverError, run_task_text as _run_task_text
 from drivers.local_http import (GeminiDriver as _GeminiDriver,
                                 GroqDriver as _GroqDriver,
                                 LMStudioDriver as _LMStudioDriver,
-                                OllamaDriver as _OllamaDriver,
                                 OpenRouterDriver as _OpenRouterDriver)
 
 NIGHT_GRAMMAR_VERSION = 1
@@ -78,7 +79,7 @@ ERROR_STREAK_AUTO_PAUSE = 3
 # scripts/test_night_says_what_it_cannot_do.py is what stops the next one.
 NIGHT_ERROR_MAX = 50
 
-# The 23 TOOL_REGISTRY tools the night shift does NOT carry, each with the
+# The 24 TOOL_REGISTRY tools the night shift does NOT carry, each with the
 # office word for what was being reached for. The seam itself is deliberate
 # and stays: anything that signs, spends, publishes or mutates the host
 # filesystem needs the boss's identity, and at 3am nobody is holding it.
@@ -96,11 +97,12 @@ NIGHT_ERROR_MAX = 50
 # Phrases are short on purpose; see NIGHT_ERROR_MAX. The test asserts that
 # this table plus NIGHT_IGNORES covers every name in hq-runtime.jsx's
 # TOOL_REGISTRY, so a tool added to the browser cannot quietly become a
-# 24th silent no-op.
+# 25th silent no-op.
 NIGHT_CANNOT = {
     'ASK_COWORKER':       'a colleague',
     'BASH':               'shell commands',
     'COMPUTER':           'computer use',
+    'TOOLBOX':            'your skills',
     'BROWSER_SCREENSHOT': 'screenshots',
     'DM_TO':              'messaging',
     'EXPORT_DOCX':        'exports',
@@ -343,7 +345,7 @@ class NightContext(object):
     """Everything a run needs to reach the host serve.py + providers."""
 
     def __init__(self, base_url, api_key='', hermes_home='', brave_key='',
-                 agent_tools=None, agent_tools_lookup=None):
+                 agent_tools=None, agent_tools_lookup=None, agent_model=''):
         self.base_url = base_url.rstrip('/')
         self.api_key = api_key or ''
         # What the boss actually granted the coworker this run belongs to,
@@ -371,6 +373,10 @@ class NightContext(object):
         # and what every existing caller/test still passes) keeps the old
         # one-shot behaviour intact.
         self.agent_tools_lookup = agent_tools_lookup
+        # The brain this coworker was hired on, '' for the office's own.
+        self.agent_model = agent_model or ''
+        # Set by llm_call: a sentence when a backup answered, else ''.
+        self.brain_note = ''
         self.hermes_home = hermes_home or os.environ.get('HERMES_HOME', '').strip() \
             or os.path.expanduser('~/.hermes')
         self.brave_key = brave_key or os.environ.get('BRAVE_API_KEY', '').strip()
@@ -584,6 +590,8 @@ def _driver_for_backend(b):
 _BRAIN_CAUSES = [
     (re.compile(r"context (?:length|size|window)|n_keep|n_ctx|tokens to keep|prompt is too long", re.I),
      'that model ran out of room — use a larger one'),
+    (re.compile(r"spent its whole answer thinking", re.I),
+     'that model only thought — try another one'),
     (re.compile(r"no api key|api[- ]?key (?:not|isn'?t) |missing api key|unauthor|invalid bearer|\b401\b", re.I),
      "that brain isn't signed in — check Settings"),
     (re.compile(r"\b429\b|rate.?limit|too many requests", re.I),
@@ -628,27 +636,90 @@ def brain_cause(raw):
     return _clean_cause(text)
 
 
-def _office_local_ai(ctx):
-    """The office's own AI, when it is one on this computer and no key is set.
-
-    An office that runs on LM Studio or Ollama has nothing in ~/.hermes, so
-    every night shift it scheduled failed with "no provider key", while the
-    same coworker answered in chat all day. The choice is kept by the office
-    (keepOfficeAI in ui/connect.jsx); the model's name is all that is in it.
-    Returns (driver, model) or (None, '')."""
+def _office_choice(ctx):
+    """What the office chose, kept by keepOfficeAI in ui/connect.jsx:
+    {'model': 'lmstudio:qwen3-8b', 'backup': 'auto'}. Names only, no keys."""
     try:
         status, raw = _self_call(ctx, 'GET', '/hq/state/office-ai', timeout=10)
         kept = json.loads(raw) if status == 200 else None
-        where, _, model = str((kept or {}).get('model') or '').partition(':')
-        make = {'lmstudio': _LMStudioDriver, 'ollama': _OllamaDriver}.get(where)
-        return (make(), model) if make and model else (None, '')
+        return kept if isinstance(kept, dict) else {}
     except Exception:
-        return None, ''
+        return {}
+
+
+def _brain(ctx, model_id):
+    """(driver, model) this process can call for a brain id, or None."""
+    where, model = _brains.split(model_id)
+    if where == 'hermes':
+        b = resolve_backend(ctx.hermes_home)
+        return (_driver_for_backend(b), b.model or '') if b is not None else None
+    if where == 'gemini':
+        return None             # its CLI has no mode with every tool off
+    drv, model = _brains.driver_for(model_id)
+    if drv is None or (where in ('lmstudio', 'ollama') and not model):
+        return None
+    if drv.MANIFEST.get('authMode') == 'api-key' and not drv.api_key():
+        return None
+    return drv, model
+
+
+def _first_brain(ctx, choice):
+    """The coworker's own brain, else the office's, else whatever ~/.hermes
+    holds. In that order: a key saved there once, for something else, used to
+    win, so an office that runs on LM Studio sent its nights to a company's
+    servers and paid for them. '' when there is nothing to call."""
+    for model_id in (getattr(ctx, 'agent_model', ''), choice.get('model'), 'hermes:hermes-agent'):
+        if model_id and _brain(ctx, str(model_id)):
+            return str(model_id)
+    return ''
 
 
 def llm_call(ctx, messages, max_tokens=MAX_ITER_TOKENS, on_token=None):
-    """Non-streaming OpenAI-compatible chat completion via the driver family
-    (drivers/local_http.py). Returns (text, tokens).
+    """One chat completion on the office's brain, or on its backup when that
+    brain does not answer. Returns (text, tokens). `ctx.brain_note` then says
+    in a sentence when it was the backup, '' when it was not."""
+    choice = _office_choice(ctx)
+    first = _first_brain(ctx, choice)
+    ctx.brain_note = ''
+    if not first:
+        raise RuntimeError('no provider key configured (~/.hermes/.env) — '
+                           'set one via Settings → BYO key before scheduling night shifts')
+
+    def spare():
+        found = _brains.backup_for(first, choice.get('backup'),
+                                   shared=bool(os.environ.get('LMSTUDIO_BASE_URL', '').strip()))
+        return found if found and _brain(ctx, found) else ''
+
+    order, backup = [first], ''
+    if _brains.is_resting(first):
+        backup = spare()
+        order = [backup, first] if backup else [first]
+    failed = {}
+    while order:
+        model_id = order.pop(0)
+        try:
+            answer = _ask_brain(_brain(ctx, model_id), messages, max_tokens, on_token)
+        except Exception as e:
+            failed[model_id] = e
+            if model_id == first:
+                _brains.rest(first)
+                if not backup:
+                    backup = spare()
+                    if backup:
+                        order.append(backup)
+            continue
+        if model_id == first:
+            _brains.recovered(first)
+        else:
+            ctx.brain_note = '%s did not answer, so this ran on %s.' % (
+                _brains.name_of(first), _brains.name_of(model_id))
+        return answer
+    # The chosen brain's own reason. It is the one the boss can act on.
+    raise failed[first]
+
+
+def _ask_brain(brain, messages, max_tokens, on_token):
+    """Ask one brain via the driver family (drivers/). Returns (text, tokens).
 
     Retry policy unchanged from the old private client: the night shift runs
     unattended for hours against free provider tiers, so a single 429 used to
@@ -657,16 +728,18 @@ def llm_call(ctx, messages, max_tokens=MAX_ITER_TOKENS, on_token=None):
     a second attempt. Mirrors fetchStreamHead's policy in claude-client.jsx —
     keep the two in step.
     """
-    b = resolve_backend(ctx.hermes_home)
-    if b is not None:
-        drv, model = _driver_for_backend(b), b.model or ''
-    else:
-        drv, model = _office_local_ai(ctx)
-    if drv is None:
-        raise RuntimeError('no provider key configured (~/.hermes/.env) — '
-                           'set one via Settings → BYO key before scheduling night shifts')
+    drv, model = brain
     task = {'messages': list(messages), 'model': model,
             'limits': {'maxTokens': max_tokens}}
+    if drv.MANIFEST.get('kind') != 'cli':
+        return _ask_with_retries(drv, task, on_token)
+    # A command-line brain only gets to think here: no tools, and an empty
+    # folder to stand in.
+    with tempfile.TemporaryDirectory(prefix='cafresohq-night-') as empty:
+        return _ask_with_retries(drv, dict(task, cwd=empty, readOnly=True), on_token)
+
+
+def _ask_with_retries(drv, task, on_token):
     last_err = None
     for attempt in range(_LLM_RETRY_MAX):
         try:
@@ -1127,6 +1200,7 @@ def run_mission(ctx, sched, on_progress=None, should_abort=None):
         'lastError': '',
         'stoppedByBoss': False,
         'summary': '',
+        'brainNote': '',
         'grammarVersion': NIGHT_GRAMMAR_VERSION,
     }
     # Before the first brain call, not after the third. A night whose
@@ -1169,6 +1243,7 @@ def run_mission(ctx, sched, on_progress=None, should_abort=None):
         run['iterations'] += 1
         run['writes'].extend(res['writes'])
         run['tokensUsed'] += res['tokens']
+        run['brainNote'] = getattr(ctx, 'brain_note', '') or run['brainNote']
         if res['error']:
             run['errors'] += 1
             run['lastError'] = res['error'][:300]

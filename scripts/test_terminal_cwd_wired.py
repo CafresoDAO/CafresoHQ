@@ -67,10 +67,18 @@ def load_serve_with_home(home):
 
 
 # 1. Default: no CAFRESOHQ_TERMINAL_CWD set -> ~/Documents of that HOME.
-with tempfile.TemporaryDirectory() as tmp_home:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_home:
     os.environ.pop('CAFRESOHQ_TERMINAL_CWD', None)
     serve = load_serve_with_home(tmp_home)
+    # A bare Linux home has no Documents: a shell sent there is refused.
+    check(
+        serve._cafresohq_terminal_cwd == tmp_home,
+        "with no ~/Documents the Terminal should start in the home folder, "
+        f"got '{serve._cafresohq_terminal_cwd}'.",
+    )
     expected = os.path.join(tmp_home, 'Documents')
+    os.mkdir(expected)
+    serve = load_serve_with_home(tmp_home)
     check(
         serve._cafresohq_terminal_cwd == expected,
         f"serve._cafresohq_terminal_cwd should default to '{expected}' "
@@ -79,7 +87,7 @@ with tempfile.TemporaryDirectory() as tmp_home:
     )
 
 # 2. Explicit CAFRESOHQ_TERMINAL_CWD overrides the default.
-with tempfile.TemporaryDirectory() as tmp_home:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_home:
     os.environ['CAFRESOHQ_TERMINAL_CWD'] = '/some/explicit/path'
     try:
         serve = load_serve_with_home(tmp_home)

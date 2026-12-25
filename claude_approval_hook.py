@@ -122,6 +122,11 @@ def main():
     session_id = payload.get('session_id') or ''
     summary    = _short_summary(tool, tool_input)
 
+    # An "ask me first" job from Home (drivers/claude_code.py): the office asks
+    # about these itself, with the change shown, so asking here is asking twice.
+    if os.environ.get('CAFRESOHQ_OFFICE_ASKS') == '1' and tool.startswith('mcp__cafreso-job__'):
+        _emit('allow', 'the office asks about this itself')
+
     # Submit the request to HQ.
     try:
         sub = _post('/approvals/external', {

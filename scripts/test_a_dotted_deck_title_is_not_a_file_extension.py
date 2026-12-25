@@ -72,7 +72,7 @@ def resolver_checks(exporters) -> None:
         # same dir now legitimately collide on a case-insensitive filesystem
         # (both claim the same inode) and the second answer correctly bumps
         # to a numbered variant — that's the fix working, not a regression.
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             exporters._vault_root = lambda: td
             try:
                 return _rel(td, exporters._vault_binary_path(None, rel, allowed))
@@ -143,6 +143,13 @@ def full_door_checks(exporters) -> None:
     fake_docx.Document = _FakeDoc
     sys.modules['docx'] = fake_docx
 
+    def plain_document(content):
+        doc = _FakeDoc()
+        for line in content.splitlines():
+            doc.add_paragraph(line)
+        return doc
+    exporters._docx_of = plain_document       # where the file goes is the matter here, not what is in it
+
     class Handler:
         _vault_binary_path = exporters._vault_binary_path
 
@@ -157,7 +164,7 @@ def full_door_checks(exporters) -> None:
             self.resp = (code, obj)
 
     try:
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             exporters._vault_root = lambda: td
             exporters._vault_hidden_part = lambda rel: None
 

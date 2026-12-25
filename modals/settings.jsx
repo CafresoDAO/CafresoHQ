@@ -9,6 +9,7 @@ import { computerGrantWords, isDevMode, setDevMode } from '../ui/primitives.jsx'
 import { AgentSignin, useAgentSignin } from '../ui/signin.jsx';
 /* And the install, for a row that says not found / will not start (#436). */
 import { AgentInstall, useAgentInstall } from '../ui/install.jsx';
+import { BrainShelf } from './brains.jsx';
 import { SandboxPanel } from '../ui/sandbox.jsx';
 import { aiName, officeAI, settingsForAI, tryAI } from '../ui/connect.jsx';
 /* cleanCause, NOT snagCause. Every sentence in snagCause's table names a
@@ -1412,7 +1413,7 @@ function BrainTab({ onGo, managed }) {
         model: own || undefined,
         system: 'Reply with one short sentence.',
         messages: [{ role: 'user', content: 'Say hello.' }],
-        maxTokens: 1000,   // as when it is picked: many think first
+          maxTokens: 1000, noBackup: true,   // as when it is picked: many think first
         onToken: (t) => { said += t; },
       });
       if (end && end.driverError) throw new Error(end.driverError.replace(/^⚠\s*/, ''));
@@ -1484,6 +1485,7 @@ function BrainTab({ onGo, managed }) {
           <div className="hint" role="status" style={{ marginTop: 8, color: test.ok ? undefined : '#c44' }}>{test.text}</div>
         )}
       </div>
+      {health && <BrainShelf office={shared ? 'hermes:hermes-agent' : own} refreshKey={look} />}
       <div className="cb-panel">
         <h4>FRONT DESK BRAIN</h4>
         <div className="row-knob">

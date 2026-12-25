@@ -129,7 +129,7 @@ def main():
           [f for f in rel if 'node_modules' in f or 'dist-ui' in f])
 
     # ── 2. the staleness verdict, run against a real directory ──────────
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         os.makedirs(os.path.join(td, 'dist-ui'))
         os.makedirs(os.path.join(td, 'modals'))
         src = os.path.join(td, 'modals', 'settings.jsx')

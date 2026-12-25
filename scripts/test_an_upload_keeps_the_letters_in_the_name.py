@@ -134,7 +134,7 @@ def main():
                  fs_routes._ALLOWED_DIRS_EXPLICIT,
                  fs_routes._within_allowed_dirs)
     try:
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             fs_routes._client_path = lambda p: p
             fs_routes._workspace_path = (
                 lambda p, strict=False: pathlib.Path(p) if os.path.isabs(p)

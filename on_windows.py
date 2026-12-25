@@ -129,6 +129,7 @@ def own_the_port(server):
 
 # ── A command and everything it starts ──────────────────────────────────────
 _SUSPENDED, _NO_WINDOW, _NEW_GROUP = 0x4, 0x08000000, 0x200
+TOGETHER = {'creationflags': _SUSPENDED | _NO_WINDOW | _NEW_GROUP}      # Popen options for keep_together()
 
 
 def in_utf8(cmd, shell, options='/s /c'):
@@ -146,7 +147,7 @@ def for_a_command(cmd, env):
     """→ the command line, environment and Popen options to start it with. It
     does not run until keep_together() has it."""
     line, more = in_utf8(cmd, os.environ.get('COMSPEC') or r'C:\Windows\System32\cmd.exe')
-    return (line, dict({'PYTHONIOENCODING': 'utf-8'}, **env, **more), {'creationflags': _SUSPENDED | _NO_WINDOW | _NEW_GROUP})
+    return (line, dict({'PYTHONIOENCODING': 'utf-8'}, **env, **more), TOGETHER)
 
 
 def _kernel():
@@ -162,7 +163,7 @@ def _kernel():
 
 
 def keep_together(p):
-    """Put a program started by for_a_command() in a job object of its own, and
+    """Put a program started with TOGETHER in a job object of its own, and
     let it go. None when Windows would not; the program runs all the same."""
     import ctypes
     from ctypes import wintypes as w

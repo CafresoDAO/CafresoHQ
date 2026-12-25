@@ -50,7 +50,7 @@ class Office:
         with socket.socket() as s:
             s.bind(('127.0.0.1', 0))
             self.port = s.getsockname()[1]
-        self.dir = tempfile.TemporaryDirectory(prefix='cafresohq-key-')
+        self.dir = tempfile.TemporaryDirectory(prefix='cafresohq-key-', ignore_cleanup_errors=True)
         env = {k: v for k, v in os.environ.items()
                if not k.startswith('CAFRESOHQ_') and k not in ('USER_PRINCIPAL', 'PORT')}
         env.update(PORT=str(self.port), HOME=self.dir.name, CAFRESOHQ_BIND='0.0.0.0',

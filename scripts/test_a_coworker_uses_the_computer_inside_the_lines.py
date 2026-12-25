@@ -259,7 +259,7 @@ P'''
     check('a setting is checked before anyone is asked', call('change_setting', setting='volume', value='900')['asked'] is None)
     check('wrong arguments are explained', 'nope' in call('system_info', nope=1)['result']
           and 'missing' in call('read_file')['result'])
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         put = lambda name, text: pathlib.Path(d, name).write_text(text)
         put('cpu.max', '200000 100000\n'), put('memory.max', '3221225472\n'), put('memory.current', '1000\n')
         put('memory.stat', 'anon 5\ninactive_file 400\n')
@@ -401,6 +401,7 @@ export const CafresoHQClient = {
   vaultList: async () => [], vaultStatus: async () => ({}), vaultRead: nope, vaultWrite: nope, vaultSearch: nope,
   parseModelId: (id) => ({ provider: String(id || '').split(':')[0], model: String(id || '') }),
   localModelOptions: () => [], toolExec: nope, braveSearch: nope,
+  kitTools: async () => [], kitBrief: async () => '',
   computerTools: async () => globalThis.__tools,
   computerCall: async (tool, args, ctx) => { globalThis.__done.push({ tool, args, agent: ctx.agent, cwd: ctx.cwd }); ctx.meta.view = '0123456789abc001'; return 'RESULT-42'; },
   stream: async (req) => globalThis.__brain(req),
@@ -439,7 +440,7 @@ def office_side():
     if not shutil.which('node') or not (ROOT / 'node_modules/esbuild').is_dir():
         print('  skip  needs node and npm install')
         return
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         script = pathlib.Path(tmp, 'h.mjs')
         script.write_text(HARNESS, 'utf-8')
         p = subprocess.run(['node', str(script), str(ROOT), tmp], capture_output=True, text=True, timeout=60)

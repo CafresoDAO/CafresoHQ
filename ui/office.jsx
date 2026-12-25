@@ -48,18 +48,18 @@ function Rail({ onOpenSettings, onShowCEO, active, setActive, collapsed = false,
       title="Talk to CafresoHQ"
       {...pressable(onOpenChat, 'Chat')}
     >
-      <span className="rail-ico" aria-hidden="true">💬</span>
-      {!collapsed && <span>Chat</span>}
+      <Ico kind="chat"/> {!collapsed && 'Chat'}
     </a>
   );
   const showMore = moreOpen || inMore(active) || (runningViews || []).some(inMore);
   return (
-    <aside className={`rail${collapsed ? ' collapsed' : ''}`}>
+    <aside aria-label="Rooms" className={`rail${collapsed ? ' collapsed' : ''}`}>
       {onToggle && (
         <button
           className="rail-toggle"
           onClick={onToggle}
           title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!collapsed}
         >
           {collapsed ? '»' : '«'}
         </button>
@@ -109,18 +109,17 @@ function Rail({ onOpenSettings, onShowCEO, active, setActive, collapsed = false,
         {!showMore && (
           <a className="rail-more" onClick={() => setMoreOpen(true)} title="Tasks, Network and the builder tools"
             {...pressable(() => setMoreOpen(true), 'More')}>
-            <span className="rail-ico" aria-hidden="true">⋯</span> {!collapsed && 'More'}
+            <Ico kind="more"/> {!collapsed && 'More'}
           </a>
         )}
       </nav>
       <a
         onClick={onOpenSettings}
         className="door-btn"
-        style={{marginTop:8, justifyContent:'center'}}
         title={collapsed ? 'Settings' : undefined}
         {...pressable(()=>onOpenSettings(), 'Settings')}
       >
-        <Ico kind="settings"/> {!collapsed && 'SETTINGS'}
+        <Ico kind="settings"/> {!collapsed && 'Settings'}
       </a>
       <div className="me">
         <div className="avatar me-avatar">
@@ -128,8 +127,8 @@ function Rail({ onOpenSettings, onShowCEO, active, setActive, collapsed = false,
         </div>
         {!collapsed && (
           <div style={{display:'flex',flexDirection:'column'}}>
-            <div style={{fontFamily:'Press Start 2P',fontSize:9}}>BOSS</div>
-            <div className="tiny">owner</div>
+            <div className="me-name">Boss</div>
+            <div className="tiny">Owner</div>
           </div>
         )}
       </div>
@@ -211,7 +210,14 @@ function MobileTabBar({ active, setActive, onOpenSettings, onOpenInbox, onOpenSt
      floor's task rail carries a visible "Board →". Checking that before
      reporting it is what kept a real finding from becoming three. */
   const toolItems = [
+    /* The command palette's phone door. It used to be a floating 🛠️ button
+       (.palette-fab) with the same icon as this tab, parked over the chat
+       composer's avatar and the floor's first desk label. Search is the
+       first thing in the drawer instead, and the floating button is now
+       only drawn on a sideways phone, where it lives inside the tab bar. */
+    { icon: '🔍', label: 'Search',   badge: 0,                  action: () => window.cafresohqPalette && window.cafresohqPalette.open() },
     { icon: '👥', label: 'Team',     badge: 0,                  action: () => setActive('team') },
+    { icon: '🧰', label: 'Skills and tools', badge: 0,          action: () => setActive('kit') },
     { icon: '📬', label: 'Inbox',    badge: inboxCount || 0,   action: onOpenInbox },
     { icon: '📁', label: 'Memory',   badge: 0,                  action: onOpenMemory },
     { icon: '🌅', label: 'Stand-up', badge: 0,                  action: onOpenStandup },
@@ -261,12 +267,13 @@ function MobileTabBar({ active, setActive, onOpenSettings, onOpenInbox, onOpenSt
             key={k}
             className={'mtab' + (active === k ? ' active' : '')}
             onClick={() => setActive(k)}
+            aria-current={active === k ? 'page' : undefined}
           >
             <span className="mtab-ico" aria-hidden="true">{icon}</span>
             <span className="mtab-label">{label}</span>
           </button>
         ))}
-        <button className={'mtab' + (drawerOpen ? ' active' : '')} onClick={() => setDrawerOpen(v => !v)}>
+        <button className={'mtab mtab-tools' + (drawerOpen ? ' active' : '')} onClick={() => setDrawerOpen(v => !v)} aria-expanded={drawerOpen}>
           <span className="mtab-ico" aria-hidden="true">🛠️</span>
           <span className="mtab-label">Tools</span>
         </button>
@@ -1372,7 +1379,7 @@ function OfficeView({ agents, officeEffort = null, backendDown = false, onHire, 
                   if (u.kind === 'vacant') return (
                     <div className="px-room vacant" key={'v' + u.idx}
                          onClick={onHire} title={vocab.hireTitle}
-                         {...pressable(()=>onHire(), `Unit ${u.idx + 1} is vacant — ${vocab.hireTitle}`)}>
+                         {...pressable(()=>onHire(), `Unit ${u.idx + 1} · ${vocab.vacant} — ${vocab.hireTitle}`)}>
                       <div className="px-plate">
                         <span>UNIT {u.idx + 1} · {vocab.vacant}</span>
                         <span className="pip" />
@@ -1672,7 +1679,7 @@ function OfficeView({ agents, officeEffort = null, backendDown = false, onHire, 
             <Px n="lamp" className="px-streetlamp" style={{ right: '5%', bottom: 14 }} />
             <Px n="tree" className="px-streetsp" style={{ right: '0%', bottom: 14 }} />
             {ambientOk && (
-              <div className="px-dog" aria-label="Maximus" title="Maximus" />
+              <div className="px-dog" role="img" aria-label="Maximus" title="Maximus" />
             )}
           </div>
         </div>

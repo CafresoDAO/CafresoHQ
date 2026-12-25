@@ -21,6 +21,7 @@ import json
 import mimetypes
 import os
 import pathlib
+import atexit
 import re
 import re as _re  # module-scope alias: three handler sites use `_re.…` and
                   # previously only worked in the container's concatenated
@@ -316,7 +317,7 @@ def _request_scheme(handler):
 # from /health and degrades gracefully rather than hard-failing across a
 # version-skewed deploy (UI on a canister, API in a slower-to-update container).
 API_VERSION = 1
-_OFFICE_VERSION = '1.1.0'
+_OFFICE_VERSION = '1.2.0'
 
 # ── Client path translation (Windows path → WSL mount) ───────────────────────
 # The HQ UI may run on Windows and store project paths in Windows form
@@ -361,8 +362,11 @@ _cafresohq_allowed_dirs = [d.strip() for d in
 # so every Terminal tab 400'd with "directory not found: /root/Documents" —
 # a path that doesn't exist, and isn't even readable, outside the Dockerfile.
 # Mirrors CAFRESOHQ_ALLOWED_DIRS's own local-mode default one directory up.
+# A bare Linux home has no Documents folder, so there it is the home itself.
+_home_documents = os.path.join(os.path.expanduser('~'), 'Documents')
 _cafresohq_terminal_cwd = os.environ.get('CAFRESOHQ_TERMINAL_CWD',
-                              os.path.join(os.path.expanduser('~'), 'Documents'))
+                              _home_documents if os.path.isdir(_home_documents)
+                              else os.path.expanduser('~'))
 
 def _within_allowed_dirs(p):
     """True iff resolved path `p` is inside one of _cafresohq_allowed_dirs.
@@ -493,6 +497,9 @@ _KEY_PROTECTED_PREFIXES = (
     # /wrist is the whole office in one short answer for a watch: who is
     # working, on what, and what is waiting for a yes.
     '/wrist',
+    # /kit is what coworkers remember, their skills and their connectors. Adding
+    # a connector names a program to run.
+    '/kit',
     # /runs starts a coworker on a job with the office's own brain and reads
     # back everything it did.
     '/runs',
@@ -957,6 +964,17 @@ def _night_agent_tools(agent_id):
     return None
 
 
+def _night_agent_model(agent_id):
+    """The brain a coworker was hired on, '' when it has none of its own."""
+    try:
+        with open(str(_hq_memory_dir / 'agents.json'), 'r', encoding='utf-8') as f:
+            roster = json.load(f)
+        return next((str(a.get('model') or '') for a in roster
+                     if isinstance(a, dict) and str(a.get('id', '')) == str(agent_id)), '')
+    except Exception:
+        return ''
+
+
 def _night_ctx(agent_tools=None, agent_id=''):
     import night_runner as _nr
     # A mission's own ctx outlives its dispatch by up to 4 hours (see
@@ -972,7 +990,8 @@ def _night_ctx(agent_tools=None, agent_id=''):
         _night_base_url[0] or ('http://127.0.0.1:%d' % PORT),
         api_key=CAFRESOHQ_API_KEY,
         agent_tools=agent_tools,
-        agent_tools_lookup=lookup)
+        agent_tools_lookup=lookup,
+        agent_model=_night_agent_model(agent_id) if agent_id else '')
 
 
 def _night_post_activity(run):
@@ -1197,6 +1216,19 @@ _RUN_TOOLS_TEXT = '\n'.join([
 ])
 
 
+# The coworker's skills, notes and connectors (coworker_kit.py), by the same kind
+# of marker. Nobody is there to say yes, so what would ask is not done.
+_KIT_MARK = _re.compile(r'\[\s*TOOLBOX\s*:\s*([^\]\n]+)\]\s*\n([\s\S]*?)\n?\[\s*/\s*TOOLBOX\s*\]', _re.I)
+
+
+def _kit_brief(agent_id):
+    try:
+        return _kit.brief(agent_id) + '\n\n' + _kit.marker_text(agent_id)
+    except Exception as e:       # a Library that is down must not stop the work
+        print('[kit] no brief: %s: %s' % (type(e).__name__, e))
+        return ''
+
+
 def _runs_ctx(agent_id):
     return _night_ctx(_night_agent_tools(agent_id) if agent_id else None, agent_id=agent_id)
 
@@ -1207,7 +1239,7 @@ def _runs_system(agent_id, agent_name):
     persona = ('You are %s, a coworker in a CafresoHQ office. You work in small, checked steps '
                'and say plainly what you did and what you could not do.') % (agent_name or 'a coworker')
     search = '  [SEARCH: <query>]         search the web' if ctx.brave_key else ''
-    parts = [persona, _RUN_TOOLS_TEXT % search]
+    parts = [persona, _RUN_TOOLS_TEXT % search, _kit_brief(agent_id)]
     try:
         mem = _nr.memory_summary(ctx)
     except Exception:
@@ -1224,16 +1256,13 @@ def _runs_busy():
     _LAST_ACTIVITY[0] = time.time()
 
 
-def _runs_ask(agent_id, messages, max_tokens):
+def _runs_ask(agent_id, messages, max_tokens, on_token=None):
+    """→ (text, tokens, note). The note is '' unless a backup brain answered."""
     import night_runner as _nr
     _runs_busy()
-    return _nr.llm_call(_runs_ctx(agent_id), messages, max_tokens=max_tokens)
-
-
-def _runs_ask_live(agent_id, messages, max_tokens, on_token):
-    import night_runner as _nr
-    _runs_busy()
-    return _nr.llm_call(_runs_ctx(agent_id), messages, max_tokens=max_tokens, on_token=on_token)
+    ctx = _runs_ctx(agent_id)
+    text, used = _nr.llm_call(ctx, messages, max_tokens=max_tokens, on_token=on_token)
+    return text, used, ctx.brain_note
 
 
 def _runs_finished(run):
@@ -1244,12 +1273,21 @@ def _runs_finished(run):
 
 def _runs_find_tool(text):
     import night_runner as _nr
-    return _nr.find_first_tool(text)
+    hit = _nr.find_first_tool(text)
+    m = _KIT_MARK.search(_nr.mask_reasoning(text))
+    return ('TOOLBOX', m.group(1), m.group(2), m.span()) if m and (hit is None or m.start() < hit[3][0]) else hit
 
 
 def _runs_run_tool(agent_id, name, arg, body):
     import night_runner as _nr
     _runs_busy()
+    if name == 'TOOLBOX':
+        try:
+            args = json.loads((body or '').strip() or '{}', strict=False)
+        except ValueError:
+            return 'Not done: the arguments were not valid JSON.', False, None
+        text, failed = _kit.do((arg or '').strip(), args, agent_id)
+        return text, not failed, None
     result = _nr.run_tool(_runs_ctx(agent_id), name, arg, body)
     if name in ('VAULT_NEW', 'VAULT_APPEND'):
         ok = _nr.vault_write_status(result) is None
@@ -1285,11 +1323,86 @@ _alerts = _phone.Alerts(_devices, os.environ.get('CAFRESOHQ_PUSH_URL', ''))
 import runs as _runs_mod
 _runs = _runs_mod.Engine(_runs_mod.Store(_hq_state_dir / 'runs'), _runs_system, _runs_ask,
                          _runs_find_tool, _runs_run_tool, check=_runs_check, error_text=_runs_error,
-                         ask_live=_runs_ask_live, on_finish=_runs_finished)
+                         ask_live=_runs_ask, on_finish=_runs_finished)
 try:
     _runs.reconcile()
 except Exception as _e:      # a bad run file must never stop the server booting
     print('[runs] reconcile error:', _e)
+
+
+# ── Memory, skills and connectors (coworker_kit.py) ──────────────────────────
+class _KitLibrary(object):
+    """The Library for coworker_kit, whichever backend it is on. A folder is
+    read directly, which is quicker than asking ourselves for each note."""
+
+    def _ask(self, method, path, body=None):
+        import night_runner as _nr
+        return _nr._self_call(_night_ctx(), method, path, body=body)
+
+    def _here(self):
+        return library._vault_backend == 'fs' and bool(library._vault_root)
+
+    def near(self):
+        """Whether reading a lot of files is quick."""
+        return self._here()
+
+    def paths(self):
+        if self._here():
+            root, out = pathlib.Path(library._vault_root), {}
+            for top in ('Agents', 'Skills'):
+                for d, dirs, files in os.walk(str(root / top)):
+                    dirs[:] = [x for x in dirs if not x.startswith('.')]
+                    for f in files:
+                        full = os.path.join(d, f)
+                        if not f.startswith('.') and not os.path.islink(full):
+                            try:
+                                out[os.path.relpath(full, str(root)).replace(os.sep, '/')] = os.stat(full).st_mtime_ns
+                            except OSError:
+                                pass
+            return out
+        s, raw = self._ask('GET', '/vault/list')
+        if s != 200:
+            raise OSError('the Library did not answer (%s)' % s)
+        return {f['path']: f.get('mtime') or 0 for f in json.loads(raw).get('files') or []
+                if f['path'].startswith(('Agents/', 'Skills/'))}
+
+    def read(self, path):
+        if self._here():
+            try:
+                return library._vault_resolve(path).read_text('utf-8', 'replace')
+            except (FileNotFoundError, IsADirectoryError, ValueError):
+                return None
+        s, raw = self._ask('GET', '/vault/note?path=' + urllib.parse.quote(path))
+        if s == 404:
+            return None
+        if s != 200:
+            raise OSError('the Library did not answer (%s)' % s)
+        return raw.decode('utf-8', 'replace')
+
+    def write(self, path, text):
+        s, raw = self._ask('PUT', '/vault/note?mode=write&path=' + urllib.parse.quote(path), body=text)
+        if s != 200:
+            raise OSError('the Library did not take it (%s)' % s)
+
+    def delete(self, path):
+        s, raw = self._ask('DELETE', '/vault/note?path=' + urllib.parse.quote(path))
+        if s not in (200, 204, 404):
+            raise OSError('the Library did not remove it (%s)' % s)
+
+
+def _kit_roster():
+    try:
+        with open(str(_hq_memory_dir / 'agents.json'), 'r', encoding='utf-8') as f:
+            roster = json.load(f)
+        return roster if isinstance(roster, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+import coworker_kit as _coworker_kit
+_kit = _coworker_kit.Kit(_hq_state_dir, _KitLibrary(), _kit_roster, lambda n: _runs.list(n),
+                         lambda payload: _new_approval(payload), lambda aid: _withdraw_approval(aid))
+atexit.register(_kit.close)
 
 
 # ── The workbench (workbench.py) ─────────────────────────────────────────────
@@ -1320,7 +1433,9 @@ _bench = _workbench.Bench(_runs.store, _drivers.get, _within_allowed_dirs, _work
                           lambda payload: _new_approval(payload), _work_drop_approval,
                           lambda: list(_cafresohq_allowed_tools), _runs_busy,
                           lambda agent, cwd: _computer_for_cli(agent, cwd, job=True),
-                          lambda cwd, access, ask: _icp_apps.tools(cwd, access, ask))
+                          lambda rid: _mcp_line({'CAFRESOHQ_JOB': rid}),
+                          lambda cwd, access, ask: _icp_apps.tools(cwd, access, ask),
+                          kit=_kit, kit_for_cli=lambda agent, look: _kit_for_cli(agent, look))
 _bench.machine = lambda agent='': '' if not _os_tools_live() else \
     _os_tools.about(agent) if agent else _os_tools.for_jobs()
 
@@ -1477,15 +1592,26 @@ def _os_tools_live():
 
 _OFFICE_SCHEME = 'http'     # main() makes this https when it serves TLS
 
+def _kit_for_cli(agent, look=False):
+    """How a brain with MCP reaches this coworker's skills, notes and connectors."""
+    return {'command': sys.executable,
+            'args': [os.path.join(os.path.dirname(os.path.abspath(__file__)), 'os_mcp.py')],
+            'env': {'CAFRESOHQ_HQ_URL': f'{_OFFICE_SCHEME}://127.0.0.1:{PORT}', 'CAFRESOHQ_TOOLS': 'kit',
+                    'CAFRESOHQ_AGENT': agent, 'CAFRESOHQ_LOOK': '1' if look else ''}}
+
+
 def _computer_for_cli(agent, cwd, job=False):
     """How a brain with MCP reaches the computer tools; None when they are off.
     No key in here: this ends up on a command line. os_mcp.py inherits it."""
     if not _os_tools_live():
         return None
+    return _mcp_line({'CAFRESOHQ_AGENT': agent, 'CAFRESOHQ_CWD': cwd or '', **({'CAFRESOHQ_HOME_JOB': '1'} if job else {})})
+
+
+def _mcp_line(env):
     return {'command': sys.executable,
             'args': [os.path.join(os.path.dirname(os.path.abspath(__file__)), 'os_mcp.py')],
-            'env': {'CAFRESOHQ_HQ_URL': f'{_OFFICE_SCHEME}://127.0.0.1:{PORT}',
-                    'CAFRESOHQ_AGENT': agent, 'CAFRESOHQ_CWD': cwd or '', **({'CAFRESOHQ_HOME_JOB': '1'} if job else {})}}
+            'env': {'CAFRESOHQ_HQ_URL': f'{_OFFICE_SCHEME}://127.0.0.1:{PORT}', **env}}
 
 
 # ---- CafresoHQ OS (cos/, docs/os/CONTRACTS.md) ---------------------------------
@@ -2043,6 +2169,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._agents_status()
         if self.path.split('?')[0] == '/agent/drivers':
             return self._agent_drivers()
+        if self.path.split('?')[0] == '/agent/backup':
+            return self._agent_backup()
         if self.path.split('?')[0] == '/agent/models':
             return self._agent_models()
         # `## 320.`: the whole /terminal family, gated ahead of dispatch for
@@ -2092,6 +2220,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._approval_wait()
         if self.path == '/approvals/external/list':
             return self._approval_list()
+        if self.path == '/kit' or self.path.startswith(('/kit?', '/kit/')):
+            return self._kit_route('GET')
         if self.path.split('?', 1)[0] == '/os/tools':
             return self._os_list()
         if self.path.startswith('/os/result'):
@@ -2468,6 +2598,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._devices_route('POST')
         if self.path == '/tools/exec':
             return self._tool_exec()
+        if self.path.startswith('/kit/'):
+            return self._kit_route('POST')
         if self.path == '/os/call':
             return self._os_call()
         if self.path in ('/os/take-back', '/os/stop'):
@@ -2729,6 +2861,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             d['detect'] = detects[d['id']]
             out.append(d)
         return self._send_json(200, {'drivers': out})
+
+    def _agent_backup(self):
+        """GET /agent/backup?for=<model id>&choice=<auto|off|model id>
+        → {model, name}. Who answers when that brain does not ('' = nobody).
+        The rules are in drivers/brains.py."""
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        model = _drivers.brains.backup_for(
+            (q.get('for') or [''])[0], (q.get('choice') or ['auto'])[0],
+            shared=bool(os.environ.get('LMSTUDIO_BASE_URL', '').strip()))
+        return self._send_json(200, {'model': model, 'name': _drivers.brains.name_of(model) if model else ''})
 
     def _agent_models(self):
         """GET /agent/models?driver=<id> → {models, default}. [] means this
@@ -3072,7 +3214,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             roster = []
         _gc_approvals()
         with _approvals_lock:
-            asks = [{'id': e['id'], 'tool': e['tool'], 'agent': e['agent'], 'summary': e['summary']}
+            asks = [{'id': e['id'], 'tool': e['tool'], 'agent': e['agent'], 'summary': e['summary'], 'input': e['input']}
                     for e in _approvals_pending.values() if e['decision'] is None]
         return self._send_json(200, _wrist_mod.creatures(
             roster if isinstance(roster, list) else [], _runs.list(200), asks, time.time()))
@@ -3128,6 +3270,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                      a command here
           POST /runs/sandbox         { on } -> the same. Windows asks the person
                                      for an administrator's yes, and this waits.
+
+        A command-line AI on an "ask me first" job works through these, by way
+        of os_mcp.py. They answer only while that job is running:
+
+          GET  /runs/<id>/tools      { tools }
+          POST /runs/<id>/tool       { tool, args } -> { ok, result, failed },
+                                       or { ok, pending } while a person decides
+          GET  /runs/<id>/tool?call= the same, for a pending one
         """
         url = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(url.query)
@@ -3170,6 +3320,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._send_json(200, _bench.changes(parts[0]))
             except KeyError:
                 return self._send_json(404, {'error': 'There is no run with that id.'})
+        if len(parts) == 2 and parts[1] in ('tool', 'tools'):
+            if not self._rebind_host_gate():
+                return
+            if method == 'GET':
+                return self._send_json(200, _bench.hand_list(parts[0]) if parts[1] == 'tools'
+                                       else _bench.hand_wait(parts[0], (qs.get('call') or [''])[0]))
+            length = int(self.headers.get('content-length', 0) or 0)
+            if length > 8_000_000:
+                return self._send_json(413, {'ok': False, 'error': 'that is too big'})
+            try:
+                req = json.loads(self.rfile.read(length).decode('utf-8') or '{}')
+                tool, args = str(req.get('tool') or ''), req.get('args')
+            except (ValueError, AttributeError):
+                return self._send_json(400, {'ok': False, 'error': 'bad json'})
+            return self._send_json(200, _bench.hand_call(parts[0], tool, args))
         if method == 'GET' and len(parts) == 2 and parts[1] == 'stream':
             return self._runs_stream(parts[0], num('after', -1))
         if method == 'POST' and not parts:
@@ -3305,7 +3470,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header('content-type', 'text/event-stream')
             self.send_header('x-accel-buffering', 'no')
             self.end_headers()
-            for ev in _runs.follow(rid, after):
+            for ev in (_bench if _bench.owns(rid) else _runs).follow(rid, after):
                 self.wfile.write(b': still here\n\n' if ev is None else
                                  b'data: ' + json.dumps(ev).encode('ascii') + b'\n\n')
                 self.wfile.flush()
@@ -3363,7 +3528,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if method == 'DELETE' and name:
             if not _devices.remove(name):
                 return self._send_json(404, {'error': 'That phone is not on the list.'})
-            return self._send_json(200, {'ok': True})
+            self._send_json(200, {'ok': True})
+            _close_phone_door()
+            return None
         return self._send_json(404, {'error': 'not found'})
 
     def _missions_scheduled_get(self):
@@ -3516,6 +3683,50 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return self._send_json(200, {'ok': True, 'removed': sid,
                                      'existed': len(kept) != len(scheds),
                                      'stopped': was_running})
+
+    # ---- Memory, skills and connectors ------------------------------------
+    def _kit_route(self, method):
+        """coworker_kit.py.
+          GET  /kit                         everything, for the person's page
+          GET  /kit/tools?agent=[&look=1][&chat=1]   { tools }
+          GET  /kit/brief?agent=&about=[&chat=1]     { text }
+          POST /kit/call  {tool, args, agent, cwd?, look?}   as /os/call
+          GET  /kit/result?id=                       as /os/result
+          POST /kit/memory | /kit/skill | /kit/connector     the person's own changes
+        """
+        if not self._rebind_host_gate():
+            return
+        url = urllib.parse.urlparse(self.path)
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
+        what = url.path[len('/kit'):].strip('/')
+        try:
+            if method == 'GET':
+                if not what:
+                    return self._send_json(200, _kit.overview())
+                if what == 'tools':
+                    return self._send_json(200, {'tools': _kit.listing(q.get('agent', ''), bool(q.get('look')), bool(q.get('chat')))})
+                if what == 'brief':
+                    return self._send_json(200, {'text': _kit.brief(q.get('agent', ''), q.get('about', ''), chat=bool(q.get('chat')))})
+                if what == 'result':
+                    _gc_approvals()
+                    return self._send_json(200, _kit.wait(q.get('id', '')))
+                return self._send_json(404, {'error': 'not found'})
+            length = int(self.headers.get('content-length', 0) or 0)
+            if length > 2_000_000:
+                return self._send_json(413, {'ok': False, 'error': 'that is too big'})
+            body = json.loads(self.rfile.read(length).decode('utf-8') or '{}')
+            if what == 'call':
+                return self._send_json(200, _kit.call(str(body.get('tool') or ''), body.get('args') or {},
+                                                      str(body.get('agent') or ''), str(body.get('cwd') or ''), bool(body.get('look'))))
+            return self._send_json(200, {'ok': True, **_kit.person(what, body)})
+        except _coworker_kit.Refused as e:
+            said = str(e).rstrip('.')
+            return self._send_json(400, {'ok': False, 'error': said[:1].upper() + said[1:] + '.'})
+        except (ValueError, AttributeError, TypeError):
+            return self._send_json(400, {'ok': False, 'error': 'bad request'})
+        except OSError as e:
+            print('[kit] %s: %s' % (what, e))
+            return self._send_json(503, {'ok': False, 'error': 'The Library is not answering. Try again in a moment.'})
 
     # ---- Computer tools ---------------------------------------------------
     def _os_list(self):
@@ -4662,7 +4873,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         with _approvals_lock:
             entry = _approvals_pending.get(aid)
         if not entry:
-            return self._send_json(404, {'error': 'unknown approval id'})
+            return self._send_json(404, {'error': 'That was already answered, or it waited too long.'})
         # Block this thread until decision or timeout. ThreadingMixIn means
         # other requests keep flowing while we wait.
         decided = entry['event'].wait(timeout=wait_s)
@@ -4710,7 +4921,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         with _approvals_lock:
             entry = _approvals_pending.get(aid)
             if not entry:
-                return self._send_json(404, {'error': 'unknown approval id'})
+                return self._send_json(404, {'error': 'That was already answered, or it waited too long.'})
             if entry['decision'] is not None:
                 return self._send_json(409, {'error': 'already decided'})
             entry['decision'] = decision
@@ -5442,6 +5653,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     _LOG_SECRET_RE = _re.compile(
         r'([?&](?:k|key|token|api_key|nonce)=)[^&\s"]+', _re.IGNORECASE)
 
+    # Off when a person is reading the terminal: the page asks for something every
+    # few seconds, and the office's address scrolled away. Failures still show.
+    log_every_request = True
+
+    def log_request(self, code='-', size='-'):
+        if self.log_every_request or str(getattr(code, 'value', code))[:1] not in ('1', '2', '3'):
+            super().log_request(code, size)
+
     def log_message(self, fmt, *args):
         line = self._LOG_SECRET_RE.sub(r'\1<redacted>', fmt % args)
         sys.stderr.write(f'{self.address_string()} - {line}\n')
@@ -5706,6 +5925,22 @@ def _open_phone_door():
         _devices.port = httpd.server_address[1]
         print('  📱 Phone door open on port %d' % httpd.server_address[1], flush=True)
         return httpd.server_address[1], fingerprint
+
+
+def _close_phone_door():
+    """Close it again once no phone is paired and none is about to be. A door
+    nobody uses is only something for the rest of the network to knock on."""
+    with _phone_door_lock:
+        httpd = _phone_door['server']
+        if not httpd or _devices.list() or _devices.waiting():
+            return
+        _phone_door['server'] = None
+    # Not on this thread: it may be the one still answering the phone that left.
+    def close():
+        httpd.shutdown()
+        httpd.server_close()
+        print('  📱 Phone door closed: no phone is paired', flush=True)
+    threading.Thread(target=close, name='phone-door-close', daemon=True).start()
 
 
 def _ensure_local_tls(state_dir, lan_ip='', allow_selfsigned=True):
@@ -5989,25 +6224,34 @@ if __name__ == '__main__':
             print('  ⚠  ' + _ui_stale_sentence(_stale), flush=True)
         if lan and _bind_host not in ('127.0.0.1', 'localhost', '::1'):
             print(f'  📱 Mobile / LAN  -> {_scheme}://{lan}:{PORT}/')
+        # A person who started the office in a terminal needs its address, not its
+        # wiring: "DISABLED" on a healthy first run reads as a fault. The wiring
+        # goes to logs and pipes as before, or here with CAFRESOHQ_DETAILS=1.
+        _show_details = (not _is_local_run or not sys.stdout.isatty()
+                         or os.environ.get('CAFRESOHQ_DETAILS') == '1')
+        _detail = print if _show_details else (lambda *_a, **_k: None)
+        Handler.log_every_request = _show_details
+        if not _show_details:
+            print('  Leave this window open while you use it. Ctrl+C stops the office.')
         if _tls_on and _local_deploy:
             if _tls_trusted:
-                print('  ✅ Trusted HTTPS — this HQ can load embedded inside '
-                      'https://hq.cafreso.com')
+                _detail('  ✅ Trusted HTTPS — this HQ can load embedded inside '
+                        'https://hq.cafreso.com')
             else:
-                print('  ⚠  Self-signed HTTPS. For the seamless embed in '
-                      'hq.cafreso.com, install mkcert (https://github.com/FiloSottile/mkcert) '
-                      'and restart — or open https://localhost:%d/hq.html once and '
-                      'trust the cert.' % PORT)
+                _detail('  ⚠  Self-signed HTTPS. For the seamless embed in '
+                        'hq.cafreso.com, install mkcert (https://github.com/FiloSottile/mkcert) '
+                        'and restart — or open https://localhost:%d/hq.html once and '
+                        'trust the cert.' % PORT)
         elif not _tls_on:
-            print('  💡 Set CAFRESOHQ_TLS_CERT + CAFRESOHQ_TLS_KEY (or install mkcert) '
-                  'for HTTPS — enables the hq.cafreso.com embed + iOS service worker')
+            _detail('  💡 Set CAFRESOHQ_TLS_CERT + CAFRESOHQ_TLS_KEY (or install mkcert) '
+                    'for HTTPS — enables the hq.cafreso.com embed + iOS service worker')
         for prefix, (h, p) in ROUTES.items():
-            print(f'  proxy {prefix}* -> {h}:{p}/*')
+            _detail(f'  proxy {prefix}* -> {h}:{p}/*')
         if _cafresohq_allowed_dirs:
-            print(f'  /cafresohq/stream  ELEVATED · tools={",".join(_cafresohq_allowed_tools)}'
-                  f' · dirs={_cafresohq_allowed_dirs}')
+            _detail(f'  /cafresohq/stream  ELEVATED · tools={",".join(_cafresohq_allowed_tools)}'
+                    f' · dirs={_cafresohq_allowed_dirs}')
         else:
-            print('  /cafresohq/stream  DISABLED (set CAFRESOHQ_ALLOWED_DIRS to enable)')
+            _detail('  /cafresohq/stream  DISABLED (set CAFRESOHQ_ALLOWED_DIRS to enable)')
         # #318: the banner used to describe only /cafresohq/stream, so an
         # operator who emptied CAFRESOHQ_ALLOWED_DIRS read "DISABLED" and
         # believed the whole filesystem surface was shut — while the /fs
@@ -6018,19 +6262,19 @@ if __name__ == '__main__':
                   'CAFRESOHQ_ALLOWED_DIRS_UNRESTRICTED is set; any readable '
                   'path on this host is served')
         elif _cafresohq_allowed_dirs:
-            print(f'  /fs/* reads        sandboxed to {_cafresohq_allowed_dirs}')
+            _detail(f'  /fs/* reads        sandboxed to {_cafresohq_allowed_dirs}')
         else:
-            print('  /fs/* reads        DISABLED (CAFRESOHQ_ALLOWED_DIRS is '
-                  'empty — every path is refused)')
+            _detail('  /fs/* reads        DISABLED (CAFRESOHQ_ALLOWED_DIRS is '
+                    'empty — every path is refused)')
         _codex_found = _drivers.get('codex').resolve()
         if _codex_found and _cafresohq_allowed_dirs:
-            print(f'  /codex/stream     CODEX · dirs={_cafresohq_allowed_dirs}')
+            _detail(f'  /codex/stream     CODEX · dirs={_cafresohq_allowed_dirs}')
         else:
-            print('  /codex/stream     DISABLED (codex not found or CAFRESOHQ_ALLOWED_DIRS not set)')
-        print('  /approvals/external  Claude Code PreToolUse hook bridge')
+            _detail('  /codex/stream     DISABLED (codex not found or CAFRESOHQ_ALLOWED_DIRS not set)')
+        _detail('  /approvals/external  Claude Code PreToolUse hook bridge')
         if _os_tools:
-            print('  /os/*              COMPUTER TOOLS · '
-                  + (_os_tools.problem() and f'off: {_os_tools.problem()}' or 'on, in the sandbox'))
+            _detail('  /os/*              COMPUTER TOOLS · '
+                    + (_os_tools.problem() and f'off: {_os_tools.problem()}' or 'on, in the sandbox'))
         # Quitting is not the end of a Home job: its programs are ended here, and
         # the next office picks it up. A signal lands on this thread, inside
         # serve_forever.
@@ -6052,6 +6296,7 @@ if __name__ == '__main__':
             httpd.serve_forever()
         except (SystemExit, KeyboardInterrupt):
             _bench.shutdown()
+            _kit.close()         # os._exit runs no atexit
             # The new desktop's pieces end what they started (rooms, a check
             # half way), so nothing of theirs is left writing after the office.
             _leaving = threading.Thread(target=_cos.shutdown, daemon=True)

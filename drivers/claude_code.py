@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import threading
 
-from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error, explain_failure,
+from .base import (HANDS, HANDS_WAIT_MS, Driver, DriverError, TaskHandle, ev_done, ev_error, explain_failure,
                    ev_status, ev_token, ev_tool_call, ev_tool_result, ev_usage,
                    probe_cli, said_on_stderr)
 
@@ -71,7 +71,7 @@ class ClaudeCodeDriver(Driver):
         'authMode': 'oauth-cli',
         'models': [],   # runtime-managed; --model passes through when set
         'capabilities': {'streaming': True, 'tools': True,
-                         'artifacts': True, 'workspaces': True},
+                         'artifacts': True, 'workspaces': True, 'mcp': True},
         'costHint': 'subscription',
     }
 
@@ -216,14 +216,18 @@ class ClaudeCodeDriver(Driver):
         # The office's computer tools replace the CLI's own hands: same machine,
         # but in the office's sandbox and behind the office's approvals.
         computer = task.get('computer') if tools else None
+        hands = task.get('hands')
         cmd = [bin_, '--print',
                '--output-format', 'stream-json',
                '--verbose',
                '--input-format', 'text']
+        kit = task.get('kit')          # the coworker's memory, skills and connectors
+        ours = {**({'cafreso-computer': computer} if computer else {}), **({'cafreso-office': kit} if kit else {})}
+        kits = ['mcp__cafreso-office'] if kit else []
         talk_only = bool(task.get('talkOnly'))
         system = (task.get('system') or '').strip()
         if talk_only:
-            if tools or not self.can_talk_only():
+            if tools or kit or not self.can_talk_only():
                 raise DriverError(_NOT_HELD, status=503)
             cmd += _TALK_ONLY
             # A file, not an argument: it can be longer than a command line may
@@ -238,18 +242,28 @@ class ClaudeCodeDriver(Driver):
             # their hooks run with nobody asked. Only the person's own count.
             cmd += ['--setting-sources', 'user']
             system = '\n\n'.join(t for t in (system, _folder_notes(task.get('cwd'))) if t)
+        if ours:
+            cmd += ['--mcp-config', json.dumps({'mcpServers': ours})]
         if talk_only:
             pass
+        elif hands:
+            # --tools names every tool of its own it is given at all, so one a
+            # later version adds is not among them. Its config goes in a file:
+            # on Windows claude can be a .cmd, and cmd.exe mangles quotes.
+            conf = pathlib.Path(task['cwd']) / 'tools.json'
+            conf.write_text(json.dumps({'mcpServers': {HANDS: hands}}), encoding='utf-8')
+            cmd += ['--mcp-config', str(conf), '--strict-mcp-config',
+                    '--tools', ','.join(tools), '--disable-slash-commands',
+                    '--allowed-tools', ','.join(['mcp__' + HANDS, *tools])]
         elif computer:
-            cmd += ['--mcp-config', json.dumps({'mcpServers': {'cafreso-computer': computer}}),
-                    '--strict-mcp-config',
-                    '--allowed-tools', ','.join(['mcp__cafreso-computer',
+            cmd += ['--strict-mcp-config',
+                    '--allowed-tools', ','.join(['mcp__cafreso-computer', *kits,
                                                  *(t for t in tools if t.startswith('Web'))]),
                     '--disallowed-tools', _OWN_HANDS]
         elif tools:
             edits = any(t in tools for t in ('Edit', 'Write', 'MultiEdit', 'NotebookEdit'))
             cmd += ['--permission-mode', 'acceptEdits' if edits else 'default']
-            free = [t for t in tools if t not in _FILE_TOOLS]
+            free = [*(t for t in tools if t not in _FILE_TOOLS), *kits]
             if free:
                 cmd += ['--allowed-tools', ','.join(free)]
             # The member's own Claude settings may allow more than this task does.
@@ -259,7 +273,7 @@ class ClaudeCodeDriver(Driver):
             for d in (task.get('addDirs') or []):
                 cmd += ['--add-dir', d]
         else:
-            cmd += ['--disallowed-tools', _ALL_TOOLS]
+            cmd += (['--allowed-tools', ','.join(kits)] if kits else []) + ['--disallowed-tools', _ALL_TOOLS]
         model = (task.get('model') or '').strip()
         if model:
             cmd += ['--model', model]
@@ -267,10 +281,15 @@ class ClaudeCodeDriver(Driver):
             cmd += ['--append-system-prompt', system]
 
         env = dict(os.environ)
-        if computer:        # a person may take half an hour to answer
+        if ours:            # a person may take half an hour to answer
             env.setdefault('MCP_TOOL_TIMEOUT', '2400000')
             # These are its only hands: load them, rather than leave them to be looked for.
             env.setdefault('ENABLE_TOOL_SEARCH', 'false')
+        if hands:
+            env.update(MCP_TOOL_TIMEOUT=str(HANDS_WAIT_MS), ENABLE_TOOL_SEARCH='false',
+                       # The person's own claude_approval_hook.py steps aside:
+                       # the office is already asking.
+                       CAFRESOHQ_OFFICE_ASKS='1')
         for d in reversed(_GIT_BASH_DIRS):
             if os.path.isdir(d) and d not in env.get('PATH', ''):
                 env['PATH'] = d + os.pathsep + env.get('PATH', '')

@@ -74,7 +74,7 @@ def main() -> int:
 
     print('fail-closed spawn')
     drv = GeminiCliDriver()
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         tmp = pathlib.Path(td)
         drv.binary_override = str(tmp / 'nope')   # not a file
         try:

@@ -11,6 +11,7 @@ Auth comes from `~/.gemini/oauth_creds.json` (Google account login) or
 GEMINI_API_KEY/GOOGLE_API_KEY — never from us. The host must only pass a cwd
 it has already validated.
 """
+import json
 import os
 import pathlib
 import re
@@ -19,8 +20,9 @@ import subprocess
 import sys
 import threading
 
-from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error, explain_failure,
-                   ev_status, ev_token, probe_cli, said_on_stderr)
+from .base import (HANDS, HANDS_WAIT_MS, Driver, DriverError, TaskHandle, ev_done, ev_error,
+                   explain_failure, ev_status, ev_token, ev_tool_call, ev_tool_result, ev_usage,
+                   probe_cli, said_on_stderr)
 
 # Gemini's plain-text stdout carries spinner/color escapes; strip them so a
 # chat bubble or a filed note never carries raw ANSI.
@@ -66,6 +68,44 @@ def _in_this_folder(cwd):
         raise DriverError('This folder has its own Gemini settings (in .gemini), and those can run commands '
                           'without asking you. Move them out of the folder, or pick another AI.', status=400)
     return {**{k: '' for k in _NOT_FROM_THE_FOLDER}, **os.environ, 'GEMINI_CLI_TRUST_WORKSPACE': 'true'}
+# Everything refused, then the office's tools let through. Gemini puts both above
+# the person's own rules. Two files, because it skips a whole file over one rule
+# it cannot read: whatever happens to the second, the first still refuses.
+_POLICY = {
+    'refuse.toml': '[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 1\n',
+    'hands.toml': f'[[rule]]\nmcpName = "{HANDS}"\ntoolName = "*"\ndecision = "allow"\npriority = 999\n',
+}
+
+
+def hold_to_hands(folder, hands):
+    """For a job where a person approves every change and command: the office's
+    tools for that job, and nothing else. → (arguments, environment).
+
+    Two locks, and either holds alone. `folder` is the empty one the office just
+    made, and Gemini lets a project's settings beat the person's, so ours take
+    away its own tools, hooks and other tool servers. (Its system settings file
+    beats both, but it skips one it finds in a temp folder and carries on.) The
+    second is a set of rules, which it takes from anywhere; a Gemini too old for
+    that will not start with it."""
+    folder = pathlib.Path(folder)
+    server = dict(hands, trust=True, timeout=HANDS_WAIT_MS)
+    # Gemini keeps anything that looks like a key from a tool server unless it
+    # is named here. The name only: Gemini fills it in.
+    if os.environ.get('CAFRESOHQ_API_KEY', '').strip():
+        server['env'] = dict(hands['env'], CAFRESOHQ_API_KEY='$CAFRESOHQ_API_KEY')
+    (folder / '.gemini').mkdir()
+    (folder / '.gemini' / 'settings.json').write_text(json.dumps({
+        'tools': {'core': [f'mcp_{HANDS}_*'], 'allowed': [], 'discoveryCommand': '', 'callCommand': ''},
+        'mcp': {'allowed': [HANDS], 'serverCommand': ''},
+        'hooksConfig': {'enabled': False}, 'skills': {'enabled': False},
+        'mcpServers': {HANDS: server}}), encoding='utf-8')
+    (folder / 'policy').mkdir()
+    for name, rule in _POLICY.items():
+        (folder / 'policy' / name).write_text(rule, encoding='utf-8')
+    return (['--approval-mode', 'default', '--admin-policy', str(folder / 'policy'),
+             '--allowed-mcp-server-names', HANDS, '--extensions', 'none', '--output-format', 'stream-json'],
+            # An untrusted folder's settings are not read. This one is ours.
+            {'GEMINI_CLI_TRUST_WORKSPACE': 'true'})
 
 
 class GeminiCliDriver(Driver):
@@ -168,7 +208,9 @@ class GeminiCliDriver(Driver):
 
         # The prompt goes in argv, not stdin — gemini reads --prompt and runs
         # once, printing the answer to stdout.
-        cmd = [bin_, *APPROVAL, '--prompt', prompt]
+        hands = task.get('hands')
+        held, more = hold_to_hands(cwd, hands) if hands else (APPROVAL, {})
+        cmd = [bin_, *held, '--prompt', prompt]
         cmd += model_args(task.get('model'))
 
         try:
@@ -179,13 +221,14 @@ class GeminiCliDriver(Driver):
                 stderr=subprocess.PIPE,
                 text=True, bufsize=1, encoding='utf-8',
                 cwd=cwd,
-                env=env,
+                env={**env, **more},
             )
         except (FileNotFoundError, OSError) as e:
             raise DriverError(f'spawn gemini: {e}', status=500)
 
         handle = TaskHandle()
         handle.proc = proc
+        handle.private['json'] = bool(hands)
         stderr_buf = []
         def _drain():
             try:
@@ -202,9 +245,32 @@ class GeminiCliDriver(Driver):
     def events(self, handle):
         proc = handle.proc
         yield ev_status('starting')
-        emitted = False
+        emitted, failed = False, ''
         try:
-            while True:
+            while handle.private.get('json'):
+                line = proc.stdout.readline()
+                if not line or handle.cancelled.is_set():
+                    break
+                try:
+                    ev = json.loads(line)
+                    kind = ev.get('type')
+                except (ValueError, AttributeError):
+                    continue
+                if kind == 'message' and ev.get('role') == 'assistant' and ev.get('content'):
+                    emitted = True
+                    yield ev_token(str(ev['content']))
+                elif kind == 'tool_use':
+                    emitted = True
+                    yield ev_tool_call(str(ev.get('tool_id') or ''), ev.get('tool_name') or 'tool', ev.get('parameters') or {})
+                elif kind == 'tool_result':
+                    yield ev_tool_result(str(ev.get('tool_id') or ''), ev.get('status') != 'error', str(ev.get('output') or '')[:2000])
+                elif kind == 'result':
+                    if ev.get('status') == 'error':
+                        failed = str((ev.get('error') or {}).get('message') or 'the run failed')
+                    s = ev.get('stats') or {}
+                    if s.get('total_tokens'):
+                        yield ev_usage(s.get('input_tokens') or 0, s.get('output_tokens') or 0, self.MANIFEST['costHint'])
+            while not handle.private.get('json'):
                 if handle.cancelled.is_set():
                     break
                 chunk = proc.stdout.read(256)
@@ -224,8 +290,8 @@ class GeminiCliDriver(Driver):
                     pass
         stderr_text = said_on_stderr(handle)
         rc = proc.returncode
-        if rc and rc not in (0, None):
-            why = explain_failure('Gemini', stderr_text, rc)
+        if failed or rc and rc not in (0, None):
+            why = explain_failure('Gemini', '\n'.join(filter(None, (failed, stderr_text))), rc)
             if 'no longer lets this kind of account' in why:
                 type(self).refused = why
             yield ev_error(why)

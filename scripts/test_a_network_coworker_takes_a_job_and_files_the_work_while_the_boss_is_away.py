@@ -175,7 +175,7 @@ def test_loop(host):
             return 'x' * 70_000
         return f'Haiku for the boss\n\nescrow holds the coin\nthe worker types in the dark\nmorning brings the stamp\n\n(from: {brief[:20]})'
 
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         w = mw.MarketWorker(d, run_task=brain)
         w.configure({'canister': CANISTER, 'host': host, 'driver': 'stub', 'pollSecs': 5})
         check('configure does not start the loop while enabled is false', not w.status()['running'])
@@ -330,7 +330,7 @@ def test_doors(host):
     copied = ' '.join(l for l in dockerfile.splitlines() if l.startswith('COPY '))
     check('the fleet image ships ic_agent.py and market_worker.py (docker/Dockerfile COPY)',
           'ic_agent.py' in copied and 'market_worker.py' in copied)
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         base, proc = boot(d)
         check('serve.py boots', base is not None)
         if base is None:

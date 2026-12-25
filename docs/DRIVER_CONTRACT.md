@@ -114,6 +114,23 @@ the office checks the folder before and after, so the change list and Undo do
 not depend on what the agent says it did. A driver that cannot be held to
 `readOnly` must refuse it.
 
+"Ask me first" works for the CLI drivers too, by taking their hands away. The
+task carries `hands`: the office's own tools for that one job, over MCP
+(`os_mcp.py` → `/runs/<id>/tool`). The driver starts its CLI in an empty folder
+with those tools and nothing else that acts: not its own shell or editor, not
+the project's hooks, not the person's other tool servers. So the question, the
+diff on it, the sandbox and the refusals are the same code as for an HTTP brain.
+
+| Driver | How its own hands are taken away |
+|---|---|
+| `claude-code` | `--tools` naming only the web tools, `--strict-mcp-config` |
+| `codex` | `--ignore-user-config`, no shell, read-only sandbox, apps, plugins and hooks off |
+| `gemini` | the empty folder's settings, and a separate `--admin-policy`; either holds alone |
+
+A CLI too old for these flags does not start, rather than starting unheld.
+`scripts/test_command_line_ais_ask_first.py` runs the real ones when they are
+installed; run it after a new major version of any of them.
+
 ## 3. Detection-driven defaults
 
 > ✅ **Shipped 2026-08-05** — the front desk lives at the top of the hire
