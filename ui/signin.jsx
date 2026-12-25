@@ -33,14 +33,16 @@ export const signinLabel = (id, expired) =>
 /* The sign-in's state machine, per agent id: idle → running (url, code,
    needsCode) → done | error. `onSignedIn` fires once the CLI's credential
    is honoured; `isAlive` lets a host that unmounts its surface without
-   unmounting itself (a closed modal) stop the polls. */
+   unmounting itself (a closed modal) stop the polls, and `open` starts them
+   again when that surface comes back. */
 /* After the CLI exits 0 the credential can take a beat to be honoured (the
    founder's own sign-in: "Login successful." printed, the page had already
    stopped looking). Keep asking this long before saying it was not found. */
 export const DONE_GRACE_MS = 45_000;
 
-export function useAgentSignin({ onSignedIn, isAlive } = {}) {
+export function useAgentSignin({ onSignedIn, isAlive, open = true } = {}) {
   const [signin, setSignin] = useState({});
+  const signinRef = useRef(signin); signinRef.current = signin;
   const timers = useRef({});
   const mounted = useRef(true);
   const alive = () => mounted.current && (!isAlive || isAlive());
@@ -85,8 +87,11 @@ export function useAgentSignin({ onSignedIn, isAlive } = {}) {
   };
   /* A surface that closed mid-sign-in (the boss went to the browser to
      finish it) and reopened must pick the sign-in back up, not offer the
-     button again: ask the office what is in flight, once, on mount. */
+     button again: ask the office what is in flight each time it opens. The
+     polls stopped when it closed, so a card left saying "Opening your
+     browser…" would say it for good, signed in or not. */
   useEffect(() => {
+    if (!open) return undefined;
     let cancelled = false;
     (async () => {
       for (const id of Object.keys(SIGNIN_LABEL)) {
@@ -99,11 +104,13 @@ export function useAgentSignin({ onSignedIn, isAlive } = {}) {
         } else if (st.status === 'done' && st.finished && Date.now() / 1000 - st.finished < DONE_GRACE_MS / 1000 && !st.authenticated) {
           patch(id, { status: 'running', url: st.url || '', code: '', needsCode: false, error: '' });
           poll(id);
+        } else if ((signinRef.current[id] || {}).status === 'running') {
+          absorb(id, st, { current: 0 });   // it ended while the surface was closed
         }
       }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [open]);
   const start = async (id) => {
     patch(id, { status: 'running', url: '', code: '', needsCode: false, error: '', text: '' });
     let r;

@@ -341,6 +341,10 @@ def browser_half():
         # desk closes behind them; reopened, it must still be signing in.
         H.press_escape(ws)
         H.wait_for(ws, "!document.querySelector('.frontdesk-signin[data-signin=\"claude-code\"]')", 10, 'the front desk to close')
+        # The first-run welcome opens this sheet by itself a moment after the
+        # office does. Someone who has already opened and closed it is left alone.
+        time.sleep(3)
+        check('a front desk the boss closed stays closed', H.evaluate(ws, "!document.querySelector('.frontdesk-signin')"))
         H.evaluate(ws, "(() => { document.querySelector('.px-room.vacant').click(); return 1; })()")
         ok = H.wait_for(ws, "!!document.querySelector('.frontdesk-signin[data-signin=\"claude-code\"] input')", 30, 'the reopened front desk to pick the sign-in back up')
         check('closed and reopened mid-sign-in, the card is still signing in — not offering the button again', ok)
@@ -352,6 +356,15 @@ def browser_half():
         hires_after = H.evaluate(ws, "document.querySelectorAll('.px-room:not(.vacant):not(.filler)').length")
         check("clicking inside the sign-in never fired the card's hire", hires_after == hires_before, (hires_before, hires_after))
         check("the CLI's credential landed in the scratch HOME, written by the CLI", Path(home, '.claude', '.credentials.json').is_file())
+        # Codex needs no code, so its sign-in can end while the desk is shut.
+        H.evaluate(ws, "(() => { document.querySelector('.frontdesk-signin[data-signin=\"codex\"] button').click(); return 1; })()")
+        H.wait_for(ws, "!!document.querySelector('.frontdesk-signin[data-signin=\"codex\"] .frontdesk-signin-line')", 15, 'the ChatGPT card to be signing in')
+        H.press_escape(ws)
+        H.wait_for(ws, "!document.querySelector('.frontdesk-card')", 10, 'the front desk to close')
+        time.sleep(3)
+        H.evaluate(ws, "(() => { document.querySelector('.px-room.vacant').click(); return 1; })()")
+        ok = H.wait_for(ws, "(() => { const c = document.querySelectorAll('.frontdesk-card'); return c.length > 0 && !document.querySelector('.frontdesk-signin[data-signin=\"codex\"]'); })()", 20, 'the ChatGPT card to stop signing in')
+        check('a sign-in that ended while the desk was closed is not left spinning', ok)
     finally:
         try:
             if ws:
@@ -434,7 +447,7 @@ def one_control_everywhere():
     check('the page keeps looking for a while after the CLI exits, instead of giving up on the first non-running status',
           'DONE_GRACE_MS' in ui and "st.status === 'done'" in ui and 'Date.now() - doneSince.current < DONE_GRACE_MS' in ui)
     check('a surface that reopens asks the office what sign-in is in flight',
-          'agentLoginStatus(id)' in ui.split('useEffect(() => {\n    let cancelled')[1] if 'let cancelled' in ui else False)
+          'agentLoginStatus(id)' in (ui.split('if (!open) return undefined;') + [''])[1])
     drivers = [(ROOT / 'drivers' / n).read_text(encoding='utf-8') for n in ('claude_code.py', 'codex.py')]
     check("a deep probe forgets the drivers' cached verdict first",
           all('forget_session()' in d.split('def detect(self, probe_version=False)')[1].split('def ')[0] for d in drivers))
