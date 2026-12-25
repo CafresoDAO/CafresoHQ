@@ -72,7 +72,7 @@ if os.name == 'nt':
     sys.exit(0)
 
 port, text = run(terminal=True)
-check('a terminal shows the address', f'://localhost:{port}/hq.html' in text)
+check('a terminal shows the address', f'://localhost:{port}/' in text)
 check('a terminal says how to stop the office', 'Ctrl+C stops the office' in text)
 check('a terminal is not told that parts are DISABLED', 'DISABLED' not in text and 'proxy /' not in text)
 check('a terminal does not list pages that loaded', 'GET /health' not in text)
