@@ -21,8 +21,9 @@ yes there. Take it away again in Settings > Account > Desktops, or from the desk
 | `GET /desk/brains` | the AIs that are set up and answering, their models, and `where`: `computer` or `cloud` |
 | `POST /desk/chat {brain, model, messages}` | a stream of `text`, then `end` with `cut`, or `error` |
 | `POST /desk/apps {name, about, code, can}` | a new folder in the work folder; `{ folder }` |
+| `GET /desk/apps/status?folder=` | how a sent app is doing: `{ state: saved, building, waiting, live or failed, url?, canister?, message? }` |
 
-The last four need the key, in `X-Obsidian-Desk`.
+The last five need the key, in `X-Obsidian-Desk`.
 
 ## What keeps it small
 
@@ -34,6 +35,8 @@ The last four need the key, in `X-Obsidian-Desk`.
   (`desks.json`), and the key works only from the address it was given to.
 - **Words only.** A chat has no tools, no folder and no files. At most three run at once, and one stops
   when the page goes away.
+- **It cannot put anything online.** It may ask how an app it sent is doing. Building, spending and
+  deploying start in the office and are agreed to there ([ICP_APPS.md](ICP_APPS.md)).
 - An app never replaces a folder, and its name becomes letters, digits and dashes.
 
 ## Which AIs are lent

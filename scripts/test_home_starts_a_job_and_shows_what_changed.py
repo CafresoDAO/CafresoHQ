@@ -8,6 +8,7 @@ What a person gets on the screen the office now opens on (views/home.jsx):
   · the file it changed is listed with its diff, and Undo all puts it back;
   · a model's words are shown, not obeyed: no picture of theirs is fetched and
     no link of theirs takes the app away;
+  · an office from before /crew is offered no "later" it would not wait for;
   · Tasks and the builder tools are one press away under More;
   · Home is shown once to someone who had a favourite room, then never forced.
 
@@ -46,6 +47,14 @@ const out = {};
   await p.waitForSelector('.hm-box');
   await p.waitForTimeout(3500);                       // longer than the hire sheet used to wait
   out.nothingOver = await p.locator('.modal').count() === 0;
+  out.when = await p.locator('.hm-pick:has-text("When")').count();
+  const old = await b.newPage({ viewport: { width: 1280, height: 860 } });
+  await old.route('**/crew', r => r.fulfill({ status: 404, json: { error: 'not found' } }));
+  await old.goto(base + '/hq.html');
+  await old.waitForSelector('.hm-box');
+  await old.waitForTimeout(1500);
+  out.oldWhen = await old.locator('.hm-pick:has-text("When"), .hm-every').count();
+  await old.close();
   out.shortRail = await p.locator('.rail nav a').allInnerTexts();
   await p.click('.hm-pick:has-text("Folder")');
   await p.click('text=Choose a folder');
@@ -128,6 +137,8 @@ def main():
     check = stand_in.check
     check('the walk finishes', not got.get('broke'), got.get('broke'))
     check('a new office opens on Home with nothing over it', got.get('nothingOver'))
+    check('a job can be set for later', got.get('when') == 1, got.get('when'))
+    check('an office that cannot wait is not asked to', got.get('oldWhen') == 0, got.get('oldWhen'))
     check('the rail starts short', 'Tasks' not in ''.join(got.get('shortRail', ['Tasks'])), got.get('shortRail'))
     check('the job asks on its own page, with the change to read',
           'Change index.html?' in got.get('ask', '') and '+<h1>Hello</h1>' in got.get('ask', ''), got.get('ask'))

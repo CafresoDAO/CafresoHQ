@@ -1110,6 +1110,7 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
       }
       if (targets.length) {
         setStreaming(true);
+        const before = new Set(chatRef.current.map(m => m.id));   // answers from earlier are not answers to this
         try {
           await Promise.all(targets.map(t =>
             onDispatchToAgent(t.agent, t.body, {
@@ -1146,12 +1147,16 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
              See the note on `chatRef` for why the same line works 250
              lines up and not here. */
           if (targets.length >= 2) {
+            /* The last words of the last reply can still be on their way to the screen. */
+            const writing = () => chatRef.current.some(m => m.streaming && !before.has(m.id) && m.thread === activeThread);
+            for (let i = 0; i < 20 && writing(); i++) await new Promise(r => setTimeout(r, 50));
             const synthChat = chatRef.current;
             const targetNames = new Set(targets.map(t => t.agent.name.toLowerCase()));
             const replies = [];
             for (let i = synthChat.length - 1; i >= 0 && replies.length < targets.length; i--) {
               const m = synthChat[i];
               if (m.from !== 'agent' || !m.text || m.thread !== activeThread) continue;
+              if (before.has(m.id)) continue;
               const speakerName = String(m.name || '').split(' · ')[0].trim().toLowerCase();
               if (!targetNames.has(speakerName)) continue;
               if (replies.find(r => r.from === speakerName)) continue;
@@ -1298,6 +1303,7 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
   };
 
   const onKey = (e) => {
+    if (e.nativeEvent && e.nativeEvent.isComposing) return;   // Enter is choosing a word, not sending
     // When the popup is open, hijack arrows + tab/enter for selection.
     if (mention && mention.active && mention.hits.length) {
       if (e.key === 'ArrowDown') {
@@ -1967,6 +1973,19 @@ function MessageBody({ text }) {
    way to be seen at native resolution; the cursor just lied. Wired here so
    the click actually does what the affordance has always claimed. */
 const _MD_IMAGE_RE = /!\[([^\]]*)\]\((data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+|https?:\/\/[^)\s]+)\)/g;
+/* A picture address in an AI's words can carry anything you told it, and
+   opening it hands that to whoever runs the server. So one from outside loads
+   when you ask for it. The office's own pictures show at once. */
+function MsgImage({ src, alt }) {
+  const [show, setShow] = useState(() => src.startsWith('data:') || src.startsWith(window.location.origin + '/'));
+  if (!show) {
+    let host = src;
+    try { host = new URL(src).host; } catch (_e) { /* show it as it was written */ }
+    return <button type="button" className="px-btn ghost sz-sm" title={src} onClick={() => setShow(true)}>🖼 Show picture from {host}</button>;
+  }
+  return <img src={src} alt={alt || 'screenshot'} className="msg-image" loading="lazy" referrerPolicy="no-referrer"
+    onClick={() => window.open(src, '_blank', 'noopener,noreferrer')}/>;
+}
 function MessageProse({ text }) {
   if (!text) return null;
   // First pass: split on image embeds. The text BETWEEN images is then
@@ -2003,8 +2022,7 @@ function MessageProse({ text }) {
     return <p key={key} style={{whiteSpace:'pre-wrap', margin:0}}>{parts}</p>;
   };
   return <>{blocks.map((b, i) => b.kind === 'img'
-    ? <img key={'img'+i} src={b.src} alt={b.alt || 'screenshot'} className="msg-image" loading="lazy"
-        onClick={() => window.open(b.src, '_blank', 'noopener,noreferrer')}/>
+    ? <MsgImage key={'img'+i} src={b.src} alt={b.alt}/>
     : renderText(b.value, 'b'+i))}</>;
 }
 

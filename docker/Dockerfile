@@ -38,7 +38,7 @@ COPY app/ ./app/
 COPY ui/ ./ui/
 COPY views/ ./views/
 COPY modals/ ./modals/
-COPY graph-engine.js graph-canvas.js analytics.worker.js graph-viewer.js ./
+COPY graph-engine.js graph-canvas.js graph-brain.js analytics.worker.js graph-viewer.js ./
 RUN npm run build          # -> /ui/dist-ui (manifest.json + bundle/*)
 
 FROM python:3.11-slim-bookworm
@@ -105,6 +105,7 @@ COPY night_runner.py          ./night_runner.py
 COPY runs.py                  ./runs.py
 COPY phone.py                 ./phone.py
 COPY workbench.py job_state.py crew.py prices.py on_windows.py ./
+COPY icp_apps.py              ./icp_apps.py
 COPY wrist.py                 ./wrist.py
 COPY hermes_import.py         ./hermes_import.py
 # The hiring hall's side of the container (#427): the coworker's own IC

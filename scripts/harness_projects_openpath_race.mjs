@@ -112,6 +112,7 @@ function buildRoom(w) {
     w.log.push('setOpenFile:' + (next ? next.path + (next.dirty ? '*' : '') : 'null'));
   };
   const openSeqRef = { current: 0 };   // only read by the FIXED source
+  const dropHeldEdit = () => {};
   const saveRef = { current: null };   // only read by the FIXED source
 
   const C = {
@@ -154,7 +155,7 @@ function buildRoom(w) {
   };
 
   const scope = {
-    openFileRef, setOpenFile, openSeqRef, saveRef, C,
+    openFileRef, setOpenFile, openSeqRef, saveRef, C, dropHeldEdit,
     setErr: (e) => { w.err = e; },
     setConflict: (v) => { w.conflict = v; w.log.push('conflict:' + v); },
     setBusy: (b) => { w.busy = b; },

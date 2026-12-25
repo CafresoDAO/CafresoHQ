@@ -358,7 +358,7 @@ class _SecretStream:
 # wherever an ACAO is sent and nowhere else — this widens no read that the
 # ACAO decision above did not already grant, since a reader who may have the
 # body may have these three, and a reader who may not gets neither.
-_EXPOSED_HEADERS = 'Retry-After, X-File-Mtime, X-File-Hash'
+_EXPOSED_HEADERS = 'Retry-After, X-File-Mtime, X-File-Hash, X-Note-Hash'
 # Claude Code (Pro/Max subscription) — invoked as a subprocess so the user's
 # already-authenticated CLI does the auth. Binary resolution + the
 # CAFRESOHQ_CLAUDE_BIN override now live in drivers/claude_code.py.
@@ -621,6 +621,7 @@ import connect_routes
 import first_run
 import exporters
 import fs_routes
+import job_state
 import os_root
 import os_tools
 import pty_server
@@ -661,6 +662,9 @@ _KEY_PROTECTED_PREFIXES = (
     # /runs starts a coworker on a job with the office's own brain and reads
     # back everything it did.
     '/runs',
+    # /icp makes app folders and starts putting them online with the person's
+    # own Internet Computer identity.
+    '/icp/',
     # /crew is what starts by itself: the queue, repeating jobs, the limits.
     '/crew',
     # /devices makes and removes the keys phones use to reach this office.
@@ -1575,7 +1579,8 @@ import workbench as _workbench
 _bench = _workbench.Bench(_runs.store, _drivers.get, _within_allowed_dirs, _work_home,
                           lambda payload: _new_approval(payload), _work_drop_approval,
                           lambda: list(_cafresohq_allowed_tools), _runs_busy,
-                          lambda agent, cwd: _computer_for_cli(agent, cwd))
+                          lambda agent, cwd: _computer_for_cli(agent, cwd),
+                          lambda cwd, access, ask: _icp_apps.tools(cwd, access, ask))
 _bench.machine = lambda agent='': '' if not _os_tools_live() else \
     _os_tools.about(agent) if agent else _os_tools.for_jobs()
 
@@ -1583,6 +1588,21 @@ _bench.machine = lambda agent='': '' if not _os_tools_live() else \
 import crew as _crew_mod
 _crew = _crew_mod.Crew(_hq_state_dir, _bench, _runs, lambda: list(_drivers.DRIVERS.values()), _runs_busy,
                        lambda kind, name, rid: _alerts.tell(kind, name, rid))
+
+
+# ── Apps for the Internet Computer (icp_apps.py; docs/ICP_APPS.md) ───────────
+def _icp_job_status(rid):
+    if rid in _bench.running():
+        return 'running'
+    try:
+        return (_runs.store.events(rid)[-1:] or [{}])[0].get('status') or ''
+    except KeyError:
+        return ''
+
+
+import icp_apps as _icp
+_icp_apps = _icp.IcpApps(_hq_state_dir, _work_home, _within_allowed_dirs, _bench.start, _icp_job_status, _bench.busy,
+                         lambda payload: _new_approval(payload), _work_drop_approval, _runs_busy)
 
 
 # ── Obsidian.Computer (desk.py; docs/OBSIDIAN_DESK.md) ───────────────────────
@@ -1966,6 +1986,44 @@ if not os.environ.get('CAFRESOHQ_VAULT'):
         pathlib.Path(_vault_root).mkdir(parents=True, exist_ok=True)
     except OSError:
         pass
+
+
+# The Library folder picked in Settings outlives a restart. Kept with what the
+# start-up settings said then, because a new CAFRESOHQ_VAULT is a newer choice.
+# An Obsidian key is a secret and is never written here.
+_library_file = _hq_state_dir / 'library.json'
+_library_env = [os.environ.get('CAFRESOHQ_VAULT', ''), os.environ.get('CAFRESOHQ_VAULT_BACKEND', '')]
+
+
+def _library_save():
+    try:
+        _hq_state_dir.mkdir(parents=True, exist_ok=True)
+        job_state.save_json(_library_file, {'env': _library_env, 'root': _vault_root, 'backend': _vault_backend,
+                                            'restUrl': _vault_rest_url})
+        return ''
+    except OSError as e:
+        sys.stderr.write('[vault] could not keep the Library folder: %s\n' % e)
+        return 'The office will use this until it restarts. It could not save the choice (%s).' % (e.strerror or e)
+
+
+def _library_load():
+    global _vault_root, _vault_backend, _vault_rest_url
+    try:
+        with open(str(_library_file), 'r', encoding='utf-8') as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return
+    if not isinstance(doc, dict) or doc.get('env') != _library_env or _vault_backend == 'oci':
+        return
+    if doc.get('root') and isinstance(doc['root'], str):
+        _vault_root = doc['root']
+    if doc.get('backend') in ('fs', 'rest'):
+        _vault_backend = doc['backend']
+    if doc.get('restUrl') and isinstance(doc['restUrl'], str):
+        _vault_rest_url = doc['restUrl']
+
+
+_library_load()
 
 
 def _clean_vault_root(raw) -> str:
@@ -2436,6 +2494,10 @@ def _vault_append_local(target: pathlib.Path, body) -> None:
             fh.write(sep + data)          # O_APPEND: lands at the real end
             fh.flush()
             os.fsync(fh.fileno())
+
+
+def _note_hash(raw):
+    return hashlib.sha256(raw).hexdigest()[:32]
 
 
 def _vault_write_local(target: pathlib.Path, body) -> None:
@@ -3309,7 +3371,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if call == ('POST', '/desk/chat'):
                 return self._desk_chat(_desk_talk.chat(body))
             if call == ('POST', '/desk/apps'):
-                return self._send_json(200, {'folder': _desk_apps.save(body)})
+                folder = _desk_apps.save(body)
+                _icp_apps.take(folder, _desk._line(body.get('name'), 60), _desk.asks_for(body.get('can')))
+                return self._send_json(200, {'folder': folder})
+            if call == ('GET', '/desk/apps/status'):
+                try:
+                    return self._send_json(200, _icp_apps.for_desk(urllib.parse.parse_qs(query).get('folder', [''])[0]))
+                except KeyError:
+                    raise _desk.DeskError(404, 'Your office does not have that app.')
             raise _desk.DeskError(404, 'not found')
         except _desk.DeskError as e:
             return self._send_json(e.status, {'error': str(e)})
@@ -3446,6 +3515,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._missions_runs()
         if self.path == '/runs' or self.path.startswith('/runs?') or self.path.startswith('/runs/'):
             return self._runs_route('GET')
+        if self.path.startswith('/icp/'):
+            return self._icp_route('GET')
         if self.path.split('?')[0] == '/crew':
             return self._crew_route('GET')
         if self.path.split('?', 1)[0] == '/wrist':
@@ -3708,7 +3779,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         import json as _json
         with open(os.path.join(os.getcwd(), 'dist-ui', 'manifest.json'), encoding='utf-8') as fh:
             m = _json.load(fh)
-        terminal_cwd = '<script>window._TERMINAL_CWD=%s;</script>' % _json.dumps(_cafresohq_terminal_cwd)
+        # Where a project or a terminal starts when no folder is named. One
+        # outside the folders the office may use would only be refused.
+        home = _cafresohq_terminal_cwd
+        if _cafresohq_allowed_dirs and not _within_allowed_dirs(home):
+            home = _cafresohq_allowed_dirs[0]
+        terminal_cwd = '<script>window._TERMINAL_CWD=%s;</script>' % _json.dumps(home)
         # One source of truth when it is there: scripts/ui_manifest.py (what the
         # asset canister build uses), which also makes xterm and the graph
         # engine on-demand. The inline copy below is only for a frozen build
@@ -3921,6 +3997,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._missions_schedule()
         if self.path == '/runs' or self.path.startswith('/runs/'):
             return self._runs_route('POST')
+        if self.path.startswith('/icp/'):
+            return self._icp_route('POST')
         if self.path.startswith('/crew/'):
             return self._crew_route('POST')
         if self.path.startswith('/devices/'):
@@ -4574,6 +4652,29 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             roster if isinstance(roster, list) else [], _runs.list(200), asks, time.time()))
 
     def _runs_route(self, method):
+        return self._said_plainly(self._runs_answer, method)
+
+    def _said_plainly(self, answer, method):
+        """A dropped connection reads as "your office is not answering" on the
+        screen. So a fault is answered, in words, whatever it was."""
+        try:
+            return answer(method)
+        except (BrokenPipeError, ConnectionResetError):
+            return None
+        except OSError as e:
+            sys.stderr.write('[jobs] %s %s: %s\n' % (method, self.path, e))
+            return self._send_json(503, {'error': _workbench.CANNOT_SAVE % (e.strerror or e)
+                                         if method == 'POST' else 'The office cannot read its own folder: %s.' % (e.strerror or e)})
+        except Exception as e:                                      # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            broken = isinstance(e, RuntimeError) and 'crew.json' in str(e)
+            return self._send_json(500, {'error': 'The office cannot read its list of waiting and repeating jobs '
+                                                  '(crew.json in its state folder).' if broken else
+                                                  'Something went wrong in the office, and nothing was started or changed. '
+                                                  'Try again.'})
+
+    def _runs_answer(self, method):
         """Server-owned runs (runs.py).
 
           POST /runs                 { prompt, agentId?, agentName?, maxTurns?,
@@ -4646,8 +4747,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if method == 'GET' and len(parts) == 2 and parts[1] == 'stream':
             return self._runs_stream(parts[0], num('after', -1))
         if method == 'POST' and not parts:
-            length = int(self.headers.get('content-length', 0) or 0)
             try:
+                length = max(0, int(self.headers.get('content-length', 0) or 0))
                 req = json.loads(self.rfile.read(length).decode('utf-8')) if length else {}
             except Exception:
                 return self._send_json(400, {'error': 'bad json'})
@@ -4679,13 +4780,57 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._send_json(200, {'ok': _bench.cancel(parts[0]) or _runs.cancel(parts[0])})
         return self._send_json(404, {'error': 'not found'})
 
-    def _crew_route(self, method):
+    def _icp_route(self, method):
+        """Apps for the Internet Computer (icp_apps.py).
+
+          GET  /icp/ready               { ok, why, network, identity?, principal? }
+          GET  /icp/apps                { apps: [app, newest first] }
+          POST /icp/apps                { name, files?, prompt?, driver?, model?, access? } -> 201 app
+          GET  /icp/apps/<id>           app
+          POST /icp/apps/<id>/build     { prompt, driver, model?, access? } -> 202 { id: job }
+          POST /icp/apps/<id>/deploy    -> 202 app; then poll it
+          POST /icp/apps/<id>/stop      { ok }: takes back a deploy nobody answered yet
+
+        An app is { id, name, folder, state, error, url, canisters, jobId, … } and
+        its state one of draft, building, checking, waiting, deploying, live,
+        failed. There is no way to say yes here: that is /approvals."""
+        # Local work and a public identity, so the /fs reads' Host gate too.
+        if not self._rebind_host_gate():
+            return
+        parts = [p for p in urllib.parse.urlparse(self.path).path.split('/') if p][1:]
+        body = {}
+        if method == 'POST':
+            length = int(self.headers.get('content-length', 0) or 0)
+            if length > 2 * _icp.MAX_IN_BYTES:
+                return self._send_json(413, {'error': 'That app is too big to take in.'})
+            try:
+                body = json.loads(self.rfile.read(length).decode('utf-8') or '{}')
+            except ValueError:
+                body = None
+            if not isinstance(body, dict):
+                return self._send_json(400, {'error': 'bad json'})
         try:
-            return self._crew_answer(method)
-        except RuntimeError as e:
-            print('[crew] %s' % e, flush=True)
-            return self._send_json(500, {'error': 'The office cannot read its list of waiting and repeating jobs '
-                                                  '(crew.json in its state folder).'})
+            if method == 'GET' and parts == ['ready']:
+                return self._send_json(200, _icp_apps.ready())
+            if parts == ['apps']:
+                return self._send_json(*((200, {'apps': _icp_apps.list()}) if method == 'GET' else _icp_apps.make(body)))
+            if method == 'GET' and len(parts) == 2 and parts[0] == 'apps':
+                return self._send_json(200, _icp_apps.get(parts[1]))
+            if method == 'POST' and len(parts) == 3 and parts[0] == 'apps':
+                if parts[2] == 'build':
+                    return self._send_json(*_icp_apps.build(parts[1], body))
+                if parts[2] == 'deploy':
+                    return self._send_json(*_icp_apps.start_deploy(parts[1]))
+                if parts[2] == 'stop':
+                    return self._send_json(200, {'ok': _icp_apps.stop(parts[1])})
+        except KeyError:
+            return self._send_json(404, {'error': 'There is no app with that id.'})
+        except OSError as e:
+            return self._send_json(500, {'error': 'The office could not do that: %s.' % (e.strerror or 'the disk refused')})
+        return self._send_json(404, {'error': 'not found'})
+
+    def _crew_route(self, method):
+        return self._said_plainly(self._crew_answer, method)
 
     def _crew_answer(self, method):
         """The queue, repeating jobs and the board (crew.py).
@@ -4706,9 +4851,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 else (404, {'error': 'not found'})
             return self._send_json(code, body)
         try:
-            length = int(self.headers.get('content-length', 0) or 0)
+            length = max(0, int(self.headers.get('content-length', 0) or 0))
             req = json.loads(self.rfile.read(length).decode('utf-8')) if length else {}
-        except ValueError:
+        except (ValueError, RecursionError):
             req = None
         if not isinstance(req, dict):
             return self._send_json(400, {'error': 'bad json'})
@@ -4736,7 +4881,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             for ev in _runs.follow(rid, after):
                 self.wfile.write(b': still here\n\n' if ev is None else
-                                 b'data: ' + json.dumps(ev, ensure_ascii=False).encode('utf-8') + b'\n\n')
+                                 b'data: ' + json.dumps(ev).encode('ascii') + b'\n\n')
                 self.wfile.flush()
         except OSError:
             pass      # whoever was reading has gone; the run carries on
@@ -5148,7 +5293,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             elif tool == 'FILE_WRITE':
                 p = _resolve_arg(arg)
                 p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_text(content, encoding='utf-8')
+                if '\r\n' in content:      # an edited Windows file: its line ends are already right
+                    p.write_bytes(content.encode('utf-8'))
+                else:
+                    p.write_text(content, encoding='utf-8')
                 result = f'Wrote {len(content)} chars → {p}'
 
             elif tool == 'BASH':
@@ -6902,7 +7050,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 _vault_rest_url = (body.get('restUrl') or '').strip()
             if 'restKey' in body and body['restKey']:  # ignore empty string (preserves existing)
                 _vault_rest_key = body['restKey'].strip()
+            warning = _library_save()
             return self._send_json(200, {
+                **({'warning': warning} if warning else {}),
                 'backend': _vault_backend,
                 'root': _vault_root,
                 'defaultRoot': str(_default_vault_root),
@@ -7021,7 +7171,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if not target.exists():
                 return self._send_json(404, {'error': 'not found'})
             try:
-                text = target.read_text(encoding='utf-8')
+                raw = target.read_bytes()
+                text = raw.decode('utf-8').replace('\r\n', '\n')
             except UnicodeDecodeError:
                 # The editor's door, asked for a deck. It used to answer with
                 # `'utf-8' codec can't decode byte 0x80 in position 132`, which
@@ -7038,6 +7189,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._send_json(500, {'error': str(e)})
             self.send_response(200)
             self.send_header('content-type', 'text/markdown; charset=utf-8')
+            self.send_header('X-Note-Hash', _note_hash(raw))
             self.end_headers()
             try: self.wfile.write(text.encode('utf-8'))
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
@@ -7091,8 +7243,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # it instead of running it here; the Library's own page preview
             # (sandboxed srcDoc, no allow-same-origin) is where pages render.
             disp = 'inline' if _vault_inline_ok(mime) else 'attachment'
-            self.send_header('content-disposition',
-                             '%s; filename="%s"' % (disp, name.replace('"', '')))
+            self.send_header('content-disposition', fs_routes.disposition(disp, name))
             self.send_header('x-content-type-options', 'nosniff')
             self.send_header('content-security-policy', 'sandbox')
             self.end_headers()
@@ -7212,7 +7363,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     # read-fresh-then-write pair on the SAME note — see the
                     # comment in _vault_rewrite_wikilinks for the corruption
                     # that gap produced.
+                    #
+                    # `was` is what the note held when the editor read it. A
+                    # note open on screen used to be saved whole over whatever
+                    # a coworker had added to it meanwhile.
+                    was = qs.get('was', [''])[0]
                     with _vault_write_lock:
+                        if was and target.is_file():
+                            now = target.read_bytes()
+                            if _note_hash(now) != was and now != body.encode('utf-8'):
+                                return self._send_json(409, {
+                                    'error': 'this note was changed by someone else while you had it open',
+                                    'hash': _note_hash(now)})
                         _vault_write_local(target, body)
             except Exception as e:
                 # #407, measured: a vault folder the office cannot write to
@@ -7229,6 +7391,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # all name a file the Library listing actually holds.
             return self._send_json(200, {'path': _vault_rel_out(target, rel),
                                          'mode': mode,
+                                         'hash': _note_hash(target.read_bytes()),
                                          'size': target.stat().st_size})
 
         # ---------- Delete ----------
@@ -8435,7 +8598,7 @@ def _ui_sources(root=None):
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in skip and not d.startswith('.')]
         for fn in filenames:
-            if fn.endswith('.jsx') or fn in ('graph-engine.js', 'graph-canvas.js', 'analytics.worker.js'):
+            if fn.endswith('.jsx') or fn in ('graph-engine.js', 'graph-canvas.js', 'graph-brain.js', 'analytics.worker.js'):
                 out.append(os.path.join(dirpath, fn))
     return out
 
@@ -8889,7 +9052,9 @@ if __name__ == '__main__':
         if _tls_on:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.load_cert_chain(_tls_cert, _tls_key)
-            httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+            # The handshake waits for the call's own thread, as at the phone door:
+            # done here, one silent visitor would hold up everybody.
+            httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=False)
             print(f'  🔒 TLS enabled  cert={_tls_cert}'
                   + ('  (browser-trusted)' if _tls_trusted else '  (self-signed)'))
 
@@ -8962,10 +9127,19 @@ if __name__ == '__main__':
         # Quitting is not the end of a Home job: its programs are ended here, and
         # the next office picks it up. A signal lands on this thread, inside
         # serve_forever.
+        # Started in the background by a script (the Linux package does), a program
+        # ignores Ctrl+C, and so would every terminal opened from here.
+        for name in ('SIGINT', 'SIGQUIT'):
+            if hasattr(signal, name) and signal.getsignal(getattr(signal, name)) == signal.SIG_IGN:
+                signal.signal(getattr(signal, name), signal.default_int_handler if name == 'SIGINT' else signal.SIG_DFL)
+
         def _asked_to_leave(*_a):
             raise SystemExit(0)
         signal.signal(signal.SIGTERM, _asked_to_leave)
-        _bench.recover()
+        try:
+            _bench.recover()
+        except Exception as e:                                      # noqa: BLE001
+            print('  ⚠  could not look for unfinished jobs: %s: %s' % (type(e).__name__, e), flush=True)
         _crew.begin()          # after recover: those jobs have their places back first
         try:
             httpd.serve_forever()

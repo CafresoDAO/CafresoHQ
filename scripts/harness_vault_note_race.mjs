@@ -118,6 +118,8 @@ function buildRoom(w) {
   const lastLinkSigRef = { current: {} };
   const saveNoteRef = { current: null };
   const openSeqRef = { current: 0 };   // only read by the FIXED source
+  const savingRef = { current: null };
+  const setClash = () => {};
 
   const CafresoHQClient = {
     async vaultRead(p) {
@@ -149,7 +151,7 @@ function buildRoom(w) {
   };
 
   const scope = {
-    openNoteRef, setOpenNote, saveNoteRef, lastLinkSigRef, openSeqRef,
+    openNoteRef, setOpenNote, saveNoteRef, lastLinkSigRef, openSeqRef, savingRef, setClash,
     CafresoHQClient,
     _bridge: null,
     _pathToId: { current: {} },
