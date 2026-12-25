@@ -1,0 +1,41 @@
+# Rooms in the Cafreso Linux underneath (cos/linux.py), set up and used for
+# real on every system the desktop app is made for.
+name: linux-rooms
+
+on:
+  pull_request:
+    paths: ['cos/linux.py', 'cos/rooms.py', 'cos/rooms_files.py', 'scripts/linux_rooms_for_real.py', '.github/workflows/linux-rooms.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-rooms-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rooms:
+    strategy:
+      fail-fast: false
+      matrix:
+        # An Intel Mac, because GitHub's Apple silicon ones cannot run a virtual machine.
+        os: [ubuntu-24.04, windows-2025, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Turn on Linux in Windows
+        if: runner.os == 'Windows'
+        run: wsl --update --web-download; wsl --version
+      - name: Set it up, work in it, remove it
+        run: python scripts/linux_rooms_for_real.py
+        env:
+          PYTHONUNBUFFERED: '1'
+          PYTHONIOENCODING: utf-8
+      - name: What the virtual machine said
+        if: failure() && runner.os == 'macOS'
+        run: tail -n 60 ~/.cafreso-try/lima/*/*.log || true

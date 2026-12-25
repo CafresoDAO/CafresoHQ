@@ -15,6 +15,7 @@ _DOING = {
     'write_file': 'writing %s', 'Write': 'writing %s',
     'edit_file': 'changing %s', 'Edit': 'changing %s', 'MultiEdit': 'changing %s',
     'run_command': 'running %s', 'Bash': 'running %s', 'room_command': 'running %s in its room',
+    'start_linux': 'getting a Linux computer for its room',
     'ask_helpers': 'asking helpers', 'hand_off': 'handing the rest to a colleague',
     'update_plan': 'writing down its plan', 'WebFetch': 'reading a web page', 'WebSearch': 'searching the web',
 }

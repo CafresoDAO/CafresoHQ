@@ -1402,6 +1402,7 @@ class Bench(object):
         self.machine = lambda agent='': ''      # what a job is told about the computer; the office sets it
         self._lock = threading.Lock()
         self.max_live, self.on_finish, self.more_tools = MAX_LIVE, None, None
+        self.room = lambda rid, job, agent: None    # how a command-line AI runs commands in the job's room (cos/runtime.py)
         self._live = {}         # id -> {stop, hold, cwd, access, partial, waiting, record, over, driver, handle}
         self.closing = False    # this office is quitting; the next one has the jobs
 
@@ -2180,8 +2181,11 @@ class Bench(object):
             task['computer'] = self.computer(drv.MANIFEST['displayName'], job['cwd'])
             if task['computer']:
                 task['system'] += '\n' + self.machine(drv.MANIFEST['displayName'])
-        if drv.MANIFEST['capabilities'].get('mcp') and job['access'] != 'ask':     # then they are among its hands
-            task['kit'] = self.kit_for_cli(job['agent'], look)
+        if job['access'] != 'ask':          # then they are among its hands
+            if not task.get('computer'):
+                task['room'] = self.room(rid, job, drv.MANIFEST['displayName'])
+            if drv.MANIFEST['capabilities'].get('mcp'):
+                task['kit'] = self.kit_for_cli(job['agent'], look)
         if so_far:
             messages = messages + [
                 {'role': 'assistant', 'content': _last_words(so_far)[-4000:] + _steps_of(so_far)},

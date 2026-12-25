@@ -75,6 +75,16 @@ and the same four from inside a room when the office has rooms. Green means the 
 
 The real-office test runs this as an ordinary user (`setpriv --reuid=65534`) and all four are stopped; it then repeats them by hand, and shows that the same connection gets through outside the fence, so it is the fence that stops it.
 
+### Rooms on a Mac, on Windows, and where Linux allows no namespaces
+
+A Cafreso Linux underneath runs the rooms (`cos/linux.py`): a WSL system of ours on Windows, a virtual machine of ours on a Mac, the person's own Podman without root on Linux. It is set up only after an `install` door or the person's own press.
+
+- Only the folder that holds the rooms' copies is shared with it. A room sees its own copy and `/shared`. On Windows the C: drive and starting Windows programs are switched off in it.
+- A room is two containers. The first closes the network with a firewall before the second starts, and only the first may change it. What stays open is web sites on public addresses, and looking up names. The set-up knocks on a port of this computer from inside, and is not finished when it gets in.
+- What is downloaded is checked against sums: Lima and Alpine by sums in our code, Debian and Node by the sums they publish. Ubuntu's packages are signed.
+- On Linux there is no virtual machine in between. The walls are the kernel's, as for the rooms Linux makes itself.
+- `scripts/linux_rooms_for_real.py` tries all of it on real Windows, Mac and Ubuntu machines (`.github/workflows/linux-rooms.yml`).
+
 ### The network and the browser
 
 The office listens to this computer only unless told otherwise. The check knocks on the office from the computer's own network address and reports what really answered: shut, asks for a key, or open. Open is red, with what to do.

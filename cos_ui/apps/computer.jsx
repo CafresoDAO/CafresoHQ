@@ -11,7 +11,7 @@ const gb = (mb) => mb >= 1024 ? `${(mb / 1024).toFixed(mb >= 10240 ? 0 : 1)} GB`
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
 const STATE = { ok: ['working', 'Fine'], warn: ['asks', 'Worth a look'], bad: ['stopped', 'Needs you'] };
 const HEALTH = { ok: 'Everything is fine', warn: 'Working, with something worth a look', bad: 'Something needs you' };
-const ROOM_KIND = { container: 'A computer of its own', sandbox: 'A walled copy of your project', folder: 'A copy of your project' };
+const ROOM_KIND = { container: 'A computer of its own', linux: 'A computer of its own', sandbox: 'A walled copy of your project', folder: 'A copy of your project' };
 
 function Gauge({ label, value, max, text, hint }) {
   return (
@@ -104,7 +104,7 @@ function ComputerApp({ params, os }) {
             <Card>
               <Stack gap={2}>
                 <Row gap={2} wrap><Grow><Label>What a room gets here</Label></Grow>
-                  {m.rooms.kind ? <Pill tone={m.rooms.kind === 'container' ? 'working' : 'asks'}>{ROOM_KIND[m.rooms.kind] || 'A copy of your project'}</Pill> : null}</Row>
+                  {m.rooms.kind ? <Pill tone={['container', 'linux'].includes(m.rooms.kind) ? 'working' : 'asks'}>{ROOM_KIND[m.rooms.kind] || 'A copy of your project'}</Pill> : null}</Row>
                 <div>{m.rooms.protection}</div>
                 {m.rooms.network ? <Hint>{m.rooms.network}</Hint> : null}
                 {m.rooms.limits ? <Hint>{m.rooms.limits}</Hint> : null}

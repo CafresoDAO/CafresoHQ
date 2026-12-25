@@ -308,9 +308,11 @@ def _disk_check(free, total, can_clean):
 def _rooms_check(can):
     if not can:
         return None
-    k = can.get('kind')
-    return _check('rooms', 'Rooms', 'ok' if k == 'container' else 'warn', can.get('why') or '',
-                  '' if k == 'container' else 'Nothing to do: HQ gives rooms the strongest walls this computer allows.')
+    strong = can.get('kind') in ('container', 'linux')
+    more = (can.get('linux') or {}).get('supported')
+    return _check('rooms', 'Rooms', 'ok' if strong else 'warn', can.get('why') or '',
+                  '' if strong else 'Set up Cafreso Linux in Rooms, and every room is a computer of its own.' if more else
+                  'Nothing to do: HQ gives rooms the strongest walls this computer allows.')
 
 
 def _gpu_checks(local, cafreso):
@@ -345,7 +347,10 @@ def _stronger(k, total, n_cpus, free, local, cafreso, can):
         return ('This desktop has %s of memory for you, the office and every room. More memory is what would let more '
                 'coworkers work at once; ask Cafreso for a larger desktop.' % _gb(total)) if hosted else (
             'With %s of memory, two or three rooms can work at once. More memory is what would let more coworkers work side by side.' % _gb(total))
-    if can and can.get('kind') != 'container':
+    if can and can.get('kind') not in ('container', 'linux'):
+        if (can.get('linux') or {}).get('supported'):
+            return ('Rooms here are copies of your project, not whole computers. Set up Cafreso Linux in Rooms, and every room '
+                    'is a computer of its own where a coworker can install anything.')
         return ('Rooms here are copies of your project, not whole computers. On a Cafreso Linux desktop, or on Linux, '
                 'every room is a computer of its own where a coworker can install anything.')
     if n_cpus <= 2:
