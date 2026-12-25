@@ -27,7 +27,9 @@ function Home({ os }) {
   const people = os.people || [];
   const jobs = (os.work && os.work.jobs) || [];
   const working = people.filter(p => p.state === 'working').length;
-  const fresh = !os.events.length && !os.doors.length && !people.length && !jobs.length;
+  /* New means no coworker has done anything yet. The office writes a few lines of its own as it starts
+     (its safety check, for one), and those do not make it any less new. */
+  const fresh = !os.events.some(e => e.coworker || e.job) && !os.doors.length && !people.length && !jobs.length;
   const noAI = !!brains.data && Array.isArray(brains.data.brains) && brains.data.brains.length === 0;
   const can = os.has('runtime');
   const cards = dockApps().filter(a => a.summary);

@@ -12,8 +12,9 @@ then walks three pages with Playwright:
     · Ctrl+` goes to the window behind, Ctrl+K finds an app and opens it, Esc
       closes whatever is on top
     · the old office opens inside a window
-  the same real office, with only the work routes answered by this test exactly
-  as docs/os/CONTRACTS.md writes them (the runtime piece is another worker's)
+  the same real office, whose runtime and trust pieces answer for real; this test
+  only adds one job, two coworkers and a card to what they say, and answers the
+  sending of a job itself (an office with no AI has nobody to take one)
     · the dock and the top bar show who is working
     · typing a job in the command bar shows the coworker and "in its own room"
       before anything is sent, and Enter sends what was chosen
@@ -116,11 +117,13 @@ const recorder = (permission, hidden) => `
     const moved = await box(p, 'work');
     r.dragged = [Math.round(moved.x - a.x), Math.round(moved.y - a.y), Math.round(moved.width - a.width)];
 
-    await p.mouse.move(moved.x + moved.width - 7, moved.y + moved.height - 7); await p.mouse.down();
-    await p.mouse.move(moved.x + moved.width - 107, moved.y + moved.height - 67, { steps: 6 }); await p.mouse.up();
+    /* Work is a tall window now, and after that drag its bottom edge is under the dock,
+       so it is resized from the corner that is still on the desk: the top left one. */
+    await p.mouse.move(moved.x + 6, moved.y + 6); await p.mouse.down();
+    await p.mouse.move(moved.x + 106, moved.y + 66, { steps: 6 }); await p.mouse.up();
     await p.waitForTimeout(350);
     const sized = await box(p, 'work');
-    r.resized = [Math.round(sized.width - moved.width), Math.round(sized.height - moved.height)];
+    r.resized = [Math.round(sized.width - moved.width), Math.round(sized.height - moved.height), Math.round(sized.x - moved.x), Math.round(sized.y - moved.y)];
 
     await p.reload();
     await p.waitForSelector('.sh-win[data-win=work]');
@@ -196,7 +199,7 @@ const recorder = (permission, hidden) => `
     await c.close();
   }
 
-  /* ---- the real office, with the work routes answered as the contract writes them ---- */
+  /* ---- the real office, with a job, two coworkers and a card put into what it answers ---- */
   {
     const w = out.work, errors = [], sent = [];
     const c = await b.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
@@ -205,12 +208,13 @@ const recorder = (permission, hidden) => `
     watch(p, errors);
     await p.addInitScript(recorder('granted', true));
     const job = { id: 'job_1', title: 'New pricing page', coworker: 'Mara', brain: 'Claude Code', state: 'working', room: 'room_aaaaaaaaaaaa', started: Date.now() / 1000 - 300, ended: 0, cost: { amount: 0.4, currency: 'USD' }, steps: 12, needs: '' };
-    await p.route('**/cos/about', async route => {
+    /* The office's own runtime and trust pieces answer. An office with no AI has nobody working,
+       so this test puts one job, two coworkers and what was spent into their real answers. */
+    const limits = { day: { amount: 5, currency: 'USD' }, job: { amount: 2, currency: 'USD' }, spent_today: { amount: 0.4, currency: 'USD' } };
+    await p.route('**/cos/trust', async route => {
       const j = await (await route.fetch()).json();
-      await route.fulfill({ json: { ...j, pieces: [...new Set(j.pieces.concat(['runtime', 'trust']))].sort() } });
+      await route.fulfill({ json: { ...j, limits: { ...j.limits, ...limits } } });
     });
-    await p.route('**/cos/trust', route => route.fulfill({ json: { ok: true, standing: [], protection: {}, checks: [],
-      limits: { day: { amount: 5, currency: 'USD' }, job: { amount: 2, currency: 'USD' }, spent_today: { amount: 0.4, currency: 'USD' } } } }));
     /* one card arrives while the person watches: the office's own event and door shapes */
     const door = { id: 'door_abc', kind: 'keep', title: 'Keep 3 changed files in Website', detail: 'index.html and two pictures', coworker: 'Mara', job: 'job_1', room: 'room_aaaaaaaaaaaa', amount: null, currency: '', target: '~/Projects/Website', at: Date.now() / 1000, approval: 'ce_77' };
     let streams = 0, answered = null;
@@ -221,9 +225,14 @@ const recorder = (permission, hidden) => `
     });
     await p.route('**/cos/doors', route => route.fulfill({ json: { ok: true, waiting: streams && !answered ? [door] : [], kinds: [] } }));
     await p.route('**/approvals/external/decide', route => { answered = route.request().postDataJSON(); return route.fulfill({ json: { ok: true } }); });
-    await p.route('**/cos/work', route => route.fulfill({ json: { ok: true, jobs: [job], waiting: [], plans: [],
-      coworkers: [{ name: 'Mara', role: 'Web builder', state: 'working', job: 'job_1', brain: 'Claude Code' }, { name: 'Kai', role: 'Tests and reviews', state: '', job: '', brain: 'Codex' }],
-      limits: { at_once: 3, day: { amount: 5, currency: 'USD' }, spent_today: { amount: 0.4, currency: 'USD' } } } }));
+    await p.route('**/cos/work', async route => {
+      const j = await (await route.fetch()).json();
+      w.realWork = Array.isArray(j.jobs) && Array.isArray(j.coworkers) && !!j.limits;
+      await route.fulfill({ json: { ...j, jobs: [job],
+        coworkers: [{ name: 'Mara', role: 'Web builder', state: 'working', job: 'job_1', brain: 'Claude Code' }, { name: 'Kai', role: 'Tests and reviews', state: '', job: '', brain: 'Codex' }],
+        limits: { ...j.limits, at_once: 3, day: limits.day, spent_today: limits.spent_today } } });
+    });
+    /* sending stays answered here: this office has no AI, so no real coworker could take the job */
     await p.route('**/cos/work/jobs', route => { sent.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true, job: { ...job, id: 'job_2', title: 'Weekly note', coworker: 'Kai', state: 'waiting' } } }); });
     await p.goto(base + '/os');
     await p.waitForSelector('.sh-crew-one');
@@ -432,7 +441,7 @@ def main():
     check('the dock holds the apps', (r.get('dockApps') or 0) >= 8, r.get('dockApps'))
     check('apps open as windows, the newest in front', r.get('windows') == 2 and r.get('front') == 'work' and r.get('address') == '#work', (r.get('windows'), r.get('front'), r.get('address')))
     check('a window drags by its title bar and keeps its size', r.get('dragged') == [120, 60, 0], r.get('dragged'))
-    check('a window resizes from its corner', r.get('resized') == [-100, -60], r.get('resized'))
+    check('a window resizes from its corner', r.get('resized') == [-100, -60, 100, 60], r.get('resized'))
     check('after a reload the windows are back where they were', r.get('remembered') and r.get('reopened') == 2, (r.get('remembered'), r.get('reopened')))
     check('pushed against the left edge, a window shows where it will land and takes that half', r.get('ghost') == 1 and r.get('snapped'), (r.get('ghost'), r.get('snapped')))
     check('a double-click on the title bar fills the desk', r.get('filled'))
@@ -444,8 +453,9 @@ def main():
     check('a window closes, and the brand shows the desk', r.get('closed') and r.get('desk'), (r.get('closed'), r.get('desk')))
     check('the old office opens inside a window', r.get('oldOffice') == '/hq.html', r.get('oldOffice'))
 
-    print(' the real office, with the work routes answered as the contract writes them')
+    print(' the real office, with a job, two coworkers and a card put into what it answers')
     check('nothing in the console', w.get('errors') == [], w.get('errors'))
+    check('the office\'s own runtime answers the work route, in the shape the desktop reads', w.get('realWork') is True, w.get('realWork'))
     check('the dock shows who is working', any('Mara is working on New pricing page' in (x or '') for x in w.get('crew') or []), w.get('crew'))
     check('the top bar counts them and says what was spent today', '1 working' in (w.get('status') or '') and '$0.40 today' in (w.get('status') or ''), w.get('status'))
     check('a card that arrives while you watch raises one note that names who asks', w.get('doorNotes') == 1 and 'Mara needs your yes' in (w.get('doorNote') or '') and 'Keep 3 changed files' in (w.get('doorNote') or ''), w.get('doorNote'))

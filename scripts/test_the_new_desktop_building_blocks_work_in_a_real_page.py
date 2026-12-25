@@ -76,7 +76,7 @@ const open = async (b, opts) => {
   /* wide, lights on */
   let p = await open(b, { viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   out.sections = await p.$$eval('.gallery-section', els => els.length);
-  out.icons = await p.$$eval('.gallery-icon svg', els => els.filter(s => s.getAttribute('viewBox') === '0 0 24 24' && s.getAttribute('stroke') === 'currentColor' && s.getAttribute('stroke-width') === '1.8' && s.getBoundingClientRect().width === 24).length);
+  out.icons = await p.$$eval('.gallery-icon svg', els => els.filter(s => s.getAttribute('viewBox') === '0 0 24 24' && s.getAttribute('stroke') === 'currentColor' && s.getAttribute('stroke-width') === '1.8' && getComputedStyle(s).width === '24px' && getComputedStyle(s).height === '24px').length);   /* the laid-out size: the gallery now opens in a window that grows into place, which scales what is drawn for a moment */
   out.paperLight = await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--paper').trim());
   out.faces = await p.$$eval('.c-avatar svg', els => new Set(els.map(e => e.innerHTML)).size);
 
