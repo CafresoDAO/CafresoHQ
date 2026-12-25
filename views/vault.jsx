@@ -1547,7 +1547,7 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
         )}
       </div>
       {!_bridge && (
-        <div style={{ opacity: 0.55, marginTop: 12 }}>
+        <div style={{ opacity: 0.8, marginTop: 12 }}>
           …or drop files anywhere in this pane.
         </div>
       )}

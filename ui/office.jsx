@@ -48,18 +48,18 @@ function Rail({ onOpenSettings, onShowCEO, active, setActive, collapsed = false,
       title="Talk to CafresoHQ"
       {...pressable(onOpenChat, 'Chat')}
     >
-      <span className="rail-ico" aria-hidden="true">💬</span>
-      {!collapsed && <span>Chat</span>}
+      <Ico kind="chat"/> {!collapsed && 'Chat'}
     </a>
   );
   const showMore = moreOpen || inMore(active) || (runningViews || []).some(inMore);
   return (
-    <aside className={`rail${collapsed ? ' collapsed' : ''}`}>
+    <aside aria-label="Rooms" className={`rail${collapsed ? ' collapsed' : ''}`}>
       {onToggle && (
         <button
           className="rail-toggle"
           onClick={onToggle}
           title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!collapsed}
         >
           {collapsed ? '»' : '«'}
         </button>
@@ -109,18 +109,17 @@ function Rail({ onOpenSettings, onShowCEO, active, setActive, collapsed = false,
         {!showMore && (
           <a className="rail-more" onClick={() => setMoreOpen(true)} title="Tasks, Network and the builder tools"
             {...pressable(() => setMoreOpen(true), 'More')}>
-            <span className="rail-ico" aria-hidden="true">⋯</span> {!collapsed && 'More'}
+            <Ico kind="more"/> {!collapsed && 'More'}
           </a>
         )}
       </nav>
       <a
         onClick={onOpenSettings}
         className="door-btn"
-        style={{marginTop:8, justifyContent:'center'}}
         title={collapsed ? 'Settings' : undefined}
         {...pressable(()=>onOpenSettings(), 'Settings')}
       >
-        <Ico kind="settings"/> {!collapsed && 'SETTINGS'}
+        <Ico kind="settings"/> {!collapsed && 'Settings'}
       </a>
       <div className="me">
         <div className="avatar me-avatar">
@@ -128,8 +127,8 @@ function Rail({ onOpenSettings, onShowCEO, active, setActive, collapsed = false,
         </div>
         {!collapsed && (
           <div style={{display:'flex',flexDirection:'column'}}>
-            <div style={{fontFamily:'Press Start 2P',fontSize:9}}>BOSS</div>
-            <div className="tiny">owner</div>
+            <div className="me-name">Boss</div>
+            <div className="tiny">Owner</div>
           </div>
         )}
       </div>
@@ -1379,7 +1378,7 @@ function OfficeView({ agents, officeEffort = null, backendDown = false, onHire, 
                   if (u.kind === 'vacant') return (
                     <div className="px-room vacant" key={'v' + u.idx}
                          onClick={onHire} title={vocab.hireTitle}
-                         {...pressable(()=>onHire(), `Unit ${u.idx + 1} is vacant — ${vocab.hireTitle}`)}>
+                         {...pressable(()=>onHire(), `Unit ${u.idx + 1} · ${vocab.vacant} — ${vocab.hireTitle}`)}>
                       <div className="px-plate">
                         <span>UNIT {u.idx + 1} · {vocab.vacant}</span>
                         <span className="pip" />
@@ -1679,7 +1678,7 @@ function OfficeView({ agents, officeEffort = null, backendDown = false, onHire, 
             <Px n="lamp" className="px-streetlamp" style={{ right: '5%', bottom: 14 }} />
             <Px n="tree" className="px-streetsp" style={{ right: '0%', bottom: 14 }} />
             {ambientOk && (
-              <div className="px-dog" aria-label="Maximus" title="Maximus" />
+              <div className="px-dog" role="img" aria-label="Maximus" title="Maximus" />
             )}
           </div>
         </div>

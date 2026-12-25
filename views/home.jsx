@@ -90,15 +90,37 @@ function useOutside(ref, on, close) {
 
 function Menu({ label, value, title, warn, children, wide }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef(null);
+  const ref = useRef(null), button = useRef(null), pop = useRef(null);
   useOutside(ref, open, () => setOpen(false));
+  /* Opened with the keyboard or not, the keyboard goes in with it, and comes
+     back to the button when it closes instead of falling to the page. */
+  useEffect(() => {
+    if (!open) return undefined;
+    if (pop.current) {       // the last button's menu would run off the side of the window
+      const over = pop.current.getBoundingClientRect().right - (document.documentElement.clientWidth - 12);
+      if (over > 0) pop.current.style.marginLeft = `${-over}px`;
+    }
+    const first = pop.current && pop.current.querySelector('.on:not(:disabled), button:not(:disabled), select, input');
+    if (first) first.focus({ preventScroll: true });
+    return () => {
+      const at = document.activeElement;
+      if (button.current && (!at || at === document.body || !at.isConnected)) button.current.focus({ preventScroll: true });
+    };
+  }, [open]);
+  /* Arrow keys walk the choices, as in any menu. In the When form they set the time. */
+  const walk = (e) => {
+    if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || e.target.closest('.hm-when')) return;
+    const all = [...pop.current.querySelectorAll('button:not(:disabled), input')];
+    const next = all[all.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : -1)];
+    if (next) { e.preventDefault(); next.focus(); }
+  };
   return (
     <div className="hm-menu" ref={ref}>
-      <button type="button" className={'hm-pick' + (warn ? ' warn' : '')} aria-haspopup="dialog" aria-expanded={open}
+      <button ref={button} type="button" className={'hm-pick' + (warn ? ' warn' : '')} aria-haspopup="dialog" aria-expanded={open}
         title={title} onClick={() => setOpen(o => !o)}>
         <span className="hm-pick-k">{label}</span><span className="hm-pick-v">{value}</span><span aria-hidden="true">▾</span>
       </button>
-      {open && <div className={'hm-pop' + (wide ? ' wide' : '')} role="dialog" aria-label={label}>{children(() => setOpen(false))}</div>}
+      {open && <div className={'hm-pop' + (wide ? ' wide' : '')} role="dialog" aria-label={label} ref={pop} onKeyDown={walk}>{children(() => setOpen(false))}</div>}
     </div>
   );
 }
@@ -583,9 +605,9 @@ function JobPage({ id, composer, crew, next, onOpen, onBack, onChanged, onStarte
     <section className="hm-job" aria-label="Job">
       <header className="hm-head">
         <button type="button" className="hm-btn hm-back" onClick={onBack} aria-label="Back to all jobs">←</button>
-        <div className="hm-title"><h2>{first ? first.prompt.split('\n')[0] : 'Opening…'}</h2>
+        <div className="hm-title"><h1>{first ? first.prompt.split('\n')[0] : 'Opening…'}</h1>
           {last && <span className="hm-dim" title={last.cwd}>📁 {baseName(last.cwd)}</span>}</div>
-        {last && <span className={'hm-pill ' + toneOf(last)}>{statusOf(last)}</span>}
+        {last && <span role="status" className={'hm-pill ' + toneOf(last)}>{statusOf(last)}</span>}
         {going && <button type="button" className="hm-btn danger" onClick={() => api(`/runs/${last.id}/cancel`, {}).then(() => setNonce(n => n + 1)).catch(e => setErr(e.message))}>Stop</button>}
       </header>
       <div className="hm-log" ref={scroller} onScroll={e => { const t = e.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 80; }}>
@@ -627,6 +649,14 @@ function Connect({ refresh, onDone, prefer = '' }) {
   );
 }
 
+/* The desktop app's menu, tray and notifications ask Home for something, often
+   while another room is on screen. The ask waits here until Home is there. */
+let asked = null;
+export function askHome(what) {
+  asked = what;
+  window.dispatchEvent(new Event('cafresohq:home'));
+}
+
 export function HomeView({ projects, agents }) {
   const [ais, setAis] = useState([]), [looked, setLooked] = useState(false);
   const [choice, setChoice] = useStored(k('homeAI'), { driver: '', model: '' });
@@ -655,6 +685,19 @@ export function HomeView({ projects, agents }) {
     const back = () => { if (!document.hidden) refresh(); };   // back from a sign-in page
     document.addEventListener('visibilitychange', back);
     return () => document.removeEventListener('visibilitychange', back);
+  }, []);
+
+  useEffect(() => {
+    const take = () => {
+      if (!asked) return;
+      const { job = '' } = asked;
+      asked = null;
+      setOpen(job);
+      if (!job) setTimeout(() => { const box = document.querySelector('.hm-start textarea'); if (box) box.focus(); }, 60);
+    };
+    take();
+    window.addEventListener('cafresohq:home', take);
+    return () => window.removeEventListener('cafresohq:home', take);
   }, []);
 
   const waiting = !!first && !choice.driver && !ais.some(a => a.id === first && a.state.ok);

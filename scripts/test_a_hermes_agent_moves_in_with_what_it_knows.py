@@ -141,6 +141,7 @@ const out = {};
   await p.click(step + ' button');
   await p.waitForSelector('.hermes-import li');
   await p.click('.modal:has(.hermes-import) button:has-text("Cancel")');
+  await p.waitForSelector('.hermes-import', { state: 'detached' });   // it fades out
   await p.evaluate(() => window.dispatchEvent(new CustomEvent('cafresohq:openSettings', { detail: { tab: 'agents' } })));
   await p.waitForSelector('.hermes-offer');
   out.offer = await p.innerText('.hermes-offer');
