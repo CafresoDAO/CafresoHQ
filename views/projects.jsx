@@ -3,7 +3,7 @@ import { ideLangFromPath } from './ide.jsx';
 import { CafresoHQClient, CafresoHQChain } from '../claude-client.jsx';
 import { officeCause, repoCause, uploadReceipt } from '../app/floor.jsx';
 import { FilePreview, IDEEditor, LocalTree, ideFileIcon, previewKind } from './ide.jsx';
-const { useState: useSV, useMemo: useMV, useRef: useRV } = React;
+const { useState: useSV, useRef: useRV } = React;
 /* Shared add-project door check — both commit steps (WorkspaceView's and
    ProjectsView's) call this before filing the new project. The office's own
    reading doors (/fs/browse, /fs/file — what the FILES tree and the editor
@@ -28,23 +28,8 @@ const _addRefusedOutsideSandbox = async (path, toast) => {
   } catch (_e) { /* browse unreachable — let the add proceed */ }
   return false;
 };
-/* The commit step's best-effort mkdir, and the fact that has to come back
-   with it. Returns the path of a folder that was NEWLY created, or null.
-
-   Measured (#149) on the first-run path, step 5 of the getting-started
-   checklist: typing a path that does not exist files the project and toasts
-   `Added project "X"` — the same sentence, letter for letter, as pointing at
-   a folder that was already there. The office had made a directory on the
-   boss's disk and did not say so. `/fs/mkdir` is `parents=True`, so a typo
-   like ~/Documnets/site creates the whole chain, and the FILES tree then
-   renders it empty, which is exactly what a correct-but-empty project looks
-   like. There was no signal anywhere that anything had been written.
-
-   `/fs/mkdir` already answers the question — `existed: true` for a folder
-   that was there, absent when it made one — and both call sites threw it
-   away. Still best effort: a refusal or an unreachable server surfaces as
-   the tree's not-a-directory state, and nothing here claims a folder was
-   made unless the server said it made one. */
+/* The commit step's best-effort mkdir, and the fact that has to come back with
+   it. Returns the path of a folder that was NEWLY created, or null. */
 const _addProjectMkdir = async (client, path, source) => {
   if (source !== 'local' || !(client && client.fsMkdir)) return null;
   try {
@@ -57,6 +42,45 @@ const _addProjectMkdir = async (client, path, source) => {
 const _addedProjectSay = (name, madeAt) => (madeAt
   ? `Added project "${name}" — there was no folder at ${madeAt}, so the office made one.`
   : `Added project "${name}"`);
+/* An edit you have not saved is kept for its project while you are on another
+   screen. It used to go with the screen, without a word. `mtime` and `hash`
+   come along, so a coworker's change in between still raises the banner. */
+const HELD = 'cafresohq-held-edit:';
+const dropHeldEdit = (slot) => { try { sessionStorage.removeItem(HELD + slot); } catch (_e) { /* nothing was held */ } };
+function useHeldEdit(slot, openFile, setOpenFile) {
+  const had = useRV('');
+  React.useEffect(() => {
+    if (!slot) return;
+    try {
+      const held = JSON.parse(sessionStorage.getItem(HELD + slot) || 'null');
+      if (held && held.path) setOpenFile(o => o || held);
+    } catch (_e) { /* nothing to bring back */ }
+  }, [slot]);
+  React.useEffect(() => {
+    const before = had.current;
+    had.current = openFile ? slot : '';
+    if (!slot) return;
+    if (openFile && openFile.dirty) {
+      try { sessionStorage.setItem(HELD + slot, JSON.stringify(openFile)); } catch (_e) { dropHeldEdit(slot); }
+    } else if (openFile || before === slot) dropHeldEdit(slot);
+  }, [slot, openFile]);
+}
+/* Ctrl or Cmd S saves the open file, not the web page. */
+function useSaveKey(save) {
+  const ref = useRV(save);
+  ref.current = save;
+  React.useEffect(() => {
+    const key = (e) => {
+      if ((e.key !== 's' && e.key !== 'S') || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      if (e.target && e.target.closest && e.target.closest('.xterm')) return;   // the terminal has its own Ctrl S
+      e.preventDefault();
+      ref.current();
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+}
+
 function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
   const LS = (k, d) => { try { const v = localStorage.getItem('ws:' + k); return v == null ? d : JSON.parse(v); } catch (_e) { return d; } };
   const LSset = (k, v) => { try { localStorage.setItem('ws:' + k, JSON.stringify(v)); } catch (_e) {} };
@@ -65,13 +89,7 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
   const joinPath = (dir, name) => { const d = String(dir || ''); const sep = (d.includes('\\') && !d.includes('/')) ? '\\' : '/'; return d.replace(/[\/\\]+$/, '') + sep + name; };
   const isUnder = (p, base) => p === base || p.startsWith(base + '/') || p.startsWith(base + '\\');
   const toast = (k, m) => { if (window.cafresohqToast && window.cafresohqToast[k]) window.cafresohqToast[k](m); };
-  /* §7: "every failure is one honest sentence". These toasts used to
-     concatenate a raw `e.message` — "Save failed: NetworkError when
-     attempting to fetch resource." — on Projects, which is onboarding step 5
-     and has a button on the Getting Started checklist, so it is core path and
-     gets no part of the desktop-mode/settings exemption in §6. Same helper
-     and same reasoning as views/vault.jsx; snagCAUSE because these messages
-     bring their own subject and verb. */
+  /* §7: "every failure is one honest sentence". */
   const snag = (what, e) => toast('error', `${what} — ${officeCause((e && e.message) || String(e))}`);
   const C = CafresoHQClient;
 
@@ -99,28 +117,17 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
     if (m === mode) return;
     const cur = openFileRef.current;
     if (cur && cur.dirty && !(await window.hqConfirm('Discard unsaved changes to ' + baseName(cur.path) + '?', { okLabel: 'Discard', danger: true }))) return;
+    if (project) dropHeldEdit('w:' + project.id);
     setMode(m); LSset('mode', m);
   };
-  /* Same never-silently-drop-edits contract, plus: nothing else here was
-     ever scoped to the selected project. openFile, ledger, agentStatus and
-     pulse are plain component state with no effect keyed on project.id, so
-     switching the dropdown left all four showing the OLD project's file,
-     activity and presence pip while the tree, env label and selector all
-     agreed the NEW project was active — and Save wrote openFile's stale
-     absolute path into whichever project that file actually belonged to,
-     regardless of what the toolbar claimed was selected. */
   const switchProject = async (id) => {
     if (id === selectedId) return;
     const cur = openFileRef.current;
     if (cur && cur.dirty && !(await window.hqConfirm('Discard unsaved changes to ' + baseName(cur.path) + '?', { okLabel: 'Discard', danger: true }))) return;
+    dropHeldEdit('w:' + selectedId);
     Object.values(pulseTimers.current).forEach(clearTimeout);
     pulseTimers.current = {};
     clearTimeout(idleTimer.current);
-    /* Clearing the deck SEEDS the one buffer, so it claims a number too
-       (#409) — otherwise a read started in the OLD project lands after the
-       switch and hangs that project's file (absolute path, Save wired to it)
-       inside the new one, under a toolbar and a tree that both say something
-       else. Measured pre-fix: `bufferAfterSwitch: "/old/slow.js"`. */
     openSeqRef.current++;
     setOpenFile(null);
     setLedger([]);
@@ -130,21 +137,7 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
     setConflict(false);
     setSelectedId(id);
   };
-  /* Same commit step as ProjectsView's — the best-effort mkdir carries the
-     same reasoning as there: the first-time boss typing a fresh path has no
-     existing folder, and without this the FILES pane's first render is
-     "Not a directory: …". An existing path just returns `existed: true`.
-
-     Order is load-bearing: ASK FIRST, THEN MAKE. The mkdir used to run
-     before the door check, and the two doors disagree by design — /fs/mkdir
-     goes through `_safe_path`, which skips the whitelist on an unrestricted
-     local run, while /fs/browse is sandboxed in EVERY mode. So a path
-     outside the sandbox was created on the boss's disk (parents=True, so a
-     typo makes the whole chain) and THEN refused: the project was never
-     filed, `_addedProjectSay`'s "the office made one" sentence never ran,
-     and the boss was left with an unrequested directory nobody mentioned —
-     the exact silent-write failure #149 exists to prevent, reintroduced on
-     the refusal path. A refused add must leave the disk untouched. */
+  /* An existing path just returns `existed: true`. */
   const commitProject = async ({ name, path, source }) => {
     if (await _addRefusedOutsideSandbox(path, toast)) return;
     const madeAt = await _addProjectMkdir(C, path, source);
@@ -158,11 +151,6 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
     Object.values(pulseTimers.current).forEach(clearTimeout);
     pulseTimers.current = {};
     clearTimeout(idleTimer.current);
-    /* Clearing the deck SEEDS the one buffer, so it claims a number too
-       (#409) — otherwise a read started in the OLD project lands after the
-       switch and hangs that project's file (absolute path, Save wired to it)
-       inside the new one, under a toolbar and a tree that both say something
-       else. Measured pre-fix: `bufferAfterSwitch: "/old/slow.js"`. */
     openSeqRef.current++;
     setOpenFile(null);
     setLedger([]);
@@ -181,6 +169,8 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
   React.useEffect(() => { if (project) LSset('selid', project.id); }, [project && project.id]);
 
   const [openFile, setOpenFile] = useSV(null);   // {path, content, mtime, hash, dirty, binary}
+  useHeldEdit(project && mode === 'workspace' ? 'w:' + project.id : '', openFile, setOpenFile);
+  useSaveKey(() => { const f = openFileRef.current; if (mode === 'workspace' && f && f.dirty && saveRef.current) saveRef.current(false); });
   const [previewMode, setPreviewMode] = useSV(false);
   const [busy, setBusy] = useSV(false);
   const [err, setErr] = useSV(null);
@@ -199,11 +189,7 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
   const [termOpen, setTermOpen] = useSV(() => LS('term', false));
   const [termMounted, setTermMounted] = useSV(() => LS('term', false));
   const [fileDrag, setFileDrag] = useSV(false);
-  /* Workspace mode's own Add-Project modal. Before this, creating a project
-     was Classic-only, so the empty state's "Create your first project"
-     button could only flip modes — a boss clicked a button named after the
-     thing they wanted and got a different screen with ANOTHER empty state
-     ("Click + ADD"). Watched live on a fresh office at onboarding step 5. */
+  /* Workspace mode's own Add-Project modal. */
   const [showAdd, setShowAdd] = useSV(false);
   const uploadRef = React.useRef(null);
   const uploadDirRef = React.useRef(null);
@@ -216,11 +202,6 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
   const projectRef = React.useRef(null); React.useEffect(() => { projectRef.current = project; }, [project && project.id, project && project.path]);
   const pulseTimers = React.useRef({});
   const idleTimer = React.useRef(null);
-  /* #409 — every door that SEEDS this pane's one buffer claims a number
-     before its first suspend, so a read still in flight cannot land on top
-     of a newer one. Same ref, same reason, same shape as `openSeqRef` in
-     views/vault.jsx (#404): the buffer is one slot and the reads that fill
-     it are round trips, so "last read to LAND" is not "last file clicked". */
   const openSeqRef = React.useRef(0);
   /* openPath's far side flushes a buffer that went dirty during its read, and
      `save` is declared below it — the same forward reference `saveNoteRef`
@@ -233,11 +214,6 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
     // Never silently drop unsaved edits when switching files. Auto-opens
     // (Follow along) skip; user-initiated opens confirm first.
     const mustAsk = !!(cur && cur.dirty && cur.path !== path);
-    /* The `auto` bail happens BEFORE the claim below: a Follow-along open
-       that declines to run has not superseded anything, and claiming a
-       number on the way out would cancel the boss's own open instead (#409 —
-       measured: the boss's read dropped and the deck left on the old file
-       while a coworker wrote an unrelated file under the dialog). */
     if (mustAsk && opts && opts.auto) return;
     /* Claimed BEFORE the first suspend below — the discard confirm is one
        too. A CANCELLED confirm keeps its number on purpose: "stay where I
@@ -259,32 +235,12 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
     setBusy(true);
     try {
       const r = await C.fsReadText(path);
-      /* The far side of the read, where BOTH halves of the observation above
-         have expired (#409, the class of #394 / #398 / #400 / #404):
-
-         — A LATER open supersedes this one. The tree is never disabled during
-           a read (`busy` is wired to exactly one thing in this pane, the Save
-           button), so two clicks in a slow project used to end on whichever
-           read LANDED last. Measured pre-fix through
-           scripts/harness_projects_openpath_race.mjs:
-           `bufferAfterBothLanded: "/p/slow.js"` for a boss whose last click
-           was /p/fast.js — and a superseded read that FAILED painted its
-           refusal over the file that did open (`errShown: "Not a file:
-           /p/gone.js"`).
-         — A KEYSTROKE lands while the read runs. The IDEEditor textarea stays
-           live through it — the same fact `save` below states about its own
-           three round trips — so the unconditional write dropped typing that
-           was never saved: `typedTextStillInBuffer: false, typedTextOnDisk:
-           false, said: []`, from Follow along as well as from the boss's own
-           click. "Never silently drop unsaved edits" is this door's own
-           contract, five lines up.
-
-         Re-derive rather than trust. The boss still gets the file they asked
-         for — their typing is FILED first, and only a flush that could not
-         land keeps us here (the shape `flushBeforeLeave` uses in vault.jsx).
-         An `auto` open is the OFFICE's gesture, not the boss's: it bails the
-         way its own dirty-check above bails, and never saves on their
-         behalf. */
+      /* The IDEEditor textarea stays live through it — the same fact `save` below
+         states about its own three round trips — so the unconditional write dropped
+         typing that was never saved: `typedTextStillInBuffer: false, typedTextOnDisk:
+         false, said: []`, from Follow along as well as from the boss's own click.
+         "Never silently drop unsaved edits" is this door's own contract, five lines
+         up. */
       if (openSeqRef.current !== seq) { setBusy(false); return; }
       const live = openFileRef.current;
       if (live && live.dirty && live.path !== path && live.path !== discarded) {
@@ -302,6 +258,7 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
         }
         toast('info', `Filed your changes to ${baseName(live.path)} before opening ${baseName(path)}.`);
       }
+      if (r.binary) { setOpenFile({ path, content: '', binary: true, unreadable: true }); setPreviewMode(true); setBusy(false); return; }
       setOpenFile({ path, content: r.content, mtime: r.mtime, hash: r.hash, dirty: false, binary: false });
       setPreviewMode(false);
     } catch (e) {
@@ -326,13 +283,13 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
 
   /* ── conflict-safe save: re-stat before writing, never silently clobber ── */
   const save = async (force) => {
-    const f = openFileRef.current; if (!f) return;
+    const f = openFileRef.current; if (!f || f.binary) return;
     setBusy(true); setErr(null);
     try {
       if (!force && f.hash) {
         try { const st = await C.fsStat(f.path); if (st && st.hash && st.hash !== f.hash) { setConflict(true); setBusy(false); return; } } catch (_e) {}
       }
-      await C.toolExec('FILE_WRITE', f.path, { body: f.content });
+      await C.toolExec('FILE_WRITE', f.path, { body: f.content, edited: true });
       let nh = f.hash, nm = f.mtime;
       try { const st2 = await C.fsStat(f.path); if (st2 && st2.ok) { nh = st2.hash; nm = st2.mtime; } } catch (_e) {}
       /* The textarea stays live through this save's three round trips, so
@@ -350,22 +307,16 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
     setBusy(false);
   };
   saveRef.current = save;
-  /* The agent bus picks between the conflict BANNER and this silent reload on
-     one observation — "is the buffer dirty?" — made before the read starts,
-     and this write used to test only the path. A keystroke during the read
-     put the boss in the branch they were never routed to: measured pre-fix
-     through scripts/harness_projects_openpath_race.mjs,
-     `bufferContentAfter: "COWORKER BODY", typedTextStillInBuffer: false,
-     conflictBannerRaised: false` — the coworker's file silently on top of a
-     paragraph that was never saved anywhere. Re-derive on the far side and
-     route to the branch that was true when it mattered: the banner, which is
-     what a dirty buffer earns and which offers Reload and Keep mine. #409 */
+  /* Re-derive on the far side and route to the branch that was true when it
+     mattered: the banner, which is what a dirty buffer earns and which offers
+     Reload and Keep mine. */
   const reloadOpen = async (path) => {
     try {
       const r = await C.fsReadText(path);
       const live = openFileRef.current;
       if (live && live.path === path && live.dirty) { setConflict(true); return; }
-      setOpenFile(o => (o && o.path === path && !o.dirty) ? { ...o, content: r.content, mtime: r.mtime, hash: r.hash, dirty: false } : o);
+      setOpenFile(o => (o && o.path === path && !o.dirty) ? { ...o, content: r.content, mtime: r.mtime, hash: r.hash, dirty: false, binary: !!r.binary, unreadable: !!r.binary } : o);
+      if (r.binary) setPreviewMode(true);
       setPreviewNonce(n => n + 1);
     } catch (_e) {}
   };
@@ -377,47 +328,15 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
     clearTimeout(pulseTimers.current[path]);
     pulseTimers.current[path] = setTimeout(() => setPulse(prev => { const n = new Set(prev); n.delete(path); return n; }), 2600);
   };
-  /* `where` — 'folder' or 'cabinet'. Not decoration: it decides both what the
-     row SAYS and where clicking it goes. Vault notes and the EXPORT_* family
-     are saved to the filing cabinet, not to this project's directory ("the
-     server renders the actual file and saves it to the vault", every export
-     tool's doc string) — and the ledger filed them with the same verb as a
-     write into this folder, on a row captioned "click any line to jump to
-     it". Measured: `wrote Research/remote-work.md` in a project ledger, and
-     clicking it asked THIS project for that path — GET /fs/file?path=
-     Research/remote-work.md → 404, with nothing on screen either way. */
+  /* `where` — 'folder' or 'cabinet'. Not decoration: it decides both what the row
+     SAYS and where clicking it goes. */
   const addLedger = (verb, name, arg, where) => setLedger(prev => [{ id: Math.random().toString(36).slice(2, 9), verb, name, path: arg, label: shortPath(arg), kind: verb, where: where || 'folder' }, ...prev].slice(0, 40));
   const bumpIdle = () => { clearTimeout(idleTimer.current); idleTimer.current = setTimeout(() => setAgentStatus('idle'), 3500); };
 
-  /* A coworker reports the path they were GIVEN — "index.html" — because that
-     is what they typed in the marker, and the runtime resolves it server-side
-     against the project's working directory. Every path in this pane is
-     absolute: the tree lists absolute paths, so `openFile.path` is absolute
-     too. Comparing the two silently matched nothing, and all three live
-     "watch them work" behaviours below were dead for the ordinary case of a
-     coworker writing inside their own project:
-
-       · the tree pulse highlighted a path that isn't in the tree,
-       · Follow along called fsReadText('index.html') — which fails, and the
-         error renders only inside the editor pane, so with no file open the
-         failure was invisible: the checkbox promised "auto-open whatever
-         file they are writing" and silently did nothing,
-       · and the `cur.path === arg` branch — the one that reloads the file
-         you are LOOKING AT when a coworker rewrites it, or raises the
-         conflict banner if you have unsaved edits — could never be true.
-
-     Measured live 2026-08-13: with index.html open and the file changed
-     underneath, the runtime's own relative-arg event left the editor showing
-     stale content with no banner; the identical event carrying the absolute
-     path reloaded it instantly. Resolve here, at the one place that knows
-     the project root. FILE_* only — vault and export args are vault-relative
-     and have nothing to do with this tree.
-
-     `cwd` is the directory the coworker actually typed that path for, and it
-     is the whole reason this can be done honestly. Resolving a relative arg
-     against THIS project when the coworker was standing somewhere else does
-     not locate the file — it invents one. Returns '' for anything this
-     project cannot vouch for, and every caller treats '' as "not mine". */
+  /* A coworker reports the path they were GIVEN — "index.html" — because that is
+     what they typed in the marker, and the runtime resolves it server-side against
+     the project's working directory. Every path in this pane is absolute: the tree
+     lists absolute paths, so `openFile.path` is absolute too. */
   const resolveInProject = (p, cwd) => {
     const s = String(p || '').trim();
     const base = projectRef.current && projectRef.current.path;
@@ -431,26 +350,10 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
   React.useEffect(() => {
     const onAgentTool = (e) => {
       const d = e.detail || {}; const name = d.name, phase = d.phase;
-      /* Is this MY folder's work? Every coworker in the office broadcasts on
-         this one bus, and this pane speaks for exactly one project — the pip
-         claims somebody is working on it, the ledger is the boss's record of
-         "what your coworkers actually did to this folder", and the tree pulse
-         points at a file in it. None of that was checked.
-
-         Measured live on a fresh office, project selected, NOBODY assigned to
-         it: one FILE_WRITE of `index.html` from an unrelated coworker replaced
-         "Nobody is on this project yet" with a ledger row reading `wrote
-         does-not-exist-yet/index.html`, titled with this project's absolute
-         path — a file that was never written here, on a row that opens
-         nothing. A WEB_SEARCH from the same coworker flipped the pip to
-         "coworker working…". The pane's own empty state and its pip were
-         contradicting each other in the same frame.
-
-         `cwd` on the event is what makes the question answerable: it is the
-         directory the coworker was actually standing in. Work is this
-         project's if it happened in this folder — either because that is
-         where they were working, or because they named a path inside it
-         outright. Anything else belongs to some other screen. */
+      /* Every coworker in the office broadcasts on this one bus, and this pane speaks
+         for exactly one project — the pip claims somebody is working on it, the ledger
+         is the boss's record of "what your coworkers actually did to this folder", and
+         the tree pulse points at a file in it. None of that was checked. */
       const base = projectRef.current && projectRef.current.path;
       const isFile = name === 'FILE_WRITE' || name === 'FILE_READ';
       const arg = isFile ? resolveInProject(d.arg, d.cwd) : String(d.arg || '').trim();
@@ -486,15 +389,7 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
           if (cur.dirty) setConflict(true);   // surface banner — do not clobber
           else reloadOpen(arg);               // clean buffer → silent reload + preview chase
         } else if (isWrite && followRef.current) {
-          /* Follow along means EVERY file they write, code included. The old
-             gate here was `previewKind(arg) !== 'code'`, which skipped .js,
-             .py, .css, .json — i.e. nearly everything a coworker writes in a
-             code workspace — while the checkbox promised "Auto-open whatever
-             file they are writing". Measured live: a .md write followed, the
-             very next .js write did not, and the stage silently kept showing
-             the stale file. openPath's own `auto` branch is what protects
-             unsaved edits (it returns early on a dirty buffer); the kind
-             check never protected anything. */
+          /* Follow along means EVERY file they write, code included. */
           openPath(arg, { auto: true });
         }
       } else if (isBash) {
@@ -604,28 +499,11 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
   const crew = ((project && project.agentIds) || [])
     .map(id => agents.find(a => a.id === id)).filter(Boolean);
   const handed = crew.filter(a => a.elevated);
-  /* The same flag, one branch earlier. The empty state was left holding the
-     original promise — "add a coworker above to give them this folder" —
-     directly above the branch that retracts it, and the retraction is one
-     click away: put the only hire on the project and the pane answers
-     "…but doesn't have file or shell access yet — so nothing they do will
-     land in this folder." The office had `agents` in hand the whole time and
-     could see that nobody on the roster was elevated. It invited the boss to
-     do a thing in order to get something it already knew it could not hand
-     over, and the invitation was most confident on exactly the machine where
-     it was false: one free local hire, `elevated: false`.
-
-     Two claims in that sentence were wrong, not one. Adding somebody to a
-     project does not grant the folder — `elevated` does, from the 🛡 switch
-     on their Roster card — and it does not decide what lands in this ledger
-     either: the tool handler above files on WHERE the work happened (`cwd`
-     under this path, or a path named inside it) and never asks who is
-     assigned. So "give them this folder" named the wrong actor twice.
-
-     What assignment genuinely does is open this project's room: TALK ↗ in
-     this pane's own header is disabled until `agentIds` is non-empty, and
-     ui/chat.jsx lists a project thread on the same condition. The invitation
-     stays — it just offers the thing it can actually deliver. */
+  /* The empty state was left holding the original promise — "add a coworker above
+     to give them this folder" — directly above the branch that retracts it, and
+     the retraction is one click away: put the only hire on the project and the
+     pane answers "…but doesn't have file or shell access yet — so nothing they do
+     will land in this folder." */
   const ready = agents.filter(a => a.elevated);
   const nameList = (list) => list.map(a => a.name).join(', ')
     .replace(/, ([^,]*)$/, list.length > 2 ? ', and $1' : ' and $1');
@@ -670,23 +548,7 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
       <input ref={uploadRef} type="file" multiple style={{ display: 'none' }} onChange={e => { doUpload(e.target.files, uploadDirRef.current); e.target.value = ''; uploadDirRef.current = null; }} />
     </div>
   );
-  /* pubMsg is a SHAPE, not a string. It used to be the URL, and the render
-     decided what had happened by sniffing it: /^https?:/ matched, so the
-     slot said "Published — link copied." That test establishes "this is a
-     URL" and concludes "this went public", which are different facts.
-
-     publishSite() falls back to an owner-scoped /fs/site preview link
-     whenever the II-holding shell is absent — which is EVERY standalone and
-     self-hosted office, not an edge case. So the default outcome was the
-     word "Published", a localhost URL, and that URL placed on the boss's
-     clipboard ready to paste to someone it will never work for. The base64
-     segment carries their absolute filesystem path, too.
-
-     sharePage() already refuses this exact fallback, and says why in its
-     own comment: a "share" that hands back a localhost link is the §4 kind
-     of lie. The preview link is still genuinely useful, so this does not
-     remove it — it stops calling it publishing, stops putting it on the
-     clipboard, and names the door to the real thing. */
+  /* pubMsg is a SHAPE, not a string. */
   const [pubMsg, setPubMsg] = useSV(null);
   const canPublish = () => {
     try { return !!CafresoHQClient.getSettings().icpServices?.publish; } catch (_e) { return false; }
@@ -700,32 +562,7 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
     try { return !!(CafresoHQChain && CafresoHQChain.isAvailable && CafresoHQChain.isAvailable()); }
     catch (_e) { return false; }
   };
-  /* 🚀 Publish's one-live-publish lock, keyed by the path being published.
-
-     This surface had NO in-flight guard of any kind — not even the stale
-     state one `## 388`–`## 391` kept finding. `setPubMsg({ kind: 'busy' })`
-     below looks like the flag and is never read as one; it only paints a
-     line of text. Neither 🚀 Publish nor 🔗 Preview link carries a
-     `disabled`, and there is no debounce. So two clicks were two
-     `CafresoHQClient.publishSite` calls, unconditionally — this one did not
-     even depend on React's commit timing the way the four before it did.
-     Measured with the real handler lifted out of this file
-     (scripts/harness_projects_publish_clone_race.mjs): 2 publishes for one
-     click's worth of intent, 3 for a triple.
-
-     A publish is not a duplicate the boss can shrug off: in `canister` mode
-     it is a real upload of the whole site to public hosting plus a second
-     `.url` file dropped into the project, and both rounds then race the one
-     `pubMsg` slot and the clipboard, so the link the boss pastes can be the
-     loser's.
-
-     Keyed by path rather than being a bare boolean (the `## 391` shape)
-     because a path is the natural id here, matching `## 388`'s
-     approvedIdsRef, `## 389`'s resendingIdsRef and `## 390`'s
-     startingTaskIdsRef — and because the claim should scope to the FILE
-     being published, not to the editor forever. Released in the `finally`
-     below on every ending, including a failure: a publish that fails is
-     exactly the case where the boss will click again, and must be able to. */
+  /* 🚀 Publish's one-live-publish lock, keyed by the path being published. */
   const publishingPathsRef = useRV(new Set());
   const publishOpen = async () => {
     /* Claimed SYNCHRONOUSLY, before anything else runs — the one statement
@@ -855,16 +692,9 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
             <select className="ws-projsel" value={project.id} onChange={e => switchProject(e.target.value)}>
               {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
-            {/* The "own Add-Project modal" comment above (`showAdd`) only ever
-                closed the gap for an EMPTY project list — the button that opens
-                it was the empty state's "Create your first project" CTA, which
-                unmounts the instant `project` exists. From then on this mode
-                had no button, no menu, and no shortcut that opened Add Project:
-                the one still standing was Classic's own "+ ADD", undiscoverable
-                from here — the exact "Classic means nothing to a four-minute-
-                old boss" problem that CTA was rewritten to avoid. Measured
-                live: add a first project, and Workspace — the DEFAULT mode —
-                has no way to add a second one without switching modes. */}
+            {/* The "own Add-Project modal" comment above (`showAdd`) only ever closed the gap
+               for an EMPTY project list — the button that opens it was the empty state's
+               "Create your first project" CTA, which unmounts the instant `project` exists. */}
             <button className="ws-addproj" onClick={() => setShowAdd(true)} title="Add another project">+ Add</button>
             <span className="ws-env" title={project.path}><span className="ico">⬡</span> {project.source === 'github' ? 'repo' : 'local'} · {shortPath(project.path) || project.path}</span>
             <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -878,21 +708,11 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
       {mode === 'classic' ? (
         <div className="ws-classic"><ProjectsView projects={projects} setProjects={setProjects} agents={agents} onSwitchView={onSwitchView} /></div>
       ) : !project ? (
-        /* This is where the onboarding checklist's "New Project →" lands,
-           and it used to read "No project yet — switch to [Classic] to
-           create one." Measured on a fresh office: step 5 of 6 was the only
-           step left, its own button brought the boss here, and the screen
-           answered with the name of a mode. "Classic" means nothing to
-           someone who has been in the building for four minutes, and the
-           sentence describes the app's internal shape instead of offering
-           the thing they came for.
-
-           First rewrite renamed the CTA but kept the mode flip — so the
-           button said "Create your first project" and delivered a SECOND
-           empty state ("Click + ADD") in a view the boss never asked for.
-           A button does the thing it is named after: this one opens the
-           Add-Project dialog right here, and the committed project lands
-           selected in this same Workspace view. */
+        /* First rewrite renamed the CTA but kept the mode flip — so the button said
+           "Create your first project" and delivered a SECOND empty state ("Click + ADD")
+           in a view the boss never asked for. A button does the thing it is named after:
+           this one opens the Add-Project dialog right here, and the committed project
+           lands selected in this same Workspace view. */
         <div className="ws-noproj">
           <div className="ws-noproj-copy">
             No projects yet. A project is a folder your coworkers can build
@@ -984,29 +804,12 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
   const [err, setErr] = useSV(null);
   const [rightTab, setRightTab] = useSV('files');
   const [openedTerminals, setOpenedTerminals] = React.useState([]);
-  /* #414 — Classic is the OTHER pane on this screen and it keeps the same ONE
-     buffer WorkspaceView does, but it had none of the machinery `#409` gave
-     that one: no ref (its doors read the RENDER value), no sequence number,
-     and — on the reading door — no discard check of any kind. These three
-     lines are the same shapes, in the same order, as lines 182-215 above.
-       * `openFileRef` is the buffer as it stands NOW, which is the only thing
-         the far side of a round trip may act on.
-       * `openSeqRef` is claimed by every door that SEEDS this buffer, so a
-         read still in flight cannot land on top of a newer one — a sequence
-         number is not a guard unless every seeder claims it, which is why
-         `clearOpenFile` below exists rather than six bare `setOpenFile(null)`.
-       * `saveFileRef` is the forward reference `saveRef` solves for
-         WorkspaceView: `readFile` files typing that landed during its read,
-         and `saveFile` is declared below it. */
   const openFileRef = React.useRef(null); React.useEffect(() => { openFileRef.current = openFile; }, [openFile]);
   const openSeqRef = React.useRef(0);
   const saveFileRef = React.useRef(null);
+  useHeldEdit(selected ? 'c:' + selected : '', openFile, setOpenFile);
+  useSaveKey(() => { const f = openFileRef.current; if (f && f.dirty && saveFileRef.current) saveFileRef.current(false); });
   const baseName = (p) => String(p || '').split(/[\/\\]/).pop();
-  /* Clearing the deck SEEDS the buffer, exactly as WorkspaceView's
-     switchProject and commitProject do (#409) — so it claims a number too.
-     Measured pre-fix: a read started under the OLD project landed after the
-     row click and hung that project's file, absolute path and all, inside the
-     project the boss had moved to (`bufferAfterSwitch: "/old/slow.js"`). */
   const clearOpenFile = () => { openSeqRef.current++; setOpenFile(null); };
   /* File-drop / upload into the selected project's working dir. treeNonce
      forces LocalTree to re-list after an upload; fileDragHover drives the
@@ -1134,32 +937,15 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
     setShowAdd(true);
   };
 
-  /* Final commit step shared by Local-folder and GitHub-clone tabs.
-     GitHub-clone's path always exists (cloneRepo creates it server-side),
-     but "Local folder" — the path the onboarding flow's "Create your
-     first project" actually funnels a brand-new boss into — accepted any
-     typed path with no such guarantee. A first-time boss following that
-     copy has no existing empty-projects folder lying around, so the
-     FILES pane's very first render read "Not a directory: /tmp/…" with
-     no path forward other than discovering the unrelated "+ Folder"
-     button already does `mkdir(parents=True)` as a side effect. Best-
-     effort create it here too — same call "+ Folder" already makes, so
-     an existing path (the "point at my existing repo" case this tab's
-     own copy also describes) just gets `existed: true` back and nothing
-     changes for it.
-
-     Ask the reading door BEFORE making anything — see the matching comment
-     on WorkspaceView's commitProject for why the two doors disagree and
-     what the old order left behind on the boss's disk. */
+  /* Final commit step shared by Local-folder and GitHub-clone tabs. GitHub-clone's
+     path always exists (cloneRepo creates it server-side), but "Local folder" —
+     the path the onboarding flow's "Create your first project" actually funnels a
+     brand-new boss into — accepted any typed path with no such guarantee. */
   const commitProject = async ({ name, path, source }) => {
     if (await _addRefusedOutsideSandbox(path, toast)) return;
     const madeAt = await _addProjectMkdir(CafresoHQClient, path, source);
     const id = 'p_' + Math.random().toString(36).slice(2, 8);
     setProjects && setProjects(prev => [...(prev || []), { id, name, path, source }]);
-    // Same setSelected+setOpenFile pairing every other selection change in
-    // this component uses (deleteProject, mobile-back, both list rows) —
-    // this was the one path that skipped it, so the new project's pane
-    // kept showing whatever file was open in the PREVIOUSLY selected one.
     setSelected(id);
     clearOpenFile();
     setShowAdd(false);
@@ -1185,38 +971,9 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
     addProject(suggestedName);
   };
 
-  /* #414 — Classic's reading door, and the one `#409` named as the bigger
-     repair it stopped short of. It used to be five straight lines: observe
-     nothing, `await fsReadText`, and write the buffer back UNCONDITIONALLY.
-     WorkspaceView's `openPath`, at the top of this same file, carries that
+  /* WorkspaceView's `openPath`, at the top of this same file, carries that
      contract in its own comment and now carries the guard too; this pane had
-     neither.
-
-     Measured pre-fix through scripts/harness_await_tail_two.mjs (the real
-     body, lifted — nothing re-implemented):
-       * two tree clicks in a slow project ended on whichever read LANDED
-         last: `bufferAfterBothLanded: "/p/slow.js"` for a boss whose last
-         click was /p/fast.js;
-       * a keystroke during the read was destroyed with nothing said —
-         `typedTextStillInBuffer: false, typedTextOnDisk: false, said: []`;
-       * a dirty buffer was replaced with no question asked at ALL
-         (`askedBeforeDroppingTheEdits: false`) — not an expired observation,
-         a missing one, which is why this door needed the near side too;
-       * a superseded read that FAILED painted its refusal over the file that
-         DID open: `errShown: "Not a file: /p/gone.js"` with /p/fast.js on
-         screen, which reads as that file being broken;
-       * `setPreviewMode` was decided BEFORE the read and never revisited, so
-         an image clicked while a text read was in flight left the text file
-         rendered in the read-only PREVIEW pane (`previewModeAfter: true`) —
-         the editor gone, the ● dot gone, and no way back but another click.
-
-     The tree is never frozen while this runs — `busy` reaches exactly two
-     things in this pane, the two Save buttons — and the IDEEditor textarea
-     keeps taking keystrokes throughout, which is the same fact `saveFile`
-     below states about its own three round trips. Both fix shapes are this
-     file's own: claim `openSeqRef` before the first suspend and re-check
-     after each one, and re-derive the LIVE buffer on the far side, FILING
-     typing that landed during the read rather than dropping it. */
+     neither. */
   const readFile = async (path) => {
     const cur = openFileRef.current;
     // Never silently drop unsaved edits when switching files — the contract
@@ -1270,6 +1027,7 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
       }
       // Decided HERE, not before the read: a binary click that superseded a
       // text read used to leave the text file in the preview pane.
+      if (r.binary) { setOpenFile({ path, content: '', dirty: false, binary: true, unreadable: true }); setPreviewMode(true); setBusy(false); return; }
       setPreviewMode(false);
       setOpenFile({ path, content: r.content, mtime: r.mtime, hash: r.hash, dirty: false });
     } catch (e) {
@@ -1284,7 +1042,7 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
      writing so a coworker's concurrent edit is never silently clobbered —
      this view used to skip that check entirely. */
   const saveFile = async (force) => {
-    if (!openFile) return;
+    if (!openFile || openFile.binary) return;
     setBusy(true); setErr(null);
     try {
       if (!force && openFile.hash) {
@@ -1293,7 +1051,7 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
           if (st && st.hash && st.hash !== openFile.hash) { setConflict(true); setBusy(false); return; }
         } catch (_e) {}
       }
-      await CafresoHQClient.toolExec('FILE_WRITE', openFile.path, { body: openFile.content });
+      await CafresoHQClient.toolExec('FILE_WRITE', openFile.path, { body: openFile.content, edited: true });
       let nh = openFile.hash, nm = openFile.mtime;
       try { const st2 = await CafresoHQClient.fsStat(openFile.path); if (st2 && st2.ok) { nh = st2.hash; nm = st2.mtime; } } catch (_e) {}
       /* Same typed-during-save guard as WorkspaceView's save(): only the
@@ -1306,21 +1064,14 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
     setBusy(false);
   };
   saveFileRef.current = saveFile;   // #414 — readFile above files typing that landed during its read
-  /* #402 — `setConflict(false)` used to sit OUTSIDE this try, next to a bare
-     `catch (_e) {}`. The banner it clears reads "⚠ Your coworker changed this
-     file while you had edits." and this is its Reload button, so dismissing
-     it is the boss's only evidence the reload happened. Measured on the real
-     body: with the office unreachable the banner cleared, the buffer still
-     held "MY OLD BUFFER", and nothing was shown — outcome identical to the
-     healthy run in the one signal the boss can see. Clear the warning only
-     when the read that resolves it actually landed, and put the reason on
-     `err`, which both Classic panes already render through officeCause a few
-     lines from the banner itself. */
+  /* The banner it clears reads "⚠ Your coworker changed this file while you had
+     edits." and this is its Reload button, so dismissing it is the boss's only
+     evidence the reload happened. */
   const reloadOpenClassic = async (path) => {
     setErr(null);
     try {
       const r = await CafresoHQClient.fsReadText(path);
-      setOpenFile(o => (o && o.path === path) ? { ...o, content: r.content, mtime: r.mtime, hash: r.hash, dirty: false } : o);
+      setOpenFile(o => (o && o.path === path) ? { ...o, content: r.content, mtime: r.mtime, hash: r.hash, dirty: false, binary: !!r.binary, unreadable: !!r.binary } : o);
       setConflict(false);
     } catch (e) {
       setErr((e && e.message) || String(e));
@@ -1338,13 +1089,7 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
      /proj/foobar is NOT treated as living under /proj/foo. */
   const isUnder = (p, base) => p === base || p.startsWith(base + '/') || p.startsWith(base + '\\');
   const toast = (kind, msg) => { if (window.cafresohqToast && window.cafresohqToast[kind]) window.cafresohqToast[kind](msg); };
-  /* §7: "every failure is one honest sentence". These toasts used to
-     concatenate a raw `e.message` — "Save failed: NetworkError when
-     attempting to fetch resource." — on Projects, which is onboarding step 5
-     and has a button on the Getting Started checklist, so it is core path and
-     gets no part of the desktop-mode/settings exemption in §6. Same helper
-     and same reasoning as views/vault.jsx; snagCAUSE because these messages
-     bring their own subject and verb. */
+  /* §7: "every failure is one honest sentence". */
   const snag = (what, e) => toast('error', `${what} — ${officeCause((e && e.message) || String(e))}`);
 
   /* Upload (drop or picker) files into a working dir so assigned agents can
@@ -1412,18 +1157,7 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
     try {
       await fsClient().fsRename(entry.path, to);
       setTreeNonce(n => n + 1);
-      /* Keep the editor's path live — including when a *folder* with the open
-         file inside it was renamed (else the next Save writes a ghost copy at
-         the old path). Rebase the open file's path prefix onto the new name.
-
-         Classic has no `openFileRef`: `openFile` here is the RENDER value,
-         read before a prompt and a rename — two suspends — and it used to be
-         SPREAD BACK WHOLE. Measured pre-fix (#409, harness scenario
-         `classic-rename-restores-the-file-you-left`): with a click on another
-         file still loading, the deck ended up showing `/p/renamed.md` holding
-         `"A BODY"` — the content of the file the boss had LEFT, at the new
-         path, with the file they actually opened gone. Decide and rebase
-         inside the updater, where `o` is the buffer as it stands. */
+      /* Rebase the open file's path prefix onto the new name. */
       setOpenFile(o => (o && o.path && isUnder(o.path, entry.path))
         ? { ...o, path: to + o.path.slice(entry.path.length) }
         : o);
@@ -1441,12 +1175,8 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
     try {
       await fsClient().fsDelete(entry.path);
       setTreeNonce(n => n + 1);
-      /* Same stale render read as renameEntry above, pointed at the close:
-         measured pre-fix, a deck holding the file the boss had just clicked
-         was blanked because the file the CONFIRM was about had been open when
-         the handler was made (`bufferAfter: null` for a boss looking at
-         /p/b.md). The deleted path is what decides, and `o` is the only thing
-         that knows what is open now. #409 */
+      /* The deleted path is what decides, and `o` is the only thing that knows what is
+         open now. */
       setOpenFile(o => (o && o.path && isUnder(o.path, entry.path)) ? null : o);
       toast('success', `Deleted "${entry.name}"`);
     } catch (e) { setErr(e.message || String(e)); snag("Couldn't delete that", e); }
@@ -1662,7 +1392,7 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
                 <button onClick={() => saveFile(true)}>Keep mine</button>
               </div>
             )}
-            {previewMode
+            {previewMode || openFile.binary
               ? <FilePreview file={openFile} />
               : <IDEEditor
                   value={openFile.content}
@@ -1943,7 +1673,7 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
                     <button className={`px-btn ${!previewMode ? 'primary' : 'secondary'}`} style={{fontSize:9, padding:'3px 9px'}} onClick={() => setPreviewMode(false)}>Code</button>
                     <button className={`px-btn ${previewMode ? 'primary' : 'secondary'}`} style={{fontSize:9, padding:'3px 9px'}} onClick={() => setPreviewMode(true)} title="Render this file (HTML, PDF, image, markdown…)">Preview</button>
                   </span>
-                  {!previewMode && (
+                  {!previewMode && !openFile.binary && (
                     <span className="ide-stats">
                       {openFile.content.split('\n').length} ln · {openFile.content.length} ch · {ideLangFromPath(openFile.path).toUpperCase()}
                     </span>
@@ -1958,7 +1688,7 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
                     <button onClick={() => saveFile(true)}>Keep mine</button>
                   </div>
                 )}
-                {previewMode
+                {previewMode || openFile.binary
                   ? <FilePreview file={openFile} />
                   : <IDEEditor
                       value={openFile.content}
@@ -2133,15 +1863,9 @@ function AddProjectModal({ prefillName, onClose, onCommit }) {
   const submitLocal = (e) => {
     e && e.preventDefault();
     setErr(null);
-    /* Was `name required` / `path required`: the raw state variables, in the
-       dialog step 5 of the getting-started checklist opens — three inches
-       under a hint whose own comment spends a paragraph on why naming a
-       thing in a vocabulary the reader cannot act on is the defect ("the
-       boss does not need to know the rule, only which door answers"), and
-       one file away from #299's `topic + agent required`. Each sentence now
-       names the field by the LABEL printed above its box and says what to
-       do, and the path one points at 📁 Browse, the same door the hint
-       below already sends people to. */
+    /* Each sentence now names the field by the LABEL printed above its box and says
+       what to do, and the path one points at 📁 Browse, the same door the hint below
+       already sends people to. */
     if (!name.trim()) return setErr('This project needs a name — it is what you and your coworkers will call it.');
     /* A name is enough. With no folder given the office makes one for the
        project next to the Terminal's home (the folder the server reports as
@@ -2158,36 +1882,7 @@ function AddProjectModal({ prefillName, onClose, onCommit }) {
     onCommit({ name: name.trim(), path: where, source: 'local' });
   };
 
-  /* Clone & add's one-live-clone lock, keyed by the repo URL.
-
-     Weaker than `publishOpen`'s door above, and worth naming precisely
-     rather than lumping the two together: this button IS `disabled={busy}`,
-     and that is a real gate, not a cosmetic one — a second ordinary mouse
-     click lands in a later task, React 18 has already flushed the discrete
-     `setBusy(true)` by then, and HTML's implicit form submission is refused
-     outright when the default button is disabled, so Enter is covered too.
-     What `disabled` cannot cover is a second submit landing in the SAME
-     tick as the first, before React has committed anything: a duplicate
-     synthetic click off a touch double-tap (this view is explicitly mobile —
-     see `_isMobile` above), or a programmatic `requestSubmit`. So it is a
-     race window rather than an open door. It is fixed here anyway because
-     the window is real, the cost is the same shape as the others, and a ref
-     is the only thing in this modal true the instant the clone begins.
-
-     What it costs when it lands: two `CafresoHQClient.cloneRepo` calls, two
-     `git clone`s of the same repo racing the same destination directory on
-     disk, and two `onCommit`s — two project rows in the office for one
-     repo the boss added once. Measured pre-fix at the handler level: 2
-     clones and 2 commits for a double submit, 3 and 3 for a triple.
-
-     Keyed by the URL (`## 388`/`## 389`/`## 390`'s Set shape) rather than a
-     bare boolean, so a genuinely different repo typed after a failure is
-     never swallowed by a lock scoped to the wrong thing. Released in the
-     `finally` on every ending — a clone that fails is precisely when the
-     boss retries, and the `setBusy(false)` in the catch below re-opens the
-     button for exactly that. `e.preventDefault()` deliberately stays ahead
-     of the claim: it is the only statement that must run on the REFUSED
-     submit too, or the blocked second event navigates the page away. */
+  /* Clone & add's one-live-clone lock, keyed by the repo URL. */
   const cloningUrlsRef = useRV(new Set());
 
   const submitGithub = async (e) => {
@@ -2211,22 +1906,8 @@ function AddProjectModal({ prefillName, onClose, onCommit }) {
       });
       onCommit({ name: r.name, path: r.path, source: 'github:' + url });
     } catch (e2) {
-      /* This box used to print `message + '\n' + detail`, and `detail` is
-         git's stderr verbatim. Typing a repo name with a typo, on the
-         surface the getting-started checklist sends you to at step 5, got:
-
-           git clone failed (exit 128)
-           Cloning into '/private/tmp/…/pj-space/repo'...
-           remote: Repository not found.
-           fatal: repository 'https://github.com/owner/repo/' not found
-
-         An exit code, an absolute path, "remote:", "fatal:" — and the one
-         line that says what to DO about it is third of four. Same class as
-         the vault's raw dumps, and the same fix: one honest sentence.
-
-         The raw text is not thrown away, it goes to the console, because
-         the person debugging a self-hosted install is a different reader
-         from the one adding their first project. */
+      /* Typing a repo name with a typo, on the surface the getting-started checklist
+         sends you to at step 5, got. */
       const raw = (e2.message || String(e2)) + (e2.detail ? '\n' + e2.detail : '');
       try { console.warn('[projects] clone failed:', raw); } catch (_) {}
       setErr(repoCause(raw));

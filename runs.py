@@ -55,9 +55,22 @@ def _now():
 def _clamp(v, default, lo, hi):
     try:
         n = int(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return max(lo, min(hi, n))
+
+
+def clean(v):
+    """`v` with its text fit to write down. Half a character pair is joined to
+    its other half when that came next, and shown as unreadable when not: an AI
+    can split an emoji over two pieces, and an old file name can be any bytes."""
+    if isinstance(v, str):
+        return v.encode('utf-16-le', 'surrogatepass').decode('utf-16-le', 'replace')
+    if isinstance(v, dict):
+        return {clean(k): clean(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [clean(x) for x in v]
+    return v
 
 
 class Store(object):
@@ -82,12 +95,22 @@ class Store(object):
             self._count[rid] = 0
         return rid
 
+    def drop(self, rid):
+        """Take away a run that never began."""
+        with self._lock:
+            self._count.pop(rid, None)
+            self._told.pop(rid, None)
+            try:
+                os.unlink(self._path(rid))
+            except OSError:
+                pass
+
     def append(self, rid, kind, **data):
         with self._lock:
             n = self._count.get(rid)
             if n is None:
                 n = len(self._read(rid))
-            ev = dict(data, n=n, at=_now(), type=kind)
+            ev = clean(dict(data, n=n, at=_now(), type=kind))
             path = self._path(rid)
             # A crash can leave the last line cut short with no line ending.
             # Start on a fresh line, or this event is glued to that one and
@@ -111,15 +134,18 @@ class Store(object):
     def _read(self, rid):
         out = []
         try:
-            with open(self._path(rid), 'r', encoding='utf-8') as f:
+            # A full disk can cut a line in the middle of a character.
+            with open(self._path(rid), 'r', encoding='utf-8', errors='replace') as f:
                 for line in f:
                     line = line.strip()
                     if not line:
                         continue
                     try:
-                        out.append(json.loads(line))
+                        ev = json.loads(line)
                     except ValueError:
                         continue   # a line cut short by a crash is skipped
+                    if isinstance(ev, dict):
+                        out.append(ev)
         except FileNotFoundError:
             raise KeyError(rid)
         return out
@@ -263,7 +289,8 @@ class Engine(object):
             if rid in self._live:
                 continue
             evs = self.store.events(rid)
-            if not evs:
+            if not evs:                  # its first line was never written: nothing to stop or to read
+                self.store.drop(rid)
                 continue
             if evs[-1].get('type') != 'finished' and not os.path.exists(job_state.record_path(self.store.root, rid)):
                 self.store.append(rid, 'finished', status='interrupted', summary='',
@@ -369,8 +396,14 @@ class Engine(object):
             rid = self.store.create()
             stop = threading.Event()
             self._live[rid] = stop
-        self._log(rid, 'started', agentId=agent_id, agentName=agent_name, prompt=prompt,
-                  maxTurns=max_turns, maxTokens=max_tokens, continues=continues)
+        try:
+            self._log(rid, 'started', agentId=agent_id, agentName=agent_name, prompt=prompt,
+                      maxTurns=max_turns, maxTokens=max_tokens, continues=continues)
+        except Exception:
+            with self._lock:
+                self._live.pop(rid, None)
+            self.store.drop(rid)         # or it would be listed as working for ever
+            raise
         t = threading.Thread(target=self._run, name='run-' + rid, daemon=True,
                              args=(rid, stop, agent_id, agent_name, prompt, prior, max_turns, max_tokens))
         t.start()

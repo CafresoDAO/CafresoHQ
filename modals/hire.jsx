@@ -1,32 +1,17 @@
 import { CafresoHQClient } from '../claude-client.jsx';
 import { HQ } from '../hq-runtime.jsx';
 import { Sprite } from '../sprites.jsx';
-import { brainName, canDoPhrase, poweredBy, specialtyTag, startingBrain, statBars } from '../app/cast.jsx';
+import { brainName, canDoPhrase, memoryRoot, poweredBy, specialtyTag, startingBrain, statBars } from '../app/cast.jsx';
 import { Modal, ModelPicker, loadTemplates, saveTemplates } from './base.jsx';
 import { visibleToolsCatalog } from './settings.jsx';
 import { AgentSignin, useAgentSignin } from '../ui/signin.jsx';
 import { ConnectAI, aiName, settingsForAI, tryAI } from '../ui/connect.jsx';
+import { HermesOffer } from './hermes-import.jsx';
 import { computerGrantWords } from '../ui/primitives.jsx';
 const { useState: useStateM, useEffect: useEffectM, useRef: useRefM } = React;
 
-/* Every tile on the job-postings board was a bare <div onClick>: reachable
-   with a mouse, invisible to the keyboard. Measured on a fresh office — the
-   only focusable elements in the entire dialog were "NEW HIRE →" and
-   "CLOSE ✕", so a keyboard-only boss could not hire any of the coworkers the
-   front desk had just found for them. This is the FIRST screen a new boss
-   sees and hiring is the one thing it exists to do, so that is the onboarding
-   path dead-ending, not a polish gap.
-
-   The rest of the app already settled on role="button" + tabIndex={0} +
-   Enter/Space (views/vault.jsx, ui/panels.jsx, views/core.jsx,
-   ui/onboarding.jsx); this board just never got it. Returning onClick from
-   the same helper is the point: it keeps the mouse and keyboard paths from
-   drifting apart the next time one of them is edited.
-
-   The `e.target !== e.currentTarget` guard is load-bearing on the template
-   tile. That tile contains a real nested <button> (post-remove) which stops
-   click propagation — but keydown bubbles on its own, so without the guard
-   pressing Enter to DELETE a template would also load it into the form. */
+/* Every tile on the job-postings board was a bare <div onClick>: reachable with
+   a mouse, invisible to the keyboard. */
 const cardActivate = (fn) => ({
   role: 'button',
   tabIndex: 0,
@@ -39,104 +24,15 @@ const cardActivate = (fn) => ({
   },
 });
 
-/* The grid is the whole vocabulary of this form: an id it cannot SHOW is an
-   id it must never WRITE.
-
-   Measured 2026-08-16 — a hire with every box unticked landed on the roster
-   holding `files`. The form seeded its tool state with ['web','files'], and
-   `files` is deliberately absent from the grid because its real door is the
-   elevation switch, not a box here (settings.jsx, GRANTED_ELSEWHERE_TOOL_IDS
-   — the decoy removal of #57/#117). So the claim was written, was invisible
-   on the hire form AND on the Roster card, and no control in the product
-   could take it back. It grants nothing on its own — `toolsForAgent` still
-   demands elevation — but every surface that reads the claim repeats it, so
-   the new coworker advertised file access their boss never asked for. That
-   is #104 again: a card promising what the shelf refused to promise.
-
-   The seed is not the only way in. A saved template, or an OPENSWARM
-   candidate whose elevation is deliberately dropped on load, carries its own
-   `tools` array straight into the same state — so the rule belongs at every
-   writer, not at the one that happened to be caught. */
+/* The grid is the whole vocabulary of this form: an id it cannot SHOW is an id
+   it must never WRITE. */
 const formToolIds = (ids) => {
   const shown = new Set(visibleToolsCatalog().map(t => t.id));
   return (ids || []).filter(id => shown.has(id));
 };
 
 /* Why HIRE ✓ cannot go through yet, in office words — or '' when the form is
-   ready and the button is live.
-
-   HIRE ✓ is the front door. Onboarding step 2 opens this dialog on the NEW
-   HIRE form with every box empty, so it is very plausibly the first button a
-   beta tester ever presses — and `submit()` opened with a bare
-   `if (!name.trim()) return;` over a button with no `disabled` state and no
-   message anywhere on the screen. Clicking it on the form exactly as it
-   opens did literally nothing: no error, no highlight, no hint, no dialog.
-   That is worse than a refusal, because a live button is a promise that it
-   can do the thing, and the only reading left for the boss is that the app
-   is broken.
-
-   Same shape and same remedy as `noCrewNote(agents)` on the missions form
-   (#299) and `inboxEmptyNote(...)` in the inbox (#306): one sentence
-   carrying the reason AND the route, read by both the button's `disabled`
-   state and the hint the boss can see without hovering, so the two can
-   never drift apart. It names the field by the label printed above the box
-   (NAME) rather than by the variable — the vocabulary rule §6 that
-   `topic + agent required` broke in #299.
-
-   The blank box is not the only thing this door has to catch. A NAME in
-   this office is an ADDRESS, not a caption: `@Vera` in the composer, a
-   coworker's `[DM_TO: Vera]`, and a `[HANDOFF_TO: Vera]` are all resolved
-   with `agents.find(a => a.name.toLowerCase() === …)` — FIRST match wins,
-   in app.jsx and again in hq-runtime.jsx. So a second Vera is not a
-   near-duplicate, she is unaddressable: every mention, DM and hand-off
-   aimed at her lands on the first Vera, and the office says nothing,
-   because from where it stands the name resolved fine.
-
-   And the roster she lands on cannot tell the boss which is which. Two
-   hires off one saved template share sprite, name and role — the shelf
-   filters OPENSWARM candidates by `hiredNames` and the front desk filters
-   its cards by `hiredIds`, but the TEMPLATES shelf filters by neither, so
-   hiring the same saved role twice is one extra click. The Settings →
-   ROSTER row is sprite + name + role and a LET GO button; LET GO on a
-   coworker with no assistants runs `onDismiss` straight through with no
-   confirm at all. Two identical rows, one irreversible button, and the
-   boss picking between them is guessing — the #317 shape (two live PTYs
-   both labelled "Hermes #1") on a row where the wrong click takes a
-   coworker's prompt, tools, tokens and history with it, unassigns their
-   cards and DELETEs their night shifts off the server.
-
-   Refused at the door rather than disambiguated on the roster, because a
-   suffix on a row cannot fix routing: `@Vera` has no row to point at.
-
-   The BRAIN is the third thing this door has to catch, and the one a first
-   run actually walks into. Measured 2026-09-05 on a cold boot with nothing
-   configured: `candidateBrain([])` is null, so every card on the shelf the
-   office opens BY ITSELF reads "no brain yet — add one in Settings →
-   Connections", `candidates` rewrites each template's model to `''`, and
-   `loadCandidate` puts that empty string into the form. What the boss then
-   saw was NAME "Vera", BRAIN "— pick a model —", the footer cheerfully
-   reading "A new desk will be assigned on spawn.", and HIRE ✓ live. They
-   pressed it, and `{"name":"Vera","model":""}` went onto the roster — a
-   coworker at a desk, in the ticker, with onboarding step 2 ticked, who can
-   never answer anything.
-
-   Two surfaces on that same screen already knew. ⚡ SEED SWARM, one tile
-   away, refuses the identical hire out loud ("There is no brain on this
-   machine yet, so these 7 would sit at their desks unable to work"), and
-   the BRAIN row's own warning opens `if (!provider) return null;` — written
-   for a brain that exists and is not signed in, so on the one state a fresh
-   install actually produces it said nothing at all. A total failure slipped
-   through the check built for the partial one.
-
-   Deliberately silent about a brain that is merely UNSIGNED: the BRAIN row
-   owns that sentence, and two blocks over one field is worse than one.
-
-   Kept module-level, pure and import-free so
-   scripts/test_the_hire_button_says_what_it_is_waiting_for.py,
-   scripts/test_two_coworkers_are_never_hired_under_one_name.py and
-   scripts/test_a_coworker_is_never_hired_with_no_brain_at_all.py run it
-   verbatim under node. The roster and the brain arrive as arguments for
-   that reason — the helper still closes over no component state. */
+   ready and the button is live. */
 function hireNeedsNote(name, currentAgents, model) {
   const typed = String(name == null ? '' : name).trim();
   if (!typed) {
@@ -153,6 +49,18 @@ function hireNeedsNote(name, currentAgents, model) {
       + 'and hand-offs all go to the first match, and two rows sharing one '
       + 'name share one LET GO button. Give this hire a different name in the '
       + 'NAME box above.';
+  }
+  /* Two different names can still come out as one private notebook folder:
+     José and Josè are both Agents/Jos_, and would read each other's notes.
+     Case-folded, because Mac and Windows folders are. (typeof: the suites
+     above run this function on its own.) */
+  const folder = typeof memoryRoot === 'function'
+    ? (who) => memoryRoot({ name: String(who).trim() }).toLowerCase() : null;
+  const shares = folder && (currentAgents || []).find(a => a && a.name && folder(a.name) === folder(typed));
+  if (shares) {
+    return `${typed} would share a private notebook with ${shares.name}, because `
+      + 'their names look the same once accents and symbols are left out. '
+      + 'Change this name a little in the NAME box above.';
   }
   if (!String(model == null ? '' : model).trim()) {
     return `${typed} has no brain yet, so they would sit at their desk unable `
@@ -172,12 +80,7 @@ function hireNeedsNote(name, currentAgents, model) {
    cloud:true = plain-chat API backend riding POST /agent/stream (the key
    lives server-side, so these only count as found when detect.authenticated
    — a card that would fail its first task is worse than no card). */
-/* §6 note: a role is a JOB TITLE. These five used to read "Local Model ·
-   your hardware" / "Cloud Model · your account", which is model-as-selector
-   on the first surface a new boss ever reads — and the "·" clause also fed
-   the office door plate, so hiring the local Llama produced a room labelled
-   "LLAMA · HARDWARE". Where the brain runs is already carried honestly by
-   the powered-by chip and the found line; the role says what they do. */
+/* §6 note: a role is a JOB TITLE. */
 /* `tools` here is a DISPLAY signal as much as a stored claim — app/cast.jsx
    turns it into the card's "can do" line, and the stat bars and permission
    chip read it too. Four of these cards listed 'shell', which is not an id
@@ -189,15 +92,14 @@ function hireNeedsNote(name, currentAgents, model) {
    flag that actually grants BASH — so the card's claim and the coworker's
    real capability agree. */
 const FRONT_DESK = {
-  /* 'wallet' (2026-11-20): Claude holds its own HQ wallet — an agent
-     subaccount of the boss's principal. Every send it asks for waits for
-     the boss's signature (approval-only sends); the tool only appears once
-     the Wallet service is installed and a policy exists for this agent. */
+  /* Every send it asks for waits for the boss's signature (approval-only sends);
+     the tool only appears once the Wallet service is installed and a policy exists
+     for this agent. */
   'claude-code': { id: 'a_cli_claude', name: 'Claude', role: 'Coding Agent', color: 'leaf',
                    model: 'claudecode:sonnet', tools: ['files', 'code', 'web', 'wallet'], elevated: true,
                    poweredBy: 'Claude', found: 'We found your Claude subscription on this machine.' },
   'codex':       { id: 'a_cli_codex', name: 'Codex', role: 'Coding Agent', color: 'mint',
-                   model: 'codex:gpt-4.1', tools: ['files', 'code'], elevated: true,
+                   model: 'codex:default', tools: ['files', 'code'], elevated: true,
                    poweredBy: 'OpenAI', found: 'We found your Codex subscription on this machine.' },
   /* Gemini CLI (drivers/gemini_cli.py) — distinct from the 'gemini-api'
      cloud card below: this one is the agent CLI on this machine, working
@@ -206,7 +108,7 @@ const FRONT_DESK = {
      back office could detect and even install the CLI, but the front desk
      never offered it — a detected subscription the boss couldn't use. */
   'gemini':      { id: 'a_cli_gemini', name: 'Gemini', role: 'Coding Agent', color: 'blush',
-                   model: 'gemini:gemini-2.5-pro', tools: ['files', 'code'], elevated: true,
+                   model: 'gemini:default', tools: ['files', 'code'], elevated: true,
                    poweredBy: 'Google', found: 'We found your Google sign-in on this machine.' },
   /* North-star §3.1: no runtime gets special treatment, "not in code, not in
      copy, not in defaults" — and Hermes is the runtime that section names as
@@ -247,10 +149,10 @@ const FRONT_DESK = {
                    model: 'openrouter:openrouter/free', tools: ['web'], cloud: true,
                    poweredBy: 'OpenRouter', found: 'Your OpenRouter account is connected to this workspace.' },
   'groq':        { id: 'a_cloud_groq', name: 'Groq', role: 'Generalist', color: 'blush',
-                   model: 'groq:llama-3.3-70b-versatile', tools: ['web'], cloud: true,
+                   model: 'groq:openai/gpt-oss-120b', tools: ['web'], cloud: true,
                    poweredBy: 'Groq', found: 'Your Groq account is connected to this workspace.' },
   'gemini-api':  { id: 'a_cloud_gemini', name: 'Gemini', role: 'Generalist', color: 'cafresohq',
-                   model: 'gemini-api:gemini-2.5-flash', tools: ['web'], cloud: true,
+                   model: 'gemini-api:gemini-3.8-flash', tools: ['web'], cloud: true,
                    poweredBy: 'Google', found: 'Your Google AI account is connected to this workspace.' },
 };
 /* The readiness rule the shelf hires on, at module scope so the effect
@@ -311,26 +213,7 @@ const LOOPBACK = /^(localhost|127(?:\.\d+){3}|\[?::1\]?)$/i;
    empty string, which is exactly what an undetected daemon reports. */
 const hostOf = (u) => { try { return new URL(String(u || '')).hostname; } catch (_e) { return ''; } };
 
-/* Section 2's card, on the SHELF as well as in the office. A saved
-   candidate used to advertise itself as "SONNET · 4 tools" -- the two
-   things the design system says a card must not lead with: the vendor's
-   model as the identity, and a machine count. The hired coworker's panel
-   has shown Speed/Depth/Code/Cost with a small "powered by" chip since
-   B1; the cards you pick FROM had never been brought over, which is
-   backwards -- this is the surface where the boss is actually choosing.
-
-   Same statBars() the panel uses, so a candidate cannot advertise one
-   thing and then show another the moment they are hired.
-
-   `showBars` is the correction to my first version of this card. The bars
-   key off the BRAIN, and every seed candidate pins cafresohq:sonnet -- so
-   eight cards rendered eight IDENTICAL stat blocks and eight identical
-   "strong all-rounder" lines. True, and useless: on the one surface whose
-   whole job is CHOOSING, a row that reads the same on every card is not
-   neutral, it crowds out the two things that actually differ (the role and
-   what they can do). So the block appears only when it discriminates --
-   when the cards on screen do not all share one profile. Seed roster: no
-   bars. A shelf of templates on different brains: bars. */
+/* Section 2's card, on the SHELF as well as in the office. */
 /* The facts `canDoPhrase` needs and cannot look up for itself. Each one is
    read from the same place the runtime reads it when it decides whether to
    hand the tool over, so the card and `toolsForAgent` cannot disagree.
@@ -408,7 +291,7 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
      unrelated write happened next. */
   const tools = formToolIds(toolsPicked);
   const [avatar, setAvatar] = useStateM('rose');
-  const [model, setModel] = useStateM('anthropic:claude-haiku-4-5-20251001');
+  const [model, setModel] = useStateM('anthropic:claude-haiku-5-5');
   const [modelManuallySet, setModelManuallySet] = useStateM(false);
 
   const updateRole = (newRole) => {
@@ -417,9 +300,9 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
       const isCoder = /coder|developer|engineer/i.test(newRole);
       if (isCoder) {
         // Try to default to an Expert model
-        setModel('anthropic:claude-sonnet-4-6');
+        setModel('anthropic:claude-sonnet-5-6');
       } else {
-        setModel('anthropic:claude-haiku-4-5-20251001');
+        setModel('anthropic:claude-haiku-5-5');
       }
     }
   };
@@ -483,7 +366,7 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
     setName(''); setRole(HQ.ROLES[0]);
     setPrompt('You are a helpful coworker. Be concise and warm.');
     setTools(['web']); setAvatar('rose');
-    setModel('anthropic:claude-haiku-4-5-20251001'); setTemp(0.4);
+    setModel('anthropic:claude-haiku-5-5'); setTemp(0.4);
     setElevated(false); setShowBoard(true); setShowAll(false);
   }, [open]);
 
@@ -500,9 +383,8 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
   const probing = driverList === null;
   const readyIds = (driverList || []).filter(candidateReady).map(d => d.id);
 
-  /* Tell the rest of the office what this shelf just measured. The topbar's
-     ⚠ NOBODY HIRED alarm describes the same machine and had no way to ask —
-     see emptyOfficeNote in app/cast.jsx for the sentence that was printed
+  /* The topbar's ⚠ NOBODY HIRED alarm describes the same machine and had no way to
+     ask — see emptyOfficeNote in app/cast.jsx for the sentence that was printed
      instead. Published only once the probe LANDS: `probing` is not "nothing
      found", and a mirror that reports it as such would just move the lie. */
   useEffectM(() => {
@@ -631,22 +513,10 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
     const localDaemon = d.id === 'lmstudio' || d.id === 'ollama';
     if (def.cloud ? !det.authenticated
         : localDaemon ? det.version !== 'reachable' : !det.installed) return null;
-    /* `probeError` is set when the CLI RAN and failed — measured on a real
-       machine, a Codex shim on PATH whose vendored binary was gone. The
-       card still appears, because being installed-but-broken is worth
-       knowing and detection is a hint rather than a verdict; what it must
-       not do is keep saying "needs a sign-in", which is a different
-       diagnosis and sends the boss to fix the wrong thing. */
-    /* "Already running on this machine" is the FRONT_DESK line for both
-       local daemons, and it used to be true by construction: the proxy and
-       the driver disagreed about where LM Studio lived, and the only
-       address the DETECTOR ever asked was localhost — so a card that
-       appeared had, necessarily, been found locally. Both now read one
-       env-configurable address (serve.py `_local_route`), which means a
-       backend across the network can be detected for the first time, and
-       the same sentence would be a plain untruth on the first screen a new
-       boss reads. detect() carries the base URL it actually probed; when
-       that host is not loopback, say where it is instead of guessing. */
+    /* The card still appears, because being installed-but-broken is worth knowing
+       and detection is a hint rather than a verdict; what it must not do is keep
+       saying "needs a sign-in", which is a different diagnosis and sends the boss to
+       fix the wrong thing. */
     const host = localDaemon ? hostOf(det.detail) : '';
     const found = host && !LOOPBACK.test(host)
       ? `Running on ${host}, reachable from here — cheap and tireless.`
@@ -685,8 +555,8 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
       computerGrantWords()
         ? `${c.name} gets ${computerGrantWords()} Bring them aboard?`
         : `${c.name} works with computer access — reading and writing files and ` +
-          `running commands on this machine. Every action is logged and pauses ` +
-          `for your approval. Bring them aboard?`,
+          `running commands on this machine. What they do is logged, but most of it ` +
+          `does not wait for your yes. Bring them aboard?`,
       { okLabel: `Hire ${c.name}` }))) return;
     onHire({
       id: c.id, name: c.name, role: c.role, color: c.color,
@@ -714,7 +584,7 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
       `· Reachable by teammate DMs — each handoff is noted in the Team thread.\n` +
       `· Research missions are blocked unless you explicitly authorize unattended access.\n` +
       `· Every tool call they make will be logged to Receipts.\n` +
-      (computerGrantWords() ? '\n' : `· Their actions will pause for your approval before executing.\n\n`) +
+      (computerGrantWords() ? '\n' : `· Most of what they do will not wait for your yes. You can take this access back at any time.\n\n`) +
       `Continue?`, { danger: true, okLabel: 'Hire' }
     ))) return;
     onHire({
@@ -734,17 +604,7 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
     onClose();
   };
 
-  /* ── First-run welcome: the starter crew ─────────────────────────────
-     A brand-new office used to open straight onto the full JOB POSTINGS
-     board — nine cards, capability fine print, a front desk of machine
-     detection — as the very first decision. The welcome asks for one:
-     hire the two coworkers whose first job shows up on the floor fastest
-     (Vera for everyday drafting, Kip for sourced research), on the same
-     brain the board would have given them. Kip is hired last, so the
-     FIRST ASSIGNMENT sheet that follows a first-ever hire opens for him.
-     With no AI connected yet — or one that was found and did not answer —
-     the same window asks for that first (ui/connect.jsx), because a crew
-     hired onto nothing fails its first job. */
+  /* First-run welcome: the starter crew. */
   const crew = STARTER_CREW
     .map(n => (HQ.OPENSWARM_ROSTER || []).find(t => t.name === n))
     .filter(Boolean);
@@ -867,6 +727,8 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
       footer={footer}
     >
           {showBoard ? (
+            <>
+            <HermesOffer agents={currentAgents} />
             <div className="hire-board">
               {driverList === null && (
                 <div className="frontdesk-head" style={{gridColumn: '1 / -1'}}>
@@ -961,28 +823,17 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
                   className="post-card hire-tile"
                   aria-label={`Seed swarm: hire all ${candidates.length} specialists at once`}
                   {...cardActivate(async () => {
-                    /* Hiring seven coworkers onto a brain that does not
-                       exist is seven desks that can never answer, and the
-                       confirm used to promise it cheerfully. This guard used
-                       to read `!probing && !shelfBrain` — which only
-                       suppressed the WARNING while still probing, not the
-                       hire itself. A boss who clicked SEED SWARM before the
-                       front-desk probe resolved (driverList still null, a
-                       real window: "checking who's available on this
-                       machine…" is on screen for a few seconds on every
-                       cold open) skipped this check entirely: `shelfBrain`
-                       is `undefined` while probing (line ~317), so below,
-                       `spawnOpenswarmRoster(currentAgents, onHire,
-                       shelfBrain)` passes `model: undefined`, hq-runtime.jsx
-                       treats that as "keep the template's own value" via
-                       `...(model ? { model } : {})`, and every template's
-                       hardcoded `cafresohq:sonnet` goes out the door
-                       whether or not this machine has ever seen Claude —
-                       the exact "quietly picks Claude" outcome
-                       app/cast.jsx's candidateBrain() comment says a caller
-                       must never let an unresolved answer become. Probing
-                       now blocks the hire on its own, before shelfBrain is
-                       ever read. */
+                    /* A boss who clicked SEED SWARM before the front-desk probe resolved (driverList
+                       still null, a real window: "checking who's available on this machine…" is on
+                       screen for a few seconds on every cold open) skipped this check entirely:
+                       `shelfBrain` is `undefined` while probing (line ~317), so below,
+                       `spawnOpenswarmRoster(currentAgents, onHire, shelfBrain)` passes `model:
+                       undefined`, hq-runtime.jsx treats that as "keep the template's own value" via
+                       `...(model ? { model } : {})`, and every template's hardcoded
+                       `cafresohq:sonnet` goes out the door whether or not this machine has ever seen
+                       Claude — the exact "quietly picks Claude" outcome app/cast.jsx's
+                       candidateBrain() comment says a caller must never let an unresolved answer
+                       become. */
                     if (probing) {
                       await window.hqConfirm(
                         `Still checking what's available on this machine — try SEED SWARM again in a moment.`,
@@ -1015,6 +866,7 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
                 </div>
               )}
             </div>
+            </>
           ) : (
           <div className="form-grid">
             <div className="form-row">
@@ -1048,17 +900,11 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
                   choosing exactly which one), same as Settings. */}
               <label>BRAIN</label>
               <ModelPicker value={model} onChange={updateModel} />
-              {/* The guided front desk only ever offers brains it FOUND on
-                  this machine ("We found your Claude subscription…"). This
-                  manual form offers all 27 and defaults to
-                  `anthropic:claude-haiku-…` — so on a fresh install, where
-                  the topbar is already showing ⚠ ADD AI KEY, a boss could
-                  build a coworker, hire them, drop a task on their desk and
-                  only then learn the brain was never signed in.
-
-                  The office already knows the answer: `hasUsableKey` is what
-                  drives that very chip. Applying it here costs nothing, and
-                  §7 says a block names its route out. */}
+              {/* The guided front desk only ever offers brains it FOUND on this machine ("We
+                 found your Claude subscription…"). This manual form offers all 27 and defaults
+                 to `anthropic:claude-haiku-…` — so on a fresh install, where the topbar is
+                 already showing ⚠ ADD AI KEY, a boss could build a coworker, hire them, drop a
+                 task on their desk and only then learn the brain was never signed in. */}
               {(() => {
                 const { provider, model: pinned } = CafresoHQClient.parseModelId(model) || {};
                 if (!provider) return null;
@@ -1157,15 +1003,9 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
    Single source of truth for the settings nav: id, icon, label, one-line
    description. Order = display order; first entry is the default tab (the
    most-actioned one — Connections). Legacy deep-link ids map via ALIAS. */
-/* Managed premium: Cafreso provisions the container, brain, keys and CLIs on
-   OCI — so the self-host setup surface (CONNECTIONS / CODE AGENTS / SYSTEM /
-   MEDIA provider pickers) is gone from Settings entirely. ApiTab and the two
-   CLI panels it renders still exist in modals/providers.jsx for a future
-   self-host build flag, unreachable from the UI. This note used to say that
-   of the whole file; #37/#39/#40/#60 have since mounted VaultTab, BraveTab,
-   MediaTab and BrowserKeysTab under Connections and Media, and #123 found
-   the stale version of this claim load-bearing for a deletion elsewhere.
-   ACCOUNT replaces SYSTEM as the "is my HQ
-   healthy" surface, in plan-and-usage language instead of gateway jargon. */
+/* Managed premium: Cafreso provisions the container, brain, keys and CLIs on OCI
+   — so the self-host setup surface (CONNECTIONS / CODE AGENTS / SYSTEM / MEDIA
+   provider pickers) is gone from Settings entirely. CodexPanel in modals/providers.jsx is left over
+   from it. */
 
-export { HireModal };
+export { HireModal, candidateReady, realModel };

@@ -163,18 +163,11 @@ def _model_block():
             f'  base_url: {lm}\n'
         )
 
-    # ── 1. OpenRouter (fallback when no managed Gemma and no user key) ───────
     # OpenRouter is Hermes' NATIVE default provider (no custom_providers needed).
-    # Why it's the default over Groq: Groq's FREE tier caps request size at
-    # ~5-6k tokens, but Hermes injects a ~17k-token agent system prompt → every
-    # call 413s. OpenRouter's free tier has NO per-request size cap (only req/min
-    # + req/day frequency limits), so Hermes' full prompt fits.
-    #
-    # Model: openrouter/free, OpenRouter's own router over whichever models are
-    # free today (200k ctx, tools). A pinned `…:free` id goes stale: the old
-    # default, openai/gpt-oss-120b:free, left the free list in 2026. Override
-    # with OPENROUTER_MODEL, e.g. nousresearch/hermes-3-llama-3.1-405b:free when
-    # that provider isn't upstream-throttled.
+    # Why it's the default over Groq: Groq's FREE tier caps request size at ~5-6k
+    # tokens, but Hermes injects a ~17k-token agent system prompt → every call 413s.
+    # OpenRouter's free tier has NO per-request size cap (only req/min + req/day
+    # frequency limits), so Hermes' full prompt fits.
     openrouter = os.environ.get('OPENROUTER_API_KEY', '').strip()
     if openrouter:
         mdl = os.environ.get('OPENROUTER_MODEL', '').strip() or 'openrouter/free'
@@ -212,14 +205,14 @@ def _model_block():
         _log('backend: anthropic (user-supplied key)')
         return (
             'model:\n'
-            '  default: claude-haiku-4-5\n'
+            '  default: claude-haiku-5-5\n'
             '  provider: anthropic\n'
         )
     if os.environ.get('GOOGLE_API_KEY', '').strip():
         _log('backend: gemini (user-supplied GOOGLE_API_KEY)')
         return (
             'model:\n'
-            '  default: gemini-2.5-flash\n'
+            '  default: gemini-3.8-flash\n'
             '  provider: gemini\n'
             '  base_url: https://generativelanguage.googleapis.com/v1beta\n'
         )

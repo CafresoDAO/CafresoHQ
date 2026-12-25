@@ -52,15 +52,17 @@ Run: python3 scripts/test_search_finds_words_that_are_apart.py
 the serve.py checks always run)
 """
 import ast
+import bisect
 import json
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import unicodedata
+from server_source import server_source
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SERVE = ROOT / 'serve.py'
 VAULT_JSX = ROOT / 'views' / 'vault.jsx'
 FAILS = []
 
@@ -98,11 +100,11 @@ def brace_lift(src, opener):
 
 def main():
     print('search finds words that are apart')
-    serve_src = SERVE.read_text(encoding='utf-8')
+    serve_src = server_source()
     vault_src = VAULT_JSX.read_text(encoding='utf-8')
 
     # ── serve.py: _vault_search_hit, real code, real Python ─────────────
-    ns = {'pathlib': pathlib, 'unicodedata': unicodedata}
+    ns = {'pathlib': pathlib, 'unicodedata': unicodedata, 're': re, 'bisect': bisect}
     exec(lift_py(serve_src, '_fold_accents'), ns)
     exec(lift_py(serve_src, '_vault_search_hit'), ns)
     hit = ns['_vault_search_hit']
@@ -181,6 +183,7 @@ def main():
 
     harness = f"""
     {fold_fn}
+    const HIT_LIMIT = 50;
     const files = [{{ path: 'meeting.md', id: 'note-1', title: 'meeting', isBinary: false }}];
     const NOTE = {json.dumps(NOTE)};
     const _bridge = {{ read: async (id) => (id === 'note-1' ? NOTE : (() => {{ throw new Error('no such file'); }})()) }};

@@ -70,6 +70,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -152,7 +153,7 @@ ROUNDS = 5          # real-clock timing, not deterministic — several rounds
 
 def structure_checks():
     print('=== the wikilink rewrite re-derives under a lock before it writes ===')
-    src = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    src = server_source()
     fn_body = src[src.find('def _vault_rewrite_wikilinks('):]
     fn_body = fn_body[:fn_body.find('\ndef _vault_link_trouble')]
     check('the write goes through the shared vault write lock',
@@ -166,8 +167,7 @@ def structure_checks():
           '_vault_write_local(p, fresh_out)' in fn_body
           and 'p.write_text(out, encoding=\'utf-8\')' not in fn_body)
     check('the plain-write HTTP handler takes the same lock around its write',
-          'with _vault_write_lock:\n                        _vault_write_local(target, body)'
-          in src)
+          re.search(r'with _vault_write_lock:\n(?: {20}.*\n)* {20}_vault_write_local\(target, body\)', src))
     check('append still shares the one lock (no longer a separate '
           'append-only lock)',
           '_vault_append_lock' not in src and 'with _vault_write_lock:' in

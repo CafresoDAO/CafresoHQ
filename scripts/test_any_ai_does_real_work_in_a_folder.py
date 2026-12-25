@@ -214,6 +214,13 @@ def main():
         check('undo restores the edit', 'Helo' in (proj / 'index.html').read_text(), u)
         check('undo leaves a file changed since alone, and says so', u['kept'] == ['css/site.css']
               and (proj / 'css/site.css').read_text() == 'mine now', u)
+        # Something it could put back is still in the way, so undo may be asked
+        # for again, and asking again changes nothing until it is out of the way.
+        code, u = http_('/runs/%s/undo' % rid, {})
+        check('undo again still leaves the changed file alone', code == 200 and u['kept'] == ['css/site.css']
+              and (proj / 'css/site.css').read_text() == 'mine now' and 'Helo' in (proj / 'index.html').read_text(), u)
+        (proj / 'css/site.css').unlink()
+        check('with nothing in the way the undo is finished', http_('/runs/%s/undo' % rid, {})[1].get('undone') is True)
         check('undo happens once', http_('/runs/%s/undo' % rid, {})[0] == 409)
 
         print('a model without tools')

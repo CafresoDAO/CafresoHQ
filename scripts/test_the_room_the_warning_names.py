@@ -102,15 +102,10 @@ def main():
     code = re.sub(r'(?m)^\s*//.*$', '', code)
     check('the panel is NOT gated on s.provider',
           "s.provider" not in code,
-          "the only writer of s.provider is a <select> inside the unmounted "
-          "ApiTab, so the gate has been stuck at 'hermes' for as long as the "
-          'tab has been gone — and per-agent brains pin their provider in the '
+          "the only writer of s.provider is a <select> of a "
+          "panel that is gone, so the gate would be stuck at 'hermes' — "
+          'and per-agent brains pin their provider in the '
           'model id anyway')
-    picker = brace_lift(providers, 'function ApiTab() {')
-    check('...and ApiTab keeps no second copy to drift from',
-          picker.count('anthropicKey') == 0 and picker.count('googleKey') == 0,
-          'ApiTab renders <BrowserKeysTab /> now; two copies of an unmounted '
-          'panel is most of how this got here')
 
     # ── 3. Settings mounts it ────────────────────────────────────────────
     check('Settings imports it',

@@ -36,6 +36,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 FAILS = []
@@ -138,12 +139,14 @@ def upload(base, folder, files):
 # ── the premise, before the fix means anything ───────────────────────────
 def premise_checks():
     print('=== the premise ===')
-    serve = strip_comments((ROOT / 'serve.py').read_text(encoding='utf-8'))
+    serve = strip_comments(server_source())
     a = serve.find("if path == '/vault/list'")
     b = serve.find("if path == '/vault/note'", a)
     section = serve[a:b] if 0 <= a < b else ''
     check('/vault/list still skips every dotted path part',
-          section.count("if any(part.startswith('.') for part in") >= 2,
+          section.count("if any(part.startswith('.') for part in") >= 1
+          and 'kg_builder.vault_walk(root)' in section and "if e.name.startswith('.'):"
+          in (ROOT / 'kg_builder.py').read_text(encoding='utf-8'),
           'if hidden paths are listed now, this refusal guards nothing and '
           '#140 wants re-deciding, not extending')
     check('the general helper is still the one the other doors ask',

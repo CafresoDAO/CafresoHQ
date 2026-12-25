@@ -19,37 +19,12 @@ import re
 import socket
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error,
                    ev_status, ev_token, ev_usage)
 
-
-# ---- #411: the upstream body is a diagnostic, not an answer -------------
-#
-# `## 407` found six vault doors relaying Obsidian's own 4xx body verbatim
-# into `error`, and asked whether Obsidian was the only such upstream. It was
-# not. This driver did the identical thing one file away — `e.read()[:300]`
-# folded into a DriverError that /agent/stream sends as `str(e)` — and it is
-# the worse instance, because `_headers()` below puts the key in an
-# `Authorization: Bearer` header and OpenRouter / Groq / Gemini reach the
-# boss's real paid provider credentials through it, not a local daemon's.
-#
-# Driven against a stand-in OpenAI-compat upstream that quotes the request it
-# turned down, the fake LM Studio key came back to the browser in full at
-# `POST /agent/stream` -> 502. With the stand-in serialising its echo in
-# insertion order the key fell one character outside the 300-slice; adding
-# `sort_keys=True` — the most ordinary thing a JSON API does — moved it back
-# inside. `## 407`'s note about `/vault/open` applies exactly: a bound that
-# happens to exclude the secret today is not a defence.
-#
-# Same split as `_log_upstream` in serve.py: the sentence goes to the boss,
-# the body goes to the server log, scrubbed on the way. Same two hard
-# constraints as `## 403`/`## 407`'s refusals — digit-free, because
-# app/floor.jsx's `officeCause` rewrites bare numbers into a sentence about
-# the wrong subject (which is why the status code cannot stay in the text),
-# and inside 90 characters, because `cleanCause` truncates there
-# (app/floor.jsx:720).
 
 # A prompt that does not fit the model. LM Studio loads models with a short
 # context length by default, and a coworker's instructions alone nearly fill
@@ -58,6 +33,8 @@ from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error,
 _NO_ROOM = re.compile(r'context (length|size|window)|n_keep|n_ctx|tokens to keep|context[^\n]{0,20}overflow'
                       r'|prompt is too long', re.I)
 ONLY_THOUGHT = 'that model spent its whole answer thinking — ask again, or allow longer answers'
+NO_ADDRESS = 'that brain has no address yet — add it in Settings'
+NO_KEY = 'that brain has no key yet — add it in Settings'
 CUT_OFF = 'the reply stopped part-way — ask again'
 NO_ROOM = 'that model ran out of room — load it again with a larger context length'
 
@@ -67,6 +44,20 @@ def _refusal(status: int, body: str) -> str:
     if status in (400, 413, 422, 500) and _NO_ROOM.search(body or ''):
         return NO_ROOM
     return _upstream_refusal(status)
+
+
+class NoRoom(DriverError):
+    """The conversation is longer than this model was loaded to hold. Asking the
+    same again cannot work; asking with less can. `room` is what it can hold in
+    tokens and `need` what it was sent, 0 where it did not say."""
+    def __init__(self, said, sentence=NO_ROOM):
+        super().__init__(sentence, status=502, upstream=400)
+        n = _SIZES.search(said or '')
+        self.need, self.room = (int(n.group(1)), int(n.group(2))) if n else (0, 0)
+
+
+# "request (5295 tokens) exceeds the available context size (4096 tokens)"
+_SIZES = re.compile(r'\((\d+) tokens\) exceeds[^\n]{0,40}\((\d+) tokens\)')
 
 
 def _upstream_refusal(status: int) -> str:
@@ -85,13 +76,7 @@ def _upstream_refusal(status: int) -> str:
 
 
 def _log_upstream(where: str, status: int, body: str, *secrets) -> None:
-    """Keep the diagnostic, move it off the boss's screen.
-
-    Deleting the body would cost a developer the only description of what the
-    backend objected to; that split is the fix, not the deletion. Scrubbed of
-    every key we hold on the way out, because the body that prompted this
-    helper is one that quoted the Authorization header back at us, and a log
-    file is not a place for somebody's credential either."""
+    """Keep the diagnostic, move it off the boss's screen."""
     try:
         text = str(body or '')
         for s in secrets:
@@ -112,11 +97,34 @@ class OpenAICompatDriver(Driver):
     hermes config.yaml + .env): a private instance with explicit base_url /
     api_key leaves the registry singletons' env-derived state untouched."""
     DEFAULT_MODEL = ''
+    NO_ROOM = NO_ROOM         # where to make more of it depends on the app
+    # Hosted brains think before they answer, and count it against the ceiling
+    # the office sets for the answer. This much is added so both fit.
+    THINKING = 4096
     CONNECT_TIMEOUT = 300     # generous read window — local models can be slow
 
     def __init__(self, base_url='', api_key=''):
         self._base_override = (base_url or '').rstrip('/')
         self._key_override = api_key or ''
+
+    REACH_TIMEOUT = 10        # but a computer that is switched off never answers at all
+
+    def _reach(self, base):
+        """For an AI on this computer or the next one: is anything there? A
+        machine that is off gives no refusal, and the long read window above
+        would sit out the system's own two minutes before saying so."""
+        if self.MANIFEST.get('authMode') != 'local-daemon':
+            return      # a cloud service, which may only be reachable through a proxy
+        url = urllib.parse.urlsplit(base)
+        if url.scheme in urllib.request.getproxies() and not urllib.request.proxy_bypass(url.netloc):
+            return
+        try:
+            socket.create_connection((url.hostname, url.port or (443 if url.scheme == 'https' else 80)),
+                                     timeout=self.REACH_TIMEOUT).close()
+        except TimeoutError:
+            raise
+        except OSError:
+            pass        # a refusal is quick, and the request itself hears it too
 
     # ── subclass surface ────────────────────────────────────────────────────
     def base_url(self):
@@ -218,6 +226,35 @@ class OpenAICompatDriver(Driver):
             raise DriverError('this driver has no runtime settings', status=400)
         return self.detect()
 
+    def _model(self, model):
+        """The model to ask for when nobody named one. An app on this computer
+        only has what was downloaded to it, so the first of those, not a name
+        written here."""
+        model = (model or '').strip()
+        if model:
+            return model
+        if self.MANIFEST.get('authMode') == 'local-daemon':
+            have = self.list_models()
+            if have and self.DEFAULT_MODEL not in have:
+                return have[0]
+        return self.DEFAULT_MODEL
+
+    # A name that used to be DEFAULT_MODEL. Coworkers were hired on it by the
+    # office, not by the person, so when the service has dropped it they move on.
+    OLD_DEFAULT = ''
+
+    def _second_try(self, code, said, body):
+        """The same request, minus the one thing it was refused for, or None."""
+        if code in (400, 422) and 'stream_options' in said:
+            return {k: v for k, v in body.items() if k != 'stream_options'}
+        if code == 400 and 'max_completion_tokens' in said and 'max_tokens' in body:
+            other = dict(body)                    # OpenAI's newer models renamed it
+            other['max_completion_tokens'] = other.pop('max_tokens')
+            return other
+        if code in (400, 404) and self.OLD_DEFAULT and body['model'] == self.OLD_DEFAULT and _GONE.search(said):
+            return dict(body, model=self.DEFAULT_MODEL)
+        return None
+
     def _headers(self, json_body=True):
         h = {'Content-Type': 'application/json'} if json_body else {}
         key = self.api_key()
@@ -228,11 +265,9 @@ class OpenAICompatDriver(Driver):
     def start_task(self, task):
         base = self.base_url()
         if not base:
-            raise DriverError(f"{self.MANIFEST['id']}: no base URL configured",
-                              status=503)
+            raise DriverError(NO_ADDRESS, status=503)
         if self.MANIFEST.get('authMode') == 'api-key' and not self.api_key():
-            raise DriverError(f"{self.MANIFEST['id']}: no API key configured",
-                              status=503)
+            raise DriverError(NO_KEY, status=503)
 
         messages = []
         system = (task.get('system') or '').strip()
@@ -251,25 +286,38 @@ class OpenAICompatDriver(Driver):
             raise DriverError('no prompt', status=400)
 
         body = {
-            'model': (task.get('model') or '').strip() or self.DEFAULT_MODEL,
+            'model': self._model(task.get('model')),
             'messages': messages,
             'stream': True,
+            # Without this a stream never says what it used.
+            'stream_options': {'include_usage': True},
         }
         max_tokens = (task.get('limits') or {}).get('maxTokens')
         if max_tokens:
-            body['max_tokens'] = int(max_tokens)
-        req = urllib.request.Request(base + '/chat/completions',
-                                     data=json.dumps(body).encode('utf-8'),
-                                     method='POST', headers=self._headers())
+            hosted = self.MANIFEST.get('authMode') == 'api-key'
+            body['max_tokens'] = int(max_tokens) + (self.THINKING if hosted else 0)
+        def ask(b):
+            return urllib.request.urlopen(urllib.request.Request(
+                base + '/chat/completions', data=json.dumps(b).encode('utf-8'),
+                method='POST', headers=self._headers()), timeout=self.CONNECT_TIMEOUT)
         try:
-            resp = urllib.request.urlopen(req, timeout=self.CONNECT_TIMEOUT)
+            self._reach(base)
+            try:
+                resp = ask(body)
+            except urllib.error.HTTPError as e:
+                # Read once, kept for the handler below.
+                e.said = e.read(4000).decode('utf-8', 'replace')
+                other = self._second_try(e.code, e.said, body)
+                if other is None:
+                    raise
+                resp = ask(other)
         except urllib.error.HTTPError as e:
             # #411: the body goes to the LOG, never to the boss. See the note
             # on _upstream_refusal — this relay handed a provider key back to
             # the browser when the upstream echoed the request it refused.
-            detail = ''
+            detail = getattr(e, 'said', '')
             try:
-                detail = e.read().decode('utf-8', 'replace')[:300]
+                detail = detail or e.read(4000).decode('utf-8', 'replace')
             except Exception:
                 pass
             _log_upstream(self.MANIFEST['id'], e.code, detail or e.reason,
@@ -281,6 +329,8 @@ class OpenAICompatDriver(Driver):
             except (TypeError, ValueError):
                 pass
             why = _refusal(e.code, detail)
+            if why == NO_ROOM:
+                why = self.NO_ROOM
             raise DriverError(why,
                               status=502, upstream=e.code,
                               retry_after=retry_after)
@@ -298,20 +348,7 @@ class OpenAICompatDriver(Driver):
 
     @staticmethod
     def _frame_error(chunk):
-        """The message out of an in-band SSE error frame, '' if it isn't one.
-
-        Three wire spellings, same as the browser reader handles (#258):
-          {"error":{"message":"upstream connect error","type":"server_error"}}
-          {"error":{"message":"Failed to load model","code":"model_not_found"}}
-          {"error":"model requires more system memory than is available"}
-
-        #411: the `or e` fallback used to stringify the WHOLE error dict when
-        neither key was present — the same verbatim relay the pre-stream path
-        had, and the branch through which a request-echoing upstream's
-        Authorization header would arrive mid-stream. It is dropped: this
-        helper exists to carry the backend's own SENTENCE ("Failed to load
-        model", #258), and a dict with no message field has no sentence in it.
-        """
+        """The message out of an in-band SSE error frame, '' if it isn't one."""
         e = chunk.get('error')
         if isinstance(e, dict):
             return str(e.get('message') or e.get('code') or '')[:300]
@@ -388,17 +425,10 @@ class OpenAICompatDriver(Driver):
         if in_tok or out_tok:
             yield ev_usage(in_tok, out_tok, self.MANIFEST['costHint'])
         if err:
-            # Name the backend: "provider returned no content" sent a boss
-            # looking at the wrong machine when the real line was
-            # "Failed to load model" or a rate limit. recoverable=True when
-            # some text already reached the screen — the tokens already
-            # yielded stand, this only marks where the reply stops.
-            # #411: this branch RELAYS the backend's own sentence on purpose
-            # (#258 — "provider returned no content" sent a boss to the wrong
-            # machine), so it cannot be replaced by a refusal we compose. It
-            # is the one body in this file where redaction is the right
-            # instrument rather than the wrong one, and the key we hold is
-            # redacted out of it before it reaches the screen.
+            # Name the backend: "provider returned no content" sent a boss looking at the
+            # wrong machine when the real line was "Failed to load model" or a rate limit.
+            # recoverable=True when some text already reached the screen — the tokens
+            # already yielded stand, this only marks where the reply stops.
             _k = (self.api_key() or '').strip()
             if len(_k) >= 8:
                 err = err.replace(_k, '<redacted>')
@@ -435,10 +465,10 @@ class OpenAICompatDriver(Driver):
         the caller can fall back to asking in plain text."""
         base = self.base_url()
         if not base:
-            raise DriverError('that brain has no address yet — add it in Settings', status=503)
+            raise DriverError(NO_ADDRESS, status=503)
         if self.MANIFEST.get('authMode') == 'api-key' and not self.api_key():
-            raise DriverError('that brain has no key yet — add it in Settings', status=503)
-        body = {'model': (model or '').strip() or self.DEFAULT_MODEL,
+            raise DriverError(NO_KEY, status=503)
+        body = {'model': self._model(model),
                 'messages': messages, 'stream': True,
                 'stream_options': {'include_usage': True}}
         if tools:
@@ -446,6 +476,8 @@ class OpenAICompatDriver(Driver):
         try:
             resp = self._open_turn(base, body)
         except _Rejected as e:
+            if _refusal(e.code, e.body) == NO_ROOM:
+                raise NoRoom(e.body, self.NO_ROOM)
             if not tools:
                 raise DriverError(_refusal(e.code, e.body), status=502, upstream=e.code)
             if _TOOLS_REFUSED.search(e.body):
@@ -466,6 +498,7 @@ class OpenAICompatDriver(Driver):
             req = urllib.request.Request(base + '/chat/completions', data=json.dumps(body).encode('utf-8'),
                                          method='POST', headers=self._headers())
             try:
+                self._reach(base)
                 return urllib.request.urlopen(req, timeout=self.CONNECT_TIMEOUT)
             except urllib.error.HTTPError as e:
                 try:
@@ -473,8 +506,9 @@ class OpenAICompatDriver(Driver):
                 except Exception:
                     detail = ''
                 _log_upstream(self.MANIFEST['id'], e.code, detail or e.reason, self.api_key())
-                if attempt == 0 and e.code in (400, 422) and 'stream_options' in detail:
-                    body = {k: v for k, v in body.items() if k != 'stream_options'}
+                other = self._second_try(e.code, detail, body)
+                if attempt == 0 and other is not None:
+                    body = other
                     continue
                 if e.code in (400, 404, 422):
                     raise _Rejected(e.code, detail)
@@ -483,6 +517,8 @@ class OpenAICompatDriver(Driver):
                 except (TypeError, ValueError, AttributeError):
                     wait = None
                 why = _refusal(e.code, detail)
+                if why == NO_ROOM:
+                    raise NoRoom(detail, self.NO_ROOM)
                 raise DriverError(why, status=502, upstream=e.code, retry_after=wait)
             except (urllib.error.URLError, TimeoutError, OSError) as e:
                 _log_upstream(self.MANIFEST['id'], 'unreachable', '%s: %s' % (base, e), self.api_key())
@@ -567,6 +603,8 @@ class OpenAICompatDriver(Driver):
                 if err:
                     if _TOOLS_REFUSED.search(err):
                         raise ToolsUnsupported()
+                    if _NO_ROOM.search(err):
+                        raise NoRoom(err, self.NO_ROOM)
                     raise DriverError(self._said(err), status=502)
                 take(chunk)
         except (TimeoutError, OSError, ValueError, AttributeError) as e:
@@ -586,7 +624,7 @@ class OpenAICompatDriver(Driver):
     def _said(self, err):
         """The backend's own sentence, with the key we hold taken out of it."""
         if _NO_ROOM.search(err):
-            return NO_ROOM
+            return self.NO_ROOM
         k = (self.api_key() or '').strip()
         if len(k) >= 8:
             err = err.replace(k, '<redacted>')
@@ -608,6 +646,7 @@ class _Rejected(Exception):
 _TOOLS_REFUSED = re.compile(r'(tool|function.?call)[^\n]{0,80}(not|n.t|un)[ -]?(be )?(support|allow|available|enabled)'
                             r'|(not|n.t) support[^\n]{0,40}(tool|function)|no endpoints[^\n]{0,60}tool'
                             r'|enable-auto-tool-choice', re.I)
+_GONE = re.compile(r'decommission|no longer (available|supported)|not[ _]found|does not exist|deprecated', re.I)
 _NOT_CHAT = re.compile(r'embed|whisper|tts|dall-e|moderation|transcri|rerank|imagen|image|veo-|audio|realtime'
                        r'|guard|sora|aqa|computer-use|babbage|davinci', re.I)
 
@@ -689,6 +728,8 @@ class OllamaDriver(OpenAICompatDriver):
         'costHint': 'free-local',
     }
     DEFAULT_MODEL = 'llama3.1'
+    # Ollama loads with 4,096 tokens on most computers, whatever the model can do.
+    NO_ROOM = 'that model ran out of room — raise the context length in Ollama\'s settings'
 
     def base_url(self):
         # Ollama serves the OpenAI-compat surface under /v1.
@@ -744,7 +785,8 @@ class GroqDriver(OpenAICompatDriver):
         'costHint': 'metered',
     }
 
-    DEFAULT_MODEL = 'llama-3.3-70b-versatile'     # same as hermes.PROVIDERS
+    DEFAULT_MODEL = 'openai/gpt-oss-120b'         # same as hermes.PROVIDERS
+    OLD_DEFAULT = 'llama-3.3-70b-versatile'       # shut down 2026-08-16, enterprise accounts aside
 
     def base_url(self):
         return self._base_override or 'https://api.groq.com/openai/v1'
@@ -769,7 +811,8 @@ class GeminiDriver(OpenAICompatDriver):
         'costHint': 'metered',
     }
 
-    DEFAULT_MODEL = 'gemini-2.5-flash'            # same as hermes.PROVIDERS
+    DEFAULT_MODEL = 'gemini-3.8-flash'            # same as hermes.PROVIDERS
+    OLD_DEFAULT = 'gemini-2.5-flash'              # Google keeps it for people who already used it
 
     def base_url(self):
         # The exact URL night_runner's _PROVIDER_ENDPOINTS uses — bootstrap

@@ -1,4 +1,4 @@
-const { useState: useStateA, useEffect: useEffectA, useMemo: useMemoA, useRef: useRefA, useCallback: useCallbackA } = React;
+const { useState: useStateA, useRef: useRefA } = React;
 const MSG_STATES = {
   queued:       { label: 'Queued',       color: '#a89070', terminal: false },
   delivered:    { label: 'Delivered',    color: '#7d9bb5', terminal: false },
@@ -10,14 +10,10 @@ const MSG_STATES = {
   cancelled:    { label: 'Cancelled',    color: '#888888', terminal: true  },
 };
 
-/* How far the navigation rail reaches, or 0 when it is not in the layout.
-   The rail is `display: none` below the 768px breakpoint, so the only
-   honest way to ask is to measure it rather than to re-derive the media
-   query here and let the two drift.
-
-   A floating window whose left edge starts before this line is sitting on
-   the only route to nine of the ten views. Windows may cover the board;
-   they may not cover the way out of it. */
+/* How far the navigation rail reaches, or 0 when it is not in the layout. The
+   rail is `display: none` below the 768px breakpoint, so the only honest way to
+   ask is to measure it rather than to re-derive the media query here and let the
+   two drift. */
 function _railRight() {
   if (typeof document === 'undefined') return 0;
   const el = document.querySelector('aside.rail');
@@ -26,47 +22,14 @@ function _railRight() {
   return (r.width > 0 && r.height > 0) ? Math.round(r.right) : 0;
 }
 
-/* How far down a FRESH window's default y may start, so it does not open
-   already sitting on top of the first row of controls in whatever view is
-   showing underneath.
-
-   Measured live on the Tasks board (2026-09-03), on a plain 1280x720
-   session with no stored geometry — the single most common "brand new
-   boss" starting point. `_chatAnchor`'s stock formula put the window at
-   y=180; the Task Board's own "+ NEW" add-task row (opened, the ADD button
-   spanning y≈191-224) sits directly under that. A real click on ADD at
-   its rendered coordinates hit the chat window's drag handle instead —
-   `elementFromPoint` confirmed it, a fixed/z-index:300 div — and the task
-   was never created: no error, no visual break, the input just sat there
-   un-submitted. Only a `.click()` called directly on the button element
-   (bypassing hit-testing) actually filed the task. 235 clears that row
-   with a little room to spare; it only binds at all on viewports short
-   enough for the 460px-tall default to reach that high (below ~763px
-   tall) — the 800px-tall fixture in
-   test_a_window_never_covers_the_way_out.py never notices it, because
-   800 - 460 - 80 = 260 already clears 235 on its own.
-
-   Deliberately NOT threaded into `_chatGeometryStale` or `_chatClamp`:
-   both of those also govern a position the boss chose by dragging, and
-   `test_a_window_never_covers_the_way_out.py` pins that a deliberate
-   placement clear of the rail (x=300, y=120) must never be moved again —
-   "the boss's choice is final" for every axis this file does not treat as
-   a hard floor. Adding this term there would silently re-open that
-   contract for y. So this covers every FRESH session from here on; a
-   geometry already saved under the old formula is left where the boss (or
-   the old bug) put it, same as any other position on this axis. */
+/* How far down a FRESH window's default y may start, so it does not open already
+   sitting on top of the first row of controls in whatever view is showing
+   underneath. */
 const CHAT_TOP_FLOOR = 235;
 
-/* The three geometry decisions the chat window makes, kept as pure functions
-   of (viewport, rail) so they can be exercised without a browser — the
-   regression suite runs THESE, not a copy of them.
-
-   `_chatAnchor` — where a fresh or re-anchored window goes. Where a 400px
-   panel cannot clear the rail it gives up width before it gives up the
-   navigation. With no rail in the layout the width term is
-   `Math.min(400, VW - 32)` and the x term `Math.max(8, VW - w - 24)`, which
-   is the bottom-right default this has always had. The y term is floored
-   the same way at `CHAT_TOP_FLOOR` — see the comment on that constant. */
+/* The three geometry decisions the chat window makes, kept as pure functions of
+   (viewport, rail) so they can be exercised without a browser — the regression
+   suite runs THESE, not a copy of them. */
 function _chatAnchor(VW, VH, rail) {
   const w = Math.min(400, Math.max(280, VW - rail - 32));
   const h = Math.min(460, VH - 24);
@@ -314,17 +277,9 @@ function WindowFrame({
   );
 }
 
-/* ─────────────────────────────────────────────────────────────────────
-   ChatWindow
-   Floating draggable + resizable popover used by Projects and Vault.
+/* ChatWindow Floating draggable + resizable popover used by Projects and Vault.
    Drag the title bar to move; drag the bottom-right corner to resize.
-   Open/closed and geometry (x, y, w, h) persist in localStorage.
-
-   Performance note: during drag/resize we mutate the DOM directly via
-   ref, NOT React state. State commit happens once on mouseup. Without
-   this the old drawer was triggering ~60 React re-renders/sec, which
-   stalls the chat list (long virtualized history) and feels laggy.
-   ───────────────────────────────────────────────────────────────────── */
+   Open/closed and geometry (x, y, w, h) persist in localStorage. */
 function ChatWindow({ open, setOpen, geometry, setGeometry, messageCount, chatPanel, rosterPanel, agents }) {
   const [tab, setTab] = useStateA('chat'); // 'chat' | 'roster'
   const winRef    = useRefA(null);
@@ -439,26 +394,10 @@ function ChatWindow({ open, setOpen, geometry, setGeometry, messageCount, chatPa
     };
   }, [open]);
 
-  /* Repair: a persisted geometry bigger than the viewport (from a past resize,
-     a smaller screen, or a corrupted value) makes the chat fill the whole
-     screen. Reset it to the compact bottom-right default so the window is a
-     sane floating panel again.
-
-     `geometry.x < rail` is the second, worse case. Measured (#148) on a fresh
-     office opened at 560x620: below the 768px breakpoint the rail is
-     `display: none`, so this anchored the window at x=136 against a viewport
-     with no navigation in it, and persisted that. Widening past 768 brought
-     the rail back at 232px, and nothing recomputed the anchor — the clamp in
-     the render below keeps a window on SCREEN, but its only lower bound was
-     8, so it will hold one on top of the nav indefinitely. Reproduced further
-     down the same path (a first mount at ≤432px wide anchors at x=8): six of
-     the ten destinations were then unclickable at every sample point, with
-     nothing on screen to say why.
-
-     Hence the resize listener: the rail comes and goes with the breakpoint,
-     and a window covering the nav is never a state worth preserving. It moves
-     the window ONLY out of that state, so a position the boss chose anywhere
-     else is left exactly where they put it. */
+  /* Repair: a persisted geometry bigger than the viewport (from a past resize, a
+     smaller screen, or a corrupted value) makes the chat fill the whole screen.
+     Reset it to the compact bottom-right default so the window is a sane floating
+     panel again. */
   React.useEffect(() => {
     if (isTouch) return;
     const repair = () => {
@@ -620,20 +559,7 @@ function ChatWindow({ open, setOpen, geometry, setGeometry, messageCount, chatPa
           }}
         >✕</button>
       </div>
-      {/* Body — a flex COLUMN, not a block.
-          As a block it gave .monitor no height to flex against, so the chat
-          pane sized to its content: measured 10,144px tall inside a 417px
-          window, which put the composer at y=10,401 in a 900px viewport.
-          .screen was already doing everything right (overflow-y:auto,
-          flex:1 1 0, min-height:0) — `flex:1` against an unbounded parent
-          just resolves to "as tall as the messages".
-
-          This scales with USE. A fresh install has three messages and looks
-          fine; the pane grows with every exchange until the box you type
-          into is a thousand scrolls below the window. The way you talk to
-          your team is the one thing that must not degrade the more you use
-          the office. Same shape as the note on .px-scene in styles.css: a
-          pane must FILL its container, never grow past it. */}
+      {/* Body — a flex COLUMN, not a block. */}
       <div style={{flex: 1, overflow: 'auto', padding: 8, minHeight: 0, display: 'flex', flexDirection: 'column'}}>
         {tab === 'chat' ? chatPanel : rosterPanel}
       </div>
@@ -700,16 +626,4 @@ function ChatWindow({ open, setOpen, geometry, setGeometry, messageCount, chatPa
    how prominently to surface the swap (system chat note, toast, etc).
    ───────────────────────────────────────────────────────────────────── */
 
-/* `_chatAnchor` and `_railRight` are exported too, alongside the component —
-   not for the test suite (scripts/test_a_window_never_covers_the_way_out.py
-   lifts them from source text on purpose, precisely so it runs the SHIPPED
-   arithmetic even if this export list is ever trimmed) but for `app.jsx`,
-   which used to carry its OWN copy of this exact formula as the lazy
-   initial value for the persisted `chatWinGeoV2` state — the value a fresh
-   session (nothing in localStorage yet) actually gets, before `ChatWindow`'s
-   own repair effect ever runs. Two implementations of "where does the chat
-   window start" is exactly the shape #148 was about; this one hid because
-   `_chatGeometryStale` had no complaint about the duplicate's OUTPUT (a
-   well-formed-looking `{x:856,y:180,w:400,h:460}` clears every existing
-   staleness check), so the repair effect never fired to paper over it. */
 export { ChatWindow, MSG_STATES, WindowFrame, _chatAnchor, _railRight };

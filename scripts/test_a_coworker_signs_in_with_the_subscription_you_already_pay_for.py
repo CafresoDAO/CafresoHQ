@@ -45,6 +45,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 _SPEC = importlib.util.spec_from_file_location(
@@ -235,7 +236,7 @@ def server_half():
     finally:
         proc2.terminate()
 
-    src = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    src = server_source()
     check("the routes sit under the key-protected '/agents' prefix", "'/agents'," in src[src.index('_KEY_PROTECTED_PREFIXES = ('):src.index('_KEY_PROTECTED_PREFIXES = (') + 400])
     login = src[src.index('def _agents_login(self):'):src.index('def _agents_install(self):')]
     check('the sign-in commands are a fixed allowlist, nothing from the request reaches them',
@@ -283,10 +284,10 @@ def open_office(base):
     ws.call('Runtime.enable')
     ws.call('Emulation.setDeviceMetricsOverride', {'width': 1280, 'height': 900, 'deviceScaleFactor': 1, 'mobile': False})
     ws.call('Page.navigate', {'url': base + '/hq.html'})
-    H.wait_for(ws, "!!document.querySelector('button[title^=\"Office\"]')", 45, 'the rail')
+    H.wait_for(ws, "!!document.querySelector('.rail nav a')", 45, 'the rail')
     H.wait_for(ws, "!document.getElementById('cafreso-boot')", 20, 'the boot splash to clear')
     # A fresh office opens the guided welcome by itself; step out of it.
-    H.wait_for(ws, "!!document.querySelector('.welcome-crew, .connect-ai, .hm-ideas')", 20, 'the guided welcome')
+    H.wait_for(ws, "!!document.querySelector('.welcome-crew, .connect-ai, .hm-box')", 20, 'the guided welcome')
     for _ in range(8):
         if not H.evaluate(ws, "document.querySelectorAll('.backdrop').length"):
             break
@@ -321,7 +322,7 @@ def browser_half():
     try:
         if ws is None:
             return
-        H.evaluate(ws, "(() => { const b = document.querySelector('button[title^=\"Office\"]'); b && b.click(); return 1; })()")
+        H.evaluate(ws, "(() => { const b = [...document.querySelectorAll('.rail nav a')].find(a => /Office/.test(a.textContent)); b && b.click(); return 1; })()")
         H.wait_for(ws, "!!document.querySelector('.px-room.vacant')", 20, 'a vacant unit on the floor')
         H.evaluate(ws, "(() => { document.querySelector('.px-room.vacant').click(); return 1; })()")
         ok = H.wait_for(ws, "!!document.querySelector('.frontdesk-signin[data-signin=\"claude-code\"] button')", 30, "the front desk's Claude card with its sign-in button")

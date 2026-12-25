@@ -2,7 +2,11 @@
    scan, and the phones already let in. The office side is phone.py: the code
    works once, for five minutes, and each phone gets a key of its own that can
    be taken away here. Offices on this computer only; a hosted office is
-   reached with the Cafreso sign-in instead. */
+   reached with the Cafreso sign-in instead.
+
+   Under them, the Obsidian.Computer desktops allowed to borrow this office's
+   AI (desk.py). Those are connected from the desktop, so here they are only
+   listed and removed. */
 import qrcode from 'qrcode-generator';
 const { useState, useEffect, useRef } = React;
 
@@ -38,6 +42,7 @@ const day = (secs) => new Date(secs * 1000).toLocaleDateString();
 
 export function PhonePanel() {
   const [phones, setPhones] = useState(null);     // null = not read yet
+  const [desktops, setDesktops] = useState([]);
   const [pair, setPair] = useState(null);
   const [left, setLeft] = useState(0);
   const [note, setNote] = useState('');
@@ -45,9 +50,10 @@ export function PhonePanel() {
   const known = useRef(null);                     // ids on the list when the code was shown
 
   const load = async () => {
-    const list = (await api('/devices')).devices;
-    setPhones(list);
-    return list;
+    const got = await api('/devices');
+    setPhones(got.devices);
+    setDesktops(got.desktops || []);
+    return got.devices;
   };
   useEffect(() => { load().catch(() => setPhones([])); }, []);
 
@@ -109,6 +115,13 @@ export function PhonePanel() {
         <div className="row-knob" key={p.id}>
           <div><div className="lbl">{p.name}</div><div className="sub">connected {day(p.createdAt)} · last here {day(p.lastSeen)}</div></div>
           <button className="px-btn" style={BTN} onClick={() => remove(p)}>REMOVE</button>
+        </div>
+      ))}
+      {desktops.length > 0 && <h4 style={{ marginTop: 14 }}>DESKTOPS</h4>}
+      {desktops.map(d => (
+        <div className="row-knob" key={d.id}>
+          <div><div className="lbl">{d.name}</div><div className="sub">can use this office's AI and save apps here · connected {day(d.createdAt)} · last here {day(d.lastSeen)}</div></div>
+          <button className="px-btn" style={BTN} onClick={() => remove(d)}>REMOVE</button>
         </div>
       ))}
       {note && <div className="hint" role="status" style={{ marginTop: 8 }}>{note}</div>}

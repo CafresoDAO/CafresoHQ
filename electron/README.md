@@ -23,20 +23,21 @@ member installs nothing else first: no Node, no Python, no `npm install`.
 ## What happens when a member opens it
 
 The first time, one short welcome window (`welcome/`) opens once the office is
-up: what happens next, and an optional "start when I sign in" switch, off by
-default. Closing it counts as done; **Welcome window…** in the tray menu brings
+up. It asks where the office should run, on this computer or hosted by Cafreso
+(which opens ai.cafreso.com in the browser), and has an optional "start when I
+sign in" switch, off by default. Closing it counts as done; **Welcome window…** in the tray menu brings
 it back. Opened at sign-in, the office starts in the tray with no window.
 
-The office then guides the rest (`ui/connect.jsx`, `modals/hire.jsx`): connect
-an AI (a Claude or ChatGPT plan, a free OpenRouter key, or a model on this
-computer), hire two coworkers, give one a first job. An AI counts as connected
+The office then guides the rest on Home (`ui/first-run.jsx`, `ui/connect.jsx`):
+connect an AI (a Claude or ChatGPT plan, a free OpenRouter key, or a model on
+this computer), then press one button for a first job. A work folder the
+computer refuses is fixed there with one press (`first_run.py`). An AI counts as connected
 only after it has answered a question.
 
 1. It picks a port. An office that is already running (the start script, the
    Mac login agent) is reused. A port some other program holds is skipped:
-   8787 first, then 8788, which ai.cafreso.com finds by itself, then 8789 and
-   up, which the member types once under **Local machine**. The tray menu
-   shows the address.
+   the first free one from 8787 to 8796, the ten ai.cafreso.com looks on. The
+   tray menu shows the address.
 2. It starts `serve.py` with its own Python, and starts the Hermes gateway
    alongside it. The office never waits for Hermes.
 3. When Hermes cannot run, the office keeps going with the other brains it

@@ -182,6 +182,23 @@ async function buildViewer() {
   return 'graph-viewer.js';
 }
 
+// The new HQ desktop (cos_ui/, docs/os/CONTRACTS.md). Its own page (cos.html)
+// and its own bundle, React included, at fixed names like the graph viewer.
+async function buildCos() {
+  const entry = path.join(ROOT, 'cos_ui', 'index.jsx');
+  if (!fs.existsSync(entry)) return null;
+  // The terminal is a file of its own, fetched the first time one is opened.
+  const r = await esbuild.build({
+    entryPoints: { 'cos-shell': entry, 'cos-terminal': path.join(ROOT, 'cos_ui', 'apps', 'terminal_screen.js') },
+    bundle: true, format: 'iife', target: TARGET, jsx: 'automatic', loader: { '.jsx': 'jsx', '.js': 'js', '.css': 'css' },
+    minify: true, sourcemap: false, write: false, legalComments: 'none',
+    outdir: OUT,
+    define: { 'process.env.NODE_ENV': '"production"' },
+  });
+  for (const f of r.outputFiles) fs.writeFileSync(f.path, f.contents);
+  return 'cos-shell.js';
+}
+
 async function buildEngines() {
   const result = {};
   for (const b of ENGINE_BUNDLES) {
@@ -211,6 +228,7 @@ async function build() {
   const app = await bundleApp();
   const engines = await buildEngines();
   const viewer = await buildViewer();
+  await buildCos();
 
   const manifest = {
     vendor: vendor.js,
@@ -241,7 +259,7 @@ function listUiSources(root) {
       if (e.isDirectory()) {
         if (!skip.has(e.name) && !e.name.startsWith('.')) walk(path.join(dir, e.name));
       } else if (e.name.endsWith('.jsx')
-                 || e.name === 'graph-engine.js' || e.name === 'graph-canvas.js' || e.name === 'analytics.worker.js') {
+                 || e.name === 'graph-engine.js' || e.name === 'graph-canvas.js' || e.name === 'graph-brain.js' || e.name === 'analytics.worker.js') {
         out.push(path.join(dir, e.name));
       }
     }
@@ -284,7 +302,7 @@ async function main() {
       if (!fname) return;
       const f = String(fname);
       if (f.includes('node_modules') || f.includes('dist-ui')) return;
-      if (f.endsWith('.jsx') || f === 'graph-engine.js' || f === 'graph-canvas.js' || f === 'analytics.worker.js') rebuild();
+      if (f.endsWith('.jsx') || f === 'graph-engine.js' || f === 'graph-canvas.js' || f === 'graph-brain.js' || f === 'analytics.worker.js') rebuild();
     };
     try {
       fs.watch(ROOT, { recursive: true }, onChange);

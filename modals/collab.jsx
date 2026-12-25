@@ -4,7 +4,7 @@ import { MSG_STATES } from '../app/windows.jsx';
 import { isParked, cardNote } from '../app/worklog.jsx';
 import { xpLastAttempt } from '../app/experience.jsx';
 import { Modal } from './base.jsx';
-const { useState: useStateM, useEffect: useEffectM, useRef: useRefM } = React;
+const { useState: useStateM, useEffect: useEffectM } = React;
 
 /* One line, five scenarios: done/total, in progress, stopped (parked —
    `doing` with a blockedReason, waiting on a human), failed, removed.
@@ -44,35 +44,11 @@ function workflowStatusBits(wf, tasks, experience) {
   return bits.join(' · ');
 }
 
-/* Which of the steps the boss has picked can STILL be chained, read against
-   the board as it is right now.
-
-   The three exclusions below are the same ones `inboxTasks` applies when a
-   task is offered — but that check ran once, at the moment of the click, and
-   nothing re-ran it afterwards. This modal stays open while the office keeps
-   moving: a coworker picks the next inbox card up, or the boss deletes one
-   from the board behind it. `steps` held the id either way, and `submit`
-   shipped it.
-
-   Both endings are the ones app.jsx already spells out in its own comments:
-
-   - Deleted step. The delete handler scrubs every `chainTo`/`dependsOn`
-     pointing at the id it is removing, and says why — a predecessor's
-     chain-advance "would silently find nothing and skip the whole
-     chain-advance block with no stalledNote and no activity row", and a
-     successor's `dependsOn` "would carry a dangling id forever … holding it
-     in the inbox with no way to ever become unblocked". That scrub runs at
-     delete time. Creating the workflow AFTERWARDS mints the exact pointer it
-     just removed, and there is no second scrub — this modal was the one
-     place in the office that could manufacture that corrupt state.
-
-   - Started step. The comment on `inboxTasks` already argues this case in
-     full: a `doing` step wired up with `dependsOn` was never gated by its
-     predecessor, so it either fires the step after it early or the hand-off
-     silently no-ops (`nextTask.status === 'inbox'` is false).
-
-   Pulled out as a plain function so this component and its test run the same
-   rule rather than two descriptions of it. */
+/* The three exclusions below are the same ones `inboxTasks` applies when a task
+   is offered — but that check ran once, at the moment of the click, and nothing
+   re-ran it afterwards. This modal stays open while the office keeps moving: a
+   coworker picks the next inbox card up, or the boss deletes one from the board
+   behind it. */
 function chainableSteps(steps, tasks) {
   return steps.filter(id => {
     const t = (tasks || []).find(x => x.id === id);
@@ -128,25 +104,10 @@ function WorkflowModal({ open, onClose, tasks, workflows, onSave, onOpenBoard, e
      error and no sign to the boss that the chain never actually took. */
   const inboxTasks = tasks.filter(t => t.status === 'inbox' && !t.workflowId && !steps.includes(t.id));
 
-  /* Three different situations shared one sentence. `inboxTasks` excludes on
-     three grounds — not `inbox`, already claimed by another workflow, and
-     already a step above — and all three collapsed into "No inbox tasks
-     available." over a footer reading "Add at least 2 tasks to create a
-     workflow."
-
-     Measured live on a real office holding exactly one task, status `done`:
-     the board showed it, the Calendar showed it, and this panel said there
-     were none and asked for more. A boss who follows that instruction adds
-     two tasks, delegates them (which is what the office invites next), and
-     the list is empty again — because `doing` is not `inbox` either, and
-     nothing here ever said so.
-
-     `startable` separates the two exclusions the boss can do something
-     about (nothing on the board is waiting) from the one they already did
-     (it's a step above), so the sentence names the right one. The footer
-     asks for more tasks off `steps.length + inboxTasks.length` — the number
-     of steps actually reachable from here — so the panel and its own
-     instruction cannot disagree. */
+  /* `inboxTasks` excludes on three grounds — not `inbox`, already claimed by
+     another workflow, and already a step above — and all three collapsed into "No
+     inbox tasks available." over a footer reading "Add at least 2 tasks to create
+     a workflow." */
   const startable = tasks.filter(t => t.status === 'inbox' && !t.workflowId);
   const emptyNote = (() => {
     if (inboxTasks.length) return null;
@@ -200,11 +161,6 @@ function WorkflowModal({ open, onClose, tasks, workflows, onSave, onOpenBoard, e
       footer={
         <>
           <div className="hint" style={{marginRight: 'auto'}}>
-            {/* The old footer said "Add at least 2 tasks" whatever the reason
-                the list was short — including when the board holds plenty and
-                none of them can be chained, where adding two more and starting
-                them lands the boss in exactly the same place. It only asks for
-                more tasks when more tasks would actually help. */}
             {steps.length >= 2 ? `${steps.length} steps ready.`
               : steps.length + inboxTasks.length >= 2
                 ? `Add ${2 - steps.length} more task${steps.length === 1 ? '' : 's'} — a workflow needs 2 steps.`
@@ -224,20 +180,10 @@ function WorkflowModal({ open, onClose, tasks, workflows, onSave, onOpenBoard, e
               <h4>YOUR WORKFLOWS ({workflows.length})</h4>
               <div className="stack">
                 {workflows.map(wf => (
-                  /* `status === 'doing'` was the whole test, and it read a
-                     stopped pipeline as a moving one: measured 2026-08-16,
-                     a two-step chain whose first step spent its tool budget
-                     and parked said `0/2 done · 1 in progress` while the
-                     second step sat unreachable in the inbox. #86's rule,
-                     on the last counter that had not learned it — and the
-                     one place a boss goes to ask how their workflow is
-                     doing, so the wrong answer here is the only answer they
-                     get. Read from worklog.jsx rather than spelled again;
-                     four copies of "is this really running" is how they
-                     start disagreeing. `workflowStatusBits` above is the
-                     next line that had not learned it: a step whose run
-                     THREW never reaches `doing`+blockedReason at all — see
-                     its own comment. */
+                  /* Read from worklog.jsx rather than spelled again; four copies of "is this
+                     really running" is how they start disagreeing. `workflowStatusBits` above is
+                     the next line that had not learned it: a step whose run THREW never reaches
+                     `doing`+blockedReason at all — see its own comment. */
                   <div key={wf.id} className="row" style={{padding:'4px 6px'}}>
                     <span className="grow tiny">{wf.name}</span>
                     <span className="sub">{workflowStatusBits(wf, tasks, experience)}</span>
@@ -280,16 +226,6 @@ function WorkflowModal({ open, onClose, tasks, workflows, onSave, onOpenBoard, e
                   return (
                     <div key={id} className="row" style={{padding:'4px 6px',gap:4}}>
                       <span className="sub" style={{minWidth:16}}>{i+1}.</span>
-                      {/* Two of this office's own fixture tasks share a 40-char
-                          prefix ("Summarise the vendor notes — probe one t…") —
-                          a raw `.slice(0,40)` cut both to the same bytes, so
-                          the row over the ↑/✕ buttons could not tell the boss
-                          which step they were about to move or remove. This
-                          is the same shape worklog.jsx already fixed for card
-                          notes: cut on a word with the `…` that says so, and
-                          give the hover the untruncated title so a collision
-                          in the visible label is never a collision in what's
-                          reachable (#144). */}
                       <span className="grow" title={t.title} style={{fontFamily:'Press Start 2P',fontSize:8}}>{cardNote(t.title, 40)}</span>
                       <button className="px-btn secondary" style={{fontSize:7,padding:'3px 5px'}} onClick={()=>moveUp(i)}>↑</button>
                       <button className="px-btn danger" style={{fontSize:7,padding:'3px 5px'}} onClick={()=>removeStep(id)}>✕</button>
@@ -452,65 +388,22 @@ function MeetingRoomModal({ open, onClose, agents, meetings, setMeetings, onOpen
    and by counterpart agent. Threads can be expanded to see the full child
    chain.
    ───────────────────────────────────────────────────────────────────── */
-/* The states that need no action from the boss. Anything else is still
-   counted in the topbar badge, so anything else gets a way to clear it.
-
-   DERIVED, both of these, from the one table that decides what terminal
-   means (app/windows.jsx). This file used to keep two hand-written copies
-   of that answer, and on 2026-08-16 one of them was a state behind. */
+/* The states that need no action from the boss. Anything else is still counted
+   in the topbar badge, so anything else gets a way to clear it. */
 const TERMINAL_STATES = new Set(
   Object.keys(MSG_STATES).filter(s => MSG_STATES[s].terminal));
 
-/* Which filter chips exist. This was the hardcoded list
-   `['active','blocked','failed','completed','all']`, written when the
-   registry had two terminal states. It has three. Measured 2026-08-16:
-   five call sites file 'cancelled' — a boss pressing ■ Stop on their own
-   turn, the two dispatch paths, and the @mention and Delegate catches —
-   `stateCounts` counted every one of them into `c[m.state]`, and no chip
-   ever rendered that number. ACTIVE excludes it (terminal), so the only
-   way to a run the boss stopped ON PURPOSE was ALL, mixed in with
-   everything, and the empty state told them to "try widening the state
-   filter" — a widening the chips could not do.
-
-   `blocked` stays named: it is not terminal, so the derivation would not
-   produce it, and it is the one unfinished state a boss goes looking for
-   on purpose. Everything else here follows the table, so a fourth
-   terminal state gets a door the day it is added rather than the day
-   somebody notices it has none. */
+/* ACTIVE excludes it (terminal), so the only way to a run the boss stopped ON
+   PURPOSE was ALL, mixed in with everything, and the empty state told them to
+   "try widening the state filter" — a widening the chips could not do. */
 const FILTER_PILLS = ['active', 'blocked', ...TERMINAL_STATES, 'all'];
 
 /* What the inbox says when it is showing nothing.
 
    One sentence covered three different situations, and on the office that
-   reaches this room first it was wrong in every clause. 📬 INBOX is a
-   topbar button rendered from the first page load, so a brand-new boss
-   opens it before a single message exists. The registry answers `[]`, every
-   chip above reads 0, the header says `0 threads · 0 messages total` — and
-   the panel underneath said:
-
-       No messages match this filter.
-       Try widening the state filter, or @-mention a coworker to start a
-       thread.
-
-   Nothing was being filtered. The word "match" asserts that there are
-   messages and that this filter is what is keeping them off screen, which
-   is the one thing the counts directly beside it deny; and the way out it
-   named — widen the filter — will show the identical nothing however far it
-   is widened, because ALL is already 0. This file has been here before, in
-   its own words about the `cancelled` records that no chip could reach:
-   "the empty state told them to 'try widening the state filter' — a
-   widening the chips could not do". That was fixed by giving the state a
-   chip. The case where there is no state to reach at all was left standing.
-
-   The second route was the same shape one level down: "@-mention a
-   coworker" on an office that has not hired one. Same rule as
-   `noCrewNote(agents)` on the missions form — a room can only offer a door
-   the boss can actually walk through, so this reads the roster and says
-   which door that is.
-
-   §7: state the reason AND the route. Pure and module-level so
-   scripts/test_an_empty_inbox_does_not_blame_the_filter.py runs it verbatim
-   under node. */
+   reaches this room first it was wrong in every clause. 📬 INBOX is a topbar
+   button rendered from the first page load, so a brand-new boss opens it before
+   a single message exists. */
 function inboxEmptyNote(total, filtered, agents) {
   const n = Number(total) || 0;
   const crew = Array.isArray(agents) ? agents.length : 0;
@@ -565,7 +458,7 @@ function InboxModal({ open, onClose, onResend = null, agents = [] }) {
   const [filterState, setFilterState] = React.useState(initialFilter);
   const [filterAgent, setFilterAgent] = React.useState('all');
   const [expanded, setExpanded] = React.useState(new Set());
-  const [tick, setTick] = React.useState(0);  // poll the registry for updates
+  const [, setTick] = React.useState(0);  // poll the registry for updates
 
   // When the modal toggles open with a fresh initialFilter, reset state.
   React.useEffect(() => {
@@ -719,19 +612,8 @@ function InboxModal({ open, onClose, onResend = null, agents = [] }) {
           >↻ RE-SEND</button>
         </div>
       )}
-      {/* The boss's own lever. The registry counts non-terminal messages
-          into the topbar badge, and until now nothing in this modal could
-          resolve, dismiss or close one — the boss could watch the number
-          and not touch it. Live example, still on screen when this was
-          added: a Nova → Llama ask stranded at AWAITING REPLY by a race
-          since fixed, with no way to clear it.
-
-          Deliberately the BOSS's action and labelled as one. The office
-          closing a wait on its own is only honest when the awaited thing
-          actually happened (see the fan-out closer in app.jsx); this is
-          the other case — the boss deciding they have dealt with it. The
-          history keeps who did it, so the record never claims a coworker
-          finished something they did not. */}
+      {/* Live example, still on screen when this was added: a Nova → Llama ask stranded
+         at AWAITING REPLY by a race since fixed, with no way to clear it. */}
       {!TERMINAL_STATES.has(m.state) && (
         <div style={{marginTop:6}}>
           <button
@@ -802,28 +684,9 @@ function InboxModal({ open, onClose, onResend = null, agents = [] }) {
   const droppedRecords = (all[0] && all[0].droppedBefore) || 0;
 
   /* The two halves of the subtitle were answering different questions.
-     `visibleThreads.length` respects both filters; `all.length` respected
-     neither, and the word "total" was pinned to it — so an office holding
-     exactly one message, failed, opened its inbox on
-
-         0 THREADS · 1 MESSAGE TOTAL
-
-     above "No messages match this filter." Measured live, on the default
-     ACTIVE filter with one failed record on disk. Zero threads holding one
-     message is not a state anything can be in: it reads as the inbox
-     admitting it has a message and cannot show it. The chip row underneath
-     was answering correctly the whole time (ACTIVE 0, FAILED 1, ALL 1),
-     which is what makes the header the odd one out rather than the news.
-
-     The remedy already exists one level down, on each thread row: when a
-     filter is on, say how many messages in HERE matched ("3 here"). This is
-     the same sentence for the whole panel — count what the filters actually
-     let through, and name the narrowing rather than leaving the reader to
-     infer it from a number that never moves.
-
-     `all.length` is still on screen when filtered, as the second half of
-     "M of K" — the boss should not have to clear the filter to learn the
-     registry is not empty. That is the half the old line got right. */
+     `visibleThreads.length` respects both filters; `all.length` respected neither,
+     and the word "total" was pinned to it — so an office holding exactly one
+     message, failed, opened its inbox on */
   const matchingMessages = all.filter(m => matchesState(m) && matchesAgent(m)).length;
   const isFiltered = filterState !== 'all' || filterAgent !== 'all';
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;

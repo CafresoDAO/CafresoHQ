@@ -1,19 +1,11 @@
 """What a job costs, in US dollars, as far as the office can tell.
 
-    free      the model runs on this computer
-    plan      a subscription the person already pays for (Claude Code, Codex)
-    metered   paid by the token, at a price the service told us or one listed here
-    unknown   paid by the token, at a price the office does not know
+free the model runs on this computer plan a subscription the person already
+pays for (Claude Code, Codex) metered paid by the token, at a price the
+service told us or one listed here unknown paid by the token, at a price the
+office does not know
 
 An unknown price is said to be unknown. It is never counted as nothing.
-
-Dollars per million tokens (new input, repeated input, output), read from the
-services' own price pages on 2026-12-23. Longer prompts, batches and taxes can
-make a bill differ, so every screen says "about". OpenRouter sends the real
-cost with each answer, and that is used instead.
-    https://platform.claude.com/docs/en/about-claude/pricing
-    https://developers.openai.com/api/docs/pricing
-    https://ai.google.dev/gemini-api/docs/pricing
 """
 import re
 

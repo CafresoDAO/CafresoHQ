@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 failures = []
@@ -88,7 +89,7 @@ check('the built UI is in the list', 'dist-ui' in dirs)
 check('the Hermes bootstrap travels with the office', 'docker/hermes-bootstrap.py' in files)
 
 # serve.py reads these by name from its own folder.
-src = (ROOT / 'serve.py').read_text(encoding='utf-8')
+src = server_source()
 for name in ('hq.html', 'graph-viewer.html'):
     check(f'serve.py still reads {name} and the installer carries it', name in src and name in files)
 

@@ -99,6 +99,7 @@ import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from server_source import server_source
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -137,7 +138,7 @@ def _returns_empty_default(fn) -> list:
 
 def structural_checks() -> None:
     print('round 1 — neither helper answers an empty default over a failure')
-    serve_src = open(os.path.join(ROOT, 'serve.py'), encoding='utf-8').read()
+    serve_src = server_source()
     serve = ast.parse(serve_src)
     herm_src = open(os.path.join(ROOT, 'drivers', 'hermes.py'), encoding='utf-8').read()
     herm = ast.parse(herm_src)
@@ -192,12 +193,6 @@ def structural_checks() -> None:
     check('…and still answers 200 with the presets intact (a non-2xx would '
           'make the client discard the whole body, presets included)',
           "_send_json(200, {'model': _drivers.hermes.read_model()," in serve_src)
-
-    prov = open(os.path.join(ROOT, 'modals', 'providers.jsx'), encoding='utf-8').read()
-    check('the Connections panel READS modelProblem', 'modelProblem' in prov)
-    check('…and renders it — a field nothing draws is the same swallow one '
-          'floor up', prov.count('hModelProblem') >= 4,
-          f'{prov.count("hModelProblem")} mentions')
 
 
 # ── plumbing ───────────────────────────────────────────────────────────────

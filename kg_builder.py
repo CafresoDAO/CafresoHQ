@@ -12,7 +12,6 @@ import sys
 import os
 import pathlib
 import threading
-import time
 import urllib.parse
 
 _cfg = {}
@@ -549,6 +548,43 @@ def _build_graph_from_raw(raw, artifacts=()) -> dict:
     return {'nodes': nodes, 'edges': edges}
 
 
+def vault_walk(root):
+    """(path inside the Library, stat) for every file filed under `root`. A
+    hidden folder is never entered, so a vault that is also a git checkout
+    does not pay for `.git` on every listing, search and map."""
+    todo = [('', str(root))]
+    while todo:
+        rel, folder = todo.pop()
+        try:
+            with os.scandir(folder) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for e in entries:
+            if e.name.startswith('.'):
+                continue
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    todo.append((rel + e.name + '/', e.path))
+                elif e.is_file():
+                    yield rel + e.name, e.stat()
+            except OSError:
+                continue
+
+
+def oci_list_all(cli, namespace, bucket, prefix, fields):
+    """Every object under `prefix`. The bucket answers at most 1,000 at a time."""
+    start = {}
+    while True:
+        data = cli.list_objects(namespace, bucket, prefix=prefix,
+                                fields=fields, limit=1000, **start).data
+        yield from data.objects
+        after = getattr(data, 'next_start_with', None)
+        if not after:
+            return
+        start = {'start': after}
+
+
 def _build_graph_fs() -> dict:
     """Build a graph from the files under the configured vault directory:
     .md notes are read and parsed; everything else the Library holds —
@@ -559,19 +595,8 @@ def _build_graph_fs() -> dict:
     root = pathlib.Path(_cfg['vault_root']()).resolve()
     raw = []
     artifacts = []
-    for p in root.rglob('*'):
-        if not p.is_file():
-            continue
-        try:
-            rel = str(p.relative_to(root)).replace('\\', '/')
-        except ValueError:
-            continue
-        if any(part.startswith('.') for part in p.relative_to(root).parts):
-            continue
-        try:
-            st = p.stat()
-        except OSError:
-            continue
+    for rel, st in vault_walk(root):
+        p = root / rel
         if p.suffix.lower() in ('.md', '.markdown'):
             try:
                 text = p.read_text(encoding='utf-8', errors='replace')
@@ -589,24 +614,18 @@ def _oci_graph_prefix() -> str:
 
 
 def _build_graph_oci() -> dict:
-    """The OCI-backend twin of _build_graph_fs — list the bucket's markdown
-    objects, fetch each one's content, and hand the same (rel, title, text,
-    mtime, size) shape to _build_graph_from_raw. Measured need: /vault/graph
-    dispatched on `_vault_backend == 'rest'` else fs, which meant an OCI
-    office — /vault/list, /vault/file and DELETE all correctly branch three
-    ways — got the FS builder pointed at whatever _vault_root happens to be
-    (usually unrelated to the bucket, often nothing), silently returning an
-    empty or wrong graph instead of the bucket's actual notes."""
+    """The OCI-backend twin of _build_graph_fs — list the bucket's markdown objects,
+    fetch each one's content, and hand the same (rel, title, text, mtime, size)
+    shape to _build_graph_from_raw.
+    """
     if not (_cfg['oci_namespace']() and _cfg['oci_bucket']()):
         raise ValueError('OCI vault not configured')
     cli = _cfg['oci_client']()
     prefix = _oci_graph_prefix()
-    resp = cli.list_objects(
-        _cfg['oci_namespace'](), _cfg['oci_bucket'](),
-        prefix=prefix, fields='name,size,timeModified', limit=1000)
     raw = []
     artifacts = []
-    for obj in resp.data.objects:
+    for obj in oci_list_all(cli, _cfg['oci_namespace'](), _cfg['oci_bucket'](),
+                            prefix, 'name,size,timeModified'):
         rel = obj.name[len(prefix):] if prefix else obj.name
         if not rel or rel.endswith('/'):
             continue
@@ -697,18 +716,10 @@ def _vault_graph_signature() -> str:
     h = hashlib.sha1()
     root = pathlib.Path(_cfg['vault_root']()).resolve()
     try:
-        for p in sorted(x for x in root.rglob('*') if x.is_file()):
-            try:
-                rel = p.relative_to(root)
-            except ValueError:
-                continue
-            if any(part.startswith('.') for part in rel.parts):
-                continue
-            try:
-                st = p.stat()
-            except OSError:
-                continue
-            h.update(('%s|%d|%d\n' % (str(rel).replace('\\', '/'), int(st.st_mtime), st.st_size)).encode('utf-8'))
+        # Nanoseconds: two saves inside one second, the same length, used to
+        # leave the map on the first one's links.
+        for rel, st in sorted(vault_walk(root), key=lambda f: f[0]):
+            h.update(('%s|%d|%d\n' % (rel, st.st_mtime_ns, st.st_size)).encode('utf-8', 'surrogatepass'))
     except OSError:
         return 'walk-error'
     _hq_state_sig_update(h)
@@ -740,10 +751,9 @@ def _oci_vault_graph_signature() -> str:
     try:
         cli = _cfg['oci_client']()
         prefix = _oci_graph_prefix()
-        resp = cli.list_objects(
-            _cfg['oci_namespace'](), _cfg['oci_bucket'](),
-            prefix=prefix, fields='name,size,timeModified', limit=1000)
-        for obj in sorted(resp.data.objects, key=lambda o: o.name):
+        for obj in sorted(oci_list_all(cli, _cfg['oci_namespace'](), _cfg['oci_bucket'](),
+                                       prefix, 'name,size,timeModified'),
+                          key=lambda o: o.name):
             # Every object, not just the .md ones: artifacts are nodes now, so
             # filing or deleting a deck has to move the fingerprint the cache
             # keys on. Gating this on '.md' meant the graph the boss got back

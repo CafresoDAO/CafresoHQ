@@ -8,7 +8,7 @@ that advice the server comes up on **https**, while the README hands out
 an http:// address. The one line that would settle it is the startup
 banner, which prints the live scheme and port:
 
-    CafresoHQ -> https://localhost:8787/hq.html
+    CafresoHQ -> https://localhost:8787/
 
 That line was a bare print(). Python block-buffers stdout in 8 KiB
 chunks whenever it is not a tty, and every launch a tester actually
@@ -49,9 +49,9 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
-SERVE = ROOT / 'serve.py'
 FAILS = []
 
 
@@ -139,7 +139,7 @@ def main():
         check('a cold start comes up at all', False, err)
         return 1
 
-    url = 'http://localhost:%d/hq.html' % port
+    url = 'http://localhost:%d/' % port
     check('a redirected cold-start log is not empty', bool(text.strip()),
           'stdout was block-buffered and an idle server never fills 8 KiB')
     check('...and it names the address to open', url in text,
@@ -163,7 +163,7 @@ def main():
     # Parsed, not grepped: this file's own prose contains every phrase a
     # grep would look for, and serve.py embeds JS/CSS in string literals
     # that a text search would happily match inside.
-    tree = ast.parse(SERVE.read_text(encoding='utf-8'))
+    tree = ast.parse(server_source())
     main_block = None
     for node in tree.body:
         if (isinstance(node, ast.If) and isinstance(node.test, ast.Compare)

@@ -40,9 +40,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
-SERVE_RAW = (ROOT / 'serve.py').read_text(encoding='utf-8')
+SERVE_RAW = server_source()
 VAULT_RAW = (ROOT / 'views' / 'vault.jsx').read_text(encoding='utf-8')
 FAILS = []
 
@@ -67,7 +68,9 @@ def premise_checks():
     b = SERVE_RAW.find("if path == '/vault/note'", a)
     list_section = SERVE_RAW[a:b] if 0 <= a < b else ''
     check('the fs and oci listings still skip dotted parts',
-          list_section.count("if any(part.startswith('.') for part in") >= 2,
+          list_section.count("if any(part.startswith('.') for part in") >= 1
+          and 'kg_builder.vault_walk(root)' in list_section and "if e.name.startswith('.'):"
+          in (ROOT / 'kg_builder.py').read_text(encoding='utf-8'),
           'serve.py /vault/list stopped hiding dotted paths — if hidden files '
           'are shown now, the write-door refusal is guarding a rule that no '
           'longer exists and #140 should be re-decided, not patched')

@@ -50,10 +50,10 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 VAULT_JSX = ROOT / 'views' / 'vault.jsx'
-SERVE_PY = ROOT / 'serve.py'
 FAILS = []
 
 
@@ -68,7 +68,7 @@ def main():
     print("bridgeSearch folds accents the same way serve.py's /vault/search does")
 
     src = VAULT_JSX.read_text(encoding='utf-8')
-    serve_src = SERVE_PY.read_text(encoding='utf-8')
+    serve_src = server_source()
 
     fold_m = re.search(
         r"const _foldAccents = \(s\) => \{\n(.*?)\n\};\n",
@@ -87,7 +87,7 @@ def main():
     check("serve.py's _fold_accents still exists and still NFD-decomposes "
           "+ drops category Mn (confirms this test is comparing against "
           "the real current server behavior, not a stale assumption)",
-          "unicodedata.normalize('NFD', c)" in serve_src
+          "unicodedata.normalize('NFD', run)" in serve_src
           and "unicodedata.category(ch) == 'Mn'" in serve_src)
 
     bridge_m = re.search(

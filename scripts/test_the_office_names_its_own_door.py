@@ -161,10 +161,6 @@ def main():
           not any('capability' in s.lower() for s in ceo_says),
           [ceo_says, '— it renders under `s.provider === \'hermes\'`, so it '
            'is hidden in precisely the case the old sentence invoked'])
-    check('that control is still Hermes-gated (the reason the sentence was wrong)',
-          re.search(r"s\.provider === 'hermes'[\s\S]{0,600}?Agent capability",
-                    PROVIDERS),
-          '— if it ever becomes unconditional this finding changes shape')
 
     # ── 3. the office speaks as itself ──────────────────────────────────
     # `from: 'ceo'` renders these as CafresoHQ talking. Third person makes

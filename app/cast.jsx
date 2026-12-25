@@ -35,10 +35,10 @@ const CAST_CLASSES = [
   // is the right answer for it.)
   { re: /haiku|\bmini\b|flash|small|nano/,
                                     speed: 4, depth: 2, code: 2, cost: 3, tag: 'quick with the small stuff' },
-  { re: /gpt-5|o[13]|codex/,        speed: 2, depth: 4, code: 4, cost: 2, tag: 'ships serious code' },
+  { re: /gpt-[5-9]|\bo[13]|codex/,    speed: 2, depth: 4, code: 4, cost: 2, tag: 'ships serious code' },
   { re: /claude-code/,              speed: 2, depth: 4, code: 4, cost: 2, tag: 'ships serious code' },
   { re: /gemini/,                   speed: 3, depth: 3, code: 3, cost: 2, tag: 'strong all-rounder' },
-  { re: /llama|mistral|qwen|gemma|phi|deepseek|hermes/,
+  { re: /llama|mistral|qwen|gemma|phi|deepseek|hermes|gpt-oss/,
                                     speed: 3, depth: 2, code: 2, cost: 4, tag: 'cheap and tireless' },
 ];
 const CAST_DEFAULT = { speed: 3, depth: 3, code: 2, cost: 3, tag: 'steady generalist' };
@@ -61,45 +61,19 @@ function _modelCore(model) {
   return m.replace(/^[a-z][a-z0-9_-]*:/, '');   // strip one driver prefix
 }
 
-/* ── Which brain a role-shaped candidate actually runs on ─────────────────
-   Every OPENSWARM_ROSTER template pins `cafresohq:sonnet`, and the shelf
-   rendered that verbatim. Measured 2026-08-15 on an office started with
-   CAFRESOHQ_CLAUDE_BIN pointed at a path that does not exist: /agent/drivers
-   reported claude-code installed:false, the front desk correctly DROPPED the
-   Claude card — and one row below it, seven candidate cards still read
-   POWERED BY CLAUDE. Same screen, same detection result, one row apart.
-
-   The templates describe a ROLE — docs, slides, research, data — not a
-   vendor. Pinning them to one brain is what made the shelf decorative on
-   every office that does not have that brain: hire the Docs Agent on an
-   Ollama-only box and it goes to a desk it can never work from.
-
-   So the brain is chosen from what was DETECTED, and the chip reports that
-   choice. `ready` is the set of driver ids the caller established are ready
-   to take work — the caller must pass the same readiness it used to draw
-   the front-desk cards, or the two rows go back to disagreeing, which was
-   the whole defect.
-
-   Order is free-and-local first, then subscriptions already paid for, then
-   metered cloud. A boss who has both LM Studio running and a Claude
-   subscription is not billed for a first hire they made by clicking a
-   template — and they can change the brain on the card afterwards, which
-   is the point of naming it there.
-
-   Returns null when nothing is ready. Null is a real answer and callers
-   must render it as one: a card with no brain is not a card that quietly
-   picks Claude. */
+/* Every OPENSWARM_ROSTER template pins `cafresohq:sonnet`, and the shelf
+   rendered that verbatim. */
 const CANDIDATE_BRAINS = [
   { id: 'cafresohq',   model: 'cafresohq:sonnet' },
   { id: 'lmstudio',    model: 'lmstudio:local-model' },
   { id: 'ollama',      model: 'ollama:llama3.1' },
   { id: 'claude-code', model: 'claudecode:sonnet' },
-  { id: 'codex',       model: 'codex:gpt-4.1' },
-  { id: 'gemini',      model: 'gemini:gemini-2.5-pro' },
+  { id: 'codex',       model: 'codex:default' },
+  { id: 'gemini',      model: 'gemini:default' },
   { id: 'hermes',      model: 'hermes:hermes-agent' },
   { id: 'openrouter',  model: 'openrouter:openrouter/free' },
-  { id: 'groq',        model: 'groq:llama-3.3-70b-versatile' },
-  { id: 'gemini-api',  model: 'gemini-api:gemini-2.5-flash' },
+  { id: 'groq',        model: 'groq:openai/gpt-oss-120b' },
+  { id: 'gemini-api',  model: 'gemini-api:gemini-3.8-flash' },
 ];
 
 function candidateBrain(ready) {
@@ -142,6 +116,7 @@ function poweredBy(agent) {
 function brainName(agent) {
   const core = _modelCore(agent && agent.model);
   if (!core) return 'not set yet';
+  if (core === 'default') return `${poweredBy(agent)}’s pick`;   // their app chooses it
   const bare = core.split('/').pop()
     .replace(/[:@](free|latest|preview|beta)$/i, '')
     .replace(/-(instruct|it|chat|latest|preview)$/i, '')
@@ -158,7 +133,9 @@ function brainName(agent) {
 
 /* The four bars + the class tagline. Bars are 1..4 by construction. */
 function statBars(agent) {
-  const core = _modelCore(agent && agent.model);
+  let core = _modelCore(agent && agent.model);
+  // `codex:default` leaves the model to the app, so the app is what we know.
+  if (core === 'default') core = String(agent.model).toLowerCase();
   const row = CAST_CLASSES.find(c => c.re.test(core)) || CAST_DEFAULT;
   return { speed: row.speed, depth: row.depth, code: row.code, cost: row.cost, tag: row.tag };
 }
@@ -174,15 +151,10 @@ function statBars(agent) {
    Capped at three because a card is a glance, not a spec sheet; the full
    list stays in the title attribute for anyone who wants it. */
 /* Four ids are missing from this map on purpose: 'email', 'cal', 'db' and
-   'slack'. There is no EMAIL_SEND, CALENDAR, DATABASE or SLACK tool anywhere
-   in the app — not ungated, absent — and an audit already established that
-   and hid them from the hiring and roster checkboxes. It did not reach here,
-   so the front desk kept selling them. Measured on a fresh office: Vera's
-   candidate card read "CAN SEARCH THE WEB, SEND EMAIL AND MANAGE YOUR
-   CALENDAR +1 MORE" and Dax's read "…AND QUERY YOUR DATABASE". This is the
-   first screen a new boss sees. A capability with nothing behind it is worse
-   said out loud than left off a list — the checkbox was merely inert, this
-   is a sales pitch. An id with no entry here contributes no words at all. */
+   'slack'. There is no EMAIL_SEND, CALENDAR, DATABASE or SLACK tool anywhere in
+   the app — not ungated, absent — and an audit already established that and hid
+   them from the hiring and roster checkboxes. It did not reach here, so the
+   front desk kept selling them. */
 const CAN_DO = {
   web:    'search the web',
   /* Was "read your notes" until the room was renamed. The old words were
@@ -224,36 +196,7 @@ const CAN_DO_INSTEAD = {
   web: 'read a web page you name',
 };
 
-/* And when there is no smaller true thing to say, say what switching it on
-   would buy. Measured on a fresh office, after the previous tick correctly
-   stopped the card promising what it could not deliver:
-
-     Pixel  IMAGE GENERATION  CAN READ YOUR NOTES
-
-   Every word of that is true and it is still a bad first screen. A
-   coworker whose entire role is image generation, introducing itself by
-   the one incidental thing it can do, reads as a broken hire rather than
-   an unconfigured one — and the boss is given nothing to act on. §7 asks
-   for a way forward, and the fix the last tick declined to guess at is
-   this one: name the switch, in the future tense, so the sentence is a
-   route rather than a claim.
-
-   Only for conditions the boss can actually flip from where they are
-   standing.
-
-   `elevated` was excluded here on the grounds that it is "a property of
-   the candidate, decided by which template you hire, not a setting anyone
-   can turn on — 'run code once you elevate them' would point at a control
-   that does not exist." That was wrong when it was written. The control
-   does exist and always has: a 🛡 File & shell access switch on the
-   coworker's own card in Settings → Agents (modals/settings.jsx), behind
-   a danger-styled confirm, which sets exactly this flag. Declining to
-   name it did not protect anyone — it left the one capability with a real
-   door as the only one the card refused to give a route to, which is the
-   §7 miss inverted: not a false way forward, a true one withheld.
-
-   Worded as the switch is printed, not as the flag is named, so the
-   sentence can be followed to a control the boss can see. */
+/* Pixel IMAGE GENERATION CAN READ YOUR NOTES */
 const CAN_DO_UNLOCK = {
   img:    'make images once you pick an image provider',
   wallet: 'spend from your wallet once you switch the Wallet service on',
@@ -302,43 +245,11 @@ function canDoPhrase(tools, ctx) {
   return out;
 }
 
-/* The same four tables, answered as a LIST instead of a sentence.
-
-   `canDoPhrase` is the shelf's voice: one line of prose under a candidate's
-   name. Two other surfaces ask the same question in chips — the coworker
-   card's "Can use" row (views/core.jsx) and the inspect panel's (ui/panels.jsx)
-   — and both of them answered it by printing `agent.tools` raw, which is the
-   stored CLAIM, not the grant.
-
-   Measured live on office 9261, 2026-08-16, hiring Dax off the candidate
-   shelf. His shelf card read "Can work with your files and read your notes",
-   which is this file being careful: `db` has no CAN_DO entry so it
-   contributed no words, and `files` was promoted off the template's
-   `elevated` flag. One click later the hire form dropped elevation (see
-   `loadCandidate`) — and his coworker card read
-
-       CAN USE   FILES   VAULT   DB
-
-   with a tooltip promising these are "what this coworker is allowed to
-   reach". `files` needs elevation `toolsForAgent` was never given; `db`
-   reaches nothing anywhere and has since the 2026-08-13 audit. Neither can
-   be unticked at the door the same tooltip names, because
-   `visibleToolsCatalog` hides both. The product told the truth on the shelf
-   and reverted to the sales pitch the moment the boss said yes.
-
-   So: an id with no CAN_DO entry is dropped, exactly as it contributes no
-   words to the phrase. An id whose condition is MET is granted. An id whose
-   condition is unmet but which has a smaller true version — 'web' without a
-   Brave key still gets BROWSER_FETCH — is granted, carrying the smaller
-   claim as its own words. Anything else is LOCKED, not dropped: the
-   capability is real, the switch is nameable, and §7 wants the route shown
-   rather than the row quietly shrinking.
-
-   `established` is `canDoPhrase`'s rule and is load-bearing here for the
-   same reason: a settings store that could not be read leaves the fact
-   ABSENT, and absent must not become "off" — a card that cannot see the
-   image provider says nothing about images rather than telling a boss who
-   already picked one to go and pick one. */
+/* `canDoPhrase` is the shelf's voice: one line of prose under a candidate's
+   name. Two other surfaces ask the same question in chips — the coworker card's
+   "Can use" row (views/core.jsx) and the inspect panel's (ui/panels.jsx) — and
+   both of them answered it by printing `agent.tools` raw, which is the stored
+   CLAIM, not the grant. */
 function grantedTools(tools, ctx) {
   ctx = ctx || {};
   const established = (k) => Object.prototype.hasOwnProperty.call(ctx, k);
@@ -383,7 +294,10 @@ function specialtyTag(agent, xpAffinityText) {
 
    One definition now: the runtime writes there, the roster reads from it. */
 function memoryRoot(agent) {
-  const safe = String((agent && agent.name) || 'agent').replace(/[^A-Za-z0-9_-]+/g, '_');
+  let safe = String((agent && agent.name) || 'agent').replace(/[^A-Za-z0-9_-]+/g, '_');
+  /* さくら and たろう both came out as "_", so they shared one private notebook
+     and read each other's notes. A name with no Latin letter keeps its own. */
+  if (!/[A-Za-z0-9]/.test(safe)) safe = String(agent.name).replace(/[^\p{L}\p{N}_-]+/gu, '_');
   return `Agents/${safe}`;
 }
 
@@ -517,41 +431,7 @@ function officeHasBrain(agents, C) {
   return (agents || []).some(a => agentBrainReady(a, C));
 }
 
-/* ── What the ⚠ NOBODY HIRED alarm is allowed to say ─────────────────────
-   The alarm fires on the one state a brand-new office is always in, from
-   the PINNED cluster that can never scroll away, and its tooltip was a
-   fixed string:
-
-     "Your desks are empty. Hire someone at the front desk — several
-      candidates are already on this machine and need no setup at all."
-
-   Written on a box where four local brains WERE detected, and true only
-   there. Measured on a cold first run: `candidateBrain([])` is null, every
-   card on the shelf the office opens by itself reads "no brain yet — add
-   one in Settings → Connections", and a hire off that screen produced a
-   coworker with `model: ""`. So at the exact moment nothing was set up, the
-   office told a brand-new boss that setup was already done — and pointed
-   them at a door that could not, on that machine, deliver what the sentence
-   promised. Same class as the CEO's opening line, which used to state flatly
-   that it was "already running on Cafreso's Gemma 4 brain" before anything
-   had checked (app.jsx, first-run welcome).
-
-   `found` is what the front desk MEASURED — see noteFrontDeskBrains in
-   hq-runtime.jsx. Three states, three sentences:
-
-     undefined/null  nobody has looked yet. Say only what needs no probe
-                     (the desks are empty) and describe the door as a place
-                     that will check, never as a place that already has.
-     []              looked, found nothing. Name the second thing they need
-                     and where to get it, or the hire they make is the
-                     brainless one #345 caught.
-     [ids…]          looked, found some. Say so, with the count that was
-                     actually measured.
-
-   Never returns '' — an empty-desk chip that says nothing about the route
-   out is a worse chip than a wrong one. Pure and import-free so
-   scripts/test_an_empty_office_never_promises_a_brain_this_machine_lacks.py
-   can run it verbatim under node. */
+/* What the ⚠ NOBODY HIRED alarm is allowed to say. */
 function emptyOfficeNote(found) {
   const n = Array.isArray(found) ? found.length
     : (typeof found === 'number' && found >= 0 ? Math.floor(found) : -1);
@@ -571,30 +451,17 @@ function emptyOfficeNote(found) {
     + ' already set up on this machine, so a hire needs no further setup at all.';
 }
 
-/* §7's third route — "pick another coworker". A failure that only offers
-   "try again" is a dead end when the thing that failed is the CEO's brain:
-   the CEO runs on the DEFAULT provider and a hired coworker pins their own,
-   so the chief of staff being unreachable says nothing about the floor.
-   Measured on a live office: the boss got "couldn't reach that brain — it
-   looks offline from here" and a RETRY that could only fail again, while two
-   coworkers sat at their desks on working local brains.
-
-   Returns '' when there is nobody to hand to, so callers can append blindly.
-   Lives here, beside agentBrainReady, because THREE surfaces need it and the
-   first two copies of this idea had already drifted apart. */
+/* §7's third route — "pick another coworker". A failure that only offers "try
+   again" is a dead end when the thing that failed is the CEO's brain: the CEO
+   runs on the DEFAULT provider and a hired coworker pins their own, so the chief
+   of staff being unreachable says nothing about the floor. */
 const nameList = (names) => (
   names.length <= 1 ? (names[0] || '')
   : names.length === 2 ? `${names[0]} and ${names[1]}`
   : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 );
 
-/* Append the route-out to a diagnosis, closing the clause first. The
-   diagnosis ends mid-thought ("…it looks offline from here"), so butting the
-   hint straight on produced a run-on the first time this shipped:
-   "…offline from here Llama and Mika are still working". chatErrorText had
-   punctuation handling and the CEO path did not — centralising the SENTENCE
-   but not the JOIN just moved the bug to whichever caller I wrote second.
-   Callers get one function and cannot get it wrong. */
+/* Append the route-out to a diagnosis, closing the clause first. */
 function withHandoff(text, agents, C) {
   const hint = handoffHint(agents, C);
   if (!hint) return text;
@@ -637,31 +504,9 @@ function otherBrains(agents, failedModel, C, err) {
 
 /* The name the boss typed that nobody answered to, said out loud.
 
-   The direct thread learned this twice already — ui/chat.jsx prints
-   "(unknown teammate: @X)" when some other mention matched, and the stray
-   note "(nobody here is called @X … Sending this to CafresoHQ instead.)"
-   when none did. A ROOM has the same routing and had neither: its recipient
-   list is `activeRoom.participants.filter(…mentioned…)`, and every name that
-   survives the filter is asked while every name that does not is dropped
-   without a word.
-
-   Measured 2026-09-05 on a real `python3 serve.py` with three hired
-   coworkers on a real local brain. Meeting "Migration sync", attendees Kip
-   and Plato, Dax hired and idle at his desk. The boss typed
-
-     @Kip @Dax in one word, is the migration risky?
-
-   and the room the office had just told them to "@-mention specific people"
-   in produced exactly two records: the boss's own line, relabelled
-   `→ @Kip`, and Kip's answer. Dax — a real colleague, addressed by name,
-   sitting one desk away — was never asked and never mentioned again.
-
-   Two endings because there are two, and they need different routes out: a
-   coworker who exists but is not in this room can be invited, and a name
-   nobody answers to cannot. `recipients` is named in both because "who DID
-   get this" is the fact that makes the omission legible.
-
-   Returns '' when nothing was dropped, so the caller can emit blindly. */
+   The direct thread learned this twice already — ui/chat.jsx prints "(unknown
+   teammate: @X)" when some other mention matched, and the stray note "(nobody
+   here is called @X … Sending this to CafresoHQ instead.)" when none did. */
 function roomStrayNote(targetNames, recipients, roster, kind) {
   const typed = Array.isArray(targetNames) ? targetNames.filter(Boolean) : [];
   const asked = (Array.isArray(recipients) ? recipients : []).filter(a => a && a.name);
@@ -689,51 +534,9 @@ function roomStrayNote(targetNames, recipients, roster, kind) {
   return `(${parts.join(', and ')}${who}${route})`;
 }
 
-/* §7 wants every failure to end in a way FORWARD, and "pick another
-   coworker" is only one of them — it is the one that stops existing exactly
-   when the office is emptiest.
-
-   Driven on a genuine first run: brand-new office, nobody hired, no key.
-   The boss's very first message came back
-
-     ⚠ hit a snag — couldn't reach that brain — it looks offline from here
-
-   and stopped there. No route, no next step, and a diagnosis that reads as
-   "it will be back shortly" when nothing was configured to come back. Two
-   bubbles above it, the same office had already said "We don't have a
-   shared brain here" — so it contradicted itself inside one screen, on the
-   first thing a new user ever types.
-
-   It stopped there because withHandoff returns the text untouched when
-   nobody can help, and the only fallback that existed lived privately
-   inside chatErrorText. That split is old: ui/chat.jsx's own comment says
-   "agent dispatches and the CEO stream have always been two different
-   error-copy paths", written the last time something was fixed in one and
-   not the other. So the ladder moves here, beside handoffHint, and both
-   paths climb the same one:
-
-     1. somebody's brain is ready      → name them
-     2. nobody hired at all            → hire, or bring a brain
-     3. hired, but no usable key       → bring a brain
-
-   Rung 2 offers BOTH routes in one sentence rather than guessing between
-   them, because the client cannot answer "is there a brain on this
-   machine" without an async probe, and a route-out that turns out to be a
-   dead end is worse than two honest ones. "Hire someone on the Team tab"
-   is the office's existing words for it (features.jsx, modals/collab.jsx).
-
-   Unknowable → say nothing: if the client can't be asked about keys, the
-   diagnosis stands alone rather than gaining a guess.
-
-   `candidates` is who may be OFFERED and `roster` is who has been HIRED,
-   and they are two different lists on purpose. Callers hand over a
-   filtered set — chatErrorText drops the coworker who just fell over, and
-   the hand-off surfaces drop the one who refused — so in a one-coworker
-   office `candidates` is empty while the floor is not. Reading rung 2 off
-   that list would tell a boss who has hired somebody that nobody is
-   hired, which is the same class of untruth this whole function exists to
-   stop. Defaults to `candidates` so a caller with nothing to filter can
-   pass one list. */
+/* §7 wants every failure to end in a way FORWARD, and "pick another coworker" is
+   only one of them — it is the one that stops existing exactly when the office
+   is emptiest. */
 function routeOut(candidates, C, roster) {
   const hint = handoffHint(candidates, C);
   if (hint) return hint;
@@ -750,20 +553,9 @@ function routeOut(candidates, C, roster) {
   if (!hired.length) {
     return ` Nobody's hired yet — hire someone on the Team tab, or ${BRAIN}.`;
   }
-  /* Rung 3 used to say "You’re on the shared Cafreso brain" flat out. For
-     the DEFAULT provider that is not merely unverified, it is inverted:
+  /* For the DEFAULT provider that is not merely unverified, it is inverted:
      hasUsableKey's default branch IS `openrouterKey || _managedBrain`, and
-     `_managedBrain` is the answer to "is there a shared Cafreso brain". So
-     the one condition that reaches this line is the condition that has just
-     established there isn't one — and the sentence fired on the emptiest
-     office there is, telling a self-hosted first-run boss they were on a
-     brain the CEO had told them two bubbles earlier does not exist here.
-
-     Exactly the lesson rung 2's comment above already records, one rung
-     down. So ask the client the question directly instead of inferring it
-     backwards: the original sentence stands where a managed brain really is
-     present (a keyless provider selected while the fleet brain is wired up),
-     and where it is not, the way out is the same and the claim is dropped. */
+     `_managedBrain` is the answer to "is there a shared Cafreso brain". */
   try {
     if (C && C.hasUsableKey && !C.hasUsableKey()) {
       let shared = false;

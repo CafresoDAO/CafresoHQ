@@ -43,10 +43,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 FS = ROOT / 'fs_routes.py'
-SERVE = ROOT / 'serve.py'
 FAILS = []
 
 
@@ -118,7 +118,7 @@ def main():
           'a response key nothing reads, on a keyless route, was pure leak')
 
     # ── 2. the entitled door still exists, behind the key ───────────────
-    serve = SERVE.read_text(encoding='utf-8')
+    serve = server_source()
     check('the authenticated shell still gets the list from /cafresohq/status',
           "'allowedDirs'" in serve,
           'dropping the leak must not orphan the settings panel')

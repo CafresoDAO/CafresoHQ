@@ -8,21 +8,15 @@ module in this package, registering it in __init__.py, and nothing else.
 Stdlib-only on purpose: drivers ship inside the serve.py container image and
 must import with zero extra dependencies.
 """
+import os
+import pathlib
 import re
 import subprocess
 import threading
 import uuid
 
 
-# ── What a command-line brain's failure means, in a sentence ────────────────
-# A CLI that will not run says so on stderr in its own words: a Node stack
-# trace, terminal colour codes, start-up chatter. All of that used to be cut
-# at 300 characters and printed into the chat. Measured on a real machine:
-# Codex answered with "Error: spawn …/codex ENOENT" plus three "\x1b[90m at
-# …" frames, and Gemini with "YOLO mode is enabled…" in front of the one line
-# that mattered. The failures below are the ones we can name with confidence;
-# each says what is wrong and what to do. Anything else keeps the old
-# "exited N: …" shape, minus the colour codes, stack frames and chatter.
+# What a command-line brain's failure means, in a sentence.
 _ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
 _CHATTER = ('YOLO mode is enabled', 'Approval mode overridden',
             'Loaded cached credentials', 'Reading prompt from stdin',
@@ -44,13 +38,45 @@ _KNOWN_FAILURES = (
      'or start the office from a terminal where `node` works.'),
     (re.compile(r'not logged in|login required|please (?:run|use)[^\n]{0,40}login|'
                 r'OAuth session expired|could not be refreshed|invalid_grant|'
-                r'unauthenticated|Error authenticating', re.I),
+                r'unauthenticated|Error authenticating|set an Auth method|Invalid auth method', re.I),
      '{name} is not signed in on this machine. Sign in from Settings → '
      'Connections, then try again.'),
     (re.compile(r'usage limit|rate.?limit|RESOURCE_EXHAUSTED|quota exceeded|\b429\b', re.I),
      '{name} has reached its usage limit for now. Try again later, or give '
      'this to another coworker.'),
 )
+
+
+# Where people keep language tools in their home folder. A sandboxed command may
+# read these and nothing else there, so each entry is as narrow as the tool
+# allows: .config/git and .local/share/uv also hold saved passwords.
+_HOME_TOOLS = ('.nvm', '.pyenv', '.rbenv', '.rustup', '.asdf', '.volta', '.bun', '.deno', '.cargo/bin',
+               '.local/bin', '.local/lib', '.local/share/fnm', '.local/share/mise', '.local/share/uv/python',
+               '.local/share/uv/tools', '.npm-global')
+_GIT_SETTINGS = ('.gitconfig', '.config/git/config', '.config/git/ignore', '.config/git/attributes')
+_GIT_SECRET = re.compile(r'extraheader|https?://[^/\s"]+@|(?:password|token)\s*=', re.I)
+
+_SECRET_NAME = re.compile(r'KEY|TOKEN|SECRET|PASS|CREDENTIAL|PRIVATE|MNEMONIC|SEED|OCI_|_AUTH', re.I)
+_SECRET_VALUE = re.compile(r'\w://[^/\s@]*:[^/\s@]+@')        # an address with a password in it
+
+
+def home_tools(home):
+    """The paths in `home` a sandboxed command may read. Git settings with a
+    password written into them are left out."""
+    out = [pathlib.Path(home) / d for d in _HOME_TOOLS]
+    for f in (pathlib.Path(home) / d for d in _GIT_SETTINGS):
+        try:
+            if not _GIT_SECRET.search(f.read_text(encoding='utf-8', errors='replace')):
+                out.append(f)
+        except OSError:
+            pass
+    return out
+
+
+def secret_names(env=None):
+    """The names in an environment that hold a key or a password."""
+    return sorted(k for k, v in (os.environ if env is None else env).items()
+                  if _SECRET_NAME.search(k) or _SECRET_VALUE.search(v))
 
 
 def tidy_stderr(text, limit=300):
@@ -62,6 +88,16 @@ def tidy_stderr(text, limit=300):
             continue
         out.append(s)
     return '\n'.join(out)[:limit].rstrip()
+
+
+def said_on_stderr(handle):
+    """What a command-line AI printed as it ended. A thread reads it, and the
+    program can be gone a moment before that thread has read the last lines,
+    which are the ones that say why."""
+    reader = handle.private.get('stderrReader')
+    if reader is not None:
+        reader.join(timeout=2)
+    return ''.join(handle.private.get('stderr') or []).strip()
 
 
 def explain_failure(name, stderr_text, rc=None):
@@ -77,32 +113,7 @@ def explain_failure(name, stderr_text, rc=None):
 
 
 def probe_cli(bin_, timeout=6):
-    """(version, problem, detail) from `<bin> --version`.
-
-    Shared by every kind='cli' driver's detect(probe_version=True).
-
-    This used to return `stdout or stderr` without ever looking at the
-    return code, so a CLI that ran and CRASHED reported its crash as its
-    version. Measured on a real machine: the Codex shim was on PATH but its
-    vendored binary was gone, `codex --version` exited 1 printing
-
-        Error: spawn .../vendor/aarch64-apple-darwin/codex/codex ENOENT
-
-    and detect() handed that back as the version. Every surface downstream
-    reads detect() as proof the thing is fine, so the front desk offered
-    Codex as found-and-ready and told the boss it merely needed a sign-in.
-    A failed probe became a wrong diagnosis.
-
-    `problem` is a bare PREDICATE — "will not start", not "it is installed
-    but will not start" — because two different surfaces build a sentence
-    around it and each already supplies its own subject and contrast. The
-    first draft embedded both here and rendered "Codex is on this machine,
-    but it is installed but will not start", which is what happens when a
-    string tries to be a sentence in a place it cannot see. `detail` is the
-    first line the command actually printed, kept for a tooltip so the
-    person who can fix it has something to search for; §6 keeps that wire
-    text out of the sentence and in the tooltip.
-    """
+    """Shared by every kind='cli' driver's detect(probe_version=True)."""
     if not bin_:
         return '', '', ''
     try:

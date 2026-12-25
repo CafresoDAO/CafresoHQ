@@ -15,6 +15,7 @@ Run: python3 scripts/test_the_tab_icon_answers_the_door.py
 import re
 import sys
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 FAILS = []
@@ -29,7 +30,7 @@ def check(name, cond, detail=''):
 
 def main():
     print('the tab icon answers the door')
-    serve = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    serve = server_source()
     hq = (ROOT / 'hq.html').read_text(encoding='utf-8')
 
     check('serve.py routes /favicon.ico',

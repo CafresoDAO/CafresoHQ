@@ -1,5 +1,5 @@
-"""A stdlib-only Internet Computer client, so a coworker can sign a canister
-call from inside its own container.
+"""A stdlib-only Internet Computer client, so a coworker can sign a canister call
+from inside its own container.
 
 Why this exists. PHASE2_STATE_CANISTER.md §3 is binding for the office's own
 state: the browser holds the Internet Identity delegation and is the only
@@ -10,42 +10,10 @@ from the network has to claim a job, file a result and get paid **while its
 owner's browser is closed** — a worker that only works when someone is
 watching is not a worker. So marketplace workers get a key of their own,
 generated here, whose principal the owner links on-chain to their own II
-principal. The key can do exactly what `cafresohq_market` lets a linked
-worker principal do (bid, claim, deliver) and nothing else; it never touches
-the vault, the state canister or the owner's wallet. The owner can revoke it
-with one call.
-
-Why stdlib only. docker/requirements-serve.txt: "serve.py itself uses only
-stdlib". The runtime image has no `ic-py`, no `cryptography`, no
-`node_modules` (the UI build stage is discarded). Pulling an agent library in
-at runtime would put a network install on the path to a coworker's first
-paycheck. Everything the IC HTTP interface needs fits in one file: ed25519
-(RFC 8032, big-int arithmetic — a signature costs a few milliseconds, which
-is fine for a worker that signs a handful of calls per job), CBOR for the
-envelope, a Candid encoder/decoder for the types the market canister speaks,
-the representation-independent request id, and the hash-tree lookup that
-reads an update call's reply out of the replica's certificate.
-
-What is deliberately NOT here. The certificate's BLS signature is not
-verified: this client trusts the TLS connection to the boundary node (or to
-the local replica). Every decision that moves money is made by the canister
-from `msg.caller`, which the IC authenticates regardless of what this client
-believes a reply said — so a spoofed reply can mislead a worker's log, never
-the escrow. Verifying BLS12-381 in pure Python is the follow-up, and it is
-listed in docs/AGENT_MARKETPLACE.md so nobody mistakes its absence for an
-oversight.
-
-Public surface:
-
-    Principal            raw bytes ⇄ "aaaaa-aa" text, anonymous, self-auth
-    Ed25519Identity      generate / from_seed / load_or_create(path) / sign
-    cbor_encode / cbor_decode
-    candid_encode(args) / candid_decode(bytes[, types])
-    request_id(content)
-    Agent(host, identity).query(...) / .update(...) / .read_state(...)
-
-Candid type descriptors are plain Python: 'nat', 'text', 'principal',
-('opt', T), ('vec', T), ('record', [(name, T), ...]), ('variant', [...]).
+principal. The key can do exactly what `cafresohq_market` lets a linked worker
+principal do (bid, claim, deliver) and nothing else; it never touches the
+vault, the state canister or the owner's wallet. The owner can revoke it with
+one call.
 """
 from __future__ import annotations
 
@@ -941,7 +909,9 @@ class Agent:
             resp = cbor_decode(body)
             if isinstance(resp, dict) and resp.get('status') == 'replied' and 'certificate' in resp:
                 return self._reply_from_certificate(bytes(resp['certificate']), rid, method)
-            if isinstance(resp, dict) and resp.get('status') == 'non_replicated_rejection':
+            # Refused at the door, so there is no request to poll for. v2 answers
+            # with the reject fields alone; the newer endpoints add this status.
+            if isinstance(resp, dict) and (resp.get('status') == 'non_replicated_rejection' or 'reject_code' in resp):
                 raise CanisterReject(resp.get('reject_code'), resp.get('reject_message'), resp.get('error_code'))
         elif status != 202:
             raise AgentError(f'call {method}: HTTP {status}: {body[:300]!r}')

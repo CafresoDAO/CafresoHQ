@@ -9,8 +9,10 @@ import { k, useStored } from '../app/storage.jsx';
 import { CafresoHQClient } from '../claude-client.jsx';
 import { ConnectAI, settingsForAI } from '../ui/connect.jsx';
 import { useAgentSignin } from '../ui/signin.jsx';
+import { FirstRun, FirstRunDone, useSetup } from '../ui/first-run.jsx';
 import { TurnOnSandbox } from '../ui/sandbox.jsx';
 import { Modal } from '../modals/base.jsx';
+import { HermesStep } from '../modals/hermes-import.jsx';
 import { Board, NOW, UpNext, WhenForm, sayWhen, sendJob, tally } from './crew.jsx';
 import { renderMarkdown } from './ide.jsx';
 
@@ -69,6 +71,7 @@ const ACCESS = [
 const canUse = (driver, access) => (access === 'ask' ? asksFirst(driver) : access === 'look' ? driver !== 'gemini' : true);
 
 const IDEAS = [
+  ['Research a question', 'Research this on the web. Read the best sources, compare them, and write what you find in report.md, with a link for every claim. The question: ', 'auto'],
   ['Build a page', 'Build a one-page website for ', 'auto'],
   ['Fix a bug', 'Find and fix this bug, then run the tests: ', 'ask'],
   ['Explain a project', 'Read this project and explain how it works, what matters most, and what you would fix first.', 'look'],
@@ -231,16 +234,36 @@ function FolderPicker({ cwd, setCwd, projects, close }) {
 }
 
 /* ── The box ─────────────────────────────────────────────────────────────── */
-function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects, continuing, onStarted, onLined, seed }) {
-  const [text, setText] = useState('');
+/* What was typed but not sent, kept while you look at something else. */
+const DRAFT = 'cafresohq-home-draft:';
+const readDraft = (id) => { try { return sessionStorage.getItem(DRAFT + id) || ''; } catch (_e) { return ''; } };
+const keepDraft = (id, text) => { try { if (text) sessionStorage.setItem(DRAFT + id, text); else sessionStorage.removeItem(DRAFT + id); } catch (_e) { /* private mode: only the draft is lost */ } };
+
+/* An example gives a start to an empty box. It never wipes what is in it. */
+export function withIdea(typed, idea) {
+  const old = IDEAS.find(i => typed.startsWith(i[1]));
+  const own = (old ? typed.slice(old[1].length) : typed).trim();
+  if (!own) return idea;
+  return /\s$/.test(idea) ? idea + own : idea + '\n\n' + own;
+}
+
+function Composer({ hasCrew, ais, looked, choice, setChoice, refresh, onSignIn, projects, continuing, onStarted, onLined, seed, newAccess, setNewAccess }) {
+  const slot = continuing ? continuing.id : 'new';
+  const [text, setText] = useState(() => readDraft(slot));
+  useEffect(() => { keepDraft(slot, text); }, [slot, text]);
   const [cwd, setCwd] = useState('');
-  const [access, setAccess] = useStored(k('homeAccess'), 'ask');
+  /* What you picked for new jobs is remembered. What an example or an older
+     job came with holds for this one box only: looking at a job that edits
+     freely must not make the next one do so. */
+  const [once, setOnce] = useState('');
+  const access = once || (continuing ? 'ask' : newAccess);
+  const setAccess = (a) => { if (continuing) setOnce(a); else { setOnce(''); setNewAccess(a); } };
   const [busy, setBusy] = useState(false), [err, setErr] = useState('');
   const [when, setWhen] = useState(NOW);
   const going = !!continuing && continuing.going;      // then this waits for it to end
   const box = useRef(null);
-  useEffect(() => { if (seed) { setText(seed.text); if (canUse(choice.driver, seed.access)) setAccess(seed.access); if (box.current) box.current.focus(); } }, [seed]);
-  useEffect(() => { if (continuing && ['ask', 'auto', 'look'].includes(continuing.access)) setAccess(continuing.access); }, [continuing && continuing.id]);
+  useEffect(() => { if (seed) { setText(t => withIdea(t, seed.text)); if (canUse(choice.driver, seed.access)) setOnce(seed.access); if (box.current) box.current.focus(); } }, [seed]);
+  useEffect(() => { if (continuing && ['ask', 'auto', 'look'].includes(continuing.access)) setOnce(continuing.access); }, [continuing && continuing.id]);
   const real = canUse(choice.driver, access) ? access : 'auto';
   const picked = ais.find(a => a.id === choice.driver && a.state.ok);
   const needsModel = picked && !(AI[choice.driver] || {}).rules && !choice.model;
@@ -253,7 +276,7 @@ function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects,
     try {
       const r = await sendJob({ prompt: text.trim(), driver: choice.driver, model: choice.model, access: real,
         ...(continuing ? { continueFrom: continuing.id } : { cwd }) }, continuing ? NOW : when);
-      setText(''); setWhen(NOW);
+      setText(''); keepDraft(slot, ''); setOnce(o => (continuing ? o : '')); setWhen(NOW);
       if (r.id) onStarted(r.id); else onLined();
     } catch (e) { setErr(e.message); }
     setBusy(false);
@@ -287,7 +310,8 @@ function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects,
             })}
           </>)}
         </Menu>
-        {!continuing && (
+        {/* An office too old for /crew would start a "later" job at once. */}
+        {!continuing && hasCrew && (
           <Menu wide label="When" value={sayWhen(when) + (when.until ? `, until ${when.until}` : '')} title="Start now, later, or again and again">
             {() => <WhenForm {...{ when, setWhen, access: real, ownRules: !!(AI[choice.driver] || {}).rules }} />}
           </Menu>
@@ -301,11 +325,12 @@ function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects,
 
 /* ── One job ─────────────────────────────────────────────────────────────── */
 const DID = {
-  ask_helpers: 'Asked helpers', hand_off: 'Handed on', list_files: 'Looked in', read_file: 'Read', search_files: 'Searched for', write_file: 'Wrote', edit_file: 'Edited', run_command: 'Ran',
+  ask_helpers: 'Asked helpers', hand_off: 'Handed on', list_files: 'Looked in', read_file: 'Read', search_files: 'Searched for', write_file: 'Wrote', edit_file: 'Edited', run_command: 'Ran', put_online: 'Put online',
   Read: 'Read', Write: 'Wrote', Edit: 'Edited', MultiEdit: 'Edited', Glob: 'Looked for', Grep: 'Searched for', Bash: 'Ran', WebFetch: 'Opened', WebSearch: 'Searched the web for',
+  web_search: 'Searched the web for', read_page: 'Opened',
 };
 /* No result yet is not done yet, and may be waiting on a yes. */
-const DOING = { ask_helpers: 'Asking helpers', write_file: 'Write', edit_file: 'Edit', run_command: 'Run', Write: 'Write', Edit: 'Edit', MultiEdit: 'Edit', Bash: 'Run' };
+const DOING = { ask_helpers: 'Asking helpers', write_file: 'Write', edit_file: 'Edit', run_command: 'Run', put_online: 'Put online', Write: 'Write', Edit: 'Edit', MultiEdit: 'Edit', Bash: 'Run' };
 export const verb = (s) => (s.text === undefined && DOING[s.name]) || DID[s.name] || s.name;
 const STATUS = { running: 'Working', done: 'Done', error: 'Stopped', cancelled: 'Stopped by you', out_of_turns: 'Out of steps', interrupted: 'Interrupted' };
 export const statusOf = (r) => (r.waiting ? 'Needs you' : STATUS[r.status] || r.status);
@@ -348,11 +373,11 @@ function Ask({ ev, onAnswer }) {
     try { await api('/approvals/external/decide', { id: ev.id, decision, reason: decision === 'deny' ? why.trim() : '' }); onAnswer(); }
     catch (e) { setErr(e.message); setBusy(false); }
   };
-  const cmd = ev.name === 'run_command', join = ev.name === 'bring_in';
+  const cmd = ev.name === 'run_command', join = ev.name === 'bring_in', online = ['put_online', 'read_page'].includes(ev.name);
   return (
     <div className="hm-ask" role="group" aria-label="Needs your yes">
-      <b>{cmd ? 'Run this command?' : join ? `Bring ${ev.arg} into this job?` : `${/^@@ -0,0 /.test(ev.detail) ? 'Create' : 'Change'} ${ev.arg}?`}</b>
-      {cmd ? <pre className="hm-cmd">{ev.detail}</pre> : join ? <p>{ev.detail}</p> : <DiffText text={ev.detail} />}
+      <b>{online ? `${ev.arg}?` : cmd ? 'Run this command?' : join ? `Bring ${ev.arg} into this job?` : `${/^@@ -0,0 /.test(ev.detail) ? 'Create' : 'Change'} ${ev.arg}?`}</b>
+      {cmd || online ? <pre className="hm-cmd">{ev.detail}</pre> : join ? <p>{ev.detail}</p> : <DiffText text={ev.detail} />}
       {cmd && <p className="hm-dim">{reach} A yes also covers this exact command again in this job.</p>}
       {cmd && <TurnOnSandbox onChange={s => setReach(s.reach)} />}
       <div className="hm-row">
@@ -366,17 +391,35 @@ function Ask({ ev, onAnswer }) {
   );
 }
 
+/* A page the job made, to look at. It is a model's page, so it gets a frame of
+   its own with no way into the office. */
+function SeePage({ run, path }) {
+  const [html, setHtml] = useState(null), [err, setErr] = useState('');
+  useEffect(() => {
+    let live = true;
+    fetch((window._API_BASE || '') + '/fs/file?path=' + encodeURIComponent(run.cwd + '/' + path), { cache: 'no-store', credentials: 'include' })
+      .then(r => (r.ok ? r.text() : Promise.reject(new Error('gone'))))
+      .then(t => { if (live) setHtml(t); }).catch(() => { if (live) setErr('That page is not there any more.'); });
+    return () => { live = false; };
+  }, []);
+  if (err) return <p className="hm-err" role="alert">{err}</p>;
+  return html === null ? <p className="hm-dim">Opening…</p> : <iframe className="hm-page" title={'Page: ' + path} sandbox="allow-scripts" srcDoc={html} />;
+}
+
 function Changes({ run, live, onUndone }) {
+  const [page, setPage] = useState('');
   const [open, setOpen] = useState(''), [doc, setDoc] = useState(null), [sure, setSure] = useState(false), [note, setNote] = useState('');
   useEffect(() => { let on = true; api(`/runs/${run.id}/changes`).then(d => { if (on) setDoc(d); }).catch(() => {}); return () => { on = false; }; }, [run.id]);
   const files = run.changes;
   if (!files.length) return null;
   const undone = doc && doc.undone;
+  const pages = undone ? [] : files.filter(f => f.status !== 'deleted' && /\.html?$/i.test(f.path));
+  const main = (pages.find(f => /^index\.html?$/i.test(f.path)) || pages[0] || {}).path;
   const undo = async () => {
     setSure(false);
     try {
       const r = await api(`/runs/${run.id}/undo`, {});
-      setDoc(d => ({ ...(d || { files: [] }), undone: true }));
+      setDoc(d => ({ ...(d || { files: [] }), undone: r.undone !== false }));
       setNote(r.kept.length ? `Put back, except ${r.kept.join(', ')}: changed again since, or too big to keep a copy of.` : '');
       onUndone();
     } catch (e) { setNote(e.message); }
@@ -386,11 +429,13 @@ function Changes({ run, live, onUndone }) {
       <div className="hm-changes-top">
         <b>{files.length} {files.length === 1 ? 'file' : 'files'} changed</b>
         <span className="hm-grow" />
+        {main && <button type="button" className="hm-btn primary" aria-expanded={page === main} onClick={() => setPage(page === main ? '' : main)}>{page === main ? 'Hide the page' : 'See the page'}</button>}
         {undone ? <span className="hm-dim">Undone</span>
           : !doc || !doc.files.some(f => f.undoable) ? null
           : sure ? <><span>Put every file back?</span><button type="button" className="hm-btn danger" onClick={undo}>Undo</button><button type="button" className="hm-btn" onClick={() => setSure(false)}>Keep</button></>
           : <button type="button" className="hm-btn" disabled={live} onClick={() => setSure(true)}>Undo all</button>}
       </div>
+      {main && page === main && <SeePage key={main} run={run} path={main} />}
       {files.slice(0, 200).map(f => {
         const d = doc && doc.files.find(x => x.path === f.path);
         return (
@@ -582,9 +627,11 @@ function Connect({ refresh, onDone, prefer = '' }) {
   );
 }
 
-export function HomeView({ projects }) {
+export function HomeView({ projects, agents }) {
   const [ais, setAis] = useState([]), [looked, setLooked] = useState(false);
   const [choice, setChoice] = useStored(k('homeAI'), { driver: '', model: '' });
+  const [newAccess, setNewAccess] = useStored(k('homeAccess'), 'ask');
+  const [picking, setPicking] = useState(false);     // a model is being looked up
   const [jobs, setJobs] = useState(null);
   const [crew, setCrew] = useState(null);           // who is working, waiting and repeating (crew.py)
   const [open, setOpen] = useState('');
@@ -622,12 +669,23 @@ export function HomeView({ projects }) {
     if (!a) return;
     if (!now && a.id !== choice.driver) { setChoice({ driver: a.id, model: '' }); return; }
     if (choice.model || AI[a.id].rules) return;
-    let live = true;
-    api('/agent/models?driver=' + a.id).then(r => {
+    const take = (m) => setChoice(c => (c.driver === a.id && !c.model ? { ...c, model: m } : c));
+    /* An AI on this computer already said what it has, best first. */
+    const has = (a.detect && a.detect.models) || [];
+    if (a.authMode === 'local-daemon' && has.length) { take(has[0]); return; }
+    let live = true, timer = 0;
+    const ask = (left) => api('/agent/models?driver=' + a.id).then(r => {
+      if (!live) return;
       const m = r.models.includes(r.default) || !r.models.length ? r.default : (a.authMode === 'local-daemon' ? r.models[0] : '');
-      if (live && m) setChoice(c => (c.driver === a.id && !c.model ? { ...c, model: m } : c));
-    }).catch(() => {});
-    return () => { live = false; };
+      setPicking(false);
+      if (m) take(m);
+    }).catch(() => {
+      if (!live) return;
+      if (left) timer = setTimeout(() => ask(left - 1), 2000); else setPicking(false);
+    });
+    setPicking(true);
+    ask(3);
+    return () => { live = false; clearTimeout(timer); setPicking(false); };
   }, [ais, looked, waiting, choice.driver, choice.model]);
 
   const load = useCallback(async () => {
@@ -652,20 +710,30 @@ export function HomeView({ projects }) {
   }, [jobs]);
   const onSignIn = () => setSigningIn(true);
   const connected = (driver, model) => { setSigningIn(false); if (driver) setChoice({ driver, model }); };
-  const shared = { ais, looked, choice, setChoice, refresh, onSignIn, projects };
+  const shared = { hasCrew: !!crew, ais, looked, choice, setChoice, refresh, onSignIn, projects, newAccess, setNewAccess };
   const started = (id) => { setOpen(id); load(); };
+  const [setup, lookSetup] = useSetup(api, jobs ? jobs.filter(j => j.status !== 'running').length : -1);
   const lined = () => { load(); if (!open) setOpen('board'); };
   const needs = crew ? crew.queue.filter(q => q.needsYou).length + crew.now.filter(r => r.waiting).length : 0;
   const none = looked && (waiting || !ais.some(a => a.state.ok));
+  /* Until a first job exists, or while there is no AI to do one. */
+  const starting = looked && jobs && (none || (!rows.length && !!choice.driver));
+  /* The first job keeps to the access shown in the box above it. */
+  const access = canUse(choice.driver, newAccess) ? newAccess : 'auto';
+  const newJob = () => {
+    setOpen('');
+    setTimeout(() => { const box = document.querySelector('.hm-start .hm-box textarea'); if (box) box.focus(); }, 0);
+  };
 
   return (
     <div className={'hm' + (open ? ' has-job' : '')}>
       <aside className="hm-side" aria-label="Jobs">
-        <button type="button" className={'hm-btn primary hm-new' + (!open ? ' on' : '')} onClick={() => setOpen('')}>+ New job</button>
-        <button type="button" className={'hm-jobrow hm-every' + (open === 'board' ? ' on' : '')} aria-current={open === 'board' ? 'true' : undefined} onClick={() => setOpen('board')}>
+        <button type="button" className={'hm-btn primary hm-new' + (!open ? ' on' : '')} disabled={none && !open} onClick={newJob}>+ New job</button>
+        {none && !open && <p className="hm-dim hm-none">Connect an AI first.</p>}
+        {crew && <button type="button" className={'hm-jobrow hm-every' + (open === 'board' ? ' on' : '')} aria-current={open === 'board' ? 'true' : undefined} onClick={() => setOpen('board')}>
           <span className="hm-one"><b>Everyone</b></span>
-          <span className="hm-dim">{!crew ? '' : needs ? `${needs} need${needs === 1 ? 's' : ''} you` : `${crew.now.filter(r => !r.helperOf).length} working${crew.queue.length ? `, ${crew.queue.length} waiting` : ''}`}</span>
-        </button>
+          <span className="hm-dim">{needs ? `${needs} need${needs === 1 ? 's' : ''} you` : `${crew.now.filter(r => !r.helperOf).length} working${crew.queue.length ? `, ${crew.queue.length} waiting` : ''}`}</span>
+        </button>}
         <div className="hm-jobs">
           {rows.map(j => (
             <button type="button" key={j.id} className={'hm-jobrow' + (j.id === open ? ' on' : '')} aria-current={j.id === open ? 'true' : undefined} onClick={() => setOpen(j.id)}>
@@ -674,24 +742,33 @@ export function HomeView({ projects }) {
               <span className="hm-dim">{j.waiting ? 'Needs you' : j.status === 'running' ? 'Working' : ago(j.finishedAt || j.startedAt)}</span>
             </button>
           ))}
-          {jobs && !rows.length && <p className="hm-dim hm-none">Your jobs will be listed here.</p>}
+          {jobs && !rows.length && !none && <p className="hm-dim hm-none">Your jobs will be listed here.</p>}
         </div>
       </aside>
-      {open === 'board' ? <Board crew={crew} reload={load} onOpen={setOpen} onNew={() => setOpen('')} onBack={() => setOpen('')} />
+      {open === 'board' ? <Board crew={crew} reload={load} onOpen={setOpen} onNew={newJob} onBack={() => setOpen('')} />
       : open ? (
         <JobPage key={open} id={open} crew={crew} next={(jobs || []).find(j => j.continues === open)} onOpen={setOpen} onBack={() => setOpen('')} onChanged={load} onStarted={started}
           composer={(last) => <Composer {...shared} continuing={last} onStarted={started} onLined={lined} />} />
       ) : (
         <section className="hm-start">
-          <h1>What do you want done?</h1>
-          <p className="hm-sub">Any AI, working in a folder on your terms. It keeps going if you close this page, and picks up again if the office restarts.</p>
-          <Composer {...shared} seed={seed} onStarted={started} onLined={lined} />
-          {none ? (
-            <div className="hm-first">
-              <b>{waiting ? `First, connect ${aiLabel(first)}` : 'First, connect an AI'}</b>
-              <Connect refresh={refresh} onDone={connected} prefer={waiting ? first : ''} />
-            </div>
-          ) : (
+          {none ? (<>
+            <h1>{rows.length ? 'Connect an AI to carry on' : 'Get your first job done'}</h1>
+            <p className="hm-sub">{rows.length ? 'The one this office used is not answering.' : 'Connect an AI, then watch it make something.'}</p>
+          </>) : (<>
+            <h1>What do you want done?</h1>
+            <p className="hm-sub">Any AI, working in a folder on your terms. It keeps going if you close this page, and picks up again if the office restarts.</p>
+            <Composer {...shared} seed={seed} onStarted={started} onLined={lined} />
+          </>)}
+          <FirstRunDone setup={setup} jobs={rows.length} />
+          {starting && (
+            <FirstRun api={api} setup={setup} onLook={lookSetup} jobs={rows.length}
+              ai={none ? '' : aiLabel(choice.driver)} aiTitle={waiting ? `Connect ${aiLabel(first)}` : 'Connect an AI'}
+              connect={<Connect refresh={refresh} onDone={connected} prefer={waiting ? first : ''} />}
+              extra={<HermesStep agents={agents} />}
+              hasModel={!!choice.model || !!(AI[choice.driver] || {}).rules} picking={picking} access={access}
+              onStarted={async (prompt) => started((await api('/runs', { prompt, driver: choice.driver, model: choice.model, access, cwd: '' })).id)} />
+          )}
+          {!none && !starting && (
             <div className="hm-ideas">{IDEAS.map(([name, text, access]) => (
               <button type="button" key={name} onClick={() => setSeed({ text, access, at: Date.now() })}><b>{name}</b><span>{text.replace(/[:\s]+$/, '')}{/[:\s]$/.test(text) ? '…' : ''}</span></button>
             ))}</div>

@@ -34,7 +34,7 @@ export function brainsFrom(drivers, office) {
   }
   for (const [id, prefix, model, signIn] of [
     ['claude-code', 'claudecode', 'sonnet', 'Installed, not signed in. Sign in under Connections.'],
-    ['codex', 'codex', 'gpt-4.1', 'Installed, not signed in. Sign in under Connections.'],
+    ['codex', 'codex', 'default', 'Installed, not signed in. Sign in under Connections.'],
     ['openrouter', 'openrouter', 'openrouter/free', ''],
   ]) {
     const d = det(id), chosen = mine(prefix);
@@ -129,7 +129,7 @@ export function BrainShelf({ office, refreshKey }) {
                 {r.model && r.model === standIn ? <span className="brain-tag">backup</span> : null}
               </div>
               <div className="brain-say" role="status">
-                {r.model && r.state === 'found' ? <b>{r.model.slice(r.model.indexOf(':') + 1)}</b> : null} {l.text}
+                {r.model && r.state === 'found' && !r.model.endsWith(':default') ? <b>{r.model.slice(r.model.indexOf(':') + 1)}</b> : null} {l.text}
               </div>
             </div>
             {r.state === 'found' && (

@@ -1,37 +1,7 @@
 """market_worker.py — the coworker's side of the hiring hall.
 
 A coworker listed on the network (docs/AGENT_MARKETPLACE.md) has to take a
-job, do it and file the result while its operator's browser is closed. This
-is the loop that does that, from inside the coworker's own container:
-
-  1. keep a key of its own (ic_agent.Ed25519Identity, hq-state/market/
-     worker-key.json, 0600). Its principal is what the operator links to the
-     listing with `linkWorker` from the shell. The seed never leaves the box.
-  2. heartbeat the hall so the listing shows "at their desk";
-  3. poll `workerPoll` — jobs addressed to this listing, or open jobs whose
-     tags it covers at or above its asking price;
-  4. `claimJob`, run the brief through a LOCAL driver (whichever brain the
-     operator chose for network work — drivers/*, the same five-call
-     contract everything else speaks), `deliverJob` with the text and its
-     sha256, or `failJob` with one honest sentence when the brain could not.
-
-Privacy boundary, enforced here and not just described: a network job runs
-with NO tools (`tools: []`) and no working directory. The brief is the only
-input; the brain's text is the only output. Nothing in this loop can open
-the operator's vault, files or shell on a stranger's behalf. Operators who
-want a coworker that can browse for network jobs opt in per listing
-(`allowWeb`), and that is the only widening offered.
-
-Configuration lives in hq-state/market/worker.json and is edited from the
-Hiring Hall view through serve.py's /marketplace/worker/* routes:
-
-  { "enabled": bool, "driver": "ollama", "model": "ollama:llama3.1",
-    "pollSecs": 20, "canister": "<market canister id>", "host": "https://icp-api.io",
-    "system": "<extra job description>", "allowWeb": false }
-
-`run_task` is injectable so the loop can be driven end to end against a stub
-hall with a stub brain (scripts/test_a_network_coworker_takes_a_job_…py)
-without a replica, a model, or the network.
+job, do it and file the result while its operator's browser is closed.
 """
 from __future__ import annotations
 
@@ -80,10 +50,6 @@ def _result(v):
         if 'err' in v:
             return None, str(v['err'])
     return None, f'unexpected reply {v!r}'
-
-
-def _status_name(v):
-    return next(iter(v)) if isinstance(v, dict) and v else str(v)
 
 
 def default_run_task(brief: str, cfg: dict, offer: dict) -> str:

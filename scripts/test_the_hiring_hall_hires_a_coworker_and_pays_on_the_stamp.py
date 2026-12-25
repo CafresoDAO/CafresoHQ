@@ -128,10 +128,11 @@ def dismiss(ws, doc_expr='document.getElementById("hq").contentDocument'):
 
 
 def open_hall(ws, doc_expr='document.getElementById("hq").contentDocument'):
-    H.wait_for(ws, f"!!{doc_expr}.querySelector('button[title^=\"Network\"]')", 45, 'the rail to draw its Network item')
+    H.wait_for(ws, f"!!{doc_expr}.querySelector('.rail nav a')", 45, 'the rail')
     H.wait_for(ws, f"!{doc_expr}.getElementById('cafreso-boot')", 20, 'the boot splash to clear')
     dismiss(ws, doc_expr)
-    H.evaluate(ws, f"""(() => {{ const d = {doc_expr}; const b = d.querySelector('button[title^="Network"]'); b.click(); return !!b; }})()""")
+    H.evaluate(ws, f"""(() => {{ const d = {doc_expr}; const m = d.querySelector('.rail .rail-more'); m && m.click(); return 1; }})()""")
+    H.evaluate(ws, f"""(() => {{ const b = [...{doc_expr}.querySelectorAll('.rail nav a')].find(a => /Network/.test(a.textContent)); b.click(); return !!b; }})()""")
     H.wait_for(ws, f"!!{doc_expr}.querySelector('.view-market')", 20, 'the hiring hall to render')
 
 

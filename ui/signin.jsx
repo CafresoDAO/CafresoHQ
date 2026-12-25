@@ -1,22 +1,5 @@
 import { CafresoHQClient } from '../claude-client.jsx';
-/* ==========================================================================
-   Sign in with the subscription you already pay for (#434 → #435).
-
-   One control, wherever the office says a coworker "needs a sign-in":
-   the front desk's FOUND card (modals/hire.jsx) and Settings → Connections
-   → ON THIS MACHINE (modals/settings.jsx). #434 built it into the front
-   desk only; Settings kept reading "found · needs a sign-in before its
-   first task" with nothing to press, and a hired desk's status line still
-   sent the boss to a terminal. A sentence that names a need and offers no
-   door is the thing §2 says the office never does — so the control is
-   lifted here and both surfaces mount it.
-
-   serve.py runs the CLI's OWN sign-in (`claude auth login --claudeai`,
-   `codex login`) in a pseudo-terminal; this polls for the link it printed,
-   a code to paste (headless), and the moment the CLI writes its credential
-   — then calls `onSignedIn` so the caller re-probes and its own sentence
-   flips. Words: subscription, sign in; never the protocol's.
-   ========================================================================== */
+/* Sign in with the subscription you already pay for (#434 → #435). */
 
 const { useState, useEffect, useRef } = React;
 

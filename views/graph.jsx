@@ -1,6 +1,7 @@
 import { CafresoHQClient } from '../claude-client.jsx';
 import { hexToRgb } from './core.jsx';
 import { officeCause } from '../app/floor.jsx';
+import { Sprite } from '../sprites.jsx';
 const { useState: useSV, useMemo: useMV, useRef: useRV } = React;
 const DEFAULT_SETTINGS = {
   centerForce:  0.0008,
@@ -109,6 +110,30 @@ const CONCEPT_NOTE_CAP = 120;
    analytics side panel (communities, betweenness, structure, gaps) and a second
    data source — a concept co-occurrence map (window.CafresoCooccur) — that drops
    into the same engine/analytics/publish path. */
+/* The coworkers in the Library, each standing by the note they are reading or writing. The engine
+   says who is where (`people`, when that changes) and at which pixel (`places`, every frame while
+   something moves), so walking never re-renders React. */
+function GraphPeople({ people, spotsRef, titleOf, onShow }) {
+  const box = React.useRef(null);
+  const settle = () => {
+    for (const el of (box.current ? box.current.children : [])) {
+      const p = spotsRef.current.places[el.dataset.who];
+      el.style.visibility = p ? 'visible' : 'hidden';
+      if (p) el.style.transform = `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px)`;
+    }
+  };
+  React.useLayoutEffect(() => { spotsRef.current.settle = settle; settle(); return () => { spotsRef.current.settle = null; }; });
+  return <div ref={box} className="lib-brain-people">
+    {people.map((p) => {
+      const doing = `${p.who.name} ${p.kind === 'write' ? 'is writing' : 'is reading'} ${titleOf(p.note)}`;
+      return <button key={p.who.id} data-who={String(p.who.id)} className={'lib-brain-person ' + p.kind} title={doing + '. Show the note.'} aria-label={doing + '. Show the note.'} onClick={() => onShow(p.note)}>
+        <Sprite data={p.who.color} scale={2} />
+        <span>{p.who.name}</span>
+      </button>;
+    })}
+  </div>;
+}
+
 function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize = null, agents = null }) {
   const containerRef = React.useRef(null);
   const engineRef = React.useRef(null);
@@ -118,17 +143,20 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
   const persisted = persistedRef.current;
   /* The Obsidian facelift (2026-11-21) starts everyone on the plain grey look
      with the settings closed, once; after that their own choices stick. */
-  if (persisted.look !== 'obsidian' && persisted.look !== 'obsidian-groups') { persisted.look = 'obsidian'; persisted.colorMode = 'plain'; persisted.drawerOpen = false; }
+  if (!['obsidian', 'obsidian-groups', 'cafreso-brain'].includes(persisted.look)) { persisted.look = 'obsidian'; persisted.colorMode = 'plain'; persisted.drawerOpen = false; }
   /* Obsidian "groups" (2026-11-24): the same quiet look, but each folder gets
      its own colour and a legend, so the map reads at a glance. Applied once;
      a boss who then picks Plain keeps Plain. */
-  if (persisted.look !== 'obsidian-groups') { persisted.look = 'obsidian-groups'; if (persisted.colorMode === 'plain' || !persisted.colorMode) persisted.colorMode = 'folder'; }
+  if (persisted.look === 'obsidian') { persisted.look = 'obsidian-groups'; if (persisted.colorMode === 'plain' || !persisted.colorMode) persisted.colorMode = 'folder'; }
   /* Brain first (2026-12-15): the Library opens as a brain, like Claude's office graph.
      Every save since 2026-12-01 wrote layout 'links' whether or not anyone chose it,
      so everyone starts on the brain once; a boss who then picks the links map keeps it. */
+  /* Each note takes the colour of its part of the brain (2026-12-25). Folder colours were given to
+     everyone rather than chosen, and they clash with it, so they go back once. */
+  if (persisted.look !== 'cafreso-brain') { persisted.look = 'cafreso-brain'; if (persisted.colorMode === 'folder' || persisted.colorMode === 'community') persisted.colorMode = 'plain'; }
   if (!persisted.brainFirst) { persisted.brainFirst = true; persisted.layout = 'brain'; }
 
-  const [colorMode, setColorMode] = useSV(persisted.colorMode || 'community');
+  const [colorMode, setColorMode] = useSV(persisted.colorMode || 'plain');
   const [localMode, setLocalMode] = useSV(persisted.localMode || 'global');
   const [filter, setFilter] = useSV('');
   const [analytics, setAnalytics] = useSV(null);
@@ -160,7 +188,6 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
   const [source, setSource] = useSV(persisted.source === 'concepts' ? 'concepts' : 'links');
   const [scope, setScope] = useSV(persisted.scope || '__all__');   // folder prefix for concepts
   const [folders, setFolders] = useSV([]);
-  const [conceptMeta, setConceptMeta] = useSV(null);
   // Refs keep the loader/mount helpers reading the latest values without re-binding.
   const sourceRef = React.useRef(source); sourceRef.current = source;
   const scopeRef = React.useRef(scope); scopeRef.current = scope;
@@ -171,19 +198,12 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
   // kept only once someone has switched to it.
   const [layout, setLayout] = useSV(persisted.layout === 'links' ? 'links' : 'brain');
   const layoutRef = React.useRef(layout); layoutRef.current = layout;
+  const [people, setPeople] = useSV([]);           // coworkers reading or writing in the Library now
+  const spotsRef = React.useRef({ places: {}, settle: null });
+  const comingRef = React.useRef(null);            // someone writing a note that is not on the map yet
   const [replaying, setReplaying] = useSV(null);   // { shown, total, at } while the Library replays
   const localModeRef = React.useRef(localMode); localModeRef.current = localMode;
   const activePathRef = React.useRef(activePath); activePathRef.current = activePath;
-  /* #414 — the canvas is ONE slot and `mountData` DESTROYS whatever engine is
-     on it before mounting the next, so "the map you are looking at" is decided
-     by which `loadData` LANDS last, not by which rebuild was asked for last.
-     Three things start a rebuild and none of them freeze the other two: the
-     source/scope effect below, the ↻ Rebuild button, and
-     `window.CafresoHQGraph.refresh()` — which views/vault.jsx:450 fires after
-     EVERY note write and agent_runner.jsx fires from four places, none of them
-     a DOM click, so no overlay is anywhere in their path. Same sequence-number
-     shape as `openSeqRef` in views/projects.jsx (#409) and views/vault.jsx
-     (#404): claimed before the first suspend, re-checked after it. */
   const mountSeqRef = React.useRef(0);
 
   /* Follows the office's day/night switch live: the engine repaints its ground,
@@ -224,6 +244,8 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
     eng.on('hover', () => { /* highlight handled inside the engine */ });
     eng.on('stageClick', () => setCtxMenu(null));
     eng.on('analytics', (a) => setAnalytics(a));
+    eng.on('people', setPeople);
+    eng.on('places', (places) => { spotsRef.current.places = places; if (spotsRef.current.settle) spotsRef.current.settle(); });
     eng.on('replay', (r) => setReplaying(r && !r.done ? r : null));
     eng.on('nodeRightClick', (id, evt) => {
       const ox = (evt && evt.original) ? evt.original.clientX : (evt && evt.x) || 0;
@@ -279,10 +301,8 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
       if (!window.CafresoCooccur) throw new Error('concept builder unavailable');
       const docs = await loadConceptDocs();
       const built = window.CafresoCooccur.build(docs, { window: 4, maxNodes: 200 });
-      setConceptMeta({ docs: docs.length, terms: built.nodes.length });
       return built;
     }
-    setConceptMeta(null);
     return await CafresoHQClient.vaultGraph();
   };
 
@@ -292,6 +312,7 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
     // A rebuild keeps the map where it was: every note that was on it goes back
     // to its spot and only newcomers settle in (graph-engine.js _placeFrom).
     rememberLayout(engineRef.current);
+    const wasHere = engineRef.current && engineRef.current.people ? engineRef.current.people() : [];
     const kept = KEPT_LAYOUT[sourceRef.current] || null;
     try { engineRef.current && engineRef.current.destroy(); } catch (_) {}
     const data = buildData(g);
@@ -299,7 +320,7 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
     const eng = window.CafresoGraphEngine.mount(containerRef.current, data, {
       positions: kept && kept.positions,
       camera: kept && kept.layout === (brain ? 'brain' : 'links') ? kept.camera : null,
-      layout: brain ? 'brain' : 'links',
+      layout: brain ? 'brain' : 'links', lobes: sourceRef.current === 'links',
       dark: readDark(), colorMode: colorModeRef.current, colorFor, now: Date.now(),
       edgeMode: edgesHoverRef.current ? 'hover' : 'always',
     });
@@ -309,6 +330,11 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
     eng.__source = sourceRef.current;
     engineRef.current = eng;
     wireEngine(eng);
+    if (sourceRef.current === 'links' && typeof eng.visit === 'function') {
+      eng.settlePeople(wasHere);
+      const c = comingRef.current;
+      if (c && eng.visit(c.who, c.path, c.kind)) comingRef.current = null;
+    }
     if (filterRef.current) eng.setFilter(filterMatcher(filterRef.current));
     if (sourceRef.current === 'links' && activePathRef.current) {
       eng.setActivePath(activePathRef.current);
@@ -339,35 +365,25 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
         if (cancelled || mountSeqRef.current !== seq || !containerRef.current) { setLoading(false); return; }
         const eng = mountData(g);
         setLoading(false);
-        /* `mountData` returns null when `window.CafresoGraphEngine` is not
-           there — the engine is a SEPARATE <script> (ui_manifest.py emits it
-           only `if manifest.get('graphEngine')`), so a build that shipped
-           without it, or a bundle that 404s, lands here having thrown
-           nothing. The load "succeeded"; the map was never drawn. That is the
-           one path in this component where everything reports success and the
-           work did not happen, and it used to be a bare `return`. */
+        /* `mountData` returns null when `window.CafresoGraphEngine` is not there — the
+           engine is a SEPARATE <script> (ui_manifest.py emits it only `if
+           manifest.get('graphEngine')`), so a build that shipped without it, or a bundle
+           that 404s, lands here having thrown nothing. The load "succeeded"; the map was
+           never drawn. */
         if (!eng) { setLoadError('the graph engine did not load — reload the page, and if it keeps happening the office is serving an incomplete build'); return; }
         window.CafresoHQGraph = {
           _lastGraph: g,
-          pulse: (id) => { try { engineRef.current && engineRef.current.focusNode(id); } catch (_) {} },
+          /* A coworker goes to a note to 'read' or 'write' it. The view stays where the boss put it.
+             A note being created is not on the map yet: they go to it once it is. */
+          visit: (who, path, kind) => {
+            const e = engineRef.current;
+            if (!e || !e.visit || sourceRef.current !== 'links' || !who) return;
+            comingRef.current = null;
+            if (!e.visit(who, path, kind) && kind === 'write') comingRef.current = { who, path, kind };
+          },
+          // Notes a search turned up light up together
+          light: (paths) => { const e = engineRef.current; if (e && e.pulse && sourceRef.current === 'links') e.pulse(paths); },
           refresh: async () => {
-            /* #414 — claimed before the read, re-checked after it. Two
-               refreshes in flight used to end on whichever `loadData` LANDED
-               last: measured pre-fix through
-               scripts/harness_await_tail_two.mjs, a boss who wrote note A and
-               then note B was left looking at the library WITHOUT note B
-               (`mountedAfterBoth: "/a.md"`, with only note A on it) — and `_lastGraph` was
-               left
-               holding that same stale shape, which is not a picture: it is
-               what views/vault.jsx:1408 counts to tell the boss which notes
-               will lose a link if they delete this one, so the delete confirm
-               under-reported the damage — `deadLinksNamedByTheConfirm: []`
-               where the live library had one, i.e. the plain "This cannot be
-               undone" instead of the sentence that names the note about to
-               lose its link. A rebuild started under the OLD
-               source/scope also used to land on the NEW one, painting the
-               wikilink graph onto a canvas whose toolbar said Concept map
-               (`mountedSource: "links"` under `source: "concepts"`). */
             const seq2 = ++mountSeqRef.current;
             try {
               const g2 = await loadData();
@@ -477,8 +493,6 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
         setShareUrl(full);
         try { await navigator.clipboard.writeText(full); setShareCopied(true); }
         catch (_) { setShareCopied(false); }
-        // Onboarding: mark "publish your first graph" complete.
-        try { localStorage.setItem('cafresohq_hq_v1:publishedGraph', '1'); window.dispatchEvent(new CustomEvent('cafresohq:graph-published')); } catch (_) {}
       } else {
         throw new Error('the office did not hand back a link to share');
       }
@@ -492,12 +506,10 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
   const m = analytics && analytics.metrics;
   const STRUCT_COPY = {
     biased: 'One dominant topic — add contrasting ideas.',
-    /* Split out of `biased`, which used to cover the whole low-modularity
-       band and said "One dominant topic" over a topic list whose biggest
-       row read 39%. Low modularity is a claim about SEPARATION, not about
-       dominance; this is the half of it where nothing dominates. Says what
-       the number means and offers no advice, because there is nothing wrong
-       here to act on — same as `diversified` below. */
+    /* Low modularity is a claim about SEPARATION, not about dominance; this is the
+       half of it where nothing dominates. Says what the number means and offers no
+       advice, because there is nothing wrong here to act on — same as `diversified`
+       below. */
     overlapping: 'Topics blur into each other — plenty of links cross between them.',
     focused: 'A clear main theme with some branches.',
     diversified: 'Several well-connected topics — healthy balance.',
@@ -510,13 +522,15 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
        one yet, and points at the thing that would create one. */
     unformed: 'Not enough here to read a shape yet — link a few notes and this fills in.',
   };
-  const COLOR_MODES = [['plain', 'Plain (Obsidian)'], ['community', 'Topics'], ['tags', 'Tags'], ['type', 'Type'], ['folder', 'Folder'], ['inlinks', 'Most linked'], ['modified', 'Recency']];
+  const COLOR_MODES = [['plain', 'Part of the brain'], ['community', 'Topics'], ['tags', 'Tags'], ['type', 'Type'], ['folder', 'Folder'], ['inlinks', 'Most linked'], ['modified', 'Recency']];
 
   const ctrlStyle = { background: 'rgba(20,18,12,0.55)', color: '#e9e2d4', border: '1px solid rgba(245,210,93,0.25)', borderRadius: 6, padding: '3px 7px', fontSize: 12, fontFamily: 'Inter, system-ui, sans-serif' };
 
-  return React.createElement('div', { style: { position: 'relative', width: '100%', height: '100%', minHeight: 0, overflow: 'hidden', background: isDark ? '#1e1e1e' : '#ffffff' } },
+  return React.createElement('div', { style: { position: 'relative', width: '100%', height: '100%', minHeight: 0, overflow: 'hidden', background: isDark ? '#17142a' : '#fffaf0' } },
     // Sigma mounts here.
     React.createElement('div', { ref: containerRef, style: { position: 'absolute', inset: 0 } }),
+
+    source === 'links' && people.length > 0 && React.createElement(GraphPeople, { people, spotsRef, titleOf: titleFor, onShow: (id) => { const e = engineRef.current; if (e) e.focusNode(id); } }),
 
     // Loading hint.
     loading && React.createElement('div', { style: { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: isDark ? '#8a8a8a' : '#9a9a9a', font: '13px Inter, sans-serif', pointerEvents: 'none' } }, source === 'concepts' ? 'Building concept map…' : 'Loading graph…'),

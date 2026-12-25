@@ -48,6 +48,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from server_source import server_source
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -241,7 +242,7 @@ def source_check() -> None:
     def ns(s):
         return re.sub(r'\s+', '', s)
 
-    src = ns(strip_py_comments((ROOT / 'serve.py').read_text(encoding='utf-8')))
+    src = ns(strip_py_comments(server_source()))
     door = src.split(ns("if path == '/vault/note' and method == 'PUT'"), 1)
     check('the append door is still where the test thinks it is', len(door) == 2)
     if len(door) != 2:

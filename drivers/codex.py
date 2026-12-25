@@ -16,8 +16,8 @@ import sys
 import threading
 
 from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error, explain_failure,
-                   ev_status, ev_token, ev_tool_call, ev_tool_result,
-                   probe_cli)
+                   ev_status, ev_token, ev_tool_call, ev_tool_result, ev_usage,
+                   home_tools, probe_cli, secret_names, said_on_stderr)
 
 _GIT_BASH_DIRS = (r'C:\Program Files\Git\usr\bin',
                   r'C:\Program Files\Git\bin',
@@ -30,14 +30,10 @@ MIN_VERSION = (0, 139, 0)
 TOO_OLD = ('Codex on this computer is too old to keep a coworker inside its folder. '
            'Update it with `npm install -g @openai/codex@latest`, then try again.')
 
-# Program folders a coworker's commands may read. The first group is outside
-# what Codex calls ':minimal'; the second is where people keep language tools
-# in their home folder. Read only, and only the ones that exist.
+# Program folders a coworker's commands may read, outside what Codex calls
+# ':minimal'. base.home_tools adds the ones in the home folder. Read only, and
+# only the ones that exist.
 _SHARED_TOOLS = ('/opt', '/usr/local', '/nix', '/snap', '/Applications', '/Library/Developer')
-_HOME_TOOLS = ('.nvm', '.pyenv', '.rbenv', '.rustup', '.asdf', '.volta', '.bun', '.deno',
-               '.cargo/bin', '.cargo/registry', '.local/bin', '.local/lib',
-               '.local/share/fnm', '.local/share/mise', '.local/share/uv',
-               '.npm-global', '.gitconfig', '.config/git')
 
 _versions = {}
 
@@ -142,7 +138,7 @@ def _profile(bin_, cwd, add_dirs, read_only):
     home = pathlib.Path.home()
     folders = [pathlib.Path(d).resolve() for d in (cwd, *add_dirs)]
     fs = {':root': 'deny', ':minimal': 'read', ':tmpdir': 'write', ':slash_tmp': 'write'}
-    reads = [pathlib.Path(d) for d in _SHARED_TOOLS] + [home / d for d in _HOME_TOOLS]
+    reads = [pathlib.Path(d) for d in _SHARED_TOOLS] + [home / '.cargo/registry', *home_tools(home)]
     reads.append(_program_folder(bin_))
     for d in os.environ.get('PATH', '').split(os.pathsep):
         # Tools somewhere unusual in the home folder: that folder and the lib
@@ -176,8 +172,36 @@ def _profile(bin_, cwd, add_dirs, read_only):
                       + ['%s = {%s = %s}' % (q(':workspace_roots'), q('.'), q(work))])
     # Of Windows' own kinds of sandbox, only this one can refuse a read.
     windows = ['-c', "windows.sandbox = 'elevated'"] if sys.platform == 'win32' else []
+    # A folder can carry its own .codex settings, whose tool servers and hooks run
+    # outside the sandbox when the person's own Codex trusts it. Not in a job.
+    here = folders[0]
+    top = next((d for d in (here, *here.parents) if (d / '.git').exists()), here)
+    trust = ', '.join('%s = {trust_level = %s}' % (q(str(d)), q('untrusted')) for d in dict.fromkeys((here, top)))
     return ['-c', 'permissions.cafresohq = {filesystem = {%s}}' % rules,
-            '-c', 'default_permissions = %s' % q('cafresohq'), *windows]
+            '-c', 'default_permissions = %s' % q('cafresohq'), *windows,
+            '-c', 'projects = {%s}' % trust,
+            # Codex starts each command by reading a file it keeps in ~/.codex,
+            # which is shut, and then the command ends before it begins.
+            '-c', 'features.shell_snapshot=false',
+            '-c', 'shell_environment_policy.exclude = [%s]' % ', '.join(map(q, secret_names()))]
+
+
+# Names this office used to offer. OpenAI has dropped them from Codex, and the
+# first was the office's own choice for every Codex it hired, so a coworker still
+# on one gets what Codex picks instead of a refusal.
+_OLD_MODELS = ('gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini', 'o3', 'o4-mini')
+
+
+def model_args(model):
+    """`--model` only for a model somebody chose. Which ones a person may use
+    depends on their plan and changes every few weeks; Codex knows, and uses the
+    one in their own settings if they set one."""
+    model = (model or '').strip()
+    return [] if model in ('', 'default', *_OLD_MODELS) else ['--model', model]
+
+
+# Codex saying it is trying again. If that fails too, a real error follows.
+_RETRYING = re.compile(r'^(Reconnecting\.\.\.|Falling back from WebSockets)')
 
 
 def _content_text(value):
@@ -238,7 +262,7 @@ class CodexDriver(Driver):
                          'artifacts': True, 'workspaces': True},
         'costHint': 'subscription',
     }
-    DEFAULT_MODEL = 'gpt-4.1'
+    DEFAULT_MODEL = ''   # Codex picks: see model_args
 
     def __init__(self):
         self.binary_override = os.environ.get('CAFRESOHQ_CODEX_BIN', '').strip()
@@ -318,6 +342,19 @@ class CodexDriver(Driver):
                 # not probed or probed clean -- never 'broken'.
                 'probeError': problem, 'probeDetail': pdetail}
 
+    def list_models(self):
+        """What this Codex offers, from its own catalog. [] when it will not say."""
+        bin_ = self.resolve()
+        if not bin_:
+            return []
+        try:
+            out = subprocess.run([bin_, 'debug', 'models'], capture_output=True, timeout=15,
+                                 stdin=subprocess.DEVNULL).stdout
+            rows = json.loads(out.decode('utf-8', 'replace')).get('models') or []
+            return [m['slug'] for m in rows if m.get('slug') and m.get('visibility') == 'list']
+        except Exception:
+            return []
+
     def configure(self, settings):
         path = str((settings or {}).get('binary') or '').strip()
         if path and not pathlib.Path(path).is_file():
@@ -365,7 +402,7 @@ class CodexDriver(Driver):
                '-C', cwd, *held]
         # Codex talks directly to OpenAI (default provider).
         cmd += ['-c', 'model_provider="openai"']
-        cmd += ['--model', (task.get('model') or '').strip() or self.DEFAULT_MODEL]
+        cmd += model_args(task.get('model'))
         # Nobody is there to answer, so a refused command goes back to Codex.
         # "untrusted" stood here; Codex 0.179 will not start with it.
         cmd += ['-c', 'approval_policy="never"']
@@ -433,7 +470,9 @@ class CodexDriver(Driver):
                     stderr_buf.append(line)
             except Exception:
                 pass
-        threading.Thread(target=_drain, daemon=True).start()
+        reader = threading.Thread(target=_drain, daemon=True)
+        reader.start()
+        handle.private['stderrReader'] = reader
         handle.private['stderr'] = stderr_buf
         return handle
 
@@ -486,7 +525,7 @@ class CodexDriver(Driver):
                         # The cloud-requirements approval_policy downgrade
                         # notice always fires for `codex exec` and the run
                         # still completes — pure noise, don't surface it.
-                        if not ('disallowed by requirements' in msg
+                        if not (_RETRYING.search(msg) or 'disallowed by requirements' in msg
                                 or 'falling back to required value' in msg):
                             emitted = True
                             yield ev_error(msg, recoverable=True)
@@ -508,6 +547,9 @@ class CodexDriver(Driver):
                             yield ev_token(delta)
 
                 elif t in ('turn.completed', 'response.completed'):
+                    u = ev.get('usage') or {}
+                    if u:
+                        yield ev_usage(u.get('input_tokens'), u.get('output_tokens'), self.MANIFEST['costHint'])
                     text = _content_text(ev.get('last_agent_message')
                                          or ev.get('message') or '')
                     if text:
@@ -530,6 +572,8 @@ class CodexDriver(Driver):
                 elif t in ('error', 'turn.failed'):
                     msg = (ev.get('message')
                            or (ev.get('error') or {}).get('message') or str(ev))
+                    if t == 'error' and _RETRYING.search(msg):
+                        continue
                     emitted = True
                     yield ev_error(msg, recoverable=True)
         finally:
@@ -540,7 +584,7 @@ class CodexDriver(Driver):
                     proc.kill()
                 except Exception:
                     pass
-        stderr_text = (''.join(handle.private.get('stderr') or [])).strip()
+        stderr_text = said_on_stderr(handle)
         rc = proc.returncode
         # Three endings that all used to look like a silent successful run:
         # non-zero exit, zero exit with no events, zero exit + stderr noise.

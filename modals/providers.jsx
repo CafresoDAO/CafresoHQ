@@ -1,20 +1,13 @@
-import { ModelPicker } from './base.jsx';
 import { HQ } from '../hq-runtime.jsx';
 import { CafresoHQClient } from '../claude-client.jsx';
 import { useSettingsStore } from './base.jsx';
-const { useState: useStateM, useEffect: useEffectM, useRef: useRefM } = React;
+const { useState: useStateM, useEffect: useEffectM } = React;
 
-/* Mobile keyboards (iOS Safari especially) auto-capitalize the first
-   character typed into a plain text field even with autocapitalize "off"
-   honored inconsistently across versions — "https://" silently becomes
-   "Https://", which fails to resolve with zero visible sign anything's
-   wrong (the field looks identical). The scheme is case-insensitive per
-   spec, so lowercasing it here is always safe; nothing after the scheme is
-   touched — host/path can be genuinely case-sensitive, and a token/key
-   value must never go through this at all. Same defect, same fix as the
-   2026-07-22 Workspaces/Fleet Settings page fix — that one never reached
-   this file's URL fields (VaultTab's REST URL, MediaTab's local-provider
-   base URLs), which is the actual Settings modal a boss uses day to day. */
+/* Mobile keyboards (iOS Safari especially) auto-capitalize the first character
+   typed into a plain text field even with autocapitalize "off" honored
+   inconsistently across versions — "https://" silently becomes "Https://", which
+   fails to resolve with zero visible sign anything's wrong (the field looks
+   identical). */
 function normalizeUrlScheme(v) {
   return (v || '').replace(/^(https?):\/\//i, (_, s) => s.toLowerCase() + '://');
 }
@@ -26,554 +19,6 @@ function normalizeUrlScheme(v) {
    silently overwrite a real key, spellcheck off so nothing gets a red
    squiggle (or a tap-to-replace) under a token. */
 const NO_MANGLE_PROPS = { autoCapitalize: 'off', autoCorrect: 'off', autoComplete: 'off', spellCheck: false };
-const HBACKENDS = {
-  openrouter: { label: 'OpenRouter', field: 'openrouterKey', ph: 'sk-or-v1-…',
-                link: 'https://openrouter.ai/keys', linkText: 'openrouter.ai/keys',
-                note: 'free open-weights · no per-request size cap' },
-  gemini:     { label: 'Google Gemini', field: 'geminiKey', ph: 'AIza…',
-                link: 'https://aistudio.google.com/apikey', linkText: 'aistudio.google.com/apikey',
-                note: 'most reliable free tier · ~15/min · 1500/day (Flash)' },
-  groq:       { label: 'Groq', field: 'groqKey', ph: 'gsk_…',
-                link: 'https://console.groq.com/keys', linkText: 'console.groq.com/keys',
-                note: 'fastest free tier · use Lite capability (free size limits)' },
-  // Local backends: your own hardware, so no key — configured by a URL instead.
-  // Both write `provider: lmstudio` server-side (hermes has no ollama provider).
-  lmstudio:   { label: 'LM Studio', local: true, urlField: 'hermesLmUrl',
-                ph: 'http://localhost:1234/v1',
-                note: 'your own GPU · no key, no quota, no per-token cost' },
-  ollama:     { label: 'Ollama', local: true, urlField: 'hermesOlUrl',
-                ph: 'http://localhost:11434/v1',
-                note: 'your own GPU · OpenAI-compatible endpoint' },
-};
-
-function ApiTab() {
-  const C = CafresoHQClient;
-  const [s, update] = useSettingsStore();
-  const [probing, setProbing] = useStateM(false);
-  const [probeResult, setProbeResult] = useStateM(null);
-  const [lmModels, setLmModels] = useStateM([]);
-  const [olModels, setOlModels] = useStateM([]);
-  // Hermes capability: 'lite' vs 'full' system-prompt size. Backed by serve.py
-  // /hermes/capability (rewrites config.yaml + restarts gateway).
-  const [capMode, setCapMode] = useStateM('lite');
-  const [capBusy, setCapBusy] = useStateM(false);
-  // Hermes model quick-switch: current model + curated free presets (incl. Nemotron 120B).
-  const [hModel, setHModel] = useStateM('');
-  const [hPresets, setHPresets] = useStateM([]);
-  const [hBusy, setHBusy] = useStateM(false);
-  /* '' when the office could read Hermes' config.yaml — INCLUDING when there
-     isn't one, which is what a machine with no hermes on it looks like. A
-     sentence only when the office could not open the file at all, in which
-     case `hModel` is '' for a reason that has nothing to do with the model.
-     Relayed here rather than diagnosed here, the same way #399's no-brain
-     message and hint are: the office knows which file and why, the panel
-     only knows where to put the sentence. (#403) */
-  const [hModelProblem, setHModelProblem] = useStateM('');
-  useEffectM(() => {
-    if (C && C.hermesGetCapability) C.hermesGetCapability().then(setCapMode).catch(()=>{});
-    if (C && C.hermesGetModel) C.hermesGetModel().then(r => {
-      setHModel(r.model || ''); setHPresets(r.presets || []);
-      setHModelProblem(r.modelProblem || '');
-    }).catch(()=>{});
-  }, []);
-  const changeCap = async (mode) => {
-    if (mode === capMode || capBusy) return;
-    const prev = capMode; setCapMode(mode); setCapBusy(true);
-    try { await C.hermesSetCapability(mode); }
-    catch (e) { setCapMode(prev); setProbeResult({ ok:false, detail:'capability: ' + e.message }); }
-    finally { setCapBusy(false); }
-  };
-  const changeModel = async (model) => {
-    if (!model || model === hModel || hBusy) return;
-    const prev = hModel; setHModel(model); setHBusy(true);
-    try { await C.hermesSetModel(model); }
-    catch (e) { setHModel(prev); setProbeResult({ ok:false, detail:'model: ' + e.message }); }
-    finally { setHBusy(false); }
-  };
-
-  // Hermes backend service (which free LLM powers Hermes). Init from the saved
-  // preference, then reconcile with whatever the container actually has live.
-  const [hBackend, setHBackend] = useStateM(s.hermesBackend || 'openrouter');
-  const [keyBusy, setKeyBusy] = useStateM(false);
-  useEffectM(() => {
-    if (C && C.hermesGetProvider) C.hermesGetProvider()
-      .then(r => { if (r && r.configured && HBACKENDS[r.provider]) setHBackend(r.provider); })
-      .catch(() => {});
-  }, []);
-  /* Picking a backend has to APPLY it. This used to write the local
-     preference and stop, so the only thing that ever reached the gateway was
-     the key field's onBlur — and `saveKey` returns early when the pasted
-     value equals the saved one, which is exactly the case for a backend whose
-     key is already on file. Switching OpenRouter → Gemini therefore looked
-     applied (the select moved, the note under it changed to Gemini's quota,
-     no error anywhere) while the office kept running OpenRouter — kept
-     burning the 50/day cap the boss picked Gemini to escape.
-     `hermesEnsureProvider` cannot converge it either: it only re-pushes when
-     the container reports NO key at all, and this container has one. On the
-     next reload `hermesGetProvider` snaps the select back to openrouter and
-     the switch is simply gone, with nothing having ever said so. Local
-     backends already had this — saveLocalBackend pushes on the URL blur; this
-     is the cloud half of the same act. */
-  const changeBackend = async (prov) => {
-    const meta = HBACKENDS[prov];
-    if (!meta || prov === hBackend) return;
-    setHBackend(prov); update({ hermesBackend: prov });
-    if (meta.local || !C || !C.hermesSetProvider) return;
-    const key = (s[meta.field] || '').trim();
-    /* No key on file: the key field below is the only door, and it is about
-       to render empty with this provider's placeholder. Saying nothing here
-       is honest — pasting a key is what applies the switch. */
-    if (!key) { setProbeResult(null); return; }
-    setKeyBusy(true); setProbeResult(null);
-    try {
-      const r = await C.hermesSetProvider(prov, key, '');
-      if (r && r.serverStored) setProbeResult({ ok: true, detail: `${meta.label} applied · gateway reloading (~15s)` });
-      else setProbeResult({ ok: false, detail: (r && r.detail) || 'switched here only — your office is still on the old brain' });
-    } catch (e) { setProbeResult({ ok: false, detail: e.message }); }
-    finally { setKeyBusy(false); }
-  };
-  const saveKey = async (prov, val) => {
-    const meta = HBACKENDS[prov]; if (!meta) return;
-    if (val === (s[meta.field] || '')) return;
-    setKeyBusy(true); setProbeResult(null);
-    try {
-      let r = { serverStored: false };
-      if (C && C.hermesSetProvider) r = await C.hermesSetProvider(prov, val, '');
-      else update({ [meta.field]: val, hermesBackend: prov });
-      /* Emptying this field is the only control anywhere that takes a key
-         back OUT of an office, and it used to print a green "key cleared" on
-         the strength of the browser's own copy going away. The key stayed in
-         the office's ~/.hermes/.env and the gateway kept answering with it —
-         so a boss removing a key BECAUSE it leaked was told, with a tick,
-         that it was gone. `serverStored` is the only thing in the reply that
-         means the office actually let go of it, exactly as it is on the save
-         path two lines down. */
-      if (!val) setProbeResult(r && r.serverStored
-        ? { ok: true, detail: `${meta.label} key removed from your office · gateway reloading (~15s) — nothing answers until you add a key` }
-        : { ok: false, detail: `removed here only — your office is still running on that ${meta.label} key` });
-      else if (r && r.serverStored) setProbeResult({ ok: true, detail: `${meta.label} applied · gateway reloading (~15s)` });
-      else setProbeResult({ ok: false, detail: (r && r.detail) || 'saved locally only' });
-    } catch (e) { setProbeResult({ ok: false, detail: e.message }); }
-    finally { setKeyBusy(false); }
-  };
-
-  // ── local Hermes backend (LM Studio / Ollama in the CONTAINER) ─────────────
-  // Separate from the browser-side lmstudio/ollama settings below: this one is
-  // what the agents, night shifts and the search worker actually run on.
-  const [hbModels, setHbModels] = useStateM(null);   // null = not probed yet
-  const hbMeta = HBACKENDS[hBackend] || {};
-  const hbUrl = (hbMeta.local && (s[hbMeta.urlField] || hbMeta.ph)) || '';
-  useEffectM(() => {
-    if (!hbMeta.local || !C || !C.hermesLocalModels) { setHbModels(null); return; }
-    /* Back to null BEFORE the probe, and a `dead` latch on its landing —
-       both were missing, and each hole was its own way to offer the wrong
-       backend's models. Without the reset, switching LM Studio → Ollama
-       kept LM Studio's list live and PICKABLE under the Ollama heading for
-       as long as the new probe took (an unreachable endpoint takes the
-       whole timeout), and picking one writes that model id into the
-       gateway config and restarts it (~15s) — a wrong model applied with
-       full confidence. Without the latch, switching A → B → A let the two
-       probes land out of order, leaving backend A's row showing backend
-       B's models indefinitely. Same cancellation shape as the front-desk
-       driver probe in modals/hire.jsx and MediaKeyRow below; null is
-       already this row's "checking what your backend has…" state. */
-    let dead = false;
-    setHbModels(null);
-    C.hermesLocalModels(hbUrl).then(r => { if (!dead) setHbModels(r.models || []); })
-      .catch(() => { if (!dead) setHbModels([]); });
-    return () => { dead = true; };
-  }, [hBackend, hbUrl]);
-  const saveLocalBackend = async (prov, url, model) => {
-    const meta = HBACKENDS[prov]; if (!meta) return;
-    setKeyBusy(true); setProbeResult(null);
-    try {
-      update({ [meta.urlField]: url, hermesBackend: prov });
-      const r = await C.hermesSetProvider(prov, '', model || '', url);
-      if (r && r.serverStored) {
-        setProbeResult({ ok: true, detail: `${meta.label} applied · gateway reloading (~15s)` });
-        if (r.model) setHModel(r.model);
-      } else {
-        setProbeResult({ ok: false, detail: (r && r.detail) || 'could not apply' });
-      }
-    } catch (e) { setProbeResult({ ok: false, detail: e.message }); }
-    finally { setKeyBusy(false); }
-  };
-
-  useEffectM(() => {
-    if (s.provider === 'lmstudio') {
-      CafresoHQClient.listLMStudioModels().then(setLmModels).catch(() => setLmModels([]));
-    } else if (s.provider === 'ollama') {
-      CafresoHQClient.listOllamaModels().then(ms => setOlModels(ms.map(m => m.name))).catch(() => setOlModels([]));
-    }
-  }, [s.provider, s.lmstudioUrl, s.ollamaUrl]);
-
-  const runProbe = async () => {
-    setProbing(true); setProbeResult(null);
-    try {
-      const r = await CafresoHQClient.probe();
-      setProbeResult(r);
-      if (s.provider === 'lmstudio') {
-        setLmModels(await CafresoHQClient.listLMStudioModels());
-      } else if (s.provider === 'ollama') {
-        const ms = await CafresoHQClient.listOllamaModels();
-        setOlModels(ms.map(m => m.name));
-      } else if (s.provider === 'google') { // Add this block for Google models
-        // No specific model listing needed here as it's done in claude-client.jsx
-      }
-    } catch (e) { setProbeResult({ ok:false, detail: e.message }); }
-    setProbing(false);
-  };
-
-  return (
-    <div className="control-board">
-      <div className="cb-panel">
-        <h4>PROVIDER</h4>
-        <div className="row-knob">
-          {/* THIS browser's brain. Distinct from the Hermes brain below, which
-              is what the container runs — wanting LM Studio here and OpenRouter
-              in the container (or vice versa) is legitimate, so they don't merge. */}
-          <div><div className="lbl">Brain (this browser)</div><div className="sub">what the UI on this machine talks to directly</div></div>
-          <select value={s.provider} onChange={e=>update({provider:e.target.value})}>
-            <option value="lmstudio">LM Studio (local)</option>
-            <option value="ollama">Ollama (local)</option>
-            <option value="anthropic">Anthropic — API credits</option>
-            <option value="google">Google (Gemini) — API credits</option>
-            <option value="claudecode">Anthropic — Pro/Max (via Claude Code)</option>
-            <option value="hermes">Hermes (default · runs in your office)</option>
-            <option value="codex">OpenAI Codex CLI (local + tools)</option>
-          </select>
-          <span className="hint" style={{maxWidth:240}}>fallback for agents whose model isn't pinned</span>
-        </div>
-        {/* Cloud presets only — a local backend gets its own model row below,
-            driven by what that box actually has LOADED. */}
-        {s.provider === 'hermes' && !hbMeta.local && (
-          <div className="row-knob">
-            <div>
-              <div className="lbl">Model</div>
-              <div className="sub">
-                {hBusy ? 'Switching model… (~10s)'
-                  : hModelProblem
-                  || 'Free open-weights running in your office · switch anytime'}
-              </div>
-            </div>
-            <select value={hPresets.some(p=>p.id===hModel) ? hModel : ''}
-                    disabled={hBusy} onChange={e=>changeModel(e.target.value)}>
-              {!hPresets.some(p=>p.id===hModel) && hModel &&
-                <option value="">{hModel} (custom)</option>}
-              {hPresets.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
-            </select>
-          </div>
-        )}
-        {s.provider === 'hermes' && (
-          <div className="row-knob">
-            <div>
-              <div className="lbl">Hermes brain (runs in your office)</div>
-              <div className="sub">{HBACKENDS[hBackend]
-                ? HBACKENDS[hBackend].note + ' · runs your agents, night shifts and search worker'
-                : 'free LLM behind Hermes'}</div>
-            </div>
-            <select value={hBackend} disabled={keyBusy} onChange={e=>changeBackend(e.target.value)}>
-              <option value="openrouter">OpenRouter (default)</option>
-              <option value="gemini">Google Gemini (most reliable free)</option>
-              <option value="groq">Groq (fastest free)</option>
-              <option value="lmstudio">LM Studio (your own GPU)</option>
-              <option value="ollama">Ollama (your own GPU)</option>
-            </select>
-          </div>
-        )}
-        {s.provider === 'hermes' && hbMeta.local && (
-          <div className="row-knob">
-            <div>
-              <div className="lbl">{hbMeta.label} endpoint</div>
-              <div className="sub">
-                {keyBusy ? 'applying · gateway reloading (~15s)…'
-                  : 'where your office reaches it — must be a private or localhost address'}
-              </div>
-            </div>
-            <input type="text" key={'u' + hBackend} placeholder={hbMeta.ph}
-              autoComplete="off" spellCheck={false} style={{width:200}} disabled={keyBusy}
-              defaultValue={s[hbMeta.urlField] || hbMeta.ph}
-              onBlur={e => saveLocalBackend(hBackend, e.target.value.trim(), hModel)}/>
-          </div>
-        )}
-        {s.provider === 'hermes' && hbMeta.local && (
-          <div className="row-knob">
-            <div>
-              <div className="lbl">Model</div>
-              {/* hModelProblem first: this row also renders `hModel`, and when
-                  the office could not read config.yaml that value is '' for a
-                  reason none of the three sentences below describes. */}
-              <div className="sub">
-                {hModelProblem ? hModelProblem
-                  : hbModels === null ? 'checking what your backend has…'
-                  : hbModels.length === 0
-                    ? "couldn't reach that endpoint — you can still type a model id"
-                    : 'a model must be LOADED to answer; unloaded ones fail or stall on first use'}
-              </div>
-            </div>
-            {hbModels && hbModels.length ? (
-              <select value={hModel} disabled={keyBusy || hBusy}
-                      onChange={e => saveLocalBackend(hBackend, hbUrl, e.target.value)}>
-                {!hbModels.some(m => m.id === hModel) && hModel && (
-                  <option value={hModel}>{hModel} (not on this backend)</option>
-                )}
-                {hbModels.map(m => (
-                  <option key={m.id} value={m.id}>
-                    {(m.loaded === true ? '● ' : m.loaded === false ? '○ ' : '') + m.id}
-                    {m.loaded === false ? ' — not loaded' : ''}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input type="text" key={'m' + hBackend} placeholder="model id"
-                autoComplete="off" spellCheck={false} style={{width:200}} disabled={keyBusy}
-                defaultValue={hModel}
-                onBlur={e => saveLocalBackend(hBackend, hbUrl, e.target.value.trim())}/>
-            )}
-          </div>
-        )}
-        {s.provider === 'hermes' && HBACKENDS[hBackend] && !hbMeta.local && (
-          <div className="row-knob">
-            <div>
-              <div className="lbl">{HBACKENDS[hBackend].label} key</div>
-              <div className="sub">
-                {keyBusy ? 'applying key · gateway reloading (~15s)…' : (
-                  <>your free personal key · get one at{' '}
-                  <a href={HBACKENDS[hBackend].link} target="_blank" rel="noopener noreferrer"
-                     style={{color:'var(--accent-rose, #c45)', textDecoration:'underline'}}>
-                    {HBACKENDS[hBackend].linkText}
-                  </a></>
-                )}
-              </div>
-            </div>
-            <input type="password" key={hBackend} placeholder={HBACKENDS[hBackend].ph}
-              autoComplete="off" spellCheck={false} style={{width:200}} disabled={keyBusy}
-              defaultValue={s[HBACKENDS[hBackend].field] || ''}
-              onBlur={e => saveKey(hBackend, e.target.value.trim())}/>
-          </div>
-        )}
-        {s.provider === 'hermes' && (
-          <div className="row-knob">
-            <div>
-              <div className="lbl">Agent capability</div>
-              <div className="sub">
-                {capBusy ? 'Reloading agent… (~10s)'
-                  : capMode === 'full'
-                    ? 'Full toolset in every prompt — needs a larger/paid key (free tiers will 413).'
-                    : 'Lite: trimmed prompt that fits free tiers (e.g. Groq free). Tools load on demand.'}
-              </div>
-            </div>
-            <select value={capMode} disabled={capBusy} onChange={e=>changeCap(e.target.value)}>
-              <option value="lite">Lite — free-tier safe</option>
-              <option value="full">Full — BYOK / heavy</option>
-            </select>
-          </div>
-        )}
-        <div className="row-knob">
-          <div><div className="lbl">Max tokens per reply</div><div className="sub">caps response length</div></div>
-          <input type="number" min="64" max="8192" step="64" style={{width:90}}
-            value={s.maxTokens} onChange={e=>update({maxTokens: parseInt(e.target.value)||1024})}/>
-        </div>
-        <div className="row-knob">
-          <div>
-            <div className="lbl">Connection test</div>
-            <div className="sub">
-              {probing ? 'probing…'
-                : probeResult ? (probeResult.ok ? `✓ ${probeResult.detail}` : `✕ ${probeResult.detail}`)
-                : 'verifies keys/URL work'}
-            </div>
-          </div>
-          <button className="px-btn secondary" onClick={runProbe} disabled={probing}>
-            {probing ? '…' : 'TEST'}
-          </button>
-        </div>
-      </div>
-
-      {/* Sub-agent panel — controls the model used by transient sub-agents
-          spawned via [SPAWN_SUBAGENT]. Default 'inherit' uses the spawner's
-          model. Pinning a small/cheap model here is useful when sub-agents
-          are doing high-volume one-shot tasks (e.g. summaries) and you
-          don't want to burn the parent's premium model on each. */}
-      <div className="cb-panel">
-        <h4>HELPER MODEL</h4>
-        <div className="row-knob">
-          <div>
-            <div className="lbl">Helper brain</div>
-            <div className="sub">
-              {s.subagentModel === 'inherit'
-                ? 'Helpers inherit the model of whoever brought them in.'
-                : `All helpers pinned to: ${s.subagentModel}`}
-            </div>
-          </div>
-          {s.subagentModel === 'inherit' ? (
-            <button className="px-btn secondary"
-                    onClick={() => update({ subagentModel: CafresoHQClient.getSettings().anthropicModel ? 'anthropic:' + CafresoHQClient.getSettings().anthropicModel : 'inherit' })}>
-              PIN A MODEL…
-            </button>
-          ) : (
-            <button className="px-btn secondary"
-                    onClick={() => update({ subagentModel: 'inherit' })}>
-              RESET TO INHERIT
-            </button>
-          )}
-        </div>
-        {s.subagentModel !== 'inherit' && (
-          <div className="row-knob">
-            <div>
-              <div className="lbl">Pinned model</div>
-              <div className="sub">used for every one-shot helper</div>
-            </div>
-            <ModelPicker value={s.subagentModel}
-                         onChange={(id) => update({ subagentModel: id || 'inherit' })} />
-          </div>
-        )}
-        <div className="row-knob">
-          <div>
-            <div className="lbl">Per-spawn override</div>
-            <div className="sub">
-              Spawning agents can override this with
-              <code style={{margin:'0 4px'}}>[SPAWN_SUBAGENT: role | model:&lt;id&gt;]</code>
-              syntax — that always wins.
-            </div>
-          </div>
-          <span className="hint" style={{maxWidth:240}}>e.g. <code>[SPAWN_SUBAGENT: code-reviewer | model:claudecode:sonnet]</code></span>
-        </div>
-      </div>
-
-      {s.provider === 'claudecode' && <ClaudeCodePanel s={s} update={update} />}
-      {s.provider === 'codex' && <CodexPanel s={s} update={update} />}
-
-      {/* These two used to be written out here, each gated on
-          `s.provider`, and they are the same two fields BrowserKeysTab now
-          renders in Settings → Connections. One definition rather than two:
-          this component is unmounted, so a second copy would drift without
-          anyone noticing — which is most of how it got into this state. The
-          provider gate is gone with them; see the note on BrowserKeysTab
-          for why that gate was asking a question nothing can answer. */}
-      <BrowserKeysTab />
-
-      {s.provider === 'lmstudio' && (
-        <div className="cb-panel">
-          <h4>LM STUDIO</h4>
-          <div className="form-row" style={{marginBottom:8}}>
-            <label>BASE URL</label>
-            <input placeholder="/lmstudio/v1"
-              value={s.lmstudioUrl} onChange={e=>update({lmstudioUrl: e.target.value})}/>
-            <span className="hint">OpenAI-compatible endpoint root (use the /lmstudio/v1 proxy to avoid CORS)</span>
-          </div>
-          <div className="form-row">
-            <label>MODEL</label>
-            {lmModels.length ? (
-              <select value={s.lmstudioModel} onChange={e=>update({lmstudioModel: e.target.value})}>
-                <option value="">— server default —</option>
-                {lmModels.map(m => <option key={m} value={m}>{m}</option>)}
-              </select>
-            ) : (
-              <input placeholder="auto-detect via TEST, or type a model id"
-                value={s.lmstudioModel} onChange={e=>update({lmstudioModel: e.target.value})}/>
-            )}
-            <span className="hint">{lmModels.length ? `${lmModels.length} loaded` : 'hit TEST to list loaded models'}</span>
-          </div>
-        </div>
-      )}
-
-      {s.provider === 'ollama' && (
-        <div className="cb-panel">
-          <h4>OLLAMA</h4>
-          <div className="form-row" style={{marginBottom:8}}>
-            <label>BASE URL</label>
-            <input placeholder="/ollama/v1"
-              value={s.ollamaUrl} onChange={e=>update({ollamaUrl: e.target.value})}/>
-            <span className="hint">OpenAI-compatible endpoint (use the /ollama/v1 proxy to avoid CORS)</span>
-          </div>
-          <div className="form-row">
-            <label>MODEL</label>
-            {olModels.length ? (
-              <select value={s.ollamaModel} onChange={e=>update({ollamaModel: e.target.value})}>
-                <option value="">— server default —</option>
-                {olModels.map(m => <option key={m} value={m}>{m}</option>)}
-              </select>
-            ) : (
-              <input placeholder="auto-detect via TEST, or type a model id"
-                value={s.ollamaModel} onChange={e=>update({ollamaModel: e.target.value})}/>
-            )}
-            <span className="hint">{olModels.length ? `${olModels.length} loaded` : 'hit TEST to list loaded models'}</span>
-          </div>
-        </div>
-      )}
-
-
-      <BraveTab />
-      <VaultTab />
-    </div>
-  );
-}
-
-function ClaudeCodePanel({ s, update }) {
-  const [status, setStatus] = useStateM({ configured: false, binary: '', override: '' });
-  const [draft, setDraft] = useStateM('');
-  const [busy, setBusy] = useStateM(false);
-  const [msg, setMsg] = useStateM(null);
-
-  const refresh = async () => {
-    try {
-      const st = await CafresoHQClient.claudecodeStatus();
-      setStatus(st);
-      if (!draft) setDraft(st.override || '');
-    } catch (_e) {}
-  };
-  useEffectM(() => { refresh(); }, []);
-
-  const save = async () => {
-    setBusy(true); setMsg(null);
-    try {
-      await CafresoHQClient.claudecodeConfigure(draft.trim());
-      await refresh();
-      setMsg({ ok: true, text: draft.trim() ? 'override saved' : 'cleared (using PATH)' });
-    } catch (e) { setMsg({ ok: false, text: e.message }); }
-    setBusy(false);
-  };
-
-  return (
-    <div className="cb-panel">
-      <h4>🟣 CLAUDE CODE (PRO / MAX)</h4>
-      <div className="hint" style={{marginBottom:10}}>
-        Routes calls through your locally-installed <code>claude</code> CLI, which is already
-        authenticated against your Pro/Max subscription. Each call spawns a subprocess on the
-        proxy machine, so requests are slightly slower than direct API but use your subscription
-        instead of API credits. Tool use inside Claude Code is disabled so CafresoHQ's own
-        tool loop stays in charge.
-      </div>
-      <div className="row-knob">
-        <div>
-          <div className="lbl">CLI status</div>
-          <div className="sub">
-            {status.configured
-              ? <>✓ found at <code>{status.binary}</code></>
-              : '✕ claude binary not found on the proxy machine'}
-            {msg && <span style={{marginLeft:8, color: msg.ok ? '#4a8c4a' : 'var(--error)'}}>{msg.text}</span>}
-          </div>
-        </div>
-      </div>
-      <div className="form-row" style={{marginBottom:8,marginTop:6}}>
-        <label>OVERRIDE PATH</label>
-        <input placeholder="(blank = look up `claude` on PATH)"
-          value={draft} onChange={e=>setDraft(e.target.value)}/>
-        <span className="hint">absolute path to a different claude binary; leave blank to auto-detect</span>
-      </div>
-      <div className="row-knob">
-        <div><div className="lbl">Default model</div><div className="sub">used when an agent hasn't pinned one</div></div>
-        <select value={s.claudecodeModel} onChange={e=>update({claudecodeModel: e.target.value})}>
-          {CafresoHQClient.CLAUDECODE_MODELS.map(m => <option key={m} value={m}>{m}</option>)}
-        </select>
-      </div>
-      <div className="row-knob">
-        <div><div className="lbl">Save override</div><div className="sub">stored in the proxy's memory; re-set on restart unless CAFRESOHQ_CLAUDE_BIN env var</div></div>
-        <button className="px-btn secondary" onClick={save} disabled={busy}>{busy ? '…' : 'SAVE'}</button>
-      </div>
-    </div>
-  );
-}
 
 function CodexPanel({ s, update }) {
   const [status, setStatus] = useStateM({ configured: false, binary: '', override: '', allowedDirs: [], badDirs: [] });
@@ -588,7 +33,8 @@ function CodexPanel({ s, update }) {
       if (!draft) setDraft(st.override || '');
     } catch (_e) {}
   };
-  useEffectM(() => { refresh(); }, []);
+  const [models, setModels] = useStateM(CafresoHQClient.CODEX_MODELS);
+  useEffectM(() => { refresh(); CafresoHQClient.codexModels().then(setModels); }, []);
 
   const save = async () => {
     setBusy(true); setMsg(null);
@@ -604,9 +50,9 @@ function CodexPanel({ s, update }) {
     <div className="cb-panel">
       <h4>CODEX CLI</h4>
       <div className="hint" style={{marginBottom:10}}>
-        Routes calls through your locally-installed <code>codex</code> CLI using the profiles in
-        <code> ~/.codex/config.toml</code>. Pick a default profile-backed model below; agent-specific
-        pins still override it.
+        Routes calls through your locally-installed <code>codex</code> CLI using the settings in
+        <code> ~/.codex/config.toml</code>. Pick its model below. A coworker given
+        a model of their own keeps it.
       </div>
       <div className="row-knob">
         <div>
@@ -633,10 +79,10 @@ function CodexPanel({ s, update }) {
       <div className="row-knob">
         <div>
           <div className="lbl">Default model</div>
-          <div className="sub">maps to a profile in <code>~/.codex/config.toml</code></div>
+          <div className="sub">left alone, Codex uses the one your plan gives it</div>
         </div>
         <select value={s.codexModel} onChange={e=>update({codexModel: e.target.value})}>
-          {CafresoHQClient.CODEX_MODELS.map(m => <option key={m} value={m}>{m}</option>)}
+          {models.map(m => <option key={m} value={m}>{m === 'default' ? 'its own pick (recommended)' : m}</option>)}
         </select>
       </div>
       <div className="row-knob">
@@ -755,18 +201,11 @@ export function VaultTab() {
     setBusy(false);
   };
 
-  /* Three backends write notes, and this screen used to know two. `isRest`
-     was the whole model, so `!isRest` meant "local folder" — and on a fleet
-     office running the oci backend that lit LOCAL DIRECTORY as the SELECTED
-     storage, showed a local path with a green "✓ N notes indexed" tick
-     beside it, and rendered USE APP VAULT / DETECT OBSIDIAN / SAVE. Each of
-     those three posts {backend:'fs'}. Measured against a provisioned office
-     (bucket cafresohq-fleet-vault): one click moved the vault to a
-     container-local folder, /vault/status still answered configured:true, so
-     nothing anywhere warned — and POST /vault/configure {"backend":"oci"}
-     answered `bad backend: oci`, so there was no way back short of
-     restarting the container. Every honesty sentence the office says about
-     an unreachable vault ("check Connections") points here. */
+  /* `isRest` was the whole model, so `!isRest` meant "local folder" — and on a
+     fleet office running the oci backend that lit LOCAL DIRECTORY as the SELECTED
+     storage, showed a local path with a green "✓ N notes indexed" tick beside it,
+     and rendered USE APP VAULT / DETECT OBSIDIAN / SAVE. Each of those three posts
+     {backend:'fs'}. */
   const isRest = status.backend === 'rest';
   const isOci = status.backend === 'oci';
   const isFs = !isRest && !isOci;
@@ -921,10 +360,10 @@ export function VaultTab() {
    instead, in plain settings — no secret involved, same shape as the
    LM Studio/Ollama URL fields above. */
 const IMAGE_PROVIDERS = [
-  { id: 'openai',  label: 'OpenAI (DALL·E)',        kind: 'key', keyId: 'openai',
-    modelPh: 'dall-e-3' },
+  { id: 'openai',  label: 'OpenAI (GPT Image)',        kind: 'key', keyId: 'openai',
+    modelPh: 'gpt-image-2.6-flare' },
   { id: 'google',  label: 'Google (Gemini/Imagen)',  kind: 'key', keyId: 'google',
-    modelPh: 'gemini-2.5-flash-image-preview' },
+    modelPh: 'gemini-nano-banana-2.1' },
   { id: 'fal',     label: 'fal.ai',                  kind: 'key', keyId: 'fal',
     modelPh: 'fal-ai/flux/schnell' },
   { id: 'a1111',   label: 'Automatic1111 (local)',   kind: 'url', urlField: 'a1111Url',
@@ -1014,21 +453,7 @@ export function MediaTab() {
     <div className="control-board">
       <div className="cb-panel">
         <h4>IMAGE GENERATION</h4>
-        {/* Was: "Coworkers get the GENERATE_IMAGE tool once a provider is
-            set here". Two problems, both fixed 2026-08-15. §6: it handed
-            the boss a raw tool name. And it was simply untrue — it was
-            describing a one-key gate that was itself the defect, since
-            picking a provider here used to hand the tool to every
-            coworker in the office including the ones whose Image Gen box
-            was never ticked. Two switches, two screens, and this is the
-            screen that has to say so, because the other one is a checkbox
-            with no room for a sentence.
-
-            The label reads IMAGE PROVIDER rather than PROVIDER because the
-            coworker card promises "once you pick an image provider" —
-            scripts/test_a_card_names_the_switch.py pins card copy to a
-            control that is printed, and until now that pin had to be
-            loosened to the single word "provider" to pass. */}
+        {/* Was: "Coworkers get the GENERATE_IMAGE tool once a provider is set here". */}
         <div className="sub" style={{ lineHeight: 1.6, marginBottom: 8 }}>
           Two things have to be on before a coworker can make images: an image
           provider here, and their <strong>Image Gen</strong> box, on their own
@@ -1117,36 +542,7 @@ export function MediaTab() {
   );
 }
 
-/* BROWSER-SIDE BRAINS — the fourth and last panel rescued out of ApiTab.
-   These two keys were the ones with real consequences still attached.
-
-   `localModelOptions()` appends "Anthropic (Claude API · credits)" and
-   "Google (Gemini API · credits)" to EVERY brain picker, unconditionally.
-   The manual hire form defaults to `anthropic:claude-haiku-…`. It correctly
-   notices the brain is not signed in and says so — "they can be hired, but
-   can't work until you add it in Settings → Connections" — and Connections
-   had no Anthropic or Google field, because the only ones ever written sat
-   in a component nothing imports. Measured on a fresh office: the warning
-   fires, the boss follows it, and the room it names is empty. A failure
-   sentence with a route out that loops back to itself is the §7 rule
-   failing in the shape it was written to prevent.
-
-   Not gated on `s.provider`, unlike the panels these came from. That toggle
-   lives in the same unmounted component, so it has been pinned at its
-   default of 'hermes' for as long as the tab has been gone — which means
-   those panels were dead twice over. It is also the wrong question now:
-   `parseModelId` lets any agent pin `anthropic:…` regardless of the global
-   provider, and that is how brains are actually chosen. What makes this
-   panel relevant is that a coworker somewhere is pinned to one of these.
-
-   Not the same thing as CLOUD KEYS above, and the distinction is the whole
-   reason this panel is allowed to be a form at all. Those keys go to the
-   gateway and the panel deliberately refuses to accept them in the browser
-   — "keys never reach the browser" is a posture, not a gap. These two are
-   read only by `streamAnthropic`/`streamGoogle`, which call api.anthropic.com
-   and generativelanguage.googleapis.com straight from this tab with the key
-   as a request header. It never touches the Cafreso server, so there is no
-   posture to fight; it lives in localStorage, and the hint says so. */
+/* BROWSER-SIDE BRAINS */
 export function BrowserKeysTab() {
   const [s, update] = useSettingsStore();
   const C = CafresoHQClient;
@@ -1202,11 +598,8 @@ export function BrowserKeysTab() {
                     onChange={e => update({ [r.modelField]: e.target.value })}>
               {r.models.map(m => <option key={m} value={m}>{m}</option>)}
             </select>
-            {/* Says what it is actually for. The old copy read "used for the
-                CEO and any helper without a brain of their own", which was
-                written when `s.provider` still selected one global brain. A
-                coworker pinned to `anthropic:claude-opus-…` carries its model
-                in the id and never consults this. */}
+            {/* A coworker pinned to `anthropic:claude-opus-…` carries its model in the id and
+               never consults this. */}
             <span className="hint">for coworkers pinned to this provider without a model in their brain id</span>
           </div>
         </div>
@@ -1239,6 +632,7 @@ export function BraveTab() {
     if (!val) return;
     e.target.value = '';
     await CafresoHQClient.setAgentKey('brave', val);
+    await CafresoHQClient.officeSearchKey(val);
     setKeyHas(true);
   };
   
@@ -1260,7 +654,7 @@ export function BraveTab() {
         <input type="password" placeholder={keyHas ? 'BSA-… (saved)' : 'BSA-…'}
           {...NO_MANGLE_PROPS}
           onBlur={save} />
-        <span className="hint">stored in this browser's localStorage; sent to /brave/search on this proxy only</span>
+        <span className="hint">kept in this browser and by this office, so jobs on Home can search while no window is open</span>
       </div>
       <div className="row-knob">
         <div>

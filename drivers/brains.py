@@ -119,7 +119,7 @@ def _local_models(shared):
 def _cloud_brains(shared):
     """Connected brains that add no bill by being used."""
     out = ['hermes:hermes-agent'] if shared else []
-    for driver_id, model_id in (('claude-code', 'claudecode:sonnet'), ('codex', 'codex:gpt-4.1')):
+    for driver_id, model_id in (('claude-code', 'claudecode:sonnet'), ('codex', 'codex:default')):
         found = _look(driver_id)
         if (found.get('installed') and found.get('authenticated') and not found.get('probeError')
                 and found.get('auth') != 'api-key'):

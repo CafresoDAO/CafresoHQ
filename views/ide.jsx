@@ -1,20 +1,9 @@
 import { CafresoHQClient } from '../claude-client.jsx';
-/* officeCause, not snagCause: a directory listing that fails is the office's
-   own file tools not answering, not a brain. snagCause's whole table names
-   brains, so it would confidently blame the wrong component here.
-
-   It was cleanCause first, and that was only half the fix. cleanCause was
-   the right call the morning the classifier still had two shapes — better a
-   sanitised line than a confident lie about a brain — but it names no cause
-   at all, and this is the one surface where the office table has rows
-   written for exactly what goes wrong: a folder that moved (ENOENT) and one
-   we aren't allowed to open (EACCES). Both are things the boss can act on,
-   and both were being thrown away to print "ENOENT: no such file or
-   directory" instead. The subject was never in doubt here — this file's own
-   comment said "the office's own file tools" while importing the shape that
-   declines to say so. */
+/* officeCause, not snagCause: a directory listing that fails is the office's own
+   file tools not answering, not a brain. snagCause's whole table names brains,
+   so it would confidently blame the wrong component here. */
 import { officeCause } from '../app/floor.jsx';
-const { useState: useSV, useMemo: useMV, useRef: useRV } = React;
+const { useState: useSV, useRef: useRV } = React;
 function renderMarkdown(text, opts) {
   if (!text) return '';
   opts = opts || {};
@@ -92,24 +81,10 @@ function renderMarkdown(text, opts) {
            + '" alt="' + alt.replace(/"/g, '&quot;')
            + '" style="max-width:100%">';
     });
-    /* The twin of #254's one excuse. That entry closed the .svg preview
-       hole and, sweeping this file for other sinks, wrote off this one:
-       "renderMarkdown is the one allowed source: it entity-escapes before
-       it looks for syntax". True of TEXT. Never true of ATTRIBUTES — `esc`
-       above escapes &, < and > and NOT the quote, which is why every other
-       attribute this function writes (the ![[embed]] src and alt, the
-       [[wikilink]] target, the ![](src) src and alt) carries its own
-       .replace(/"/g, '&quot;'). The link arm was the odd one out: it
-       interpolated the URL straight into href="$2", so a note containing
-       [x](" onmouseover="…) closed the attribute and hung an event handler
-       on the anchor — arbitrary JS in the very origin #254 enumerated (the
-       II session, the BYOK keys, every cafresohq_* key), reached from a
-       .md file on disk in exactly the two places #254 was about: the IDE's
-       FilePreview and the Library's note preview. A javascript:/vbscript:
-       URL is the same hole needing no quote at all, so the scheme is
-       gated here too — the img arm above needs no such gate (an <img src>
-       executes nothing) but does quote-escape, and this arm now matches
-       its neighbours instead of standing alone. */
+    /* Never true of ATTRIBUTES — `esc` above escapes &, < and > and NOT the quote,
+       which is why every other attribute this function writes (the ![[embed]] src
+       and alt, the [[wikilink]] target, the ![](src) src and alt) carries its own
+       .replace(/"/g, '&quot;'). */
     s = s.replace(/\[(.+?)\]\((.+?)\)/g, (_m, label, href) => {
       /* Browsers strip control characters and whitespace out of a URL
          attribute before parsing the scheme, so `java\tscript:` is a
@@ -352,10 +327,7 @@ function LocalTree({ path, onSelectFile, refreshNonce, onRename, onDelete, onUpl
      files and the route back in one go. */
   const [retryNonce, setRetryNonce] = useSV(0);
 
-  /* Collapse + clear cached sub-listings only when the project PATH changes.
-     A refresh (refreshNonce bump after an upload) deliberately keeps expanded
-     state: dropped files always land in the root, so only the root listing
-     needs to change — losing the user's open subfolders would be a regression. */
+  /* Collapse + clear cached sub-listings only when the project PATH changes. */
   React.useEffect(() => {
     setExpanded(new Set());
     setSubEntries({});
@@ -546,7 +518,6 @@ function IDEEditor({ value, onChange, path }) {
   const minimapThumbRef = useRV(null);
   const lineCount = value.split('\n').length;
   const lang = ideLangFromPath(path);
-  const _isMobileIDE = typeof window !== 'undefined' && window.matchMedia('(max-width: 768px)').matches;
 
   /* Sync scroll between textarea, the syntax overlay <pre>, the line-
      number gutter, and the minimap viewport indicator. The textarea is
@@ -755,6 +726,12 @@ function FilePreview({ file, nonce }) {
   const fileUrl = apiBase + '/fs/file?path=' + encodeURIComponent(file.path) + bust;
   const frame = { flex:1, width:'100%', height:'100%', minHeight:0, border:0, background:'#fff' };
   const pad = { flex:1, overflow:'auto', display:'flex', alignItems:'center', justifyContent:'center', padding:16, background:'#fff' };
+  if (file.unreadable)
+    return (
+      <div style={pad}>
+        <div style={{textAlign:'center', color:'#333', fontSize:13, lineHeight:1.6}}>This file is not plain text, or uses an older text encoding.<br/>It can't be edited here, and nothing about it was changed.<br/><a href={fileUrl} target="_blank" rel="noopener noreferrer">Open it</a></div>
+      </div>
+    );
   if (kind === 'html') {
     // Multi-file site → serve from its directory so relative assets resolve;
     // self-contained page → render inline (works without the /fs/site endpoint).

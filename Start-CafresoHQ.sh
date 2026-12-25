@@ -6,7 +6,8 @@
 # Linux/macOS), every agent CLI — hermes, claude, codex, gemini — is native and
 # the Projects terminal uses the stdlib PTY. One code path everywhere.
 #
-# Env overrides: PORT (default 8787), HERMES_API_PORT (8642), HERMES_HOME.
+# Env overrides: PORT (default: the first free one from 8787), HERMES_API_PORT
+# (8642), HERMES_HOME, CAFRESOHQ_NO_OPEN=1 (do not open the browser).
 set -e
 
 # cd to the directory this script lives in (the repo root), regardless of caller.
@@ -27,10 +28,37 @@ fi
 # the product's, with no version, no URL, and no next step. Check both here,
 # before any work, so the tester learns what to install while they still have
 # an empty terminal instead of after a two-minute npm install.
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "[start] ERROR python3 is not on PATH, and serve.py — the whole backend — is a"
-  echo "        Python program. Nothing in CafresoHQ can start without it."
-  echo "        Install Python 3 (https://www.python.org/downloads/, or"
+#
+# On a Mac without Apple's tools `python3` exists but only opens an install
+# window, so a Python counts when it runs and is new enough.
+_python_ok() {
+  command -v python3 >/dev/null 2>&1 || return 1
+  if [ "$(uname -s)" = Darwin ] && [ "$(command -v python3)" = /usr/bin/python3 ] \
+     && ! /usr/bin/xcode-select -p >/dev/null 2>&1; then return 1; fi
+  python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1
+}
+
+# One key instead of homework: offer this system's own way to install it. Only
+# when a person is there to answer.
+if ! _python_ok && [ -t 0 ] && [ -t 1 ]; then
+  _get=''
+  if command -v brew >/dev/null 2>&1; then _get='brew install python3'
+  elif command -v apt-get >/dev/null 2>&1; then _get='sudo apt-get install -y python3'
+  elif command -v dnf >/dev/null 2>&1; then _get='sudo dnf install -y python3'
+  elif command -v pacman >/dev/null 2>&1; then _get='sudo pacman -S --noconfirm python'
+  elif command -v zypper >/dev/null 2>&1; then _get='sudo zypper install -y python3'
+  fi
+  if [ -n "$_get" ]; then
+    printf '[start] CafresoHQ needs Python 3.9 or newer. Install it now with "%s"? [Y/n] ' "$_get"
+    read -r _yes || _yes=n
+    case "$_yes" in ''|[Yy]*) $_get || true ;; esac
+  fi
+fi
+if ! _python_ok; then
+  echo "[start] ERROR python3 (3.9 or newer) is not on this computer, and serve.py, the"
+  echo "        whole backend, is a Python program. Nothing in CafresoHQ can start without it."
+  echo "        Easiest: get the CafresoHQ app, which brings its own. https://cafreso.com/download"
+  echo "        Or install Python 3 (https://www.python.org/downloads/, or"
   echo "        \`brew install python3\` / \`apt install python3\`), then re-run this script."
   exit 1
 fi
@@ -62,7 +90,7 @@ if [ ! -f dist-ui/manifest.json ]; then
     echo "        (https://nodejs.org), then run: npm install && npm run build"
     exit 1
   fi
-  if [ ! -d node_modules ]; then
+  if [ ! -d node_modules/esbuild ]; then   # an install that was cut short leaves the folder behind
     echo "[start] installing UI dependencies (npm install) — first run only…"
     npm install || { echo "[start] ERROR npm install failed — see the output above"; exit 1; }
   fi
@@ -72,7 +100,6 @@ fi
 
 HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
 HERMES_API_PORT="${HERMES_API_PORT:-8642}"
-PORT="${PORT:-8787}"
 
 # Share the gateway's bearer key with serve.py's /hermes proxy. Both read the
 # same ~/.hermes/.env here, so they always agree (no manual env var needed).
@@ -132,5 +159,15 @@ fi
 # needed). To reach HQ from another device you must expose it AND set a key — the
 # terminal is effectively remote code execution:
 #   CAFRESOHQ_BIND=0.0.0.0 CAFRESOHQ_API_KEY=<secret> sh Start-CafresoHQ.sh
-echo "[start] serving CafresoHQ on :${PORT}  (loopback-only; serve.py prints the exact URL + scheme)"
+# With no PORT, serve.py takes the first free one, or opens the office that is
+# already running.
+echo "[start] serving CafresoHQ${PORT:+ on :${PORT}}  (loopback-only; serve.py prints the exact URL + scheme)"
+
+# Open it in the browser when there is a person and a screen. WSL's browser is
+# on the Windows side: Start-CafresoHQ.ps1 opens that one.
+if [ -t 1 ] && [ -z "${CAFRESOHQ_NO_OPEN:-}" ] && [ -z "${SSH_CONNECTION:-}" ] \
+   && { [ "$(uname -s)" = Darwin ] || [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; } \
+   && ! grep -qi microsoft /proc/version 2>/dev/null; then
+  CAFRESOHQ_OPEN=1; export CAFRESOHQ_OPEN
+fi
 exec python3 serve.py
