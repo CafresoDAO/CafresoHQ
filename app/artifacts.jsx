@@ -21,25 +21,7 @@ const STARTER_HOME = { brief: 'Research', draft: 'Drafts', page: 'Sites' };
 const DEFAULT_HOME = 'Deliveries';
 
 function slugify(s) {
-  /* Trim AFTER the cap as well as before it. The old order trimmed, then
-     sliced — so a title long enough to be cut mid-word left the hyphen
-     hanging: "Save a note to your memory saying the boss likes bullet
-     points, then confirm" filed as
-     `save-a-note-to-your-memory-saying-the-boss-likes-bullet-.md`.
-     Caught by reading a real filename rather than the function.
-
-     `[^a-z0-9]` is not "unsafe characters", it is "not the Latin alphabet":
-     every letter of Japanese, Russian, Greek, Hebrew, Arabic and Korean was
-     replaced with a dash, the trim ate the dashes, and what was left fell
-     through to the `|| 'delivery'` fallback — so a boss who does not type in
-     English got `Deliveries/delivery.md`, `delivery-2.md`, `delivery-3.md`
-     for every task they ever finished, with the title thrown away. This is
-     `#279`'s bug ("every japanese starter task was filed as note.md",
-     modals/starter.jsx `filePath`) in its twin: the header above this file
-     says the two are "kept in step with" each other, and only one of them
-     was fixed. `\p{L}\p{N}` under /u still turns `.` and `/` into `-`, which
-     is what the old class was really protecting, and the cap now counts code
-     points so an astral character is never cut into a lone surrogate. */
+  /* Trim AFTER the cap as well as before it. */
   const cleaned = String(s || '').toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, '-')
     .replace(/^-+|-+$/g, '');
@@ -90,36 +72,7 @@ function stripToolMarkers(text) {
     .trim();
 }
 
-/* Is there anything here, or only the announcement of it?
-
-   `!!text.trim()` is the question the office used to ask, in three places,
-   and it gets the all-markers case right: a reply that is nothing but
-   [VAULT_NEW: …] lines strips to empty, and the run is correctly recorded as
-   "came back with nothing" — SNAG, no XP, card not certified.
-
-   One surviving line flips all of it. Measured 2026-08-15 against a canned
-   brain answering with exactly this:
-
-       Here is what I did:
-
-       [VAULT_NEW: Research/colours.md]
-       [MEMORY_WRITE: decisions/colours.md]
-
-   cleanBuf came out as the string "Here is what I did:" — non-empty, so the
-   task went green in DONE, XP was booked as a success, the floor announced
-   "Nova completed …", and the cabinet got a sheet whose entire body was that
-   sentence, eight lines above the office's own "Nothing opened, saved or
-   looked up for this one."
-
-   A lead-in is a promise about content, so a body of nothing but lead-ins is
-   materially the empty run the office already knows how to report. Narrow on
-   purpose: one line that is not a lead-in is enough to count, so a real
-   answer, a heading with a body under it, or a sentence containing a colon
-   anywhere but the end all pass untouched.
-
-   Deliberately NOT swept in: a body of bulleted markers ("- [VAULT_NEW: x]")
-   survives the strip by #53's decision and reads as substance here. Changing
-   that is a change to what gets stripped, not to what counts as content. */
+/* Is there anything here, or only the announcement of it? */
 function hasSubstance(text) {
   return String(text || '')
     .split('\n')
@@ -165,31 +118,8 @@ function workingNotes(visits) {
   const seen = [];
   for (const v of (visits || [])) {
     if (!v || !v.name) continue;
-    /* visitPlace for the argument-less tools. MEMORY_LIST takes no argument,
-       so `visitLine` returns null for it and this loop used to `continue` —
-       silently dropping a real visit from the record. Caught on a clean
-       first run: a delivery whose footer listed one source when the
-       coworker had visited two.
-
-       Under-reporting the working is the same failure as over-reporting it.
-       The live surfaces already fell back to the floor's placard; the filed
-       note is the one that outlives the session, so it least of all should
-       be the surface that forgets. */
-    /* Past tense only for a trip that arrived. `failed` has been on the done
-       event since 2026-08-13, when the office was caught captioning a failed
-       DIR_LIST "📁 Opened ./site" above its own "Not a directory: ./site" —
-       and every live surface was taught to read it. This one was not, so the
-       filed note went on writing "Read www.gartner.com/…" for a page that
-       answered 403.
-
-       Measured 2026-08-14: a brief asked for analyst citations fetched
-       Gartner, Forrester and McKinsey, and got 403, 404, 403 — zero bytes,
-       confirmed against serve.py's own log and re-run by hand. The coworker
-       said so plainly in its reply. The footer beneath it listed all three
-       as Read, so the office's record called its own coworker a liar for
-       telling the truth. The note four lines up says the filed note least of
-       all should be the surface that forgets; it was forgetting the other
-       half of the same fact. */
+    /* visitPlace for the argument-less tools. */
+    /* Past tense only for a trip that arrived. */
     /* Same argument one turn further on. `failed` split the record in two,
        and two was one too few for money: a send the boss DECLINED, a send
        still waiting on their stamp and a send the ledger threw out all filed
@@ -206,29 +136,7 @@ function workingNotes(visits) {
   return seen;
 }
 
-/* ── Naming a source you never visited ────────────────────────────────────
-   The always-written footer puts the office's record beneath the coworker's
-   claim, but it argues in silence: a real brief (2026-08-12) cited a Harvard
-   Business Review article that does not appear to exist, with "Nothing
-   opened, saved or looked up for this one." four lines below. An invented
-   vault path is checkable in one click; an invented journal article looks
-   authoritative, and a reader who trusts the bullet has no reason to scroll
-   down and cross-examine a footer. Both facts — record empty, reply claims
-   sources — are known at filing time, so when they contradict, the office
-   can say so instead of leaving the disagreement as an exercise.
-
-   Deliberately narrow, because flagging an honest reply is the same §7
-   failure pointed the other way. The research brief itself invites
-   "(Source: what I already know)", so a bare "Source:" match would fire on
-   exactly the compliant behaviour the office asked for. Only two shapes
-   count as pointing OUTSIDE the coworker's own head:
-   - a URL — no visits means nothing was fetched, so it was not read;
-   - a source attribution ("Source: …" at a line's start, or "(Source: …)")
-     whose named source is NOT the coworker's own knowledge.
-   A quoted title floating in prose is left alone — the placeholder-detector
-   post-mortem in OFFICE_AS_INTERFACE.md shows how an "exact" prose pattern
-   still cries wolf on ordinary sentences. Misses fall back to the passive
-   footer, which is the standing mitigation; false alarms have no fallback. */
+/* Naming a source you never visited. */
 const OWN_HEAD = new RegExp('\\b(?:' + [
   'what (?:i|they) (?:already )?know', 'already knew',
   '(?:my|their|its) (?:own )?(?:knowledge|memory|experience|understanding|training|head)',
@@ -239,30 +147,12 @@ const OWN_HEAD = new RegExp('\\b(?:' + [
   'unsure', 'not sure', 'none', 'n/a',
 ].join('|') + ')\\b', 'i');
 
-/* The third shape, added 2026-08-14 after the guard above missed the most
-   ordinary citation form there is. A research brief came back with four
-   attributions — `(Gartner, 2027)`, `(Forrester, 2026)`, `(McKinsey, 2026)`,
-   `(Gartner, 2027)` — two of them wrapping quoted text, on an empty record.
-   Not one contains the word "source", so `citesOutside` returned false and
-   the extra line never printed. The footer said "Nothing opened, saved or
-   looked up" 200 words below the first citation and left it at that.
-
-   Author-year is a citation by construction: a proper name and a year in one
-   parenthesis points at a document. Three things keep the name narrow, and
-   they are not interchangeable — a fire arm that relaxed the wrong one
-   changed no behaviour at all, which is how the first draft of this comment
-   was caught crediting the wrong rule:
-
-   - no digits in the name, which is what actually excludes "(Q3, 2026)" and
-     "(FY24, 2025)";
-   - not a month, which excludes "(January, 2026)" — a date, not a source;
-   - at least one lowercase letter, which excludes bare acronyms.
-
-   That last rule costs real citations: "(HBR, 2026)" and "(IEEE, 2024)" are
-   missed. Deliberate, and the trade is the same one the rest of this section
-   makes — a miss falls back to the passive footer, which is the standing
-   mitigation, while a false alarm on an honest reply has nothing beneath
-   it. */
+/* A research brief came back with four attributions — `(Gartner, 2027)`,
+   `(Forrester, 2026)`, `(McKinsey, 2026)`, `(Gartner, 2027)` — two of them
+   wrapping quoted text, on an empty record. Not one contains the word "source",
+   so `citesOutside` returned false and the extra line never printed. The footer
+   said "Nothing opened, saved or looked up" 200 words below the first citation
+   and left it at that. */
 const MONTH = /^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i;
 const AUTHOR_YEAR = /\(\s*([A-Z][A-Za-z&.'-]*[a-z][A-Za-z&.'\- ]{0,38}?)\s*,\s*((?:19|20)\d{2})\s*\)/g;
 
@@ -283,18 +173,8 @@ function citesOutside(text) {
   return false;
 }
 
-/* A cited year that has not happened yet, which is a different and much
-   harder fact than "the record is empty". Two of the four attributions above
-   read `(Gartner, 2027)` and were filed on 2026-08-14. No record, empty or
-   full, explains reading a document dated next year — a coworker that DID
-   search still cannot have found it. So this line is not conditional on the
-   visit list, and it is not a judgement: the office states the year it was
-   handed and the year it is, and stops there.
-
-   Only years already inside a citation count. A forecast in prose — "adoption
-   should reach 50% by 2030" — is an ordinary sentence, and a detector that
-   read every four-digit number would flag every roadmap the office ever
-   writes. */
+/* A cited year that has not happened yet, which is a different and much harder
+   fact than "the record is empty". */
 function citedFutureYears(text, now) {
   const year = (now || new Date()).getFullYear();
   const found = [];
@@ -352,29 +232,14 @@ function buildDelivery(task, agent, text, visits) {
   const record = working.length
     ? working.slice()
     : ['- Nothing opened, saved or looked up for this one.'];
-  /* "Nothing was read" and "the record is empty" are different facts, and
-     the gate used to be the second one. Three refused fetches fill the
-     record three rows deep and still consult nothing, so a brief citing
-     sources on top of them slipped past a check written for exactly that
-     case. What matters is whether any trip arrived. */
+  /* What matters is whether any trip arrived. */
   const consulted = (visits || []).some(v => v && v.name && !v.failed);
   if (!consulted && citesOutside(body)) {
     record.push(working.length
       ? '- Every source this run tried to open was refused, so nothing above was checked against one — treat the citations as recalled.'
       : '- The note above mentions sources, but nothing was opened or searched while it was written — treat those as recalled, not checked.');
   }
-  /* A path named in the body with no cabinet write behind it. This is the
-     one the footer below was written for and could not reach: measured on a
-     fresh office, the LAN brain answered a "write it and file it" brief with
-     "I will write a 400-word briefing … and save it to the vault under
-     `Drafts/Sourdough_Feeding_Briefing.md`", the board went green, and this
-     sheet carried that sentence as the deliverable with "Nothing opened,
-     saved or looked up for this one" eight lines under it. Two true records
-     of one run, disagreeing, neither pointing at the other.
-
-     `unwrittenPaths` below owns the detection, and drops any path this run
-     actually opened — see its comment for the run where these two lines of
-     the record contradicted each other about one file. */
+  /* A path named in the body with no cabinet write behind it. */
   const promised = unwrittenPaths(body, visits);
   if (promised.length) {
     record.push(`- ${promised.map(p => `\`${p}\``).join(' and ')} `
@@ -447,39 +312,7 @@ const CABINET_WRITE = /^(VAULT_NEW|VAULT_APPEND|EXPORT_PPTX|EXPORT_DOCX|EXPORT_P
 
 /* Paths a coworker NAMED in its prose, as opposed to paths it wrote.
    `agentFiledPath` above answers the second question off the visit log; this
-   answers the first off the text, and the gap between them is the claim.
-
-   Narrow on purpose, and all of the narrowness is in the shape. A folder, a
-   slash and a document extension are all required, so "the vault" or a bare
-   `Drafts` says nothing. Two features carry every URL exclusion between
-   them, and both are in the pattern rather than in a test after it. A match
-   may only OPEN at a boundary — start of string, whitespace, backtick,
-   quote, paren, asterisk — and the folder charset `[\w-]` admits no dot. So
-   `https://example.com/docs/report.md` has nowhere to begin: not at
-   `example` (preceded by `/`), not at `com` (preceded by `.`), not at
-   `docs` or `report` either. A coworker naming a page it read is never
-   read as a coworker claiming to have filed it.
-
-   Two further guards used to sit in the loop below — a `head.indexOf('.')`
-   test and a look-behind for `/` or `@` — and the fire test found neither
-   could ever fire. The first segment cannot hold a dot, and nothing
-   mid-URL can open a match, so both were reassurance rather than logic:
-   six probes across URL, elided and email forms produced zero hits between
-   them. Deleted rather than left in, because a dead guard is exactly what
-   you trust when the live one is the part that broke — and the arm that
-   deleted one of them passed, which is how they were found. A miss costs a
-   caveat; a false alarm calls an honest coworker a liar, and that is the
-   more expensive mistake.
-
-   No spaces inside a segment, and that rule was written by the test. A
-   first cut allowed them, because real vault notes are allowed them —
-   `Research/My Notes.md` is a legal path — and on "Filed to Research/a.md
-   and also Reports/b.md" the segment ran straight through the prose and
-   matched `Research/a.md and also Reports/b.md` as ONE file. That is worse
-   than missing both: the note would have quoted the boss a filename that
-   nobody, coworker or office, had ever written. Models overwhelmingly emit
-   `Sourdough_Feeding_Briefing.md`, so the space costs little, and a miss
-   costs only the caveat. */
+   answers the first off the text, and the gap between them is the claim. */
 const CLAIMED_PATH =
   /(?:^|[\s`("'*])([A-Za-z][\w-]*(?:\/[\w.-]+)*\/[\w.-]+\.(?:md|txt|pptx|docx|pdf|csv|png|jpe?g))/g;
 
@@ -583,35 +416,12 @@ function cabinetIsEncrypted() {
   catch (_e) { return false; }
 }
 
-/* ── One filename, two deliveries ─────────────────────────────────────────
-   The filed path is `${home}/${slugify(task.title)}.md`, and NOTHING about
-   it is unique: the folder is one of four constants and the slug is the
-   boss's own words, capped at 56 characters. `mode: 'write'` on
-   PUT /vault/note is a REPLACE on every backend the Library has (serve.py:
-   `target.write_text(body)`; REST: PUT; OCI: put_object), so the second
-   delivery to land on a name silently destroyed the first.
-
-   Two ordinary ways to get there, neither of them exotic:
-   - the same brief given to two coworkers to compare their answers — the
-     starter card builds the title from the subject, so both tasks are
-     "Research brief: how small teams price a new product" and both file to
-     `Research/research-brief-how-small-teams-price-a-new-p.md`;
-   - two different briefs whose first ~41 characters agree, since the slug
-     is cut at 56 and "Research brief: " already spends 16 of them.
-
-   In both cases the boss watched two tasks go green, saw the out-tray count
-   two deliveries, and had one file — and BOTH tasks' `artifactPath` pointed
-   at it, so "open the latest" on the first coworker opened the second
-   coworker's work under the first one's name. Silent, and the surviving
-   sheet's own header names the wrong author.
-
-   agent_runner.jsx's child-note writer had exactly this bug and exactly
-   this fix (`pathTaken` + a step loop); the deliverable filer, the writer
-   the boss meets first, never got it. `pathIsFree` is conservative the same
-   way: only a real 404/"not found" clears a name. Offline, 502, a binary
-   415 — the answer is unknown, and unknown is not permission to replace.
-   If nothing in 20 steps is free the office files NOTHING and reports no
-   artifact, which is honest and reversible; overwriting is neither. */
+/* The filed path is `${home}/${slugify(task.title)}.md`, and NOTHING about it is
+   unique: the folder is one of four constants and the slug is the boss's own
+   words, capped at 56 characters. `mode: 'write'` on PUT /vault/note is a
+   REPLACE on every backend the Library has (serve.py: `target.write_text(body)`;
+   REST: PUT; OCI: put_object), so the second delivery to land on a name silently
+   destroyed the first. */
 async function pathIsFree(path) {
   try { await CafresoHQClient.vaultRead(path); return false; }   // already taken
   catch (e) { return /not found|404/i.test((e && e.message) || ''); }

@@ -96,9 +96,9 @@ WORKDIR /app
 # Apache 2.0 asks that every copy carries the licence.
 COPY LICENSE                  ./LICENSE
 COPY serve.py                 ./serve.py
-# serve.py imports these at module load (serve.py:458-460, :2300); an image
+# serve.py imports these at module load; an image
 # without them starts, prints ModuleNotFoundError, and exits.
-COPY connect_routes.py first_run.py exporters.py fs_routes.py pty_server.py kg_builder.py ./
+COPY connect_routes.py first_run.py exporters.py fs_routes.py library.py web_tools.py pty_server.py kg_builder.py ./
 COPY os_tools.py os_sandbox.py os_sandbox_win.py os_mcp.py os_root.py os_chain.py os_views.py ./
 COPY drivers/                 ./drivers/
 COPY night_runner.py          ./night_runner.py

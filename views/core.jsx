@@ -13,7 +13,7 @@ const MEM_CAP = HQ.MEMORY_PROMPT_CAP;
    The Office cross-section stays in app.jsx; everything else lives here.
    ========================================================================== */
 
-const { useState: useSV, useMemo: useMV, useRef: useRV } = React;
+const { useState: useSV, useMemo: useMV } = React;
 
 /* Persistent React state — backed by localStorage with debounced writes.
    Used by TerminalSession to keep msgs/model/authMethod alive across
@@ -43,15 +43,11 @@ function useStoredV(key, initial, persistTransform) {
     } catch (_e) { return fallback(); }
   });
   const timer = React.useRef(null);
-  /* The cleanup below cancels the pending debounce on EVERY re-run, which is
-     what a debounce is — but on unmount that cancel used to be the last word,
-     and the write it cancelled never happened. ProjectTerminal remounts on
-     key={project.id} when the boss switches projects, and a streaming chat
-     resets this timer on every chunk (they land well under 250ms apart), so
-     the timer never fired during a whole reply: switch projects mid-stream or
-     right after it and the entire turn — the boss's message included — was
-     gone from the very storage whose job is surviving project switches.
-     A ref mirrors the latest value so an unmount flushes instead of drops. */
+  /* ProjectTerminal remounts on key={project.id} when the boss switches projects,
+     and a streaming chat resets this timer on every chunk (they land well under
+     250ms apart), so the timer never fired during a whole reply: switch projects
+     mid-stream or right after it and the entire turn — the boss's message included
+     — was gone from the very storage whose job is surviving project switches. */
   const latest = React.useRef(null);
   latest.current = { key, v, persistTransform };
   /* Writing back a value this component never CHANGED is at best a no-op and
@@ -181,17 +177,9 @@ function TasksView({ tasks, agents, onAdd, onMove, onDelete, onCyclePriority, on
     return out;
   }, [tasks, q, showDone]);
 
-  /* Measured live: with a search matching nothing, + NEW created a real task
-     and the board answered by repeating "Nothing waiting — hit + NEW to add
-     one." The count in the header went 1 of 1 → 0 of 2 and nothing else
-     moved, which invites a boss to press it again and again and quietly
-     stack up duplicates they cannot see.
-
-     This is the same rule the highlight effect above already applies to a
-     task arriving from the Calendar: whichever filter would hide the task
-     the boss just asked for, drop it. Only the filter that actually hides
-     it — a search still standing after an unrelated add would be an
-     annoyance of its own. */
+  /* The count in the header went 1 of 1 → 0 of 2 and nothing else moved, which
+     invites a boss to press it again and again and quietly stack up duplicates
+     they cannot see. */
   const addVisible = (t) => {
     onAdd(t);
     if (!t || !hides(t)) return;
@@ -203,14 +191,6 @@ function TasksView({ tasks, agents, onAdd, onMove, onDelete, onCyclePriority, on
     <div className="view-tasks">
       <div className="section-title">
         📋 ALL TASKS
-        {/* Both buttons DRAFT — they hand the boss something to review, and
-            deliberately so (the handlers say as much). Measured live:
-            → CHAT prefills the composer with the task and sends nothing,
-            with at most the assignee's @mention — not a fan-out, which is
-            what happens only if the boss types more @names themselves.
-            📋 ROOM opens the pre-filled NEW MEETING ROOM form without
-            creating the meeting. The old line promised both were done
-            deals. */}
         <span className="tag">{filtered.length} of {tasks.length} · click → CHAT to draft it in chat, 📋 ROOM to set up a meeting</span>
       </div>
       {(() => {
@@ -261,28 +241,11 @@ function MemoryPage({ memory, onAdd, onRemove, onPin }) {
   const tags = ['ALL','NOTE','PREF','PROJECT','PEOPLE','RULE','TONE'];
   const filtered = filter === 'ALL' ? memory : memory.filter(m => m.tag === filter);
 
-  /* Measured live. Filter the shelf to RULE with one NOTE on it and the page
-     says "No entries tagged RULE. Pick another tag above, **or add one
-     below.**" Adding one below — the composer sits at NOTE, and nothing ties
-     it to the filter — bumped the header from 1 ENTRY to 2 ENTRIES, cleared
-     the box, showed nothing, and left the same instruction on screen. Follow
-     it twice and you have stacked up entries you cannot see, which is the
-     exact loop #154 fixed on the Tasks board.
-
-     Same rule as `addVisible` there, and as the Calendar highlight effect
-     before it: whichever filter would hide the thing the boss just made,
-     drop it. Only that one, and only when it would actually hide it — an
-     entry added while the shelf is showing ALL, or tagged the same as the
-     filter, leaves the view exactly as the boss set it.
-
-     Two things have changed since. The composer now follows the filter (see
-     the tag row below), so the ordinary path — stand in PROJECT, add one
-     below — files a PROJECT and this reset never fires at all; the boss
-     keeps the shelf they set. What is left here is the deliberate override:
-     filtered to PROJECT, dropdown moved by hand to RULE. That still has to
-     clear the filter or the entry vanishes, but clearing it silently is its
-     own small lie — the shelf changes under the boss with no cause given.
-     So it says which filter it dropped and what the entry was filed as. */
+  /* Filter the shelf to RULE with one NOTE on it and the page says "No entries
+     tagged RULE. Pick another tag above, **or add one below.**" Adding one below —
+     the composer sits at NOTE, and nothing ties it to the filter — bumped the
+     header from 1 ENTRY to 2 ENTRIES, cleared the box, showed nothing, and left
+     the same instruction on screen. */
   const submit = () => {
     if (!text.trim()) return;
     onAdd({ id: 'mem_'+Math.random().toString(36).slice(2,6), tag, text: text.trim(), date: Date.now() });
@@ -295,12 +258,10 @@ function MemoryPage({ memory, onAdd, onRemove, onPin }) {
     }
   };
 
-  /* `date` used to be persisted as the literal string 'Today' — every entry,
-     forever, no matter when it was actually added. Now it's a real
-     timestamp, formatted at render time (same pattern as AgentInbox's
-     fmtAgo a few hundred lines below). A non-numeric `date` on an
-     already-saved entry falls back to a plain label instead of crashing
-     into `Invalid Date`. */
+  /* Now it's a real timestamp, formatted at render time (same pattern as
+     AgentInbox's fmtAgo a few hundred lines below). A non-numeric `date` on an
+     already-saved entry falls back to a plain label instead of crashing into
+     `Invalid Date`. */
   const fmtMemDate = (d) => {
     if (typeof d !== 'number') return 'Unknown';
     const dt = Date.now() - d;
@@ -315,11 +276,8 @@ function MemoryPage({ memory, onAdd, onRemove, onPin }) {
     <div className="view-memory">
       <div className="section-title">
         📁 LONG-TERM MEMORY
-        {/* Only the newest MEMORY_PROMPT_CAP entries actually reach a
-            prompt (hq-runtime `memorySummary`). Below the cap the old
-            unqualified line was true; above it, the boss would have been
-            told every note was working when the oldest silently weren't.
-            Say which ones, and only once it matters. */}
+        {/* Only the newest MEMORY_PROMPT_CAP entries actually reach a prompt (hq-runtime
+           `memorySummary`). */}
         <span className="tag">
           {memory.length > MEM_CAP
             ? `${memory.length} saved · the newest ${MEM_CAP} go out with every job CafresoHQ and the team pick up`
@@ -329,26 +287,7 @@ function MemoryPage({ memory, onAdd, onRemove, onPin }) {
       <div className="view-toolbar">
         <div className="memtag-row">
           {tags.map(t => (
-            /* Picking a tag on the shelf also points the composer at it.
-               `submit` below already refuses to hide a new entry behind the
-               filter — that was #154's rule, applied here — but it did it by
-               throwing the boss's filter away, and it never fixed the thing
-               that made the entry need hiding: the composer sat on whatever
-               tag it was last left at.
-
-               Measured live: filter the shelf to PROJECT with a NOTE and a
-               PREF on it. The page says "No entries tagged PROJECT. Pick
-               another tag above, or add one below." Add one below and you
-               get a PREF — the dropdown's leftover value — the shelf snaps
-               back to ALL, and the boss has a mis-tagged entry plus a lost
-               filter, having done exactly what they were told.
-
-               Following the filter fixes both at once: the entry lands under
-               the tag the boss was standing in, so `submit`'s escape hatch
-               never fires and the filter survives. The dropdown visibly
-               changes, so nothing is decided behind the boss's back, and
-               changing it afterwards still wins — ALL is left alone, because
-               "no filter" is not a tag to file anything under. */
+            /* Picking a tag on the shelf also points the composer at it. */
             <button key={t} className={`px-btn ${filter===t?'primary':'secondary'}`} style={{fontSize:8}}
               onClick={()=>{ setFilter(t); if (t !== 'ALL') setTag(t); setDropped(null); }}>{t}</button>
           ))}
@@ -377,11 +316,8 @@ function MemoryPage({ memory, onAdd, onRemove, onPin }) {
             <div className="empty-cta-hint">↓ start typing in the box below</div>
           </div>
         ) : filtered.length === 0 ? (
-          /* "or add one below" is an instruction, so it has to say where the
-             thing it produces will land. It used to be silent about that and
-             was wrong as often as not — the composer kept its own tag. Now it
-             follows the filter, and naming the tag is how the boss can tell
-             that from the outside instead of finding out afterwards. */
+          /* Now it follows the filter, and naming the tag is how the boss can tell that
+             from the outside instead of finding out afterwards. */
           <div className="muted" style={{padding:16}}>No entries tagged {filter}. Pick another tag above, or add one below — it will be filed as {filter}.</div>
         ) : null}
         {filtered.map(m => (
@@ -413,12 +349,8 @@ function MemoryPage({ memory, onAdd, onRemove, onPin }) {
    Optionally filterable to a single agent (when selectedAgentId is set). */
 /* Action → icon for the inbox rows.
 
-   Kept in step with `INSPECT_ACT_ICON` in ui/panels.jsx, which is the same
-   map for the same rows in a different panel. Adding an action to one and
-   not the other was measured on 2026-08-16: a chain-hold row came out ⛓ on
-   the coworker's card and ✦ — the "no idea what this is" fallback — in the
-   inbox, for the same event. Two feeds disagreeing about what kind of thing
-   just happened is the office talking over itself. */
+   Kept in step with `INSPECT_ACT_ICON` in ui/panels.jsx, which is the same map
+   for the same rows in a different panel. */
 const ACT_ICON = {
   hired: '✦', assigned: '📋', dm: '✉', tool: '⚙', progress: '…',
   done: '✓', failed: '⚠', attention: '⚠', coffee: '☕', meeting: '👥', vault: '✎',
@@ -491,18 +423,9 @@ function AgentInbox({ agents, activity = [], selectedAgentId, onSelectAgent, onO
     () => groupAttention(onRoster(scopedActivity, agents).filter(e => e.priority === 'attention')),
     [scopedActivity, agents]);
 
-  /* The roster card's 📥 promises "show what this coworker has been doing",
-     and this panel opens on whichever tab it was last left on — in practice
-     "Needs attention". Measured live: Llama with 14 events and 3 completed
-     answered that click with "Nothing needs you right now. 🎉" over a header
-     reading 14 EVENTS and a Done tab reading · 3. Three numbers on screen,
-     and the one sentence the boss actually read said the coworker had done
-     nothing.
-
-     So the button lands on the tab that answers its own question: what needs
-     you, when something does; otherwise what they have been doing. Keyed on
-     the request alone, not on the counts — this is a response to a click,
-     not a rule that should yank the tab out from under someone reading. */
+  /* The roster card's 📥 promises "show what this coworker has been doing", and
+     this panel opens on whichever tab it was last left on — in practice "Needs
+     attention". */
   React.useEffect(() => {
     if (!focusRequest) return;
     setTab(attentionGroups.length || pendingApprovals.length ? 'attention' : 'all');
@@ -682,18 +605,9 @@ function AgentInbox({ agents, activity = [], selectedAgentId, onSelectAgent, onO
                     which is the honest answer, not a bookkeeping trick. */}
                 {e.action === 'failed' && onRetry && (
                   <div className="oc-act-jumps" style={{marginTop:6}} onClick={ev => ev.stopPropagation()}>
-                    {/* Retry acts on the NEWEST occurrence (g.entry) and
-                        clears the whole group — retrying "Kenji is stuck"
-                        deals with that problem, not with one of its three
-                        reports.
-
-                        A row that names neither a run nor a coworker — the
-                        runner dropping, a publish falling over — has no
-                        message behind it, and the button used to grab the
-                        newest failure anywhere in the office and send it.
-                        Same rule as the Inbox's ↻ RE-SEND: the door only
-                        appears where it can do what its label says. The
-                        row keeps "What happened?" either way. */}
+                    {/* Retry acts on the NEWEST occurrence (g.entry) and clears the whole group —
+                       retrying "Kenji is stuck" deals with that problem, not with one of its three
+                       reports. */}
                     {(e.messageId || e.agentId) && (
                     <button className="px-btn primary" style={{fontSize:8}}
                       onClick={() => { onRetry(e); if (onMarkRead) (g.ids || [e.id]).forEach(id => onMarkRead(id)); }}>↻ Retry</button>
@@ -883,19 +797,10 @@ function TeamView({ agents, activity = [], experience = [], onHire, onInspect, o
                       a coworker card — brain · work done · payroll. The id
                       stays in the tooltip so debugging doesn't lose it. */}
                   <div><span className="lbl">Brain</span><span className="val" title={(() => {
-                    /* The VISIBLE text here was fixed once already — the card
-                       used to print `openrouter:google/gemma-3-27b-it` under a
-                       label reading "Model", and brainName() was written to
-                       stop it. The tooltip kept the raw id anyway: hovering
-                       the roster card showed `ollama:llama3.1` on the front
-                       door, which north-star §3.6 rules out in as many words
-                       ("no settings pages, no model IDs") and §6 allows only
-                       in Settings and desktop mode.
-
-                       Copy fixed, state left behind — recurring shape (2),
-                       this time hiding in an attribute rather than a
-                       variable. A `title` is copy; it just does not show up
-                       when you read the screen. */
+                    /* The tooltip kept the raw id anyway: hovering the roster card showed
+                       `ollama:llama3.1` on the front door, which north-star §3.6 rules out in as
+                       many words ("no settings pages, no model IDs") and §6 allows only in Settings
+                       and desktop mode. */
                     const v = poweredBy(a);
                     return v ? `Powered by ${v} — the coworker is yours; the vendor is just the engine`
                              : 'Runs on whatever brain you gave them';
@@ -1020,20 +925,6 @@ function TeamView({ agents, activity = [], experience = [], onHire, onInspect, o
 }
 
 /* ---------------- Calendar (tasks grouped by createdAt date) ---------------- */
-/* The business's day view.
-
-   It was a task-creation log wearing a calendar's name: every entry was a
-   `createdAt`, so the one question a calendar exists to answer — what is
-   still to come — had no answer here, and the header carried a standing
-   IOU ("scheduling coming with stand-up") for a feature that had since
-   shipped somewhere else entirely.
-
-   Live missions are the scheduled work the app already has: a running one
-   knows exactly when it ends (`startedAt + durationMs`). Those land on the
-   day they finish, which is a real future entry. Nothing here is invented —
-   a mission that isn't running contributes nothing, the same way an
-   un-created task does. Night-shift schedules carry a `nextRunAt` too and
-   are filed the same way, via `nightShiftPending` below (see #170). */
 function CalendarView({ tasks, agents, missions = [], nightShiftBoard = [], nightShiftRuns = [], nightShiftPending = [], onOpenTask = null }) {
   const groups = useMV(() => {
     const out = new Map();
@@ -1323,14 +1214,7 @@ function FolderTree({ files, openPath, onOpen, expanded, setExpanded, onMove = n
       );
     }
     const isBase = /\.base$/i.test(n.name);
-    /* A deck sitting between two notes should look like a deck. Every row
-       used to render as bare text with only `.md` stripped, so `slides.pptx`
-       and `slides` — a real note of that name — were one glyph apart in a
-       tree the boss scans by shape. The extension moves into the tag the
-       BASE chip already uses, so the name stays readable and the KIND is the
-       thing that stands out. Only for files the editor can't open: a `.md`
-       carries no tag, because the tree is mostly notes and a chip on every
-       row is a chip on none. */
+    /* A deck sitting between two notes should look like a deck. */
     const binExt = n.isBinary ? (n.name.match(/\.([A-Za-z0-9]+)$/) || [])[1] : null;
     const display = binExt ? n.name.slice(0, -(binExt.length + 1)) : n.name.replace(/\.md$/i, '');
     return (

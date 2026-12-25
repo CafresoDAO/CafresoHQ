@@ -9,16 +9,6 @@ import { headTimeoutMs, SLOW_HEAD_MS } from './app/patience.jsx';
    Settings persisted in localStorage. CafresoHQClient is the surface.
    ========================================================================== */
 
-// ── API base resolution ─────────────────────────────────────────────────────
-// Precedence:
-//   1. ?api=<base>  — injected by the shell when the UI is served cross-origin
-//      from an ICP canister (e.g. ?api=https://hq.cafreso.com/u/<slug>). This is
-//      the frontend/backend-split path: UI on the canister, API in the container.
-//   2. A pre-set window._API_BASE (shell may inject it inline before this loads).
-//   3. Derive from the page path (same-origin):
-//      · https://hq.cafreso.com/u/<slug>/hq.html → '/u/<slug>' (Caddy strips it)
-//      · http://localhost:8787/hq.html           → '' (direct, same-origin)
-// When no override is present, behavior is identical to before (zero regression).
 (function () {
   var injected = null;
   try {
@@ -332,18 +322,11 @@ function setSettings(patch) {
 }
 function onSettingsChange(fn) { _listeners.add(fn); return () => _listeners.delete(fn); }
 
-/* ── Money module master gate ─────────────────────────────────────────────
-   ONE question, answered in ONE place: "has the user opted into money?"
-   Every money surface (wallet cards, payroll, P&L board, tip watcher, agent
-   WALLET_* tools) checks this. CafresoHQ is money-OPTIONAL by design — the
-   OS works identically with the module off; nothing on-chain is deleted by
-   turning it off, the UI just stops surfacing (and agents stop touching) it.
-
-   moneyEnabled: true  → on
-                 false → off
-                 unset → migration: follow the old icpServices.wallet install
-                         flag so pre-module users keep their wallets visible;
-                         brand-new users default OFF. */
+/* ONE question, answered in ONE place: "has the user opted into money?" Every
+   money surface (wallet cards, payroll, P&L board, tip watcher, agent WALLET_*
+   tools) checks this. CafresoHQ is money-OPTIONAL by design — the OS works
+   identically with the module off; nothing on-chain is deleted by turning it
+   off, the UI just stops surfacing (and agents stop touching) it. */
 function moneyEnabled() {
   try {
     const s = _settings;
@@ -435,9 +418,7 @@ function normalizeMessages(msgs) {
 }
 
 /* Takes the whole Response (not just the body) so it can refuse non-stream
-   answers instead of treating them as a successful empty stream. A 2xx HTML
-   page (SPA fallback, gateway login page) used to produce zero onLine calls
-   and no error — the chat bubble just stayed empty with no explanation. */
+   answers instead of treating them as a successful empty stream. */
 async function parseSSE(res, onLine) {
   const stream = res && res.body ? res.body : res;   // tolerate a raw stream for old callers
   const ctype = (res && res.headers && res.headers.get) ? (res.headers.get('content-type') || '') : '';
@@ -498,12 +479,7 @@ const _STREAM_RETRY_CAP_MS = 8000;
 function _retryableStatus(status) {
   // 429 = rate limited; 5xx = upstream trouble. Everything else (401 bad key,
   // 400 bad request) will fail identically on retry, so fail fast instead.
-  /* 501 is the exception inside 5xx, and the RFC is why: every other 5xx is a
-     passing mood, while Not Implemented is a stable property of the server —
-     it is the one 5xx cacheable by default. serve.py answers it when this
-     machine has no brain wired at all (#399), and asking again three times,
-     with a backoff between each, only makes the same settled answer arrive a
-     minute later. Anything the backend states as permanent belongs here. */
+  /* Anything the backend states as permanent belongs here. */
   if (status === 501) return false;
   return status === 429 || (status >= 500 && status <= 599);
 }
@@ -599,12 +575,7 @@ async function fetchStreamHead(url, init = {}, headMs = 20000) {
       if (outer) { try { outer.addEventListener('abort', finish, { once: true }); } catch (_e) {} }
     });
   }
-  /* A user cancellation must surface AS a cancellation. Aborting during the
-     backoff used to fall out of the loop and throw the last network error
-     (or the generic line below), so callers saw a FAILURE: the floor put
-     "hit a snag" on a coworker the boss had simply stopped, and §5's ledger
-     rule ("a run the USER stopped is not the coworker's failure") could not
-     be honoured because the information was already lost here. */
+  /* A user cancellation must surface AS a cancellation. */
   if (outer && outer.aborted) {
     const stopped = new Error('stopped by the operator');
     stopped.name = 'AbortError';
@@ -615,21 +586,9 @@ async function fetchStreamHead(url, init = {}, headMs = 20000) {
 
 /* A stream can fail AFTER the 200. Anthropic sends `event: error` with
    {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}};
-   OpenAI-compatible backends (OpenAI, vLLM, llama.cpp, LM Studio, and the
-   Hermes gateway relaying any of them) put {"error":{"message":…}} — or, for
-   Ollama, a bare {"error":"…"} — into a data frame and then hang up. Neither
-   reader looked at those frames: JSON.parse succeeded, no branch matched, the
-   frame was dropped, and the stream simply ended. parseSSE saw data, so it
-   raised nothing either — an upstream failure arrived as a SUCCESSFUL turn
-   with a short answer, or with no answer at all. Same shape readCliDelta and
-   streamAgentContract were already written against: a failure that reads as
-   work is worse than a failure.
-
-   The three-line read below is INLINE in both readers rather than factored
-   into a shared helper, for the reason #258 records: several tests lift
-   these functions out of this file by name and run them in a bare scope, so
-   a module-level callee would be a ReferenceError there — and one swallowed
-   by the very `catch (_e) {}` this fix exists to see past. */
+   OpenAI-compatible backends (OpenAI, vLLM, llama.cpp, LM Studio, and the Hermes
+   gateway relaying any of them) put {"error":{"message":…}} — or, for Ollama, a
+   bare {"error":"…"} — into a data frame and then hang up. */
 
 async function streamAnthropic({ system, messages, model, temperature, maxTokens, onToken, onUsage, signal }) {
   const s = _settings;
@@ -702,20 +661,10 @@ async function streamAnthropic({ system, messages, model, temperature, maxTokens
     else throw new Error(`Anthropic: ${streamError}`);
   }
   /* The model did not FINISH — it hit the output ceiling and was cut off
-     mid-sentence. Nothing about that is an error on the wire: `stop_reason`
-     is "max_tokens" instead of "end_turn" and the stream closes cleanly, so
-     a truncated answer arrived byte-identical to a complete one and the boss
-     had no way to tell a short answer from a severed one. The default
-     ceiling is 1024 output tokens (DEFAULTS.maxTokens) and agent_runner
-     pins exactly that, so this is routine, not exotic. Say it, and say what
-     to do about it. Ranked below streamError on purpose: a backend that
-     failed has a real cause, and the ceiling would be a guess. #406
-
-     Written INLINE here and again in the other two readers rather than
-     factored into a helper, for #258's reason: several tests lift these
-     functions out of this file by name into a bare scope, where a
-     module-level callee is a ReferenceError — swallowed by the very
-     `catch (_e) {}` above. */
+     mid-sentence. Nothing about that is an error on the wire: `stop_reason` is
+     "max_tokens" instead of "end_turn" and the stream closes cleanly, so a
+     truncated answer arrived byte-identical to a complete one and the boss had no
+     way to tell a short answer from a severed one. */
   if (truncated && !streamError) {
     if (sawText) onToken('\n⚠ cut off at the length limit — this answer is incomplete. Ask them to carry on, or raise Answer length in Settings → Brain.');
     else throw new Error('Anthropic hit the length limit before saying anything — raise Answer length in Settings → Brain');
@@ -757,14 +706,10 @@ async function streamOpenAICompat({ base, label, system, messages, model, temper
   }, headTimeoutMs({ local, url: root }));
   if (!res.ok) {
     const t = await res.text();
-    /* A backend that answered with a written sentence has already said the
-       useful thing; `Hermes 501: {"error":"no_brain","message":…}` buries it
-       in braces and puts a status code where §7 wants one honest line. So when
-       the body carries prose — `message`, then `hint` — that prose IS the
-       error. Deliberately NOT `error`: that field is the machine's word for
-       the fault ('no_brain', 'trial_limit', 'hermes: [Errno 61] Connection
-       refused') and is no more readable than the JSON around it. Falls through
-       unchanged for every backend that answers plain text or a bare code. #399 */
+    /* A backend that answered with a written sentence has already said the useful
+       thing; `Hermes 501: {"error":"no_brain","message":…}` buries it in braces and
+       puts a status code where §7 wants one honest line. So when the body carries
+       prose — `message`, then `hint` — that prose IS the error. */
     let said = '';
     try {
       const j = JSON.parse(t);
@@ -774,24 +719,8 @@ async function streamOpenAICompat({ base, label, system, messages, model, temper
     if (said) throw new Error(said);
     throw new Error(`${label} ${res.status}: ${t.slice(0, 400)}`);
   }
-  /* Reasoning models (nemotron, deepseek-r1, gemma-4, etc.) emit thinking
-     into `delta.reasoning_content` and the answer into `delta.content`.
-
-     Both used to go down onToken with a 💭 in front, which meant the
-     monologue was not merely SHOWN while thinking -- it was concatenated
-     into the reply and kept. Watched live on LM Studio's gemma-4: the
-     filed message opened "💭 Thinking Process: 1. **Analyze the Request:**
-     The user is asking me to...". For the capable non-guru this is the
-     "this isn't for me" signal in its purest form, and it is the same
-     thing cleanHarmony() already refuses to show for harmony models --
-     analysis is not for the boss. One concept, two wire formats, and only
-     one of them was handled.
-
-     So reasoning gets its own channel. A caller that wants to show the
-     thinking live opts in with onReasoning; nobody gets it folded into the
-     answer. Dropping it when unclaimed is deliberate: silence is correct
-     here, and an answer with someone's private reasoning stapled to the
-     front is not. */
+  /* Reasoning models (nemotron, deepseek-r1, gemma-4, etc.) emit thinking into
+     `delta.reasoning_content` and the answer into `delta.content`. */
   let inReasoning = false;
   let sawContent = false, sawReasoning = false;
   let streamError = '';
@@ -860,14 +789,7 @@ async function streamOpenAICompat({ base, label, system, messages, model, temper
   if (!sawContent && sawReasoning) {
     onToken('(thought it through but ran out of room before answering — ask again, or give them a shorter question)');
   }
-  /* Cut off at the ceiling, not broken. `finish_reason: "length"` closes the
-     stream as cleanly as `"stop"` does, so a severed answer reached the boss
-     byte-identical to a finished one — the shape #406 was sent to find, and
-     the worst instance of it in the product, because every browser sender
-     funnels through here (LM Studio, Ollama, Hermes, and anything
-     OpenAI-shaped behind them). Below streamError for the same reason as in
-     streamAnthropic; and skipped when the monologue line above already
-     explained an empty answer. Inline for #258's lift rule. */
+  /* Cut off at the ceiling, not broken. */
   if (truncated && !streamError) {
     if (sawContent) onToken('\n⚠ cut off at the length limit — this answer is incomplete. Ask them to carry on, or raise Answer length in Settings → Brain.');
     else if (!sawReasoning) throw new Error(`${label} hit the length limit before saying anything — raise Answer length in Settings → Brain`);
@@ -961,55 +883,9 @@ async function hermesStatus() {
   } catch (_e) { return { configured: false, models: [] }; }
 }
 
-/* Hermes capability mode: 'lite' (trimmed system prompt — fits free tiers like
-   Groq free) vs 'full' (rich toolset prompt — best with BYOK / paid keys for
-   heavier workloads). Backed by serve.py /hermes/capability. */
-async function hermesGetCapability() {
-  try {
-    const r = await fetch(_API_BASE + '/hermes/capability');
-    if (!r.ok) return 'lite';
-    const d = await r.json().catch(() => ({}));
-    return d.mode === 'full' ? 'full' : 'lite';
-  } catch (_e) { return 'lite'; }
-}
 
-async function hermesSetCapability(mode) {
-  const want = mode === 'full' ? 'full' : 'lite';
-  const r = await fetch(_API_BASE + '/hermes/capability', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ mode: want }),
-  });
-  if (!r.ok) {
-    const t = await r.text().catch(() => '');
-    throw new Error(`capability ${r.status}: ${t.slice(0, 160)}`);
-  }
-  return r.json();
-}
 
-/* Hermes model quick-switch: read the current model + curated presets, or set a
-   new one (rewrites config.yaml model.default + restarts the gateway). Presets
-   are OpenRouter free open-weights ids verified to accept Hermes' large prompt. */
-async function hermesGetModel() {
-  try {
-    const r = await fetch(_API_BASE + '/hermes/model');
-    if (!r.ok) return { model: '', presets: [] };
-    return await r.json();
-  } catch (_e) { return { model: '', presets: [] }; }
-}
 
-async function hermesSetModel(model) {
-  const r = await fetch(_API_BASE + '/hermes/model', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ model }),
-  });
-  if (!r.ok) {
-    const t = await r.text().catch(() => '');
-    throw new Error(`model ${r.status}: ${t.slice(0, 160)}`);
-  }
-  return r.json();
-}
 
 /* Persist the user's personal free OpenRouter key.
    The production path writes it into the container's ~/.hermes/.env
@@ -1047,15 +923,8 @@ async function hermesSetProvider(provider, key, model, baseUrl) {
   const local = HERMES_LOCAL_PROVIDERS.includes(prov);
   const field = HERMES_PROVIDER_KEY_FIELD[prov] || 'openrouterKey';
   const trimmed = String(key || '').trim();
-  /* An empty key for a CLOUD backend is a removal — and a removal is the one
-     thing here whose whole point is that it happens somewhere other than this
-     browser. This used to return right here with detail:'cleared' after
-     wiping only the local copy, so the office kept the key in ~/.hermes/.env,
-     the gateway went on authenticating with it, GET /hermes/provider went on
-     answering configured:true — and Settings → Connections printed a green
-     "key cleared". A boss removing a LEAKED key was told it was gone.
-     A local backend never has a key at all, so an empty one there is not a
-     removal; that guard still must not swallow it. */
+  /* An empty key for a CLOUD backend is a removal — and a removal is the one thing
+     here whose whole point is that it happens somewhere other than this browser. */
   const clearing = !trimmed && !local;
   /* Persist locally so it survives reload AND container recreate (re-push) —
      but on a removal, only AFTER the office confirms. Dropping it first is
@@ -1283,25 +1152,9 @@ async function agentDrivers(probe) {
 
 /* The three CLI stream clients (/claudecode, /cafresohq, /codex) all speak the
    same OpenAI-shaped delta frames, and all three read `delta.content` while
-   dropping `delta.type`. pty_server.py marks a driver failure as
-   `type: 'error'` on the delta — so "⚠ Codex exited 127: env: node: No such
-   file or directory" arrived here as ordinary output text. Downstream every
-   "did this run produce anything?" check then saw substance: the card went to
-   DONE and the board rendered "✓ Codex finished this" directly above the error,
-   certifying a job that never ran.
-
-   Measured on a fresh office by taking the hire board's own invitation — it
-   labels Codex WON'T START and still says "You can still hire them and try",
-   so this is the first thing a new boss sees down that path.
-
-   The text still reaches the screen; the boss needs to read it. What changes is
-   that the failure is ALSO carried back, so a caller can tell an error apart
-   from work. /terminal/stream already forwarded `delta.type` — these three are
-   what it was missing.
-
-   One reader for all three rather than the same fix pasted three times: #80,
-   one question answered once. `state` is the caller's mutable box, since
-   parseSSE hands each frame to a fresh callback invocation. */
+   dropping `delta.type`. pty_server.py marks a driver failure as `type: 'error'`
+   on the delta — so "⚠ Codex exited 127: env: node: No such file or directory"
+   arrived here as ordinary output text. */
 function readCliDelta(j, { onToken, onUsage }, state) {
   const delta = j.choices && j.choices[0] && j.choices[0].delta;
   const tok = delta && delta.content;
@@ -1640,13 +1493,8 @@ async function streamGoogle({ system, messages, model, temperature, maxTokens, o
   if (onUsage && (inputTokens || outputTokens)) {
     onUsage({ input: inputTokens, output: outputTokens, total: inputTokens + outputTokens });
   }
-  /* Anything but STOP means the answer the boss is reading is not the answer
-     the model meant to give. MAX_TOKENS is the ceiling; SAFETY / RECITATION /
-     PROHIBITED_CONTENT are refusals that arrive as a clean 200 with an EMPTY
-     candidate and no error frame anywhere — measured: an empty bubble, no
-     throw, no cause on screen. With text already delivered we keep it and
-     mark where it stopped; with nothing delivered the turn failed and has to
-     be heard as a failure. Inline for #258's lift rule. #406 */
+  /* Anything but STOP means the answer the boss is reading is not the answer the
+     model meant to give. */
   if (finish && finish !== 'STOP') {
     if (finish === 'MAX_TOKENS') {
       if (sawText) onToken('\n⚠ cut off at the length limit — this answer is incomplete. Ask them to carry on, or raise Answer length in Settings → Brain.');
@@ -1764,17 +1612,6 @@ async function claudecodeStatus() {
   const r = await fetch(_API_BASE + '/claudecode/status');
   return r.ok ? r.json() : { configured: false, binary: '', override: '' };
 }
-async function claudecodeConfigure(binary) {
-  const r = await fetch(_API_BASE + '/claudecode/configure', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ binary: binary || '' }),
-  });
-  if (!r.ok) {
-    const j = await r.json().catch(() => ({}));
-    throw new Error(j.error || `HTTP ${r.status}`);
-  }
-  return r.json();
-}
 async function claudecodeProbe() {
   try {
     const s = await claudecodeStatus();
@@ -1857,22 +1694,9 @@ async function localModelOptions() {
     return baseLabel;
   };
 
-  /* ORDER IS A CLAIM. Section 3.3: "Bring what you already pay for — the
-     default backend is whatever the user ALREADY HAS. We never make
-     someone buy a new key to feel the product."
-
-     This list used to open with "Anthropic (Claude API · credits)" and
-     "Google (Gemini API · credits)" — both pushed unconditionally, both
-     requiring the reader to go BUY something — while the runtimes actually
-     detected on their machine sat underneath. Seen live on this box: the
-     picker led with two paid services while Ollama (llama3.1) and LM
-     Studio (12 models loaded), free and already running, were last.
-
-     So: everything DETECTED on this machine first, in the order it was
-     found; the key-required services after. Nobody is hidden — a paid API
-     is a legitimate choice and stays one click away — but the top of a
-     list is an endorsement, and section 3.3 says it belongs to what the
-     boss already owns. */
+  /* Section 3.3: "Bring what you already pay for — the default backend is whatever
+     the user ALREADY HAS. We never make someone buy a new key to feel the
+     product." */
   const groups = [];
   const keyed = [];      // needs a key/credits — appended after the detected
   // Claude Code (Pro/Max subscription) — only surface if the proxy can find
@@ -1926,19 +1750,7 @@ async function localModelOptions() {
 
   /* OpenRouter / Groq / Gemini API — the driver-contract cloud providers
      (drivers/local_http.py), server-side-key-only by design (see
-     drivers/local_http.py's configure(), which REFUSES runtime settings).
-     Until now these were only reachable by being hired FRESH through the
-     front desk's auto-assigned card (modals/hire.jsx FRONT_DESK) — the
-     model string is baked into that card and never touches this picker.
-     So the boss could hire a new OpenRouter coworker but could not
-     REPOINT an existing one to it via Settings → Agents: the dropdown
-     never offered it, silently, the same "absence with no explanation"
-     class of gap the CONNECTIONS panel (modals/settings.jsx) exists to
-     close on the OTHER side of this exact promise — telling someone to
-     set GROQ_API_KEY is only half true if nothing in the app then lets
-     them actually pick Groq for a coworker they already hired.
-     One probe covers all three; each is offered only when its OWN key is
-     configured (never assume one implies another). */
+     drivers/local_http.py's configure(), which REFUSES runtime settings). */
   try {
     const dr = await agentDrivers(true);
     const list = (dr && dr.drivers) || [];
@@ -1975,23 +1787,8 @@ async function localModelOptions() {
     }
   } catch (_e) {}
 
-  /* Hermes sits HERE, with the other runtimes detected on this machine —
-     not at the top of the list. It used to be hard-coded first with the
-     comment "surface first" and the label "Hermes Agent (default · Nous
-     Research)". North-star §3.1 is explicit that this is the thing to
-     stop: "No agent runtime gets special treatment — not in code, not in
-     copy, not in defaults", and the park list's FIRST row is
-     "Hermes-as-default (+ Hermes Console as flagship surface) → becomes
-     one driver among peers". Position is code; the word "default" is
-     copy; both were privilege.
-
-     What did NOT change: `provider: 'hermes'` remains the settings
-     fallback, because §3.3 REQUIRES it — "zero-subscription visitors get
-     the managed trial brain" is how someone with no keys and no local
-     model feels the product at all. That is a fallback for the user's
-     benefit, not a promotion of one vendor, and it is invisible in the
-     picker. Privilege in the shop window is the violation; a safety net
-     underneath is the promise. */
+  /* Hermes sits HERE, with the other runtimes detected on this machine — not at
+     the top of the list. */
   try {
     const h = await hermesStatus();
     if (h.configured) {
@@ -2009,27 +1806,10 @@ async function localModelOptions() {
     lmStudioModelDetails().catch(() => []),
     listOllamaModels().catch(() => []),
   ]);
-  /* A brain has to be able to hold a conversation.
-     `lmStudioModelDetails` already asks LM Studio's /api/v0/models for
-     `type` and carries it back, and this list threw it away — so the
-     BRAIN picker in the hire form offered
-     `text-embedding-nomic-embed-text-v1.5` alongside the real models.
-     Measured on a live office; LM Studio reports it as
-     `type: "embeddings"`, in the same response the office already read.
-
-     Hiring it gets you a coworker at a desk with a job description who
-     fails every task forever, and the only clue is the model's own name —
-     which needs you to know what an embedding model is. That is precisely
-     the expertise the north star says nobody should need. The office knew
-     and offered it anyway, which makes this the front-desk fault again,
-     one layer down: a capability with nothing behind it.
-
-     Filtered on POSITIVE knowledge only. `vlm` is vision-plus-language
-     and chats fine, so it stays. More importantly, the fallback path in
-     lmStudioModelDetails (when /api/v0/models is unavailable) returns
-     bare `{id}` with no type at all — dropping untyped entries would
-     empty the whole group on exactly the setups that need it most. An
-     absence is not evidence here; only a stated non-chat type is. */
+  /* A brain has to be able to hold a conversation. `lmStudioModelDetails` already
+     asks LM Studio's /api/v0/models for `type` and carries it back, and this list
+     threw it away — so the BRAIN picker in the hire form offered
+     `text-embedding-nomic-embed-text-v1.5` alongside the real models. */
   const CHATLESS = new Set(['embeddings', 'embedding']);
   const lmChat = lm.filter(m => !CHATLESS.has(String(m.type || '').toLowerCase()));
   if (lmChat.length) {
@@ -2068,16 +1848,6 @@ async function localModelOptions() {
 
 /* ---- Brave Web Search ---- */
 async function braveSearch(query, { count = 6, signal } = {}) {
-  const s = _settings;
-  /* This used to name an API tab, and a Tools drawer inside it. Neither
-     exists. `SETTINGS_TABS` is account · connections · agents ·
-     icp-services · media · appearance, and has been since managed premium
-     pulled the self-host setup surface out of Settings — `ApiTab` still
-     sits in modals/providers.jsx with nothing importing it. Six strings
-     across four files were still sending the boss there; this one went
-     stale most quietly of all, because the panel it meant was mounted
-     nowhere, so nobody who followed the instruction ever got far enough to
-     report that it dead-ended. §5, pointing the boss at the wrong thing. */
   const braveKey = await getAgentKey('brave');
   if (!braveKey) throw new Error('No web-search key yet — open Settings → Connections');
   const params = new URLSearchParams({ q: query, count: String(count), safesearch: 'moderate' });
@@ -2222,17 +1992,6 @@ async function vaultSearch(query, { limit = 10 } = {}) {
   hits.total = j.total;   // how many matched, when more did than came back
   return hits;
 }
-async function vaultProbe() {
-  try {
-    const s = await vaultStatus();
-    if (!s.configured) return { ok: false, detail: 'no Library folder configured' };
-    if (!s.exists) return { ok: false, detail: `path not found: ${s.root}` };
-    const files = await vaultList();
-    // "files", not "notes" — the listing carries decks, PDFs and images now,
-    // and this string is the office's own answer to "is the Library working".
-    return { ok: true, detail: `${files.length} file${files.length===1?'':'s'} · ${s.root}` };
-  } catch (e) { return { ok: false, detail: e.message }; }
-}
 
 // ── CryptoVault: BYOK keys — on-chain keychain + device-local fallback ───────
 //
@@ -2357,6 +2116,15 @@ function _hydrateKeychain() {
 // is defined later in this file; a macrotask sees the finished module).
 if (typeof window !== 'undefined') setTimeout(() => { _hydrateKeychain(); }, 0);
 
+/** Give the office the web search key too, for jobs that run with no window open.
+    false when it could not be kept there. */
+async function officeSearchKey(key) {
+  try {
+    const r = await fetch(_API_BASE + '/agent/key', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ driver: 'brave', key }) });
+    return r.ok;
+  } catch (_e) { return false; }
+}
+
 /** Encrypt and persist an agent API key. provider: 'anthropic' | 'openai' | … */
 async function setAgentKey(provider, plaintext) {
   const store = _vaultLoad();
@@ -2402,13 +2170,6 @@ function hasAgentKey(provider) {
   return _keychainPresence.has(provider);
 }
 
-async function terminalStatus() {
-  try {
-    const r = await fetch(_API_BASE + '/terminal/status');
-    if (!r.ok) return { claude: false, codex: false };
-    return await r.json();
-  } catch (_e) { return { claude: false, codex: false }; }
-}
 
 async function terminalStream({ messages, cli, cwd, model, projectName, sessionId, projectId, authMethod, onData, signal }) {
   // authMethod: 'subscription' — use the CLI's own OAuth / login credentials
@@ -2900,10 +2661,8 @@ async function publishSite(path, opts = {}) {
      Library, published through the shell. That is the one path that has
      always worked from the hosted office, so a coworker's PUBLISH_SITE uses
      it whenever the page is a Library note. */
-  /* Any single page, wherever it was saved: the Library first, then the
-     office's own files. Publishing the one page is what works from the
-     hosted office; collecting a whole folder (an empty folder means the
-     office's entire working root) is what used to fail and fall back. */
+  /* Any single page, wherever it was saved: the Library first, then the office's
+     own files. */
   if (/\.html?$/i.test(path || '')) {
     let html = null;
     try { html = await vaultRead(path); } catch (_e) { html = null; }
@@ -3053,29 +2812,8 @@ async function fsStat(path) {
   return j;
 }
 
-async function vaultOciStatus() {
-  const r = await fetch(_API_BASE + '/vault/oci/status');
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-  return j;
-}
 
-async function vaultOciList() {
-  const r = await fetch(_API_BASE + '/vault/oci/list');
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-  return j;
-}
 
-async function vaultOciSync(direction = 'push') {
-  const r = await fetch(_API_BASE + '/vault/oci/sync', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ direction }),
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-  return j;
-}
 
 /* `meta` is an optional caller-owned object this stamps `failed` onto.
    Some tools fail without raising — a missing file, a path that isn't a
@@ -3140,11 +2878,8 @@ async function computerCall(tool, args, { agent, cwd, signal, meta } = {}) {
     body: JSON.stringify({ tool, args, agent, cwd }),
     signal,
   }));
-  /* The wait can be long, and the line can drop in the middle of it: the page
-     is being reloaded, or the office restarted. That says nothing about the
-     work, which used to be written down as "That didn't work — Failed to fetch"
-     beside a yes that had made the file. So ask again first. A page on its way
-     out never gets that far, and records nothing. */
+  /* The wait can be long, and the line can drop in the middle of it: the page is
+     being reloaded, or the office restarted. */
   for (let drops = 0; j.pending;) {
     const id = j.pending;
     let r;
@@ -3465,15 +3200,15 @@ const CafresoHQClient = {
   listOllamaModels, lmStudioModelDetails, localRegistry, formatRegistry,
   localModelOptions, parseModelId, effectiveModel,
   braveSearch, braveProbe,
-  vaultStatus, vaultConfigure, vaultList, vaultRead, vaultWrite, vaultDelete, vaultRename, vaultSearch, vaultProbe,
+  vaultStatus, vaultConfigure, vaultList, vaultRead, vaultWrite, vaultDelete, vaultRename, vaultSearch,
   vaultDiscover, vaultGraph, vaultOpenInObsidian,
-  vaultUpload, vaultOciStatus, vaultOciList, vaultOciSync,
-  terminalStatus, terminalStream, spawnTerminal,
+  vaultUpload,
+  terminalStream, spawnTerminal,
   exportPptx, exportDocx, exportPdf, generateImage, generateVideo,
-  setAgentKey, getAgentKey, hasAgentKey,
-  claudecodeStatus, claudecodeConfigure, claudecodeProbe,
-  codexConfigure, codexProbe,
-  hermesStatus, hermesGetCapability, hermesSetCapability, hermesGetModel, hermesSetModel,
+  setAgentKey, getAgentKey, hasAgentKey, officeSearchKey,
+  claudecodeStatus,
+  codexConfigure,
+  hermesStatus,
   hermesSetOpenRouterKey, hermesSetProvider, hermesGetProvider, hermesEnsureProvider,
   hermesLocalModels, hermesWhySilent,
   hermesExportConfig, hermesImportConfig,

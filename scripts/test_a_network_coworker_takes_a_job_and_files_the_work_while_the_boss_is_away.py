@@ -53,6 +53,7 @@ sys.path.insert(0, str(ROOT))
 
 import ic_agent as ic          # noqa: E402
 import market_worker as mw     # noqa: E402
+from server_source import server_source
 
 FAILS = []
 CANISTER = 'vhw7q-lqaaa-aaaab-agthq-cai'   # any well-formed canister id; the stub answers for it
@@ -316,7 +317,7 @@ def boot(state_dir):
 
 def test_doors(host):
     print('serve.py — the /marketplace/worker doors')
-    src = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    src = server_source()
     import re
     kp = re.search(r'_KEY_PROTECTED_PREFIXES = \((.*?)\n\)', src, re.S).group(1)
     hd = re.search(r'_HOST_DATA_PREFIXES = \((.*?)\n\)', src, re.S).group(1)

@@ -34,6 +34,7 @@ import pathlib
 import sys
 import tempfile
 import types
+from server_source import server_source
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -67,9 +68,9 @@ def premise_checks() -> None:
     being true the bug below stops being a bug — and this test should say
     so instead of quietly passing."""
     print('the premise: hidden really means invisible, and the door really asks')
-    src = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    src = server_source()
     check('serve.py injects the real _vault_hidden_part into exporters',
-          'exporters._vault_hidden_part = lambda rel: _vault_hidden_part(rel)'
+          'exporters._vault_hidden_part = library._vault_hidden_part'
           in src)
     check('…and _vault_hidden_part still flags a leading dot',
           real_hidden_part('Slides/.pptx') == '.pptx')

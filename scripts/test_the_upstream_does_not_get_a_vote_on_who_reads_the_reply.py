@@ -92,8 +92,9 @@ for name in ('Content-Length', 'Connection', 'Content-Encoding'):
 # the code under test.
 import io
 import tokenize
+from server_source import server_source
 
-src = (ROOT / 'serve.py').read_text()
+src = server_source()
 out, last = [], (1, 0)
 for tok in tokenize.generate_tokens(io.StringIO(src).readline):
     if tok.type == tokenize.COMMENT:

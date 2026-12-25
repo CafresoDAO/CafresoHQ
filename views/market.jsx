@@ -1,20 +1,11 @@
 /* views/market.jsx — the Hiring Hall.
 
-   North Star §6 Phase C: "Hire from the network." A boss hires a coworker
-   they do not run for ONE job, the money waits in escrow on-chain until they
-   accept the work, and every coworker in the hall has a résumé — jobs done,
-   bosses served, re-hires, rating, disputes — that can be read before a
-   single token moves. The other side of the same room: a boss can offer one
-   of their own coworkers to the network and get paid for jobs it does.
-
-   Everything on-chain goes through CafresoHQChain.market (the shell at
-   ai.cafreso.com holds the identity and signs; see docs/AGENT_MARKETPLACE.md).
-   The container-side worker — the loop that lets an OFFERED coworker take
-   jobs while this tab is closed — is driven through serve.py's
-   /marketplace/worker/* doors.
-
-   Jargon table (OFFICE_AS_INTERFACE §6) is binding: coworker, job, boss,
-   brain; never model/driver/API key on this surface. */
+   North Star §6 Phase C: "Hire from the network." A boss hires a coworker they
+   do not run for ONE job, the money waits in escrow on-chain until they accept
+   the work, and every coworker in the hall has a résumé — jobs done, bosses
+   served, re-hires, rating, disputes — that can be read before a single token
+   moves. The other side of the same room: a boss can offer one of their own
+   coworkers to the network and get paid for jobs it does. */
 import { CafresoHQChain } from '../claude-client.jsx';
 import { Btn } from '../ui/primitives.jsx';
 import { brainName } from '../app/cast.jsx';

@@ -17,46 +17,20 @@ import secrets
 import os
 import pathlib
 import re
-import subprocess
-import tempfile
 import time
 import urllib.request
 
 # Injected by serve.py right after import.
 _vault_root = None
-# Also injected by serve.py, and called WITHOUT a None-guard on purpose: if
-# the injection is ever lost, every export door should fail loudly rather
-# than quietly go back to filing deliverables the Library can never list
-# (#141 — the write doors learned this question in #140; these five doors
-# ride a different resolver and had never been asked it).
 _vault_hidden_part = None
 
 
-# ── Claims made by a door that never filed anything (#401) ───────────────────
 # _vault_binary_path CLAIMS its answer on disk — O_CREAT|O_EXCL, a real
-# zero-byte file — before any rendering or provider call starts, because that
-# is the only way two exports racing the same name cannot erase each other.
-# The claim is correct. What was missing is the other half: a door that then
-# FAILS has written a file into the boss's Library that nobody asked for and
-# nobody is told about. Measured on a real server with no provider keys set —
-# the ordinary first-run state — three refused /generate/image calls for
-# `Art/hero.png` left `hero.png`, `hero (2).png` and `hero (3).png` on disk at
-# zero bytes each, and the fourth attempt, the one that finally works, is
-# filed as `hero (4).png`. The husks even win the race they were meant to
-# settle: each one falsely holds the name against the next caller.
-#
-# fs_routes already knows this move — _fs_rename_unclaim undoes a
-# claimed-but-never-filled destination "so a failed rename does not leave a
-# phantom empty file/folder behind at `to` (which would then itself falsely
-# win the next claim)". The export doors ride the same claim_name and never
-# got the same undo.
-#
-# Kept in a thread-local rather than on `self` because this is a ThreadingMixIn
-# server (one door per thread, and keep-alive reuses one handler across
-# requests) and because _vault_binary_path is also called directly, with no
-# handler at all, by the export-race regression test. Outside a door
-# `pending` is None and nothing is remembered: whoever called the helper by
-# hand owns what it claimed.
+# zero-byte file — before any rendering or provider call starts, because that is
+# the only way two exports racing the same name cannot erase each other. The
+# claim is correct. What was missing is the other half: a door that then FAILS
+# has written a file into the boss's Library that nobody asked for and nobody is
+# told about.
 _claims = threading.local()
 
 
@@ -129,12 +103,8 @@ def _vault_binary_path(self, rel: str, allowed_ext: tuple) -> pathlib.Path:
         raise ValueError('path required')
     rel_in = rel  # what the caller asked for, for the refusals below
     # Before the extension check and before any mkdir: a dotted segment is a
-    # deliverable about to be rendered into a folder no listing will ever
-    # show — a success receipt over a file that just left every list the
-    # Library keeps. Same sentence as the write doors (#140), so a coworker's
-    # EXPORT_* tool and the boss's own save hear the same refusal. `..` is
-    # NOT hidden — it falls through to the escape check below, which refuses
-    # it as the traversal it is.
+    # deliverable about to be rendered into a folder no listing will ever show — a
+    # success receipt over a file that just left every list the Library keeps.
     hidden = _vault_hidden_part(rel)
     if hidden:
         raise ValueError(
@@ -191,25 +161,8 @@ def _vault_binary_path(self, rel: str, allowed_ext: tuple) -> pathlib.Path:
     except ValueError: raise ValueError('path escapes vault directory')
     parent = candidate.parent
     parent.mkdir(parents=True, exist_ok=True)
-    # A deliverable already filed under this name steps aside — never
-    # silently replaced. This used to be a bare `candidate.exists()` check
-    # (fs_routes.free_name's shape) with the export itself — a pptx/docx/pdf
-    # render, or an image-gen call that can sit on a provider's API for up to
-    # three minutes (see _generate_image below) — happening well after, so
-    # two callers naming the same conventional path (Sloan exporting
-    # Slides/q3.pptx twice back to back, two coworkers both told to
-    # illustrate the same slide, or a client retry-after-timeout that
-    # resubmits the identical export while the first is still mid-render)
-    # could both see the name free and both write it, the second one erasing
-    # the first with no error anywhere — exactly the "is this name free?"
-    # question fs_routes.claim_name exists to make unaskable-twice for the
-    # upload doors. This door asked the same question the same non-atomic
-    # way and never got the fix. O_CREAT|O_EXCL now claims the name up
-    # front, before any rendering or network call starts, so a second caller
-    # racing in behind it gets EEXIST and steps to the next numbered variant
-    # instead of a silent overwrite. The receipt below derives from the path
-    # actually written, and the export tools carry it out on
-    # _ctx.meta.filedAs, so the sidestep is said, not hidden.
+    # A deliverable already filed under this name steps aside — never silently
+    # replaced.
     fd, _, candidate, _ = fs_routes.claim_name(candidate.name, lambda c: parent / c)
     os.close(fd)
     # …and the claim is only half the transaction — see

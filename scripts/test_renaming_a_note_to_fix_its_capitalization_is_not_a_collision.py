@@ -39,6 +39,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 FAILS = []
@@ -99,7 +100,7 @@ def case_insensitive(d):
 
 def main():
     print('renaming a note to fix its capitalization is not a collision')
-    serve = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    serve = server_source()
 
     # ── structure: the guard asks "is it a DIFFERENT file", not "is there
     #    anything at that name" ────────────────────────────────────────

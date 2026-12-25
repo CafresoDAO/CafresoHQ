@@ -3,11 +3,7 @@
    ======================================================================== */
 
 :root {
-  /* ────────────────────────────────────────────────────────────────────
-     Design Tokens (Session 1, 2026-05-01)
-     Source of truth for spacing, type, radius, shadow, z-index, motion.
-     New code MUST use these. Migrate hardcoded values opportunistically.
-     ──────────────────────────────────────────────────────────────────── */
+  /* Migrate hardcoded values opportunistically. */
 
   /* Spacing scale — 4px base, geometric step around 1.5x for breathing room. */
   --sp-1:  2px;   /* hairline gap */
@@ -973,29 +969,11 @@ body.night .oc-palette-backdrop { background: rgba(0, 0, 0, 0.55); }
 /* ── Palette FAB (mobile only) ── */
 .palette-fab { display: none; }
 
-
 @media (max-width: 768px) {
-  /* LEFT, not right. This is fixed furniture pinned 130px off the bottom,
-     and at that height it lands in the office lobby's row — the strip that
-     ends, at its right edge, in the meeting door (`right: 24` on
-     .px-meetdoor, ui/office.jsx ~1655) and its MEETING label. Both are
-     bottom-anchored, so they collided by construction at every phone size:
-     measured 638->682 x 321->365 against a door at 644.2->678.2 x 309->341
-     on a 375x812, and the same 44px box over the same door at 375x667 and
-     320x568, because the door's distance from the bottom of the viewport is
-     a constant 133.8px. The FAB covered the door's CENTRE — a tap on the
-     meeting room opened the command palette instead, with only the door's
-     left ~12px still its own.
-
-     There is no room to solve this vertically: below the door is the ticker
-     (28px of gap, and this box is 44px) and then the tab bar; above it is
-     the room grid, where agent characters are clickable and scroll past.
-     Horizontally on the right there is none either — the door's right edge
-     is 341 of 375 and this box is 44 wide. The lobby's LEFT end holds one
-     element, the water cooler (no handler), and ambient walkers, which are
-     aria-hidden. Measured on all six mobile tabs at 375x812, 375x667 and
-     320x568: from here the FAB hit-tests as itself and covers the centre of
-     no interactive control anywhere in the app. */
+  /* This is fixed furniture pinned 130px off the bottom, and at that height it
+     lands in the office lobby's row — the strip that ends, at its right edge, in
+     the meeting door (`right: 24` on .px-meetdoor, ui/office.jsx ~1655) and its
+     MEETING label. */
   .palette-fab {
     display: flex;
     position: fixed;
@@ -1464,25 +1442,13 @@ body.theme-wallstreet .ticker .badge {
 body.theme-wallstreet .ticker-track .line .kw {
   color: #ffd700;
 }
-/* #00e0a060 (37.6% alpha) measured at 2.42:1 against this theme's own
-   --office-ticker-bg (#0a0a1a) — well under WCAG AA's 4.5:1, and worse
-   than the failure the base `.ticker-track .line .sep` rule above was
-   already fixed for (3.38:1 → 5.48:1, see that rule's comment). Same
-   green hue, alpha raised to land at the same target ratio the base fix
-   already established (5.51:1 here) rather than picking a number that
-   "looked about right" a second time. */
 body.theme-wallstreet .ticker-track .line .sep {
   color: #00e0a0ac;
 }
 /* Night mode overrides `.ticker`'s background app-wide to a uniform #3a3050
-   regardless of theme (`body.night .ticker`, see that rule's own comment in
-   the night-mode block) — including for this theme, whose OWN
-   --office-ticker-bg (#0a0a1a) the fix above was tuned against. #00e0a0ac
-   measures only 4.01:1 against #3a3050, below AA. A combined selector
-   (both classes on `body`) outranks both the plain `.theme-wallstreet` rule
-   above and the generic `.night` one, so Trading Floor keeps its own green
-   even in night mode, just re-tuned for the background that actually
-   applies then: alpha raised to land at 5.41:1. */
+   regardless of theme (`body.night .ticker`, see that rule's own comment in the
+   night-mode block) — including for this theme, whose OWN --office-ticker-bg
+   (#0a0a1a) the fix above was tuned against. */
 body.theme-wallstreet.night .ticker-track .line .sep {
   color: #00e0a0d6;
 }
@@ -1491,14 +1457,9 @@ body.theme-wallstreet.night .ticker-track .line .sep {
 .ticker-track .line .mkt-down { color: var(--danger, #c0392b); }
 body.theme-wallstreet .ticker-track .line .mkt-up   { color: #00ff88; text-shadow: 0 0 6px rgba(0,255,136,0.35); }
 body.theme-wallstreet .ticker-track .line .mkt-down { color: #ff4d4d; text-shadow: 0 0 6px rgba(255,77,77,0.35); }
-/* Found finishing the .sep audit above: .mkt-up passes night mode's real
-   #3a3050 background comfortably (9.11:1) but .mkt-down does not — same
-   red, same #3a3050 the .sep fix above already had to re-target, measures
-   3.74:1. (The base, non-wallstreet .mkt-up/.mkt-down rules two lines up
-   also fail every real background they were checked against — but
-   marketTicker is wallstreet-only (ui/primitives.jsx), so those spans
-   never actually render outside this theme; not fixed as dead CSS.)
-   Same red hue, lightened to land at 5.39:1. */
+/* Found finishing the .sep audit above: .mkt-up passes night mode's real #3a3050
+   background comfortably (9.11:1) but .mkt-down does not — same red, same
+   #3a3050 the .sep fix above already had to re-target, measures 3.74:1. */
 body.theme-wallstreet.night .ticker-track .line .mkt-down { color: #ff8a8a; text-shadow: 0 0 6px rgba(255,138,138,0.35); }
 
 /* Wall Street monitor screens get Bloomberg green */
@@ -1762,25 +1723,10 @@ body.theme-coffeeshop .desk::after {
   display: grid;
   grid-template-columns: 232px minmax(0, 1fr);
   /* `height: 100dvh` sets the BOX, not the row. With no grid-template-rows the
-     shell had one implicit `auto` track, and an auto track grows to its
-     content's max-content height whatever the box says — so the whole shell
-     grew past the window and `overflow: visible` spilled the excess off the
-     bottom of the screen, where there is no scrollbar to reach it.
-
-     Measured at 1024×700: the rail's own content wants 707px + 16px padding,
-     so the row resolved to 723.219px and everything in BOTH columns hung 23px
-     below the fold. Casualties were the rail's identity chip (bottom at 707,
-     and it is `margin-top: auto` precisely because it is meant to sit on the
-     window's bottom edge) and, in Chat, the DIRECT/TEAM/RESEARCH switcher at
-     722 — the control that gets you from your CEO to the whole team, with
-     13px of a 35px button left on screen. A 1366×768 or 1280×800 laptop lands
-     inside that band once browser chrome is taken off the top.
-
-     `minmax(0, 1fr)` pins the row to the height the box already declares, so
-     nothing inside can push the shell off the window again. Both columns are
-     already built to live inside a fixed height: `.main` is
-     `52px minmax(0,1fr) auto` with `min-height: 0`, and the rail's nav scrolls
-     (see `.rail nav` below). */
+     shell had one implicit `auto` track, and an auto track grows to its content's
+     max-content height whatever the box says — so the whole shell grew past the
+     window and `overflow: visible` spilled the excess off the bottom of the
+     screen, where there is no scrollbar to reach it. */
   grid-template-rows: minmax(0, 1fr);
   height: 100dvh;
   width: 100vw;
@@ -1932,51 +1878,14 @@ body.night .rail .brand.brand-cf-clean:hover {
 /* ─── Collapsed rail ────────────────────────────────────────────── */
 .app.rail-collapsed { grid-template-columns: 56px minmax(0, 1fr); }
 
-/* ── Getting started coach ────────────────────────────────────────────────
-   It is position:fixed, so it sits outside the grid and knows nothing about
-   the rail. At its old inline `left: 14px` it landed squarely on the rail's
-   SETTINGS button: measured 100% covered, and elementFromPoint at the
-   button's centre returned the coach, so Settings was genuinely unclickable
-   — while the coach's own first step reads "Brain settings →". A coach that
-   blocks the door it is pointing at.
-
-   Both the rail and the coach are bottom-anchored, so they collide by
-   construction; the fix is to clear the rail's column entirely. These
-   offsets mirror the grid-template-columns above and must move with them. */
+/* A coach that blocks the door it is pointing at. */
 .gs-coach { left: 246px; bottom: 14px; }                    /* 232 rail + 14 */
 @media (max-width: 1100px) { .gs-coach { left: 214px; } }    /* 200 rail + 14 */
 .app.rail-collapsed .gs-coach { left: 70px; }                /*  56 rail + 14 */
 
-/* Third instance of the collision above, one column over. Clearing the rail
-   put the coach on the Chat view's composer, which is bottom-anchored too and
-   spans the whole remaining width — so there is no column left to clear, only
-   a row.
-
-   Measured at 1280×860: the card covered 27% of the message box and 50% of
-   the DIRECT thread tab, and elementFromPoint at the tab's centre and at two
-   points inside the textarea all returned the coach — at (380,780) it
-   returned a BUTTON inside the coach, so a click aimed at the message box
-   would have advanced an onboarding step instead. Worse on a phone, where
-   Chat is the primary view: at 375×812 the card covered 46% of the composer
-   and the textarea's own CENTRE was unhittable. The collapsed pill is not
-   exempt — it carries `.gs-coach` too, and measured 26% at that size.
-
-   And the coach's step 3 is "Chat with your team — Say hi to your CEO", with
-   an "Open chat →" button. Follow it and the card lands on the composer it
-   just sent you to. Same sentence as the note above: a coach that blocks the
-   door it is pointing at.
-
-   `top` rather than a bottom offset on purpose. The dock's height is not
-   knowable from CSS — the textarea grows from 44px to `max-height: 140px` as
-   you type, and the thread tabs sit under it — so any bottom offset is a
-   magic number that a long message walks straight back through. Anchoring to
-   the top needs no number at all. It costs the top of the message list, which
-   is the oldest end of a log that scrolls to its newest; the composer is the
-   one thing on this view that must never be covered.
-
-   `:has()` because `.mobile-chat-view` is rendered for `view === 'chat'` and
-   nothing else (app.jsx renderViewBody), so it is the exact signal, and the
-   ancestor carries no view class of its own. */
+/* Clearing the rail put the coach on the Chat view's composer, which is
+   bottom-anchored too and spans the whole remaining width — so there is no
+   column left to clear, only a row. */
 .app:has(.mobile-chat-view) .gs-coach { top: 66px; bottom: auto; }
 /* On a wide window the card moves to the right edge too. Messages are read
    from the left, and at top-left the card sat on the first words of every
@@ -2047,16 +1956,10 @@ body.night .rail-toggle { background: var(--paper); color: var(--ink); }
   font-weight: 600;
   letter-spacing: -0.005em;
   color: var(--brand-coffee);
-  /* Yield before the pinned cluster does. `.status-pinned` is flex:0 0 auto,
-     which only reserves its width if its SIBLINGS can give ground — and a
-     flex item defaults to min-width:auto, so the crumbs refused to shrink
-     below their content and pushed the cluster off the right edge instead.
-     Measured at 800px with the alarm and STOP ALL both showing: the
-     notification bell landed at 786–814 against a 800px viewport, i.e. off
-     screen, with the bar's overflow-x visible so there was no scrolling to
-     it either. Exactly the case the pinned cluster exists for — things are
-     going wrong, and the count of what needs attention is what vanishes.
-     A truncated breadcrumb costs nothing; a lost alarm costs everything. */
+  /* Yield before the pinned cluster does. `.status-pinned` is flex:0 0 auto, which
+     only reserves its width if its SIBLINGS can give ground — and a flex item
+     defaults to min-width:auto, so the crumbs refused to shrink below their
+     content and pushed the cluster off the right edge instead. */
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -2064,129 +1967,16 @@ body.night .rail-toggle { background: var(--paper); color: var(--ink); }
 .topbar .crumbs > * { overflow: hidden; text-overflow: ellipsis; }
 
 /* ─── EcosystemNav (Cafreso wordmark + Apps dropdown) ─────────────── */
-.ecosystem-nav {
-  display: flex; align-items: center; gap: 12px;
-  flex: 0 0 auto;
-}
-.cf-brand {
-  display: inline-flex; align-items: center; gap: 8px;
-  text-decoration: none;
-  color: inherit;
-}
-.cf-wordmark {
-  height: 28px; width: auto;
-  display: block;
-  filter: drop-shadow(0 1px 0 rgba(255,255,255,0.5));
-}
 /* "Cf" monogram brand mark in the EcosystemNav. Constrained by height
    so the cursive script reads cleanly; PNG is roughly square.
    Two variants stack at the same position — light flips to dark when
    `body.night` is active so the logo stays legible in either theme. */
-.cf-mark {
-  height: 44px; width: auto;
-  display: block;
-  filter: drop-shadow(0 1px 0 rgba(255,255,255,0.5));
-}
 .cf-mark--dark { display: none; }
 body.night .cf-mark--light { display: none; }
 body.night .cf-mark--dark  { display: block; filter: drop-shadow(0 1px 0 rgba(0,0,0,0.55)); }
-.cf-suffix {
-  display: inline-flex; gap: 3px;
-  font-family: 'JetBrains Mono', ui-monospace, monospace;
-  font-size: 12px; font-weight: 700;
-  letter-spacing: 0.04em;
-  align-self: flex-end;
-  margin-bottom: 6px;
-}
-.cf-suffix i {
-  display: inline-grid; place-items: center;
-  width: 18px; height: 20px;
-  background: var(--brand-banana);
-  color: var(--brand-coffee);
-  border: 1.5px solid var(--brand-coffee);
-  border-radius: 3px;
-  font-style: normal;
-  box-shadow: 0 1.5px 0 0 var(--brand-coffee);
-  line-height: 1;
-}
-.cf-apps-wrap { position: relative; }
-.cf-apps-btn {
-  font-family: 'Inter', sans-serif;
-  font-size: 12px; font-weight: 600;
-  letter-spacing: 0.02em;
-  padding: 6px 12px;
-  background: transparent;
-  color: var(--brand-coffee);
-  border: 1.5px solid var(--brand-rule);
-  border-radius: 999px;
-  cursor: pointer;
-  transition: background .15s, border-color .15s;
-  display: inline-flex; align-items: center; gap: 6px;
-  min-height: 32px;
-}
-.cf-apps-btn:hover { background: hsl(36 67% 94%); border-color: var(--brand-banana-rim); }
-.cf-apps-btn:focus-visible {
-  outline: none;
-  border-color: var(--brand-coffee);
-  box-shadow: 0 0 0 2px var(--accent-sun);
-}
-.cf-apps-btn[aria-expanded="true"] {
-  background: hsl(36 67% 94%);
-  border-color: var(--brand-coffee);
-  box-shadow: inset 0 1px 2px rgba(38,35,19,0.10);
-}
-.cf-apps-btn span[aria-hidden] {
-  font-size: 9px;
-  opacity: 0.7;
-  transition: transform var(--motion-fast) var(--ease-out);
-}
-.cf-apps-menu {
-  position: absolute;
-  top: calc(100% + 8px); left: 0;
-  /* Resolves inside the topbar's stacking context (which itself sits at
-     --z-dropdown, above the chat window). A local --z-dropdown keeps the
-     intent self-documenting and re-asserts order vs. sibling chrome. */
-  z-index: var(--z-dropdown);
-  min-width: 220px;
-  padding: 6px;
-  background: linear-gradient(180deg, hsl(26 45% 98% / 0.98), hsl(26 40% 94% / 0.95));
-  border: 1px solid var(--brand-rule);
-  border-radius: var(--radius-4);
-  box-shadow:
-    inset 0 1px 0 hsl(0 0% 100% / 0.85),
-    var(--shadow-3);
-  display: flex; flex-direction: column; gap: 2px;
-  transform-origin: top left;
-  animation: cf-menu-in var(--motion-fast) var(--ease-out);
-}
 @keyframes cf-menu-in {
   from { opacity: 0; transform: translateY(-6px) scale(0.98); }
   to   { opacity: 1; transform: translateY(0)    scale(1); }
-}
-.cf-apps-item {
-  display: flex; align-items: center; gap: 10px;
-  padding: 10px 12px 10px 14px;
-  border-radius: 10px;
-  border-left: 3px solid var(--app-accent, transparent);
-  text-decoration: none;
-  color: var(--brand-coffee);
-  font-family: 'Inter', sans-serif;
-  font-size: 16px; font-weight: 600;
-  background: transparent;
-  cursor: pointer;
-  transition: background .12s, transform .12s;
-}
-.cf-apps-item:hover { background: hsl(36 67% 94%); transform: translateX(2px); }
-.cf-apps-item.is-active { background: hsl(45 95% 90%); cursor: default; }
-.cf-apps-item.is-active:hover { transform: none; }
-.cf-apps-icon { font-size: 16px; line-height: 1; }
-.cf-apps-label { flex: 1; }
-.cf-apps-current {
-  font-size: 8px; font-weight: 800; letter-spacing: 0.12em;
-  background: var(--brand-coffee);
-  color: var(--brand-banana);
-  padding: 2px 6px;
-  border-radius: 3px;
 }
 
 /* Bell + receipts cluster — desktop: inline in the topbar status row */
@@ -2195,14 +1985,6 @@ body.night .cf-mark--dark  { display: block; filter: drop-shadow(0 1px 0 rgba(0,
 }
 
 /* Mobile: shrink wordmark + tighten button */
-@media (max-width: 768px) {
-  .ecosystem-nav { gap: 8px; }
-  .cf-wordmark { height: 22px; }
-  .cf-mark { height: 36px; }
-  .cf-suffix i { width: 16px; height: 18px; font-size: 11px; }
-  .cf-apps-btn { padding: 5px 10px; font-size: 11px; min-height: 30px; }
-  .cf-apps-menu { min-width: 180px; }
-}
 .topbar .crumbs .sep { color: var(--ink-3); }
 .topbar .status {
   display: flex; align-items: center; gap: 18px;
@@ -2324,7 +2106,6 @@ body.night .cf-mark--dark  { display: block; filter: drop-shadow(0 1px 0 rgba(0,
     overflow: auto;
   }
   .office-wrap { min-height: 520px; }
-  .right-col { min-height: 560px; }
 }
 
 /* =======================   Office cross-section
@@ -2384,14 +2165,6 @@ body.night .cf-mark--dark  { display: block; filter: drop-shadow(0 1px 0 rgba(0,
   transition: background 100ms ease-out;
 }
 .office-task-rail .otr-more:hover { background: var(--brand-banana); border-color: var(--brand-banana-rim); }
-
-.office-task-rail .otr-empty {
-  font-family: 'Inter', sans-serif;
-  font-size: 12px;
-  color: var(--brand-coffee-2);
-  font-style: italic;
-  padding: 6px 4px 2px;
-}
 
 .office-task-rail .otr-scroll {
   display: flex; gap: 10px;
@@ -2519,8 +2292,7 @@ body.night .office-task-rail .otr-card-title,
 body.night .office-task-rail .otr-card-detail,
 body.night .office-task-rail .otr-title { color: var(--brand-banana); }
 body.night .office-task-rail .otr-hint,
-body.night .office-task-rail .otr-grip,
-body.night .office-task-rail .otr-empty { color: hsl(45 30% 70%); }
+body.night .office-task-rail .otr-grip { color: hsl(45 30% 70%); }
 body.night .office-task-rail .otr-assign { background: #2b2848; color: var(--brand-banana); border-color: rgba(124,106,240,0.4); }
 body.night .office-task-rail .otr-more { color: var(--brand-banana); border-color: var(--brand-banana); }
 
@@ -2541,16 +2313,11 @@ body.night .office-task-rail .otr-more { color: var(--brand-banana); border-colo
     var(--wood);
   border-top: 2px solid var(--ink);
 }
-.office .wall-line {
-  position: absolute; left: 0; right: 0; top: 72%; height: 2px; background: var(--ink); opacity: 0.25;
-}
 
-/* ── The Open Floor ───────────────────────────────────────────────────────
-   .rooms used to be a grid of separate bordered cards ("character select").
-   Now it is ONE continuous room: a shared carpet + back wall span the whole
-   container, the grid only POSITIONS workstations, and the gaps between
-   cells read as walkable carpet. The CEO keeps a real walled corner office;
-   everyone else works open-plan behind low partitions. */
+/* Now it is ONE continuous room: a shared carpet + back wall span the whole
+   container, the grid only POSITIONS workstations, and the gaps between cells
+   read as walkable carpet. The CEO keeps a real walled corner office; everyone
+   else works open-plan behind low partitions. */
 .rooms {
   position: absolute; inset: 12px 12px 32% 12px;
   display: grid;
@@ -2707,55 +2474,12 @@ body.night .office-task-rail .otr-more { color: var(--brand-banana); border-colo
    .is-live scrolls (content pinned to bottom); .is-done freezes the last
    line until OfficeView clears it (~8s). No element at all when idle, so
    the tiny decorative monitor stays the resting state. */
-.desk-screen {
-  position: absolute;
-  left: 50%; bottom: 34px; transform: translateX(-50%);
-  width: 72%; max-width: 160px; height: 30px;
-  padding: 3px 4px;
-  background: #0d0d1e;
-  border: 2px solid var(--ink);
-  box-shadow: 0 0 0 1px rgba(120, 220, 160, 0.15), inset 0 1px 0 rgba(255,255,255,0.08);
-  font-family: 'JetBrains Mono', ui-monospace, monospace;
-  font-size: 6.5px; line-height: 1.35;
-  color: #7ddc9f;
-  overflow: hidden;
-  display: flex; flex-direction: column; justify-content: flex-end;
-  white-space: pre-wrap; word-break: break-word;
-  pointer-events: none;
-  z-index: 3;
-}
-.desk-screen.is-live { animation: desk-screen-flicker 1.6s steps(2) infinite; }
-.desk-screen.is-done { color: #b9e8c9; animation: none; opacity: 0.92; }
 /* Failed run — the glow dies with it (§4: never play "working" on a dead
    run). Brief red-tinted freeze, then the fast clear removes it. */
-.desk-screen.is-error {
-  color: #e8a1a1;
-  animation: none;
-  opacity: 0.8;
-  box-shadow: 0 0 0 1px rgba(232, 120, 120, 0.3), inset 0 1px 0 rgba(255,255,255,0.05);
-}
 @keyframes desk-screen-flicker {
   0%, 100% { box-shadow: 0 0 0 1px rgba(120, 220, 160, 0.15), inset 0 1px 0 rgba(255,255,255,0.08); }
   50%      { box-shadow: 0 0 6px 1px rgba(120, 220, 160, 0.35), inset 0 1px 0 rgba(255,255,255,0.08); }
 }
-
-/* Filed reports — a small paper stack on the desk corner; grows with the
-   agent's journal (capped at 5 sheets). Clickable → inspector journal. */
-.desk-papers {
-  position: absolute;
-  right: 12%; bottom: 36px;
-  width: 14px; height: 20px;
-  cursor: pointer;
-  z-index: 4;
-}
-.desk-paper {
-  position: absolute;
-  width: 14px; height: 9px;
-  background: #f3ead8;
-  border: 1.5px solid var(--ink);
-  box-shadow: inset 0 2px 0 rgba(0,0,0,0.06);
-}
-.desk-papers:hover .desk-paper { background: #fff7e2; }
 
 /* Out-tray — finished work, filed to the cabinet (OFFICE_AS_INTERFACE §1/§3.6).
    Sits opposite .desk-papers: the papers are what this coworker has read and
@@ -2774,20 +2498,7 @@ body.night .office-task-rail .otr-more { color: var(--brand-banana); border-colo
   border: 1.5px solid var(--ink);
   border-top-width: 0;
 }
-.out-tray-slip {                   /* the delivered sheet resting in it */
-  position: absolute; left: 2px; bottom: 4px;
-  width: 14px; height: 8px;
-  background: #f3ead8;
-  border: 1.5px solid var(--ink);
-}
-.out-tray-label {
-  position: absolute; left: 0; bottom: -9px;
-  font-family: 'Press Start 2P'; font-size: 4px;
-  letter-spacing: 0.06em; color: var(--ink-3);
-}
-.out-tray:hover .out-tray-slip { background: #fff7e2; }
 /* One-shot drop when an artifact actually lands (event: cafresohq:artifact). */
-.out-tray.is-landing .out-tray-slip { animation: tray-drop 1.1s ease-out 1; }
 @keyframes tray-drop {
   0%   { transform: translateY(-26px) rotate(-8deg); opacity: 0; }
   35%  { opacity: 1; }
@@ -2797,11 +2508,9 @@ body.night .office-task-rail .otr-more { color: var(--brand-banana); border-colo
 }
 /* Reduced motion still gets the cue — just no travel. */
 @media (prefers-reduced-motion: reduce) {
-  .out-tray.is-landing .out-tray-slip { animation: tray-flash 0.6s ease-out 1; }
   @keyframes tray-flash { 0%, 100% { background: #f3ead8; } 50% { background: var(--accent-sun, #d4a017); } }
 }
 body.night .out-tray::after { background: #3a3050; }
-body.night .out-tray-slip { background: #cbbfe4; }
 
 /* Window */
 .window {
@@ -2926,83 +2635,6 @@ body.night .out-tray-slip { background: #cbbfe4; }
 }
 
 /* ---- Subordinate / assistant background desks ---- */
-.subord-bg {
-  position: absolute;
-  top: 4px; left: 0; right: 0; bottom: 0;
-  display: flex;
-  align-items: flex-start;
-  justify-content: flex-start;
-  gap: 6px;
-  padding: 2px 0 0 10px;
-  pointer-events: none;
-  z-index: 0;
-}
-.subord-desk {
-  pointer-events: auto;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0;
-  position: relative;
-  transform: scale(0.82);
-  transform-origin: top center;
-  opacity: 0.55;
-  transition: opacity 0.25s, transform 0.25s;
-}
-.subord-desk:hover {
-  opacity: 1;
-  transform: scale(0.9);
-}
-.subord-desk.transient {
-  opacity: 0.4;
-}
-.subord-desk.transient:hover {
-  opacity: 0.75;
-}
-.subord-sprite-slot {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  position: relative;
-  z-index: 1;
-}
-.subord-bubble {
-  font-family: 'VT323', monospace;
-  font-size: 9px;
-  background: var(--paper, #f5f0e6);
-  border: 1px solid var(--ink, #3b2e2a);
-  border-radius: 3px;
-  padding: 0px 4px;
-  max-width: 48px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  line-height: 1.3;
-  margin-bottom: 0;
-  opacity: 0.8;
-}
-.subord-mini-desk {
-  width: 46px;
-  height: 10px;
-  background: var(--wood, #b8956a);
-  border: 2px solid var(--ink, #3b2e2a);
-  border-radius: 1px;
-  position: relative;
-  box-shadow: inset 0 -3px 0 0 var(--wood-dk, #8a6b45);
-  margin-top: -2px;
-}
-.subord-mini-desk::before {
-  content: '';
-  position: absolute;
-  left: 50%; top: -7px; transform: translateX(-50%);
-  width: 26px; height: 7px;
-  background: var(--paper-2, #e8e0d0);
-  border: 1.5px solid var(--ink, #3b2e2a);
-  border-bottom: 0;
-  border-radius: 1px 1px 0 0;
-}
 .subord-name {
   font-family: 'Press Start 2P', monospace;
   font-size: 5px;
@@ -3030,31 +2662,9 @@ body.night .out-tray-slip { background: #cbbfe4; }
 
 /* night mode overrides */
 body.night .subord-desk { filter: brightness(0.85); }
-body.night .subord-desk:hover { filter: brightness(1); }
-body.night .subord-bubble {
-  background: rgba(20, 23, 40, 0.85);
-  border-color: rgba(0, 212, 181, 0.3);
-  color: var(--accent-teal, #00d4b5);
-}
-body.night .subord-mini-desk {
-  background: #1a1d35;
-  border-color: rgba(0, 212, 181, 0.25);
-  box-shadow: inset 0 -2px 0 0 rgba(0, 212, 181, 0.1);
-}
-body.night .subord-mini-desk::before {
-  background: #0d0d1e;
-  border-color: rgba(0, 212, 181, 0.2);
-}
 body.night .subord-name { color: var(--accent-teal, #00d4b5); }
 
 /* Walking animation overlay */
-.walker {
-  position: absolute;
-  bottom: 4%;
-  left: -10%;
-  z-index: 40;
-  animation: walkIn 1.6s cubic-bezier(.4,.7,.5,1) forwards;
-}
 @keyframes walkIn {
   0% { left: -10%; }
   100% { left: var(--dest-x, 50%); }
@@ -3107,12 +2717,6 @@ body.night .subord-name { color: var(--accent-teal, #00d4b5); }
 
 /* =======================   Right column: Chat + cards
    ============================== */
-.right-col {
-  display: grid;
-  grid-template-rows: minmax(0,1fr) auto;
-  gap: 14px;
-  min-height: 0;
-}
 
 /* Chat monitor frame — looks like a pixel CRT monitor on a desk */
 /* =======================   Thread tabs below the chat monitor
@@ -3199,31 +2803,8 @@ body.night .subord-name { color: var(--accent-teal, #00d4b5); }
      10,144px inside a 417px window and pushed the composer off the screen. */
   flex: 1 1 0;
 }
-/* The chat panel's header names the room you are standing in, and in the
-   shipped default (night) it was invisible: measured at a contrast ratio of
-   1.07 — `rgb(34,21,12)` on `rgb(13,15,30)`. The word "DIRECT" was simply
-   not there; only the smaller "YOU & CAFRESOHQ" beneath it showed, faintly.
-
-   The cause is that the surface and its text were themed in two different
-   places. `body.night .bezel` (further down this file) flips the BACKGROUND
-   to #0d0f1e and says nothing about the colour, which stayed pinned to
-   `--brand-coffee` — the LIGHT palette's near-black. The brand tokens are
-   the master palette and no palette block redefines them; only the legacy
-   `--ink`/`--paper`/`--rule` aliases are themed. A component that paints
-   with `--brand-*` directly therefore opts out of the theme system, and
-   this one did.
-
-   `--ink` is the fix rather than another `body.night` override, because
-   there are five palettes (night plus four `theme-*`) and the override list
-   only ever covered one of them. In the default theme `:root` defines
-   `--ink: var(--brand-coffee)`, so this swap is an identity there — the
-   light office renders byte-identically — and every other palette starts
-   working for free.
-
-   43 other rules in this file still paint brand ink on a surface the theme
-   can move. They are not all broken (some sit on a brand ACCENT, where dark
-   ink is correct and must stay), and sweeping them is a bigger job than one
-   fix; see the ledger. */
+/* The word "DIRECT" was simply not there; only the smaller "YOU & CAFRESOHQ"
+   beneath it showed, faintly. */
 .monitor .bezel {
   background: linear-gradient(180deg, hsl(36 67% 96% / 0.96), hsl(36 60% 92% / 0.92));
   padding: 12px 16px;
@@ -3653,15 +3234,6 @@ body.night .subord-name { color: var(--accent-teal, #00d4b5); }
 .agent-card .status-pill.idle { background: var(--bg-2); color: var(--ink-2); }
 .agent-card .status-pill.busy { background: var(--accent-sun); }
 .agent-card .status-pill.away { background: var(--accent-rose); }
-
-.agent-card .add-new {
-  grid-column: span 2;
-  display: grid; place-items: center;
-  padding: 16px;
-  border: 2px dashed var(--ink);
-  font-family: 'Press Start 2P'; font-size: 10px;
-  color: var(--ink-2);
-}
 
 .hire-tile {
   background: repeating-linear-gradient(45deg, var(--bg) 0 8px, var(--bg-2) 8px 16px);
@@ -4294,13 +3866,6 @@ body.night .settings-shell .cb-panel {
   background: var(--wood-dk); border: 2px solid var(--ink);
 }
 .guest-chair:hover { background: var(--accent-sun); }
-.guest-chair-label {
-  position: absolute; left: 40px; bottom: 38px;
-  font-family: 'Press Start 2P'; font-size: 7px;
-  color: var(--ink-2); letter-spacing: 0.06em;
-  white-space: nowrap;
-  pointer-events: none;
-}
 
 /* Filing cabinet clickable feedback */
 .filing.clickable { position: absolute; }
@@ -4332,13 +3897,6 @@ body.night .settings-shell .cb-panel {
   align-self: center; justify-self: end; margin-right: 3px;
 }
 .meeting-door:hover { background: var(--ceo); }
-.meeting-door-label {
-  position: absolute; right: 8px; bottom: 82px;
-  font-family: 'Press Start 2P'; font-size: 7px;
-  background: var(--paper); color: var(--ink);
-  border: 2px solid var(--ink); padding: 3px 5px;
-  z-index: 4; white-space: nowrap;
-}
 
 /* ---- Pac-Man arcade cabinet (CEO office easter egg) ----
    Pixel-art cabinet that links to https://ai.cafreso.com/workspaces.
@@ -5038,24 +4596,9 @@ body.night .settings-shell .cb-panel {
 .memshelf { display: flex; flex-direction: column; gap: 8px; max-height: 400px; overflow: auto; padding: 4px; }
 .memrow {
   display: grid;
-  /* Three named tracks — tag, text, date — and then EVERY action button
-     after them flows into an implicit column of its own.
-
-     This used to read `70px 1fr auto auto`: a hard-coded four, one track
-     per child, which held only while the row rendered exactly four
-     children. It grew a fifth (📌 pin to corkboard) and the count was
-     never updated, so on the Memory page — where app.jsx always passes
-     `onPin`, i.e. on every entry the boss has ever saved — the ✕ delete
-     wrapped onto a second grid row and landed in column 1, stretched to
-     the tag's 70px, sitting directly under the NOTE/PREF/RULE chip. A
-     destructive control, displaced into the badge column, reading as part
-     of the label. It also took the row from 44px to 75px, so `.memshelf`'s
-     400px window held not quite half the entries it should.
-
-     `grid-auto-flow: column` is the point of the fix, not a shorthand for
-     it: the row can now grow another button without anyone remembering to
-     come back here and add a track. The count cannot drift again because
-     there is no longer a count. */
+  /* A destructive control, displaced into the badge column, reading as part of the
+     label. It also took the row from 44px to 75px, so `.memshelf`'s 400px window
+     held not quite half the entries it should. */
   grid-template-columns: 70px 1fr auto;
   grid-auto-columns: auto;
   grid-auto-flow: column;
@@ -5074,16 +4617,6 @@ body.night .settings-shell .cb-panel {
 .memtext { font-family: 'VT323'; font-size: 17px; line-height: 1.2; }
 .memdate { font-family: 'Inter'; font-size: 10px; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.1em; }
 
-/* ---- Meeting room ----
-   A second, unrelated `.meeting-table` (a tiny decorative floor-nook
-   sprite from an abandoned office-floor concept, orphaned once that art
-   moved to the meetdoor+cluster approach) used to live further down this
-   file and win the cascade by source order — collapsing THIS grid, the
-   one the live Meeting Room modal actually uses, to a ~46×12px sliver
-   and pushing every seat off the bottom of the dialog. It also sat in a
-   ≤768px `display:none` list, so on any narrow viewport the seats didn't
-   just overflow, they vanished outright. Removed 2026-08-06; this is now
-   the only `.meeting-table` in the stylesheet. */
 .meeting-table {
   background: var(--carpet);
   padding: 20px;
@@ -5130,10 +4663,7 @@ body.night .settings-shell .cb-panel {
   box-shadow: var(--shadow-hard);
   padding: 8px; cursor: default; text-align: left;
 }
-/* Flipped by MeetingRoom (features.jsx) when the seat-add tile's measured
-   rect leaves less than 240px of room to its right — the tile's own grid
-   column flips with the runtime seat count, so a static left/right anchor
-   can't cover both cases. See the toggleAdd() comment there. */
+/* See the toggleAdd() comment there. */
 .seat-add-popover.align-right { left: auto; right: 0; }
 .meeting-log { padding: 14px; max-height: 260px; overflow: auto; background: #fdf6e3; }
 .mtg-msg { display: flex; gap: 8px; margin-bottom: 10px; align-items: flex-start; }
@@ -5284,13 +4814,10 @@ body.night .focus-overlay { background: linear-gradient(180deg, #2a2340 0%, #1e1
 
 /* =======================   New: Day/Night mode
    ============================== */
-/* Night tokens that the canonical palette does NOT set.
-   The core night palette (--bg/--paper/--ink/--rule/--carpet/--wood/--tile and
-   the page background-image) lives in the "body.night" block further down, and
-   that one wins on cascade order. This block used to redeclare all of them in a
-   purple scheme; the navy scheme below silently overrode every one, so editing
-   the colours here changed nothing. Only the tokens below are actually live —
-   keep it that way, and change palette colours in the canonical block. */
+/* Night tokens that the canonical palette does NOT set. The core night palette
+   (--bg/--paper/--ink/--rule/--carpet/--wood/--tile and the page
+   background-image) lives in the "body.night" block further down, and that one
+   wins on cascade order. */
 body.night {
   /* Vault-graph tag colors — slightly more vivid against the dark paper. */
   --tag-project: #7DD3D3;
@@ -5370,9 +4897,8 @@ body.night .composer textarea::placeholder { color: #8a7b9f; }
 body.night .task-card        { background: #3a3050; color: #f3e8ff; }
 body.night .agent-card,
 body.night .team-card,
-body.night .doc-card,
 body.night .post-card,
-body.night .receipt-card     { background: #3a3050; color: #f3e8ff; }
+body.night .receipt-card { background: #3a3050; color: #f3e8ff; }
 body.night .receipt-card.approved { background: rgba(125,181,181,0.18); }
 body.night .receipt-card.rejected { background: rgba(232,169,169,0.18); }
 body.night .agent-card.hire-tile,
@@ -5403,16 +4929,12 @@ body.night .chip .dot { background: var(--accent-leaf); }
 /* Vault tab */
 body.night .vault-tree-pane,
 body.night .vault-edit-pane,
-body.night .vault-graph-pane,
-body.night .graph-stage { background: #2e2840; }
+body.night .vault-graph-pane { background: #2e2840; }
 body.night .vault-toolbar { background: #3a3050; }
 body.night .vault-edit { background: #2a2138; color: #f3e8ff; }
 body.night .vault-preview { background: #2a2138; color: #f3e8ff; }
 body.night .tree-row.active { background: #5a3a5e; }
 body.night .tree-row:hover { background: rgba(240,198,116,0.20); }
-body.night .vi-snippet, body.night .vi-path { color: #a89bc2; }
-body.night .gs-card { background: #3a3050; color: #f3e8ff; }
-body.night .gs-tag  { background: rgba(201,184,224,0.30); color: #f3e8ff; }
 
 /* Memory + ticker + other readables */
 body.night .memrow { background: #3a3050; color: #f3e8ff; }
@@ -5450,12 +4972,6 @@ body.night .jdate { color: #a89bc2; }
 body.night .approval-tray { background: #3a3050; color: #f3e8ff; }
 body.night .receipt-tray { background: #3a3050; color: #f3e8ff; }
 body.night .rt-paper { background: #2a2138; }
-
-/* Bulletin pins + sticky stack — the bright pastels need a gentler night palette */
-body.night .cork-pin              { background: #3a3050; color: #f3e8ff; border-color: #5a4d72; }
-body.night .cork-pin.kind-memory  { background: rgba(201,184,224,0.35); }
-body.night .cork-pin.kind-receipt { background: rgba(139,185,138,0.30); }
-body.night .cork-pin.kind-note    { background: rgba(240,198,116,0.30); }
 
 /* Toast */
 body.night .toast { background: #3a3050; color: #f3e8ff; border-color: #7a6d92; }
@@ -5507,22 +5023,8 @@ body.night .toast { background: #3a3050; color: #f3e8ff; border-color: #7a6d92; 
   0%, 100% { opacity: 0.3; transform: translateY(0); }
   50% { opacity: 0.9; transform: translateY(-4px); }
 }
-.coffee-label {
-  position: absolute; left: 42px; bottom: 14px;
-  font-family: 'Press Start 2P'; font-size: 7px;
-  color: var(--ink-2); letter-spacing: 0.08em;
-  white-space: nowrap;
-}
 
 /* Office pet (Maximus the dog) */
-.pet {
-  position: absolute;
-  bottom: 4px;
-  width: 16px; height: 16px;
-  z-index: 4;
-  animation: wander 18s linear infinite;
-  image-rendering: pixelated;
-}
 @keyframes wander {
   0%   { left: 5%; }
   25%  { left: 45%; }
@@ -5533,12 +5035,6 @@ body.night .toast { background: #3a3050; color: #f3e8ff; border-color: #7a6d92; 
 
 /* =======================   Sticky notes (on CEO desk)
    ============================== */
-.sticky-stack {
-  position: absolute; right: 12px; top: 10px;
-  display: flex; flex-direction: column; gap: 6px;
-  z-index: 5;
-  max-width: 120px;
-}
 .sticky {
   background: var(--accent-sun);
   border: 2px solid var(--ink);
@@ -5554,16 +5050,6 @@ body.night .toast { background: #3a3050; color: #f3e8ff; border-color: #7a6d92; 
 .sticky .x {
   float: right; color: var(--ink); opacity: 0.5; font-family: 'Press Start 2P'; font-size: 7px;
 }
-.add-sticky {
-  border: 2px dashed var(--ink);
-  background: transparent;
-  padding: 4px 6px;
-  font-family: 'Press Start 2P'; font-size: 8px;
-  color: var(--ink-2);
-  cursor: pointer;
-  text-align: center;
-}
-.add-sticky:hover { background: var(--bg-2); }
 
 /* =======================   Token / cost counter HUD
    ============================== */
@@ -5586,23 +5072,10 @@ body.night .toast { background: #3a3050; color: #f3e8ff; border-color: #7a6d92; 
 
 /* =======================   Inspect / performance review panel
    ============================== */
-/* The performance-review panel. `position: fixed` with NO height bound of
-   any kind was the whole bug: the panel grew to whatever its content wanted
-   (984px for an ordinary coworker, measured at 375×812) and simply ran off
-   the bottom of the screen. Nothing in the ancestor chain could scroll to
-   the overflow — `.app` is `overflow-y: hidden` and a fixed element does not
-   extend the document — so the last 252px were not "hard to reach", they
-   were unreachable, and the panel's three action buttons all lived there.
-
-   Fixed at the base rule rather than behind a `max-width: 768px` query,
-   because this was never really a phone bug: any viewport shorter than the
-   content clipped it the same way, and a 900px-tall laptop with a chatty
-   coworker is well inside that. The phone is just where it always happens.
-
-   Height bound + a flex column + one designated scroller is the whole fix.
-   `min-height: 0` on `.body` is load-bearing — a flex child defaults to
-   `min-height: auto`, which refuses to shrink below its content, and without
-   it the panel overflows exactly as before while LOOKING like it was fixed. */
+/* Nothing in the ancestor chain could scroll to the overflow — `.app` is
+   `overflow-y: hidden` and a fixed element does not extend the document — so the
+   last 252px were not "hard to reach", they were unreachable, and the panel's
+   three action buttons all lived there. */
 .inspect {
   position: fixed;
   top: 80px; right: 20px;
@@ -5634,10 +5107,7 @@ body.night .toast { background: #3a3050; color: #f3e8ff; border-color: #7a6d92; 
   display: flex; justify-content: space-between; align-items: center;
   border-bottom: 3px solid var(--ink);
 }
-/* The action row, pinned below the scroller. `background: inherit` rather
-   than `var(--paper)` so it tracks `.inspect` in every theme — night mode
-   repaints the panel (#2e2840) and a hardcoded paper footer would have been
-   a bright bar across the bottom of a dark panel. */
+/* The action row, pinned below the scroller. */
 .inspect-actions {
   flex: 0 0 auto;
   display: flex; gap: 6px;
@@ -5672,12 +5142,9 @@ body.night .toast { background: #3a3050; color: #f3e8ff; border-color: #7a6d92; 
   font-family: 'VT323'; font-size: 15px;
   max-height: 120px; overflow: auto;
 }
-/* Phone: the panel is `z-index: var(--z-window)` (300) and the mobile tab
-   bar is 150, so a full-height panel would sit ON TOP of the app's primary
-   navigation — the Team tab you used to open this panel would be underneath
-   it. Stop above the bar instead of covering it: 70px of tab bar, 12px of
-   gap, plus the home indicator the bar already accounts for. Also drop the
-   fixed 340px width, which left a lopsided 15px/20px margin at 375. */
+/* Stop above the bar instead of covering it: 70px of tab bar, 12px of gap, plus
+   the home indicator the bar already accounts for. Also drop the fixed 340px
+   width, which left a lopsided 15px/20px margin at 375. */
 @media (max-width: 768px) {
   .inspect {
     top: 64px;
@@ -6175,34 +5642,6 @@ body.night .team-ceo-arrow { color: var(--brand-coffee); }
   text-align: center; color: var(--ink-2);
 }
 
-/* Docs */
-.docs-list { display: flex; flex-direction: column; gap: 12px; }
-.doc-card {
-  background: var(--paper);
-  border: 2px solid var(--ink);
-  box-shadow: var(--shadow-hard);
-  padding: 12px;
-}
-.doc-head {
-  display: flex; justify-content: space-between; align-items: center;
-  gap: 12px; margin-bottom: 8px;
-  border-bottom: 2px solid var(--ink); padding-bottom: 6px;
-}
-.doc-title { font-family: 'Press Start 2P'; font-size: 11px; }
-.doc-meta {
-  display: flex; align-items: center; gap: 6px;
-  font-family: 'Inter'; font-size: 10px; text-transform: uppercase;
-  letter-spacing: 0.1em; color: var(--ink-2);
-}
-.doc-brief {
-  font-family: 'VT323'; font-size: 15px; color: var(--ink-2);
-  font-style: italic; margin-bottom: 8px;
-}
-.doc-body {
-  font-family: 'VT323'; font-size: 17px;
-  white-space: pre-wrap; line-height: 1.3;
-}
-
 /* Calendar */
 .cal-day { margin-bottom: 12px; }
 .cal-day-head {
@@ -6293,119 +5732,10 @@ body.night .team-ceo-arrow { color: var(--brand-coffee); }
   border-right: 2px solid var(--ink); background: var(--paper-2);
   display: flex; flex-direction: column; min-height: 0; overflow: hidden;
 }
-.proj-list-items { overflow-y: auto; flex: 1; padding: 4px 0; }
-.proj-card {
-  padding: 8px 10px; cursor: pointer; border-bottom: 1px dashed var(--ink-3);
-}
-.proj-card:hover { background: rgba(240,198,116,0.2); }
-.proj-card.active { background: var(--accent-lav); }
-.proj-card-header { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 2px; }
-.proj-name { font-family: 'Press Start 2P'; font-size: 8px; word-break: break-word; }
-.proj-type-badge {
-  font-size: 7px; padding: 2px 5px; font-family: 'VT323'; letter-spacing: 0.05em;
-  background: var(--ink); color: var(--paper); flex-shrink: 0;
-}
-.proj-type-badge.type-github { background: #1a7f37; color: #fff; }
-.proj-type-badge.type-local  { background: var(--accent-sun); color: var(--ink); }
-.proj-path {
-  font-family: 'Inter'; font-size: 9px; color: var(--ink-3);
-  word-break: break-all; line-height: 1.35; max-height: 26px; overflow: hidden;
-}
-.proj-card-actions { display: flex; gap: 4px; margin-top: 5px; }
-.proj-add-form {
-  padding: 8px; background: var(--paper); border-bottom: 2px solid var(--ink);
-  display: flex; flex-direction: column; gap: 6px;
-}
-.proj-form-row { display: flex; gap: 6px; }
-.proj-input {
-  border: 2px solid var(--ink); padding: 5px 7px;
-  font-family: 'VT323'; font-size: 15px; background: var(--paper);
-  width: 100%; box-sizing: border-box; color: var(--ink);
-}
-.proj-input:focus { outline: none; border-color: var(--accent-sun); }
-.proj-err { font-size: 9px; color: var(--error); line-height: 1.4; }
-.proj-name-input {
-  font-family: 'Press Start 2P'; font-size: 8px;
-  border: none; border-bottom: 1px solid var(--ink);
-  background: transparent; outline: none; width: 100%; color: var(--ink);
-}
 .projects-detail-pane { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-.proj-detail-header {
-  padding: 10px 12px; border-bottom: 2px solid var(--ink);
-  display: flex; justify-content: space-between; align-items: flex-start;
-  gap: 10px; background: var(--paper-2); flex-shrink: 0;
-}
-.proj-tabs {
-  display: flex; border-bottom: 2px solid var(--ink);
-  background: var(--paper-2); flex-shrink: 0;
-}
-.proj-tab {
-  flex: 1; padding: 7px 4px; font-family: 'Press Start 2P'; font-size: 7px;
-  background: transparent; border: none; border-right: 1px dashed var(--ink-3);
-  cursor: pointer; color: var(--ink-2); text-align: center;
-}
-.proj-tab:last-child { border-right: none; }
-.proj-tab:hover { background: rgba(240,198,116,0.15); color: var(--ink); }
-.proj-tab.active { background: var(--paper); color: var(--ink); }
-.proj-files-layout {
-  display: grid; grid-template-columns: 260px 1fr;
-  flex: 1; min-height: 0; overflow: hidden;
-}
-.proj-tree-pane {
-  border-right: 2px solid var(--ink); background: var(--paper-2);
-  overflow-y: auto; padding: 4px 0;
-}
-.proj-viewer-pane { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-.proj-viewer-head {
-  font-family: 'Press Start 2P'; font-size: 8px; padding: 7px 12px;
-  border-bottom: 1px dashed var(--ink-3); background: var(--paper-2); flex-shrink: 0;
-  color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.proj-file-content {
-  font-family: 'VT323'; font-size: 16px; overflow: auto; flex: 1;
-  padding: 10px 12px; margin: 0; background: var(--paper); color: var(--ink);
-  line-height: 1.45; white-space: pre-wrap; word-break: break-word;
-}
-.proj-file-edit {
-  /* Real coding font stack — VT323 (pixel-art) is great for HUDs, terrible
-     for reading source. Fall back through the common dev-tool monospaces. */
-  font-family: 'JetBrains Mono', 'Fira Code', 'SF Mono', ui-monospace,
-               'Menlo', 'Consolas', 'Liberation Mono', monospace;
-  font-size: 16px;
-  line-height: 1.65;
-  letter-spacing: 0.01em;
-  overflow: auto; flex: 1;
-  padding: 14px 18px; margin: 0;
-  background: var(--paper); color: var(--ink);
-  white-space: pre; word-break: normal;
-  border: none; outline: none; resize: none;
-  width: 100%; box-sizing: border-box;
-  tab-size: 2;
-}
-.proj-file-edit:focus { box-shadow: inset 0 0 0 2px var(--accent); }
-.proj-tab-body { padding: 12px; overflow-y: auto; flex: 1; }
-.proj-tree-err {
-  margin: 8px; padding: 8px 10px; background: rgba(201,112,112,0.1);
-  border: 1px dashed var(--error); font-size: 10px; color: var(--error);
-  line-height: 1.5; font-family: 'Inter';
-}
 
 /* Night mode */
-body.night .projects-list-pane,
-body.night .proj-detail-header,
-body.night .proj-tabs,
-body.night .proj-tree-pane { background: #2e2840; }
-body.night .proj-add-form,
-body.night .proj-viewer-pane { background: #2a2138; }
-body.night .proj-file-content { background: #2a2138; color: #f3e8ff; }
-body.night .proj-file-edit { background: #2a2138; color: #f3e8ff; }
-body.night .proj-card.active { background: #5a3a5e; }
-body.night .proj-card:hover { background: rgba(240,198,116,0.15); }
-body.night .proj-tab.active { background: #2a2138; }
-body.night .proj-type-badge.type-github { background: #1a5c28; }
-body.night .proj-type-badge.type-local  { background: #5a4a10; color: #ffe08a; }
-body.night .proj-input { background: #2a2138; color: #f3e8ff; border-color: #6a5a8a; }
-body.night .proj-name-input { color: #f3e8ff; border-bottom-color: #6a5a8a; }
+body.night .projects-list-pane { background: #2e2840; }
 
 /* =======================   Receipts
    ============================== */
@@ -6484,23 +5814,10 @@ body.night .proj-name-input { color: #f3e8ff; border-bottom-color: #6a5a8a; }
 .post-card:hover { transform: translate(-1px,-1px); box-shadow: 3px 3px 0 0 var(--ink); }
 .post-head { display: flex; align-items: center; gap: 8px; }
 /* A coworker's name is one word and is never broken across two lines.
-   `.modal-body` carries `overflow-wrap: anywhere; word-break: break-word`
-   (with .chat-bubble and .task-card) so an unbreakable URL in a message
-   cannot burst its container. That rule INHERITS, and JOB POSTINGS lives in
-   a modal body, so it reached these pixel-font names too. It only showed on
-   the one card whose badge was wide enough to squeeze the name below its own
-   width: "NOT RUNNING" left Hermes 57.8px for a 60px word, and with
-   break-anywhere in force the flex item was free to shrink and split it —
-   "Herme" over "s", measured live (#146). Every other name either fit or had
-   a narrower badge beside it.
-
-   Resetting the inherited rule is the whole fix; no flex property is
-   involved. A flex item's default `min-width: auto` already floors it at its
-   min-content width, and once the word cannot break, min-content IS the
-   whole word — so the name simply stops shrinking and the badge, which is
-   two words and wraps honestly, takes the second line instead. Verified
-   against names of 6, 9 and 11 characters: one line each, nothing clipped,
-   card heights unchanged. */
+   `.modal-body` carries `overflow-wrap: anywhere; word-break: break-word` (with
+   .chat-bubble and .task-card) so an unbreakable URL in a message cannot burst
+   its container. That rule INHERITS, and JOB POSTINGS lives in a modal body, so
+   it reached these pixel-font names too. */
 .post-name {
   font-family: 'Press Start 2P'; font-size: 10px;
   overflow-wrap: normal; word-break: normal;
@@ -6540,13 +5857,9 @@ body.night .proj-name-input { color: #f3e8ff; border-bottom-color: #6a5a8a; }
   text-transform: uppercase; color: var(--ink-3); opacity: 0.85;
   padding-top: 4px;
 }
-/* The same fix as `body.night .sb-seg:not(.on)` further down, because this
-   is the same widget and it had the same bug. `.pb-seg` is the job-posting
-   card's copy of the four-bar block, on the surface where the boss picks
-   WHICH coworker to bring in — so a flattened bar here does not just hide a
-   number, it hides the difference the choice is being made on. Found by
-   asking which other `body.night .X` rules outrank a state modifier they
-   share a property with; this was the only other one that did. */
+/* `.pb-seg` is the job-posting card's copy of the four-bar block, on the surface
+   where the boss picks WHICH coworker to bring in — so a flattened bar here does
+   not just hide a number, it hides the difference the choice is being made on. */
 body.night .pb-seg:not(.on) { background: #241d33; border-color: #3a3050; }
 
 /* Front desk — detection-driven FOUND cards at the top of the hire board. */
@@ -6716,14 +6029,6 @@ body.night .starter-outcome { color: #b0a3c8; }
   cursor: pointer; z-index: 4;
   box-shadow: 0 1px 0 rgba(0,0,0,0.25);
 }
-.nightshift-board .nsb-title {
-  font-family: 'Press Start 2P'; font-size: 6px; letter-spacing: 0.06em;
-  color: #b7a8d6; margin-bottom: 3px; white-space: nowrap;
-}
-.nightshift-board .nsb-line {
-  font-family: 'VT323', monospace; font-size: 12px; line-height: 1;
-  color: #e8dcff;
-}
 .nightshift-board .nsb-topic {
   font-family: 'Inter'; font-size: 8px; color: #8f7fb5;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -6767,18 +6072,7 @@ body.night .starter-outcome { color: #b0a3c8; }
 }
 .jobdesc:focus { outline: none; border-style: solid; border-color: var(--accent-teal, #2a9d8f); }
 body.night .powered-chip { background: #241d33; color: #b7a8d6; border-color: #3a3050; }
-/* `:not(.on)` is the fix, not a tidy-up. This read `body.night .sb-seg`,
-   which matches a filled segment too and outranks `.sb-seg.on` (0,2,1 beats
-   0,2,0) — so in the office's DEFAULT theme every segment painted #241d33
-   and "Speed: 3 of 4" looked exactly like 0 of 4. The whole four-row readout
-   on the PERFORMANCE REVIEW panel was blank for every coworker, which is the
-   only place the office compares one brain against another before you hire
-   or swap one. The `aria-label` carried the real number the entire time, so
-   a screen reader was told the truth and the eye was not.
-
-   A night block is a palette swap for the RESTING state; it has no business
-   outranking a state modifier. Saying so in the selector keeps the next
-   modifier added here from being erased the same way. */
+/* `:not(.on)` is the fix, not a tidy-up. */
 body.night .sb-seg:not(.on) { background: #241d33; border-color: #3a3050; }
 body.night .jobdesc { background: #241d33; color: #e8dcff; border-color: #4a3f63; }
 
@@ -6870,44 +6164,6 @@ body.night .delivery-path { background: #241d33; color: #e8dcff; }
 
 /* =======================   Bulletin board (real cork pins)
    ============================== */
-.cork-empty {
-  grid-column: 1 / -1;
-  display: grid; place-items: center;
-  font-family: 'VT323'; font-size: 16px;
-  color: rgba(255,250,240,0.85);
-  text-align: center; padding: 6px;
-  letter-spacing: 0.04em;
-}
-.cork-pin {
-  background: var(--paper);
-  border: 1px solid var(--ink);
-  padding: 4px 4px 4px 4px;
-  position: relative;
-  display: flex; align-items: flex-start; gap: 2px;
-  font-family: 'VT323'; font-size: 11px;
-  line-height: 1.1;
-  overflow: hidden;
-}
-.cork-pin::before {
-  content: ''; position: absolute; top: 1px; left: 50%; transform: translateX(-50%);
-  width: 4px; height: 4px; background: var(--error); border: 1px solid var(--ink);
-  border-radius: 50%;
-}
-.cork-pin.kind-memory  { background: var(--accent-lav); }
-.cork-pin.kind-receipt { background: var(--accent-leaf); }
-.cork-pin.kind-note    { background: var(--accent-sun); }
-.cork-pin .cp-text {
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
-  overflow: hidden; padding-top: 4px;
-  flex: 1; word-break: break-word;
-}
-.cork-pin .cp-x {
-  font-family: 'Press Start 2P'; font-size: 6px;
-  background: transparent; border: none;
-  cursor: pointer; opacity: 0; padding: 0; margin-left: 2px;
-  color: var(--ink);
-}
-.cork-pin:hover .cp-x { opacity: 1; }
 
 /* =======================   Inter-agent DMs + system notes in the chat thread
    ============================== */
@@ -6935,7 +6191,6 @@ body.night .delivery-path { background: #241d33; color: #e8dcff; }
   margin-bottom: 4px;
 }
 .msg.msg-dm p { margin: 0; line-height: 1.25; }
-.msg-target { color: var(--ink-3); font-weight: normal; margin-right: 0; left: auto; align-items: flex-end; font-size: 10px; }
 
 /* =======================   Agent journal in InspectPanel
    ============================== */
@@ -7030,9 +6285,7 @@ body.night .delivery-path { background: #241d33; color: #e8dcff; }
    so the (now removed) right column doesn't reserve empty space. */
 .content.full-width { grid-template-columns: 1fr; padding: 0; gap: 0; overflow: hidden; }
 .content.full-width .view-area { width: 100%; min-width: 0; }
-.content.full-width .view-vault.unified { height: calc(100dvh - 110px); }
 
-.view-vault.unified { display: flex; flex-direction: column; min-height: 0; height: calc(100dvh - 130px); }
 .vault-layout-3col {
   display: grid;
   /* grid-template-columns is set inline by VaultView based on what panes are open */
@@ -7071,7 +6324,6 @@ body.night .delivery-path { background: #241d33; color: #e8dcff; }
   color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.06em;
   border-bottom: 1px dashed var(--ink-3);
 }
-.tree-scroll { overflow: auto; flex: 1; padding: 4px 0; }
 
 /* ---- Folder tree ---- */
 .tree-root {
@@ -7182,12 +6434,6 @@ body.night .delivery-path { background: #241d33; color: #e8dcff; }
 .ws-ctab:focus-visible { outline: 2px solid var(--accent-sun); outline-offset: -2px; }
 .ws-cstage { flex: 1; min-height: 0; flex-direction: column; overflow: hidden; }
 .ws-cstage > * { flex: 1; min-height: 0; }
-.ws-term { border-top: 1px solid var(--rule); display: flex; flex-direction: column; height: 200px; flex-shrink: 0; background: var(--paper); }
-.ws-term.min { height: 26px; }
-.ws-term-hd { display: flex; align-items: center; height: 26px; padding: 0 10px; font-size: 10px; color: var(--ink-3); cursor: pointer; flex-shrink: 0; }
-.ws-term-hd .ch { margin-left: auto; }
-.ws-term-body { flex: 1; min-height: 0; overflow: hidden; }
-.ws-term-body > * { height: 100%; }
 .ws-agent { background: var(--paper); border-right: none; }
 /* Who is on this project. Workspace had no assignment control at all —
    the roster lived only in Classic — so the pane's TALK button could
@@ -7225,7 +6471,6 @@ body.night .delivery-path { background: #241d33; color: #e8dcff; }
   .ws-files { height: 30vh; border-right: none; border-bottom: 1px solid var(--rule); }
   .ws-center { border-right: none; border-bottom: 1px solid var(--rule); }
   .ws-editorwrap { min-height: 42vh; }
-  .ws-term { height: 34vh; }
   .ws-agent { height: 34vh; border-right: none; }
   .ws-hd-acts button, .ws-talk { min-height: 40px; padding: 6px 12px; }
   .ws-led { min-height: 40px; }
@@ -7268,13 +6513,6 @@ body.night .delivery-path { background: #241d33; color: #e8dcff; }
   background: var(--paper-2);
   flex-wrap: wrap;
 }
-.proj-edit-path {
-  flex: 1; min-width: 0;
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
-  font-size: 11px;
-  color: var(--ink-2);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
 .proj-edit-err {
   font-family: 'Inter', sans-serif;
   font-size: 11px; color: var(--danger, #c97070); font-weight: 500;
@@ -7294,17 +6532,6 @@ body.night .proj-edit-head    { background: var(--paper-2); }
 .vault-edit-head {
   padding: 8px 10px; border-bottom: 2px solid var(--ink); background: var(--paper-2);
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
-}
-.ve-path-wrap { min-width: 0; }
-.ve-crumbs {
-  font-family: 'Inter'; font-size: 9px; text-transform: uppercase;
-  letter-spacing: 0.1em; color: var(--ink-3);
-  display: block;
-}
-.ve-title {
-  font-family: 'Press Start 2P'; font-size: 11px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  margin-top: 3px;
 }
 /* ---- Premium vault editor (dark, JetBrains Mono, always-dark regardless of theme) ---- */
 .vault-editor-wrap {
@@ -7482,55 +6709,6 @@ body:not(.night) .vault-line-num.active { color: rgba(94, 62, 108, 0.65); }
 
 /* =======================   Vault graph (canvas)
    ============================== */
-.view-graph { display: flex; flex-direction: column; min-height: 600px; height: 100%; }
-.graph-toolbar {
-  display: flex; gap: 8px; align-items: center;
-  padding: 8px 4px;
-}
-.graph-layout-solo {
-  flex: 1; border: 2px solid var(--ink); background: var(--paper);
-  box-shadow: var(--shadow-hard); overflow: hidden;
-}
-
-/* Embedded inside the Vault unified tab */
-.graph-embed { flex: 1; min-height: 0; display: flex; }
-.graph-embed .graph-stage { flex: 1; }
-
-.graph-stage {
-  position: relative;
-  user-select: none;
-  overflow: hidden;
-  touch-action: none; /* let JS handle all touch — prevents browser scroll/zoom taking over */
-  /* Subtle dotted background — calmer than the heavy grid we had. */
-  background:
-    radial-gradient(circle at 10px 10px, rgba(59,46,42,0.10) 1px, transparent 1px) 0 0 / 24px 24px,
-    var(--paper);
-}
-
-.graph-overlay {
-  position: absolute; top: 8px; left: 8px; right: 8px;
-  display: flex; gap: 8px; align-items: center;
-  pointer-events: none;
-}
-.go-stats {
-  font-family: 'Inter'; font-size: 10px;
-  text-transform: uppercase; letter-spacing: 0.08em;
-  background: rgba(255, 250, 240, 0.85);
-  border: 1px solid var(--ink-3);
-  padding: 4px 8px;
-}
-.go-actions { margin-left: auto; display: flex; gap: 4px; pointer-events: auto; }
-.go-btn {
-  background: var(--paper);
-  border: 1px solid var(--ink);
-  padding: 4px 8px;
-  cursor: pointer;
-  font-size: 11px;
-  box-shadow: 1px 1px 0 0 var(--ink);
-}
-.go-btn:hover:not(:disabled) { background: var(--accent-sun); }
-.go-btn:disabled { opacity: 0.4; cursor: default; }
-.go-btn.on { background: var(--accent-sun); }
 
 /* =======================   Elevated agents — computer access opt-in.
    Visual language: warm red / 🛡 shield. The badge never blends with
@@ -7538,8 +6716,7 @@ body:not(.night) .vault-line-num.active { color: rgba(94, 62, 108, 0.65); }
    floor as "this one can touch the disk".
    ============================== */
 .agent-card.elevated,
-.desk.elevated .nameplate,
-.inspect-panel.elevated .ip-name {
+.desk.elevated .nameplate {
   border-color: #c44;
   box-shadow: 2px 2px 0 0 #c44, inset 0 0 0 1px rgba(196,68,68,0.2);
 }
@@ -7594,7 +6771,6 @@ body.night .elevated-banner { color: #f9c9c9; background: rgba(196,68,68,0.22); 
 }
 .receipt-card.tool-execution .rc-title { font-size: 15px; }
 body.night .receipt-card.tool-execution { background: rgba(255,255,255,0.06); }
-
 
 /* =================================================================   Modern Dark Theme — pixel command center revamp
    Only applies when body.night is active. Day mode uses the :root vars
@@ -7656,12 +6832,6 @@ body.night .office {
   background:
     linear-gradient(180deg, #080b14 0%, #0c1120 62%, #141e32 62%, #101828 100%);
   border-color: rgba(0,212,181,0.25);
-}
-
-body.night .office .wall-line {
-  background: linear-gradient(90deg, transparent, rgba(0,212,181,0.3), transparent);
-  opacity: 1;
-  height: 1px;
 }
 
 body.night .office .floor {
@@ -7811,67 +6981,13 @@ body.night .msg.agent .bubble { background: #181d30; border-color: rgba(0,212,18
 /* ---- Token HUD (night) ---- */
 body.night .token-hud { background: rgba(0,212,181,0.08); border-color: rgba(0,212,181,0.2); color: var(--accent-teal); }
 
-/* ---- Maximus — bigger dog ---- */
-.pet {
-  width: 32px;
-  height: 32px;
-  bottom: 8px;
-  animation: wander 22s linear infinite;
-  image-rendering: pixelated;
-}
-
 /* ---- Px panel/btn (night) ---- */
 body.night .px-panel { background: var(--paper); border-color: rgba(0,212,181,0.2); }
 body.night .px-btn   { background: var(--paper); border-color: rgba(0,212,181,0.25); color: var(--ink); }
 body.night .px-btn:hover { background: rgba(0,212,181,0.1); border-color: var(--accent-teal); }
 
-
 /* ===================================================================   Responsive / Mobile
    ========================================================================== */
-
-/* Mobile bottom nav — superseded by MobileTabBar (mobile-tabbar) on ≤768px.
-   Hidden everywhere; only shown 641-768px as legacy fallback if MobileTabBar
-   is somehow absent. At ≤768px the MobileTabBar takes over. */
-.bottom-nav {
-  display: none;
-  position: fixed;
-  bottom: 0; left: 0; right: 0;
-  background: var(--paper);
-  border-top: 2px solid var(--ink);
-  z-index: 149; /* below MobileTabBar z-index: 150 */
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  scroll-snap-type: x mandatory;
-}
-
-.bn-item {
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 4px;
-  padding: 8px 14px 12px;
-  min-width: 56px;
-  background: transparent; border: none;
-  color: var(--ink-2);
-  cursor: pointer;
-  flex-shrink: 0;
-  scroll-snap-align: start;
-  -webkit-tap-highlight-color: transparent;
-}
-.bn-item:hover { background: var(--bg-2); }
-.bn-item.active { color: var(--ink); background: var(--accent-sun); }
-.bn-label {
-  font-family: 'Press Start 2P', monospace;
-  font-size: 6px;
-  letter-spacing: 0.04em;
-  white-space: nowrap;
-}
-
-/* Night-mode bottom nav */
-body.night .bottom-nav {
-  background: var(--paper);
-  border-top-color: rgba(0,212,181,0.2);
-}
-body.night .bn-item { color: var(--ink-2); }
-body.night .bn-item.active { background: rgba(0,212,181,0.15); color: var(--accent-teal); }
 
 /* ---- Small screens (≤ 640px) ---- */
 @media (max-width: 640px) {
@@ -7885,11 +7001,8 @@ body.night .bn-item.active { background: rgba(0,212,181,0.15); color: var(--acce
     overflow: hidden;
   }
 
-  /* Sidebar rail is replaced by bottom nav */
+  /* The rail gives way to MobileTabBar */
   .rail { display: none; }
-
-  /* bottom-nav hidden — MobileTabBar handles ≤768px navigation */
-  .bottom-nav { display: none !important; }
 
   /* Main area fills the app column. The grid rows are: 52px topbar,
      1fr content, auto. With app at 100dvh the 1fr row gets full remaining height. */
@@ -7936,16 +7049,11 @@ body.night .bn-item.active { background: rgba(0,212,181,0.15); color: var(--acce
     background: var(--paper);
   }
 
-  /* Office: mobile-friendly flow layout — rooms stack vertically as
-     compact horizontal cards instead of absolute-positioned grid.
-     (The agent strip's own rules used to live here; they are now in
-     their own 768px block just below this one, because office.jsx
-     renders the strip at 768px and not at 640px. See #361.) */
+  /* Office: mobile-friendly flow layout — rooms stack vertically as compact
+     horizontal cards instead of absolute-positioned grid. */
   .office { min-height: auto; max-height: 50vh; overflow-y: auto; }
   .office-wrap { min-height: auto; padding: 8px; }
   .office .floor { display: none; }
-  .office .wall-line { display: none; }
-  .office .pet { display: none; }
 
   .rooms {
     position: static !important;
@@ -7987,16 +7095,13 @@ body.night .bn-item.active { background: rgba(0,212,181,0.15); color: var(--acce
   }
   /* Hide complex furniture on mobile — keep sprite + bubble */
   .room .interior .plant,
-  .room .interior .filing,
-  .room .interior .corkboard,
-  .room .interior .window,
-  .room .interior .desk,
-  .room .interior .guest-chair,
-  .room .interior .guest-chair-label,
-  .room .interior .meeting-door,
-  .room .interior .meeting-door-label,
-  .room .interior .sticky-stack,
-  .room .interior .coffee { display: none !important; }
+.room .interior .filing,
+.room .interior .corkboard,
+.room .interior .window,
+.room .interior .desk,
+.room .interior .guest-chair,
+.room .interior .meeting-door,
+.room .interior .coffee { display: none !important; }
 
   .sprite-slot {
     position: static !important;
@@ -8011,13 +7116,6 @@ body.night .bn-item.active { background: rgba(0,212,181,0.15); color: var(--acce
   .sprite-slot .bubble::after,
   .sprite-slot .bubble::before { display: none; }
 
-  .subord-bg {
-    position: static !important;
-    padding: 0 !important;
-    gap: 4px;
-  }
-  .subord-desk { transform: scale(0.7) !important; }
-
   .room.empty .interior { padding: 6px; }
   .room.empty .hire { flex-direction: row; gap: 6px; padding: 4px; }
   .room.empty .hire .plus { width: 28px; height: 28px; font-size: 16px; }
@@ -8025,9 +7123,6 @@ body.night .bn-item.active { background: rgba(0,212,181,0.15); color: var(--acce
   /* Ticker: tighter on mobile */
   .ticker { padding: 4px 8px; font-size: 16px; }
   .ticker .badge { font-size: 7px; padding: 2px 4px; }
-
-  /* Right col: reasonable min-height for chat */
-  .right-col { min-height: 280px; }
 
   /* Chat composer: bigger tap target */
   .composer textarea { height: 48px; font-size: 18px; }
@@ -8044,34 +7139,8 @@ body.night .bn-item.active { background: rgba(0,212,181,0.15); color: var(--acce
   }
 }
 
-/* The mobile agent strip — the row of tappable coworker faces that stands
-   in for the desktop rail once the rail is gone.
-
-   Its gate has to be the SAME 768px that decides whether it exists at all.
-   `office.jsx ~417` renders it at `innerWidth <= 768`; these rules used to
-   sit in the `@media (max-width: 640px)` block above, so between 641px and
-   768px the strip was in the DOM with no styling on it whatsoever. Measured
-   at 660x900, 700x500 and 767x600 before this fix: `position: static` (so
-   it did not stick to the top of the scrolling floor), no background, no
-   padding, no bottom rule, `.mas-scroll` fell back to `display: block` so
-   the faces stacked instead of scrolling sideways, each `.mas-item` ran the
-   full 656-763px width of the column, and `.sprite-wrap` — 40x40 and round
-   by design — stretched to the whole width at 24px tall, which is a
-   coworker's portrait squashed into a letterbox. The name label rendered at
-   the browser default 15px instead of 7px.
-
-   That band is not hypothetical. It is where a landscape phone sits (667x375
-   is inside it, and it is the size #354 was reported at), and where small
-   tablets and half-width split-screen windows sit.
-
-   Aligning the CSS to the render gate rather than the render gate to the CSS
-   is deliberate: at 641–768px the app is already fully in its mobile shell —
-   the desktop rail is hidden and the bottom tab bar is up, both on the same
-   768px test — so there is no other surface offering the coworker faces. The
-   other candidate fix (stop rendering the strip above 640px) would have
-   taken the feature away from exactly the phones that have nowhere else to
-   get it. Measured in
-   scripts/test_the_agent_strip_is_styled_everywhere_it_is_rendered.py. */
+/* The mobile agent strip — the row of tappable coworker faces that stands in for
+   the desktop rail once the rail is gone. */
 @media (max-width: 768px) {
   .mobile-agent-strip { display: block; position: sticky; top: 0; z-index: 10; background: var(--paper); border-bottom: 1px solid var(--rule); padding: 6px 0; }
   .mas-scroll { display: flex; overflow-x: auto; gap: 12px; padding: 0 12px; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
@@ -8389,57 +7458,30 @@ body.night .bn-item.active { background: rgba(0,212,181,0.15); color: var(--acce
     display: flex; align-items: center;
   }
   .topbar-activity > * { transform: scale(0.85); transform-origin: center right; }
-  /* …but "survives layout changes" cuts both ways: taken out of flow, the
-     bell is invisible to everything still IN flow, so the pinned chips slide
-     straight under it. Measured at 700px with agents running: ■ STOP ALL
-     occupied 572–690 against the bell's 538–582 — a 10px overlap, and the
-     bell's z-index 146 puts it ON TOP of the abort button's left edge. The
-     one control you reach for when something is wrong, partly covered by the
-     badge telling you something is wrong.
-
-     Reserve the bell's footprint so flow content stops short of it:
-       118px (its right offset) + 44px (its own width) − 10px (topbar padding,
-       already inside .status-pinned's right edge) = 152px. */
+  /* The one control you reach for when something is wrong, partly covered by the
+     badge telling you something is wrong. */
   .topbar .status-pinned { padding-right: 152px; }
   /* The receipts pill is only there once something is on file. Until then the
      bell sat a pill's width in from the edge, beside nothing. */
   .app:not(:has(.receipt-tray)) .topbar-activity { right: 8px; }
   .app:not(:has(.receipt-tray)) .topbar .status-pinned { padding-right: 42px; }
 
-  /* `.mobile-hidden` is also declared at ≤640px. That breakpoint is the odd
-     one out: the mobile SHELL — tab bar, wrapped topbar, 44px tap targets —
-     all switch on at ≤768px, and the comment beside this class's biggest
-     user (the ⌗ ROOMS pill, app.jsx ~7250) says in as many words that on
-     ≤768px the pill "floated ON TOP of whatever view sat below it". It did,
-     and it still did between 641 and 768 — which is every phone held
-     sideways. Measured at 667x375 before this line: the whole `.status`
-     strip painted [10, 56, 657, 100], a 48px band at z-index 350 across the
-     top of every view, and the offline banner's Retry and Hide buttons
-     (centres at y 90.3) hit-tested as `DIV.status` on all four content tabs.
-     Same breakpoint as the shell, so the class hides where the shell is. */
+  /* `.mobile-hidden` is also declared at ≤640px. That breakpoint is the odd one
+     out: the mobile SHELL — tab bar, wrapped topbar, 44px tap targets — all switch
+     on at ≤768px, and the comment beside this class's biggest user (the ⌗ ROOMS
+     pill, app.jsx ~7250) says in as many words that on ≤768px the pill "floated ON
+     TOP of whatever view sat below it". */
   .mobile-hidden { display: none !important; }
 
-  /* The topbar is told to WRAP three lines below, but `.main` gives it a
-     hard 52px row, so the lines it cannot fit are painted outside its own
-     box — at z-index 350, over the top of whatever view is underneath.
-     `overflow` is `visible` here on purpose (the Apps dropdown hangs out of
-     the bar), so clipping is not the answer; the row has to admit how tall
-     the bar really is. Measured in portrait before this line: the pinned ⚠
-     alarm chip sat at [10, 38.5, 145.7, 82.5] — 30.5px below a bar that
-     claimed to end at 52 — and covered the centre of the Projects
-     workspace mode toggle at 375x667 and 320x568.
-
-     `auto` and not a bigger constant: with the line above, the second line
-     is empty in landscape, so the bar stays 63px at 667x375 instead of the
-     107px a fixed two-line height would have cost. That difference is the
-     whole reason this pairs with the rule above — a 107px topbar pushed the
-     Team tab's "Hire a new coworker" and the Projects CTA down under the
-     mobile tab bar, trading one covered control for two. */
+  /* The topbar is told to WRAP three lines below, but `.main` gives it a hard 52px
+     row, so the lines it cannot fit are painted outside its own box — at z-index
+     350, over the top of whatever view is underneath. `overflow` is `visible` here
+     on purpose (the Apps dropdown hangs out of the bar), so clipping is not the
+     answer; the row has to admit how tall the bar really is. */
   .main { grid-template-rows: auto minmax(0, 1fr) auto; }
 
   /* Topbar: collapse the dense status row, keep the title compact */
   .topbar { padding: 8px 12px; flex-wrap: wrap; gap: 8px; }
-  .topbar .brand-title { font-size: 12px; }
   .topbar .status { flex-basis: 100%; order: 2; gap: 6px; }
   .topbar .status .chip { padding: 4px 6px; font-size: 10px; }
 
@@ -8452,7 +7494,6 @@ body.night .bn-item.active { background: rgba(0,212,181,0.15); color: var(--acce
   }
 
   /* Chat panel: full-width, full-height, composer pinned */
-  .chat-monitor { width: 100%; max-width: 100%; }
   .monitor .bezel { padding: 8px 10px; }
   .composer textarea { min-height: 44px; font-size: 16px; }
 
@@ -8551,61 +7592,23 @@ body.night .bn-item.active { background: rgba(0,212,181,0.15); color: var(--acce
   /* No rail on mobile, so the coach takes the screen edge back. */
   .gs-coach { left: 14px; }
 
-  /* …but the rail is not the only thing it can collide with. Both onboarding
-     surfaces are bottom-anchored at ~14–16px, and the mobile tab bar owns the
-     bottom 70px of the screen — so both were sitting UNDER it. Measured at
-     375×812 before this: `.gs-coach` ran to y798 against a tab bar starting at
-     y742, burying step 6 ("Watch them work") and its button. Anchor both above
-     the bar instead. `right` as well as `left` so the card can no longer be
-     wider than the screen. */
+  /* Anchor both above the bar instead. `right` as well as `left` so the card can
+     no longer be wider than the screen. */
   .gs-coach {
     bottom: calc(70px + 14px + env(safe-area-inset-bottom, 0px));
     max-height: calc(100dvh - 70px - 96px);
     overflow-y: auto;
   }
 
-  /* Fourth instance of the collision, and the one that survived the fix for
-     the third. `.app:has(.mobile-chat-view) .gs-coach { top: 66px; bottom:
-     auto }` above takes the card off the composer's bottom anchor — but the
-     `max-height` two lines up is written for a card anchored at the BOTTOM.
-     Read from `top: 66px` it is no longer a ceiling on where the card ends,
-     it is a licence to grow downward: at 375x812 it resolves to 646px and
-     the card runs y66 to y712, straight across a composer dock that starts
-     at y576.
-
-     Measured at 375x812 on the first-run state a beta tester actually gets
-     (checklist expanded, 0/6, Chat is the landing view): the card covered
-     79% of the message textarea, and elementFromPoint at the textarea's
-     centre, its top-left, its 25% point and its bottom centre ALL returned
-     the coach — the 25% point returned a BUTTON inside it, so a tap meant
-     for the message box ticked off an onboarding step instead. The tester
-     opens the app on a phone and cannot type a message.
-
-     Two parts, and the second is the one that matters. The cap keeps the
-     card clear of the dock at the dock's MAXIMUM height — measured 237px
-     with the textarea pinned at its own 140px max-height, plus the actions
-     row and the thread-tab strip — so nothing the card says ends up hidden
-     under the composer. 72px is the view's tab-bar clearance, which is what
-     puts the dock's floor where it is. The z-index is the guarantee that
-     does not depend on 237 being right: whatever the dock's height turns
-     out to be, it wins the hit test, so the composer cannot go untappable
-     again the next time a row is added to it.
-
-     `dvh`, not `vh`: `.app` is `height: 100dvh` on mobile, so the dock's
-     floor moves with the dynamic viewport. `vh` is the LARGE viewport on a
-     phone — with the URL bar showing it over-measures by the height of the
-     browser chrome, and the cap would hand that difference straight back to
-     the overlap it exists to prevent. */
+  /* Read from `top: 66px` it is no longer a ceiling on where the card ends, it is
+     a licence to grow downward: at 375x812 it resolves to 646px and the card runs
+     y66 to y712, straight across a composer dock that starts at y576. */
   .app:has(.mobile-chat-view) .gs-coach:not(.gs-coach-mini) {
     max-height: calc(100dvh - 66px - 237px - 72px - env(safe-area-inset-bottom, 0px));
   }
   .mobile-chat-view .composer { z-index: 45; }
 
-  /* The coach pill is a single-line lozenge by design (border-radius 999).
-     At 375px its text + CTA + ✕ cannot fit on one line, so it wrapped — and a
-     999px radius on a 155px-tall box renders as a giant blob, which is exactly
-     what shipped. Let it be a rounded card here, sized to the screen and
-     stacked above the tab bar like everything else down there. */
+  /* The coach pill is a single-line lozenge by design (border-radius 999). */
   /* The coach mark stacks ABOVE the collapsed checklist pill rather than the
      other way round, and that direction is deliberate: this element's height
      varies with its text (three possible strings, one or two lines), while
@@ -8650,7 +7653,6 @@ body.night .bn-item.active { background: rgba(0,212,181,0.15); color: var(--acce
 
   /* Vault view: collapse the 3-column grid to a single stacking column.
      The graph pane gets a generous min-height so the canvas is usable. */
-  .view-vault.unified { height: 100% !important; }
   .vault-layout-3col {
     grid-template-columns: 1fr !important;
     grid-auto-rows: auto;
@@ -8718,14 +7720,10 @@ body.night .bn-item.active { background: rgba(0,212,181,0.15); color: var(--acce
   }
 }
 
-/* ─────────────────────────────────────────────────────────────────────────
-   Multi-agent rooms (project + meeting)
-   Added 2026-05-02 along with multi-mention fan-out and meeting room.
-   The room banner sits between the search bar and the chat scroll area;
+/* The room banner sits between the search bar and the chat scroll area;
    participant chips show who's in the room, with inline invite/remove for
-   meetings. Project/meeting tabs in the thread strip get a left-border tint
-   so they read as "ad-hoc rooms" vs the four canonical static threads.
-   ───────────────────────────────────────────────────────────────────────── */
+   meetings. Project/meeting tabs in the thread strip get a left-border tint so
+   they read as "ad-hoc rooms" vs the four canonical static threads. */
 .room-banner {
   background: linear-gradient(180deg, var(--paper-2) 0%, var(--paper) 100%);
   border-bottom: 1px solid var(--rule);
@@ -9559,7 +8557,6 @@ body:not(.night) .ide-minimap-thumb {
   background: var(--paper);
 }
 /* The ChatPanel inside the mobile view fills the space */
-.mobile-chat-view .chat-monitor,
 .mobile-chat-view > div {
   flex: 1;
   min-height: 0;
@@ -9576,26 +8573,20 @@ body:not(.night) .ide-minimap-thumb {
 select { font-size: max(16px, 1em); }
 
 /* Prevent long words from blowing out mobile layouts */
-.chat-bubble, .message-text, .task-card, .modal-body {
+.message-text,
+.task-card,
+.modal-body {
   word-break: break-word;
   overflow-wrap: anywhere;
 }
 
 /* ── Project Terminal ──────────────────────────────────────────────────────── */
 /* Terminal textarea — always dark, amber caret */
-.term-input:focus { outline: none; border-color: #3d2c8e !important; }
-.term-input::placeholder { color: #3a3555; }
 /* Blink cursor for streaming indicator */
 @keyframes term-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
-.term-cursor { animation: term-blink 1s step-start infinite; }
 
-
-/* ===========================================================   HQ REVAMP — office "alive" pass (2026-06)
-   Per-desk decor variety, lounge floor, night lighting, status-driven
-   screens, livelier pet, hire signage. All pure CSS; the matching DOM
-   bits live in ui.jsx OfficeView. Everything respects
-   prefers-reduced-motion and hides on mobile (the avatar strip view).
-   ================================================================== */
+/* All pure CSS; the matching DOM bits live in ui.jsx OfficeView. Everything
+   respects prefers-reduced-motion and hides on mobile (the avatar strip view). */
 
 /* — Per-room rug (variant by data-variant 0/1/2) — */
 .room-rug {
@@ -9609,32 +8600,6 @@ select { font-size: max(16px, 1em); }
 }
 .room-rug[data-variant="1"] { background: repeating-linear-gradient(90deg, #5e9c9c 0 6px, #4d8484 6px 12px); }
 .room-rug[data-variant="2"] { background: repeating-linear-gradient(90deg, #c9a55a 0 6px, #b08c44 6px 12px); }
-
-/* — Desk lamp: pixel stem + shade; glows at night — */
-.desk-lamp {
-  position: absolute;
-  right: 13%; bottom: 36px;
-  width: 3px; height: 12px;
-  background: var(--ink);
-  z-index: 5;
-}
-.desk-lamp::before {           /* base */
-  content: '';
-  position: absolute; left: -4px; bottom: -2px;
-  width: 11px; height: 3px;
-  background: var(--ink);
-}
-.desk-lamp::after {            /* shade */
-  content: '';
-  position: absolute; left: -7px; top: -5px;
-  width: 12px; height: 6px;
-  background: var(--accent-sun, #f0c674);
-  border: 2px solid var(--ink);
-}
-body.night .desk-lamp::after {
-  background: #ffd98a;
-  box-shadow: 0 6px 14px 2px rgba(255, 214, 130, 0.30);
-}
 
 /* — Mini keyboard on agent desks — */
 .mini-keys {
@@ -9779,114 +8744,24 @@ body.night .mini-window {
 body.night .window .cloud { opacity: 0.25; }
 
 /* — Lounge corner on the open floor (desktop only) — */
-.floor-decor {
-  position: absolute;
-  left: 0; right: 0; bottom: 0;
-  height: 28%;
-  pointer-events: none;
-  z-index: 3;
-}
-.lounge-couch {
-  position: absolute;
-  right: 8.5%; bottom: 8px;   /* kitchen/lounge corner, next to the cooler */
-  width: 56px; height: 18px;
-  background: var(--accent-lav, #b9a8e8);
-  border: 2px solid var(--ink);
-  border-radius: 2px;
-  box-shadow: inset 0 -5px 0 0 rgba(0,0,0,0.14);
-}
-.lounge-couch::before {      /* backrest */
-  content: '';
-  position: absolute; left: -2px; right: -2px; top: -10px; height: 10px;
-  background: inherit;
-  border: 2px solid var(--ink);
-  border-bottom: 0;
-  border-radius: 3px 3px 0 0;
-}
-.lounge-couch::after {       /* seat cushion split */
-  content: '';
-  position: absolute; left: 50%; top: 2px; bottom: 2px; width: 2px;
-  background: rgba(0,0,0,0.18);
-}
-.water-cooler {
-  position: absolute;
-  right: 3%; bottom: 8px;
-  width: 14px; height: 26px;
-  background: var(--ink-2);
-  border: 2px solid var(--ink);
-}
-.water-cooler::before {      /* translucent jug */
-  content: '';
-  position: absolute; left: 1px; right: 1px; top: -10px; height: 10px;
-  background: rgba(137, 200, 224, 0.85);
-  border: 2px solid var(--ink);
-  border-bottom: 0;
-}
-.water-cooler .wc-bubble {   /* a bubble rises in the jug */
-  position: absolute;
-  right: 0; left: auto; align-items: flex-end; top: -4px;
-  width: 3px; height: 3px;
-  border-radius: 50%;
-  background: rgba(255,255,255,0.9);
-  animation: wc-bubble 3.2s ease-in infinite;
-}
 @keyframes wc-bubble {
   0%   { transform: translateY(0);    opacity: 0; }
   25%  { opacity: 0.9; }
   85%  { transform: translateY(-5px); opacity: 0.9; }
   100% { transform: translateY(-6px); opacity: 0; }
 }
-.floor-mat {
-  position: absolute;
-  left: 50%; bottom: 6px;
-  transform: translateX(-50%);
-  padding: 5px 14px;
-  background: repeating-linear-gradient(45deg, rgba(0,0,0,0.08) 0 4px, transparent 4px 8px), var(--wood-dk);
-  border: 2px solid var(--ink);
-  font-family: 'Press Start 2P', monospace;
-  font-size: 7px;
-  letter-spacing: 0.18em;
-  color: var(--paper);
-  text-shadow: 0 1px 0 rgba(0,0,0,0.4);
-  white-space: nowrap;
-}
-body.night .lounge-couch,
-body.night .water-cooler,
-body.night .floor-mat,
 body.night .room-rug,
 body.night .poster { filter: brightness(0.7) saturate(0.85); }
 
 /* — Empty desk: swinging FOR-HIRE sign + dusty look — */
 .room.empty .interior { position: relative; }
 .room.empty .desk { filter: grayscale(0.5); }
-.hire-sign {
-  position: absolute;
-  top: 6px; left: 50%;
-  transform-origin: 50% -6px;
-  background: var(--paper);
-  border: 2px solid var(--ink);
-  padding: 3px 7px;
-  font-family: 'Press Start 2P', monospace;
-  font-size: 7px;
-  letter-spacing: 0.1em;
-  color: var(--ink-2);
-  animation: sign-swing 4.6s ease-in-out infinite;
-  z-index: 4;
-}
-.hire-sign::before {         /* hanging string */
-  content: '';
-  position: absolute; left: 50%; top: -7px;
-  width: 2px; height: 7px;
-  background: var(--ink);
-}
 @keyframes sign-swing {
   0%, 100% { transform: translateX(-50%) rotate(-2.5deg); }
   50%      { transform: translateX(-50%) rotate(2.5deg); }
 }
-.room.empty:hover .hire-sign { color: var(--ink); }
 
 /* — Livelier pet: walks, pauses to sniff, turns around — */
-.pet { animation: wander 26s linear infinite; }
 @keyframes wander {
   0%   { left: 5%;  transform: scaleX(1); }
   18%  { left: 40%; transform: scaleX(1); }
@@ -9901,19 +8776,25 @@ body.night .poster { filter: brightness(0.7) saturate(0.85); }
 
 /* — Accessibility: respect reduced motion for every ambient animation — */
 @media (prefers-reduced-motion: reduce) {
-  .pet, .hire-sign, .bob, .water-cooler .wc-bubble,
-  .room.status-busy .desk::after, .room.status-active .desk::after,
-  .window .cloud, .coffee::before, .cm-steam, .ticker-track .line,
-  .desk-screen {
+  .bob,
+.room.status-busy .desk::after,
+.room.status-active .desk::after,
+.window .cloud,
+.coffee::before,
+.cm-steam,
+.ticker-track .line {
     animation: none !important;
   }
 }
 
 /* — Mobile: the avatar strip replaces the scene; hide scene-only decor — */
 @media (max-width: 768px) {
-  .floor-decor, .room-rug, .desk-lamp, .mini-keys,
-  .mini-window, .poster, .wall-shelf, .pin-note, .hire-sign,
-  .desk-screen, .desk-papers {
+  .room-rug,
+.mini-keys,
+.mini-window,
+.poster,
+.wall-shelf,
+.pin-note {
     display: none !important;
   }
 }
@@ -10043,24 +8924,6 @@ body.night .poster { filter: brightness(0.7) saturate(0.85); }
 }
 .inspect-activity .ia-ago { flex: 0 0 auto; opacity: 0.55; font-size: 9px; }
 
-/* Attention badge — small count pip on the Team bottom-nav item. */
-.att-badge {
-  position: absolute;
-  top: 2px; right: 14px;
-  min-width: 15px; height: 15px;
-  padding: 0 3px;
-  display: inline-flex; align-items: center; justify-content: center;
-  font-family: 'Press Start 2P', monospace;
-  font-size: 7px;
-  color: #fff;
-  background: hsl(350 72% 48%);
-  border: 1.5px solid #fff;
-  border-radius: 8px;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.3);
-  pointer-events: none;
-}
-body.night .att-badge { border-color: var(--ink); }
-
 /* Office task-rail "needs you" pill. */
 .otr-attn {
   font-family: 'Press Start 2P', monospace;
@@ -10093,24 +8956,12 @@ body.night .att-badge { border-color: var(--ink); }
    here is keyed to REAL state (a real meeting / a genuinely idle agent) and
    is hidden on mobile + for reduced-motion users.
    ================================================================== */
-.walker {
-  position: absolute;
-  bottom: 30px;
-  left: 70%;
-  z-index: 4;
-  pointer-events: none;
-  image-rendering: pixelated;
-  opacity: 0;
-  animation: walk-to-meeting 3.5s ease-in-out forwards;
-  animation-delay: var(--wd, 0s);
-}
 @keyframes walk-to-meeting {       /* floor → CEO office / meeting door (left) */
   0%   { left: 72%; opacity: 0; transform: scaleX(-1); }
   8%   { opacity: 1; }
   88%  { left: 7%;  opacity: 1; transform: scaleX(-1); }
   100% { left: 5%;  opacity: 0; }
 }
-.walker.return { animation: walk-back 3.5s ease-in-out forwards; animation-delay: var(--wd, 0s); }
 @keyframes walk-back {
   0%   { left: 5%;  opacity: 0; transform: scaleX(1); }
   8%   { opacity: 1; }
@@ -10119,7 +8970,6 @@ body.night .att-badge { border-color: var(--ink); }
 }
 /* New-hire walk-in: through the door (left) to the middle of the floor,
    where they "take their seat" (fade as the desk render takes over). */
-.walker.arriving { animation: walk-in-door 2s ease-in-out forwards; }
 @keyframes walk-in-door {
   0%   { left: -4%; opacity: 0; transform: scaleX(1); }
   10%  { opacity: 1; }
@@ -10127,7 +8977,6 @@ body.night .att-badge { border-color: var(--ink); }
   100% { left: 48%; opacity: 0; }
 }
 
-.walker.cooler { animation: walk-to-cooler 20s ease-in-out forwards; }
 @keyframes walk-to-cooler {        /* stroll right to .water-cooler, pause, return */
   0%   { left: 40%; opacity: 0; transform: scaleX(1); }
   4%   { opacity: 1; }
@@ -10138,35 +8987,9 @@ body.night .att-badge { border-color: var(--ink); }
   100% { left: 38%; opacity: 0; }
 }
 
-/* Empty desk while its owner is away — sprite fades, placard explains.
-   away-asking (waiting at YOUR desk for a stamp) and away-prop (§4 tool
-   walk: cabinet/bookshelf/phone) ride the same language. */
-.room.away-meeting .sprite-slot > div:last-child,
-.room.away-cooler .sprite-slot > div:last-child,
-.room.away-asking .sprite-slot > div:last-child,
-.room.away-prop .sprite-slot > div:last-child {
-  opacity: 0.32;
-  filter: grayscale(0.6);
-  transition: opacity 0.4s, filter 0.4s;
-}
-
 /* §4: the coworker waiting at the boss desk with their ask. Real state —
    clicking answers it. Slides in from the floor side; reduced-motion just
    shows them standing there. */
-.asking-visitor {
-  position: absolute;
-  right: 6px; bottom: 10px;
-  z-index: 6;
-  cursor: pointer;
-  display: flex; flex-direction: column; align-items: center; gap: 2px;
-  animation: asking-arrive 0.6s ease-out;
-}
-.asking-visitor .bubble {
-  position: static;
-  max-width: 150px;
-  white-space: normal;
-  font-size: 10px;
-}
 @keyframes asking-arrive {
   from { transform: translateX(46px); opacity: 0; }
   to   { transform: translateX(0);    opacity: 1; }
@@ -10185,49 +9008,7 @@ body.night .att-badge { border-color: var(--ink); }
   100% { transform: scaleY(1); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .asking-visitor { animation: none; }
   .bob.stretch { animation: none; }
-}
-@media (max-width: 768px) {
-  .asking-visitor { display: none; }   /* the mobile approvals FAB covers this */
-}
-.away-placard {
-  font-family: 'VT323', monospace;
-  font-size: 16px;
-  line-height: 1.1;
-  color: var(--ink-2);
-  background: var(--paper);
-  border: 2px solid var(--rule);
-  border-radius: 4px;
-  padding: 2px 7px;
-  white-space: nowrap;
-  box-shadow: 0 1px 0 rgba(0,0,0,0.15);
-}
-
-/* Participant cluster grouped at the meeting door while a meeting is live. */
-.meeting-cluster {
-  position: absolute;
-  left: 2.5%;
-  bottom: 34px;
-  z-index: 5;
-  display: flex;
-  gap: 1px;
-  pointer-events: none;
-  image-rendering: pixelated;
-  padding: 2px 3px 3px;
-  background: rgba(124,107,255,0.10);
-  border: 1px solid rgba(124,107,255,0.30);
-  border-radius: 4px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .walker { display: none !important; }
-}
-@media (max-width: 768px) {
-  /* Ambient movement never plays on mobile. Placards STAY: away-asking and
-     away-prop are real state (mobile never gets meeting/cooler placards
-     anyway — those are ambientOk-gated, which is false on mobile). */
-  .walker, .meeting-cluster { display: none !important; }
 }
 
 /* Mobile pane-switcher (WorkspaceView renders this instead of the grid ≤768px). */
@@ -10245,16 +9026,6 @@ body.night .att-badge { border-color: var(--ink); }
    The "real HQ" pass. Wall chip + LIVE pip + P&L frame hang on the .rooms
    back wall band; the meeting table + zone decals live on the open floor;
    tool-live is the event-driven "monitors show real work" layer. */
-.wall-zone {
-  position: absolute; top: 4px;
-  font-family: 'Press Start 2P', monospace;
-  font-size: 7px; letter-spacing: 0.14em;
-  color: var(--paper);
-  background: rgba(0,0,0,0.28);
-  border: 1px solid rgba(0,0,0,0.35);
-  padding: 3px 8px;
-  pointer-events: none; z-index: 2;
-}
 .wall-live {
   position: absolute; top: 5px; left: 8px;
   font-family: 'Press Start 2P', monospace;
@@ -10326,12 +9097,6 @@ body.night .att-badge { border-color: var(--ink); }
 .sw-bars i:nth-child(3) { height: 9px; }
 .sw-bars.down i { background: #7a6a60; }
 .sw-bars.down i:nth-child(2), .sw-bars.down i:nth-child(3) { opacity: 0.35; }
-.sw-fuel {
-  display: inline-block; width: 34px; height: 6px;
-  border: 1px solid var(--paper); flex: 0 0 auto;
-  background: rgba(255,255,255,0.08);
-}
-.sw-fuel i { display: block; height: 100%; background: var(--accent-sun); }
 
 /* ── Vault Room — treasury display (no transfer UI by design) ─────────── */
 .room.vault .interior { background: linear-gradient(180deg, rgba(30,26,20,0.16), rgba(30,26,20,0.05)); }
@@ -10349,53 +9114,7 @@ body.night .att-badge { border-color: var(--ink); }
     linear-gradient(0deg, transparent 45%, var(--ink) 45% 55%, transparent 55%),
     linear-gradient(90deg, transparent 45%, var(--ink) 45% 55%, transparent 55%);
 }
-.gold-stack {
-  position: absolute; left: 50%; bottom: 12px; transform: translateX(-56%);
-  width: 62px; height: 34px;
-}
-.gold-bar {
-  position: absolute;
-  width: 16px; height: 7px;
-  background: linear-gradient(180deg, #fce9a8, #d8a52a);
-  border: 1.5px solid var(--ink);
-  border-radius: 1px;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.5);
-}
-.gold-label {
-  position: absolute; left: 50%; bottom: -12px; transform: translateX(-50%);
-  font-family: 'VT323', monospace; font-size: 10px; line-height: 1;
-  color: var(--ink); white-space: nowrap; opacity: 0.8;
-}
-.bank-case {
-  position: absolute; right: 8px; bottom: 16px;
-  width: 34px; height: 40px;
-  background: linear-gradient(180deg, rgba(210,230,255,0.35), rgba(210,230,255,0.12));
-  border: 2px solid var(--ink);
-  border-radius: 3px 3px 0 0;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-}
-.bank-case .bank-coin { font-size: 16px; line-height: 1; color: #7a6a60; }
-.bank-case.bronze .bank-coin { color: #b0763a; text-shadow: 0 0 4px rgba(176,118,58,0.5); }
-.bank-case.silver .bank-coin { color: #9fa8b5; text-shadow: 0 0 5px rgba(159,168,181,0.7); }
-.bank-case.gold .bank-coin   { color: #e8b53a; text-shadow: 0 0 6px rgba(232,181,58,0.8); }
-.bank-case .bank-label {
-  font-family: 'VT323', monospace; font-size: 8.5px; line-height: 1;
-  color: var(--ink); opacity: 0.75; white-space: nowrap;
-}
 /* minegold.brave feed — plumbed but capped. Dormant on purpose. */
-.gold-pipe {
-  position: absolute; right: 2px; top: 6px;
-  width: 8px; height: 26px;
-  background: linear-gradient(90deg, #8a7f6c, #b3a68e 45%, #8a7f6c);
-  border: 2px solid var(--ink);
-  border-radius: 0 0 3px 3px;
-  opacity: 0.65;
-}
-.gold-pipe::after {
-  content: ''; position: absolute; left: -4px; bottom: -6px;
-  width: 14px; height: 6px;
-  background: #6f685c; border: 2px solid var(--ink); border-radius: 2px;
-}
 /* Live tool execution — the desk monitor lights up + a work chip appears */
 .room.tool-live .desk::after {
   background: linear-gradient(180deg, #fff6d0 0%, var(--office-screen-bot) 100%);
@@ -10425,7 +9144,6 @@ body.night .room.tool-live .desk::after {
   background: linear-gradient(180deg, #cfe3ff 0%, #4a6a9a 100%);
   box-shadow: 0 0 12px 2px rgba(120, 170, 255, 0.5), inset 0 2px 0 0 rgba(255,255,255,0.25);
 }
-body.night .wall-zone { background: rgba(0,0,0,0.45); }
 
 /* ≤768px: the open-plan illusion can't read on a phone — revert to the
    compact room cards the mobile layout was tuned for. */
@@ -10455,7 +9173,9 @@ body.night .wall-zone { background: rgba(0,0,0,0.45); }
      solely to the live Meeting Room modal's participant grid (see below),
      not this floor's now-removed decorative table nook. Its auto-fit grid
      already reflows to one column on narrow screens without help. */
-  .wall-zone, .wall-live, .pl-frame, .sit-wall, .tool-chip { display: none; }
+  .pl-frame,
+.sit-wall,
+.tool-chip { display: none; }
   /* night+mobile: body.night .room{border:none} outranks the bare .room rule
      above, so restore the night card look explicitly */
   body.night .rooms { border: none; background: none; }
@@ -10523,9 +9243,7 @@ body.night .wall-zone { background: rgba(0,0,0,0.45); }
 .hq-window-body > .view-area,
 .hq-window-body > .office-wrap,
 .hq-window-body > .view-projects,
-.hq-window-body > .view-vault,
-.hq-window-body .view-projects,
-.hq-window-body .view-vault.unified {
+.hq-window-body .view-projects {
   height: 100% !important;
   max-height: 100% !important;
   min-height: 0 !important;
@@ -10689,23 +9407,7 @@ body.night .hq-window.focused { border-color: var(--accent-teal); }
    (cafresohq:moneyEvent from the app-level tip watcher). Pure CSS animation;
    reduced-motion users get only the static "+X TOKEN" chip.
    ========================================================================== */
-.tip-rain {
-  position: absolute; inset: 0;
-  pointer-events: none;
-  overflow: hidden;
-  z-index: 5;
-}
-.tip-coin {
-  position: absolute; top: -14px;
-  font-size: 11px; line-height: 1;
-  color: var(--accent-sun, #f5d25d);
-  text-shadow: 0 1px 0 var(--ink, #241a0e);
-  opacity: 0;
-}
 @media (prefers-reduced-motion: no-preference) {
-  .tip-coin {
-    animation: tip-coin-fall 1.6s cubic-bezier(0.45, 0.05, 0.6, 1) forwards;
-  }
   @keyframes tip-coin-fall {
     0%   { transform: translateY(0) rotate(0deg);      opacity: 0; }
     12%  { opacity: 1; }
@@ -10713,29 +9415,12 @@ body.night .hq-window.focused { border-color: var(--accent-teal); }
     100% { transform: translateY(96px) rotate(230deg); opacity: 0; }
   }
 }
-.tip-amount {
-  position: absolute; top: 6px; left: 50%; transform: translateX(-50%);
-  font-family: 'VT323', monospace; font-size: 16px; letter-spacing: 1px;
-  color: var(--ink, #241a0e);
-  background: var(--accent-sun, #f5d25d);
-  border: 2px solid var(--ink, #241a0e); border-radius: 4px;
-  padding: 1px 7px;
-  animation: tip-amount-pop 4s ease forwards;
-}
 @keyframes tip-amount-pop {
   0%   { transform: translateX(-50%) scale(0.6); opacity: 0; }
   8%   { transform: translateX(-50%) scale(1.08); opacity: 1; }
   14%  { transform: translateX(-50%) scale(1); }
   82%  { opacity: 1; }
   100% { opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .tip-amount { animation: none; }
-}
-body.night .tip-coin { color: #ffd97a; text-shadow: 0 1px 0 #000; }
-body.night .tip-amount { background: #3a2f18; color: #ffd97a; border-color: #ffd97a; }
-@media (max-width: 768px) {
-  .tip-rain .tip-coin:nth-child(n+4) { display: none; }  /* fewer coins on phones */
 }
 
 /* ===================================================================   Reduced motion — global catch-all. Individual opt-outs above handle the
@@ -10752,12 +9437,11 @@ body.night .tip-amount { background: #3a2f18; color: #ffd97a; border-color: #ffd
   }
 }
 
-/* =================================================================   PIXEL HQ — the CafresoHQ building (GBA-era cutaway)
-   Assets: assets/px/* from scripts/gen_pixel_hq.py. All sprites are 1x
-   pixel art scaled by INTEGER factors only (×2 rooms, ×3 sign) with
-   image-rendering: pixelated. Day/night pairs both render; body.night
-   picks one. Replaces the old .rooms open-floor scene wholesale.
-   ======================================================================== */
+/* ================================================================= PIXEL HQ —
+   the CafresoHQ building (GBA-era cutaway) Assets: assets/px/* from
+   scripts/gen_pixel_hq.py. All sprites are 1x pixel art scaled by INTEGER
+   factors only (×2 rooms, ×3 sign) with image-rendering: pixelated. Day/night
+   pairs both render; body.night picks one. */
 :root {
   --px-ink: #1a1c2c;
   --px-plate: #283050;
@@ -10770,17 +9454,10 @@ body.night .tip-amount { background: #3a2f18; color: #ffd97a; border-color: #ffd
   background: #141828;
   border-color: var(--px-ink);
   min-height: 0;              /* the 420px floor blocked flex shrink */
-  /* #369. `.pxhq`'s desktop `min-height: 480px` (below) only fits inside
-     this column when the column itself is >= ~710px tall (measured across
-     769-2560px wide). Below that — an ordinary short desktop BROWSER
-     WINDOW, not just an exotic device — the column was `overflow: hidden`
-     with nothing offering a scrollbar, so the bottom of the office was
-     clipped and unreachable by wheel or trackpad, the same shape #354/#361
-     found on a landscape phone and a big phone in landscape. Scrolling the
-     column, unconditionally, fixes it at every width and height rather
-     than adding another height threshold that is only correct until the
-     next screen size: a tall desktop still shows no scrollbar (the office
-     fits), a short one gets one instead of a silently clipped floor. */
+  /* Scrolling the column, unconditionally, fixes it at every width and height
+     rather than adding another height threshold that is only correct until the
+     next screen size: a tall desktop still shows no scrollbar (the office fits), a
+     short one gets one instead of a silently clipped floor. */
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -10957,19 +9634,11 @@ body.night .px-canopy { filter: brightness(0.55) saturate(0.8); }
   height: 100%;
   display: flex; flex-direction: column; align-items: center;
   overflow-y: auto;
-  /* The HQ sign (.px-sign) is absolutely positioned inside .px-rooftop,
-     anchored to bottom:10px, and stands 30px taller than the 76px rooftop
-     band gives it — by design, a sign is meant to rise above the roofline.
-     That's fine while .px-building's `margin-top: auto` has room to push it
-     down from the scene's top. But an auto margin resolves to 0 the moment
-     the building is taller than the scene (any office with more than a
-     couple of floors — the common case, and the whole point of an
-     uncapped roster), and at margin-top:0 the sign's overshoot pokes above
-     .px-scene's own top edge and is clipped by its overflow-y. Measured
-     live at 4 hired coworkers: the building already overflowed and the top
-     of the sign was already gone. This reserves the sign's overshoot as
-     permanent headroom so scrolling never depends on the building
-     happening to fit. */
+  /* The HQ sign (.px-sign) is absolutely positioned inside .px-rooftop, anchored
+     to bottom:10px, and stands 30px taller than the 76px rooftop band gives it —
+     by design, a sign is meant to rise above the roofline. That's fine while
+     .px-building's `margin-top: auto` has room to push it down from the scene's
+     top. */
   padding-top: 40px;
 }
 .px-building {
@@ -11402,19 +10071,12 @@ body.night .px-room.is-away .px-int::after { background: rgba(20, 24, 54, 0.46);
   animation: px-blink 0.8s steps(2) infinite;
 }
 
-/* ── Vacant units ────────────────────────────────────────────────────────
-   An unleased unit is the SAME room as a leased one — same wall, same
-   floorboards, same window — just unfurnished and unlit. It used to be a
-   flat #4c4658 rectangle, which read as a hole in the UI rather than a
-   room nobody has moved into yet; since INITIAL_AGENTS is empty, that
-   rectangle was the majority of what a first-run boss ever saw.
-   The room claims nothing: no desk, no props, no nameplate pip. */
+/* An unleased unit is the SAME room as a leased one — same wall, same
+   floorboards, same window — just unfurnished and unlit. */
 .px-room.vacant { cursor: pointer; }
-/* #9a9382 on this plate measured 3.60:1 — under the 4.5:1 AA floor for 8px
-   text, and this plate is a real control (the whole vacant room hires). The
-   dimming is deliberate and kept: #b3ab98 measures 4.82:1, still less than
-   half the occupied plate's 9.28:1, so a vacant unit still reads as the
-   inactive one without the label being the thing that proves it. */
+/* The dimming is deliberate and kept: #b3ab98 measures 4.82:1, still less than
+   half the occupied plate's 9.28:1, so a vacant unit still reads as the inactive
+   one without the label being the thing that proves it. */
 .px-room.vacant .px-plate { color: #b3ab98; background: #3c3a4e; }
 .px-int.vacant {
   /* Same tiles as an occupied room, drained of warmth — the wallpaper is
@@ -11563,10 +10225,7 @@ body.night .px-lobby .px-int, body.night .px-lobby { filter: brightness(0.85); }
      and straight over the ticker. `min-height: 0` lets the flex line
      actually shrink; `max-height` still caps it on tall phones. */
   .pxhq { min-height: 0; max-height: 62vh; }
-  /* Scenery goes; instruments stay. Everything in this list is decoration
-     with no state behind it — the LIVE lamp and the Situation Wall used to
-     be in it too, which left a phone unable to tell a working office from
-     a dead one, or a healthy container from an unreachable one. */
+  /* Scenery goes; instruments stay. */
   .px-skyline, .px-cloud, .px-sun, .px-moon, .px-street,
   .px-antenna, .px-tank, .px-dog { display: none; }
   /* P&L rows are `white-space: nowrap` three-figure lines — they genuinely
@@ -11632,75 +10291,19 @@ body.night .px-lobby .px-int, body.night .px-lobby { filter: brightness(0.85); }
   .px-pin-x { padding: 6px; margin: -6px; }
 }
 
-/* Landscape phone. Every rule above this line was written against a
-   PORTRAIT phone, and the office column does not survive being turned
-   sideways: at 667x375 the root has 136px of content box, the task rail
-   (70px) and the agent strip (67.5px) are `flex: 0 1 auto` with
-   `min-height: auto` so they cannot shrink below their content, and
-   `.pxhq` — `flex: 1 1 0%`, a ZERO flex base — resolved to exactly 0px
-   with `overflow: hidden` over a 698px building. Not a small office: no
-   office, and no lobby door to tap at any scroll position.
-
-   #345's `min-height: 0` is not the culprit and putting a floor back is
-   not the fix — it is what this same rule USED to say (420px), and at
-   375px of viewport height that draws the building straight over the
-   ticker, the tab bar and off the screen. Both values are answers to a
-   question with no answer: the column is laid out to FIT the viewport,
-   and at this height its own fixed furniture does not fit.
-
-   So stop fitting it. The column scrolls: the root becomes the scroller
-   and `.pxhq` / `.px-scene` take their natural content height inside it,
-   which leaves exactly ONE scroller on the landscape floor instead of a
-   starved flex line feeding a nested one. Nothing is hidden, and there
-   is no pixel floor to be wrong about.
-
-   The width half of the gate keeps this inside the mobile regime the
-   rest of the office's phone CSS lives in (`@media (max-width: 768px)`
-   above, and office.jsx ~417's own 768px test), so it can never fire
-   against a layout it was not measured on. The height half is below
-   every portrait phone measured in this repo — 812, 667, 568 — so all
-   three are untouched. Measured both ways in
-   scripts/test_the_office_does_not_vanish_when_the_phone_is_turned_sideways.py. */
+/* Every rule above this line was written against a PORTRAIT phone, and the
+   office column does not survive being turned sideways: at 667x375 the root has
+   136px of content box, the task rail (70px) and the agent strip (67.5px) are
+   `flex: 0 1 auto` with `min-height: auto` so they cannot shrink below their
+   content, and `.pxhq` — `flex: 1 1 0%`, a ZERO flex base — resolved to exactly
+   0px with `overflow: hidden` over a 698px building. */
 @media (max-width: 768px) and (max-height: 460px) {
   .office.pxhq-root { overflow-y: auto; overscroll-behavior: contain; }
   .pxhq { min-height: 0; max-height: none; flex: 0 0 auto; overflow: visible; }
   .px-scene { height: auto; flex: 0 0 auto; overflow-y: visible; }
 }
 
-/* The palette button, on the same sideways phone. #356 moved it to the
-   lobby's left end — `left: 10px; bottom: 130px` — and measured it clear
-   of every control at 375x812, 375x667 and 320x568. Turned sideways,
-   130px from the bottom is not the lobby any more: at 667x375 the button
-   sits at y 201->245, inside the agent strip (y 182->264), and the strip
-   is `position: sticky`, so unlike the portrait door this never scrolls
-   out from under it. `elementsFromPoint` at the centre of the strip's
-   first chip — "CafresoHQ CEO", the sit-with-the-CEO control — returned
-   BUTTON.palette-fab. The button is app-wide, so every other band at
-   this height belongs to some tab's control: the composer's Send on
-   Chat, the task rail, the tab bar.
-
-   Two top-bar homes were measured and refused. The MIDDLE: on a fresh
-   office the `⚠ NOBODY HIRED` chip sits in the pinned status row at
-   x 270->406 on a 568-wide phone — under a centred button, shown to
-   precisely the person who has not found the palette yet. The RIGHT of
-   the bell: that band is the receipts pill's (`.receipt-tray`, fixed
-   top-right, 557->659 at 667 wide), which a fresh office does not draw
-   and every office with a stamped job does. There is no band in the
-   top bar that some state of the app does not fill.
-
-   So the button takes a slot the app RESERVES instead of one it hopes
-   is empty: the tab bar's left end. The bar is the one piece of chrome
-   that is the same on all six tabs, it is bottom-anchored like the
-   portrait spot, and giving up 56px of it costs the six tabs 9px each
-   at 667 wide and 10px at 568 (111 -> 102, 95 -> 85 — a PROJECTS label
-   is ~58). Nothing in any view can flow into a tab bar's padding. The
-   bar is `z-index: 150`, so the button steps one above it and stays
-   under every toast, window, modal and the palette it opens. Same
-   height gate as the rule above, so the three portrait sizes are
-   untouched by construction. Measured — every strip chip before and
-   after the column scrolls, the button inside the bar and touching no
-   tab, and what is under it on all six tabs, at 667x375 and 568x320 —
-   in scripts/test_the_command_button_does_not_sit_on_the_ceo_when_the_phone_is_sideways.py. */
+/* The palette button, on the same sideways phone. */
 @media (max-width: 768px) and (max-height: 460px) {
   .mobile-tabbar { padding-left: calc(56px + env(safe-area-inset-left)); }
   .palette-fab {
@@ -11710,32 +10313,9 @@ body.night .px-lobby .px-int, body.night .px-lobby { filter: brightness(0.85); }
   }
 }
 
-/* The other half of the same short-viewport problem, which #354 measured
-   and deliberately left: a BIG phone in landscape (926x428, 932x430) is
-   wider than 768, so none of the phone CSS above applies and it gets the
-   desktop office. There `.pxhq` keeps its desktop `min-height: 480px`
-   inside an office column that is only 265px tall, and the column is
-   `overflow: hidden`. Measured at 926x428 before this fix: `.pxhq` 174.3
-   -> 654.3 against a root ending 374.0 — 280.3px of the office hanging
-   below its own container with no user-reachable way to get at it, since
-   an `overflow: hidden` box does not scroll to a wheel or a finger. The
-   scene inside it scrolled 390px, but only within a 480px box whose bottom
-   215px were already clipped away, so the last chunk of that scroll range
-   moved the building into a region nothing paints.
-
-   The fix is only to drop the floor. `.pxhq` is `flex: 1 1 0%` in a column
-   that already sizes itself to the viewport, so with no `min-height` it
-   simply takes what the root has and `.px-scene` scrolls inside it — one
-   scroller, nothing clipped, no new pixel constant to be wrong about at
-   the next screen size. This is a smaller change than #354's because at
-   this width the column is not starved: it has 265px to give, which is
-   nearly four times the lobby.
-
-   `min-width: 769px` is what keeps the five phone sizes the office suites
-   guard — 375x812, 375x667, 320x568, 667x375, 568x320 — byte-for-byte
-   untouched: every one of them is 768px wide or narrower and is answered
-   by the rule above, not this one. Measured in
-   scripts/test_the_agent_strip_is_styled_everywhere_it_is_rendered.py. */
+/* The scene inside it scrolled 390px, but only within a 480px box whose bottom
+   215px were already clipped away, so the last chunk of that scroll range moved
+   the building into a region nothing paints. */
 @media (min-width: 769px) and (max-height: 460px) {
   .pxhq { min-height: 0; }
 }
@@ -11914,7 +10494,6 @@ body.night .px-bubble.quiet { opacity: 0.5; }
   .px-glow.thinking { animation: px-think 2.6s ease-in-out infinite alternate; }
 }
 @keyframes px-think { from { opacity: 0.32; } to { opacity: 0.85; } }
-
 
 /* ── #434 · sign in with the subscription you already pay for ──────────
    The front desk's FOUND card grows a sign-in: one button, then the link
@@ -12286,8 +10865,6 @@ body.theme-pro .modal,
 body.theme-pro .cb-panel,
 body.theme-pro .drawer,
 body.theme-pro .hq-window,
-body.theme-pro .hq-panel,
-body.theme-pro .market-card,
 body.theme-pro .telemetry-bar {
   background: var(--bg-panel);
   border: 1px solid var(--glass-border);
@@ -12298,9 +10875,7 @@ body.theme-pro .telemetry-bar {
 body.theme-pro .monitor,
 body.theme-pro .modal,
 body.theme-pro .cb-panel,
-body.theme-pro .hq-window,
-body.theme-pro .hq-panel,
-body.theme-pro .market-card { border-radius: 14px; }
+body.theme-pro .hq-window { border-radius: 14px; }
 /* The chat monitor's header strip and composer paint their own cream
    gradients; in Pro they let the monitor's glass show through. */
 body.theme-pro .monitor .bezel,
@@ -12383,19 +10958,6 @@ body.theme-pro .hq-dock {
   to { transform: rotate(360deg); }
 }
 
-
-.market-card {
-  background: var(--bg-panel);
-  border: 1px solid var(--rule);
-  border-radius: 12px;
-  box-shadow: var(--shadow-2);
-  transition: transform 0.2s, box-shadow 0.2s;
-}
-.market-card:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-3);
-}
-
 @media (max-width: 768px) {
   /* Override the high-specificity desktop flex-basis that stretches the row vertically on mobile */
   .settings-shell .settings-nav {
@@ -12472,7 +11034,6 @@ body.theme-pro .hq-dock {
   border: 2px solid var(--rule-2);
 }
 
-
 @keyframes fadeIn {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -12493,15 +11054,8 @@ body.theme-pro .hq-dock {
   .office-task-rail.is-empty { display: none; }
 }
 
-
-/* ══════════════════════════════════════════════════════════════════════
-   2026-11 facelift — one frame around the office
-   The pixel office is the product's face and is untouched. What changes is
-   the frame around it: the side rail, the top bar and every dialog used to
-   mix three looks (pixel type and hard black boxes, VT323 menus, and the
-   soft cards inside Settings). They now share the soft one. Colours come
-   from the theme variables, so every theme and night mode follow along.
-   ══════════════════════════════════════════════════════════════════════ */
+/* Colours come from the theme variables, so every theme and night mode follow
+   along. */
 :root {
   --ease-out-quart: cubic-bezier(0.165, 0.84, 0.44, 1);
   --frame-radius: 10px;
@@ -12606,7 +11160,6 @@ body.night .modal-head, body.night .modal-foot { background: #2e2840; }
   }
 }
 
-
 /* ── 2026-11 facelift, part two: inside the views ──
    Same rule as the frame: the pixel office scene keeps its look, and the
    working views (tasks, library, canisters, network) take the soft one.
@@ -12674,14 +11227,12 @@ body.night .modal-head, body.night .modal-foot { background: #2e2840; }
 .can-note.is-error { color: #c44; }
 .can-actions { margin-top: 20px; }
 
-
 /* A dialog leaving: the copy Modal leaves behind fades and settles back a
    touch, quicker than it arrived. Backdrop and dialog share one timing. */
 .backdrop.is-leaving { pointer-events: none; animation: backdrop-leave 150ms var(--ease-out-quart) forwards; }
 .backdrop.is-leaving > .modal { animation: modal-leave 150ms var(--ease-out-quart) forwards; }
 @keyframes backdrop-leave { to { opacity: 0; } }
 @keyframes modal-leave { to { transform: translateY(6px) scale(0.985); } }
-
 
 /* Terminal view */
 .view-terminal { display: flex; flex-direction: column; height: 100%; background: var(--paper); }
@@ -12699,18 +11250,7 @@ body.night .modal-head, body.night .modal-foot { background: #2e2840; }
 .pub-link { display: block; margin: 8px 0 10px; font-size: 13px; color: var(--ink-2); word-break: break-all; text-underline-offset: 2px; }
 .pub-link:hover { color: var(--ink); }
 
-
-/* ─── Chat reads like a chat, not a poster ─────────────────────────────
-   Measured 2026-11-18 in the floating chat window at its default size
-   (about 420 × 480): 16px text at 1.5 line height, 10 × 14 bubble padding,
-   a 78px name column beside every bubble and a 12px-padded header left room
-   for about one CEO reply on screen. The boss read it as "too zoomed in".
-
-   Text drops to 14px (13px for names), bubbles and gaps tighten, and when
-   the chat panel itself is narrow the name moves above its bubble, as it
-   already did on phones, so the text gets the full width. The composer
-   only shrinks with a fine pointer: on touch it stays 16px, below which
-   iOS zooms the page when the box is focused. */
+/* Chat reads like a chat, not a poster. */
 .monitor { container-type: inline-size; container-name: chat; }
 .screen { font-size: 14px; line-height: 1.45; padding: 10px 12px; }
 .msg { margin: 0 0 8px 0; gap: 8px; }
@@ -13098,7 +11638,7 @@ body.night .rail nav a.active svg { filter: none; }
 .hm-key, .hm-help { padding: 4px 10px 12px; display: grid; gap: var(--sp-4); font-size: var(--text-13); }
 .hm-help { display: block; }
 
-.hm-ideas { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-5); margin-top: var(--sp-6); }
+.hm-ideas { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--sp-5); margin-top: var(--sp-6); }
 .hm-ideas button { text-align: left; background: none; border: 1px solid var(--rule); border-radius: 10px; padding: 12px 14px; display: grid; gap: 4px; align-content: start; }
 .hm-ideas button:hover { background: var(--paper-2); }
 .hm-ideas span { color: var(--ink-2); font-size: var(--text-13); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

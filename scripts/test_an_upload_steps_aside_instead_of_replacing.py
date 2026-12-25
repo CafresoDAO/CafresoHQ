@@ -22,6 +22,7 @@ import re
 import sys
 import tempfile
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -61,7 +62,7 @@ def main():
 
     # ── structure: both doors actually ask it ───────────────────────────
     fs_src = (ROOT / 'fs_routes.py').read_text(encoding='utf-8')
-    serve = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    serve = server_source()
     # These two used to pin the doors to `free_name(fname, lambda c: (target_dir
     # / c).exists())` immediately above the write — the ask-then-write shape.
     # #337 measured what that shape does under two coworkers at once: forty

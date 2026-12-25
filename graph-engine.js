@@ -150,12 +150,7 @@ const FADE_OUT_MS = 120;
 const CAMERA_MS = 300;
 const ZOOM_MS = 250;
 const SETTLE_MS = 300;        // new dots settle in; the rest of the map stays put
-// The map never animates into place on opening. It used to hold a ring and then run
-// the force layout live for up to six seconds, while the renderer kept re-fitting
-// the moving map to the window: everything swam at once ("the graph goes crazy when
-// opening"). Now a first mount is laid out before the first paint, and every later
-// mount keeps the map where it was. Only "Re-run layout" moves the whole map.
-// Wheel zoom: one notch is a small step, not a jump.
+// The map never animates into place on opening.
 const WHEEL_ZOOM = 1.35;
 const KEY_PAN = 0.18;         // an arrow key moves the view by this share of its width
 const DRAG_SLOP = 4;          // px the pointer must travel before a dot is dragged

@@ -9,15 +9,8 @@ function downgradeElevatedModel(model, settings) {
     swap = 'claudecode:' + tail;
     why = 'CafresoHQ elevated provider is elevation-only';
   } else if (proto === 'codex') {
-    /* There is no 'oca:' provider — parseModelId()'s prefix table and
-       stream()'s dispatch in claude-client.jsx both stop at 'codex:' and
-       neither one recognizes 'oca'. Naming it here used to send a
-       downgraded helper's model straight through as a bare, unroutable
-       string ("oca:oca/gpt-5.5"), silently falling back to whatever
-       provider Settings had picked with a model id that provider had never
-       heard of. Leaving `swap` unset here routes through the settings
-       fallback below instead, which only ever names providers `stream()`
-       actually dispatches. */
+    /* Leaving `swap` unset here routes through the settings fallback below instead,
+       which only ever names providers `stream()` actually dispatches. */
     why = 'Codex CLI is elevation-only';
   }
   if (!swap) {
@@ -29,30 +22,12 @@ function downgradeElevatedModel(model, settings) {
   return { model: swap, swapped: true, why };
 }
 
-/* ─────────────────────────────────────────────────────────────────────
-   Agent capability inference (Phase 2 of comms refactor)
+/* Agent capability inference (Phase 2 of comms refactor)
 
    Skills are inferred from the job title so `/who-can <skill>` works for
    everyone out of the box. The map is intentionally generous — we'd rather
-   over-suggest than under-suggest, since the boss makes the final call
-   about who to hand off to.
-
-   That generosity is only defensible if the boss can SEE what they are
-   choosing between, which until 2026-08-16 they could not: `whoCan`
-   returned a coworker with nothing ticked on their card in the same shape,
-   and the same ordering, as one holding the tool. Two coworkers both
-   titled Research, one with Web Search and one with no grants at all, came
-   back as an identical pair of bullets. So a hit now carries the
-   coworker's REAL reach beside the guess — see `reachOf`.
-
-   There used to be a first branch here reading an explicit
-   `capabilities: [...]` array off the agent. Nothing in the product has
-   ever written that field — not the hire form, not the Roster card (which
-   patches model, temperature, tools, toolFormat and elevated), not the
-   backend, not a template — so the branch was dead and its only living
-   effect was to make the dead-end toast's advice, "set capabilities on an
-   existing agent", sound like it named something. Removed with the advice.
-   ───────────────────────────────────────────────────────────────────── */
+   over-suggest than under-suggest, since the boss makes the final call about who
+   to hand off to. */
 const ROLE_CAPABILITY_MAP = [
   // [keyword in role (lowercase), capabilities[]]
   ['code',        ['code-review','fix','debug','refactor','test']],
@@ -83,11 +58,7 @@ function agentCapabilities(agent) {
   for (const [kw, list] of ROLE_CAPABILITY_MAP) {
     if (role.includes(kw)) for (const c of list) caps.add(c);
   }
-  /* Elevated coworkers get computer-access skill words. Unlike the two
-     TOOL ids of the same spelling that #117 removed, these are the boss's
-     own search terms and they match a door that really is printed on the
-     card — "File & shell access". A boss typing "shell" should find the
-     coworker who has it. */
+  /* Elevated coworkers get computer-access skill words. */
   if (agent.elevated) {
     for (const c of ['shell','file','deployment','review']) caps.add(c);
   }
@@ -158,8 +129,7 @@ function whoCanLine(hit) {
 
 /* The HQ topbar's ecosystem switcher is now the shared <cafreso-ecobar> web
    component (cafreso-ecobar.jsx) — used by HQ, the SvelteKit frontend, and
-   Minegold from one definition. The old React-only EcosystemNav + ECOSYSTEM_APPS
-   that lived here were removed to keep a single source of truth. */
+   Minegold from one definition. */
 
 /* ─────────────────────────────────────────────────────────────────────
    AppGlobalCommands — registers always-available palette commands.

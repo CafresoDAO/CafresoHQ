@@ -60,9 +60,9 @@ import shutil
 import subprocess
 import sys
 import unicodedata
+from server_source import server_source
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SERVE = ROOT / 'serve.py'
 VAULT_JSX = ROOT / 'views' / 'vault.jsx'
 FAILS = []
 
@@ -100,7 +100,7 @@ def brace_lift(src, opener):
 
 def main():
     print('search finds words that are apart')
-    serve_src = SERVE.read_text(encoding='utf-8')
+    serve_src = server_source()
     vault_src = VAULT_JSX.read_text(encoding='utf-8')
 
     # ── serve.py: _vault_search_hit, real code, real Python ─────────────

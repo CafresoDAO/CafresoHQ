@@ -71,6 +71,7 @@ const ACCESS = [
 const canUse = (driver, access) => (access === 'ask' ? asksFirst(driver) : access === 'look' ? driver !== 'gemini' : true);
 
 const IDEAS = [
+  ['Research a question', 'Research this on the web. Read the best sources, compare them, and write what you find in report.md, with a link for every claim. The question: ', 'auto'],
   ['Build a page', 'Build a one-page website for ', 'auto'],
   ['Fix a bug', 'Find and fix this bug, then run the tests: ', 'ask'],
   ['Explain a project', 'Read this project and explain how it works, what matters most, and what you would fix first.', 'look'],
@@ -326,6 +327,7 @@ function Composer({ hasCrew, ais, looked, choice, setChoice, refresh, onSignIn, 
 const DID = {
   ask_helpers: 'Asked helpers', hand_off: 'Handed on', list_files: 'Looked in', read_file: 'Read', search_files: 'Searched for', write_file: 'Wrote', edit_file: 'Edited', run_command: 'Ran', put_online: 'Put online',
   Read: 'Read', Write: 'Wrote', Edit: 'Edited', MultiEdit: 'Edited', Glob: 'Looked for', Grep: 'Searched for', Bash: 'Ran', WebFetch: 'Opened', WebSearch: 'Searched the web for',
+  web_search: 'Searched the web for', read_page: 'Opened',
 };
 /* No result yet is not done yet, and may be waiting on a yes. */
 const DOING = { ask_helpers: 'Asking helpers', write_file: 'Write', edit_file: 'Edit', run_command: 'Run', put_online: 'Put online', Write: 'Write', Edit: 'Edit', MultiEdit: 'Edit', Bash: 'Run' };
@@ -371,7 +373,7 @@ function Ask({ ev, onAnswer }) {
     try { await api('/approvals/external/decide', { id: ev.id, decision, reason: decision === 'deny' ? why.trim() : '' }); onAnswer(); }
     catch (e) { setErr(e.message); setBusy(false); }
   };
-  const cmd = ev.name === 'run_command', join = ev.name === 'bring_in', online = ev.name === 'put_online';
+  const cmd = ev.name === 'run_command', join = ev.name === 'bring_in', online = ['put_online', 'read_page'].includes(ev.name);
   return (
     <div className="hm-ask" role="group" aria-label="Needs your yes">
       <b>{online ? `${ev.arg}?` : cmd ? 'Run this command?' : join ? `Bring ${ev.arg} into this job?` : `${/^@@ -0,0 /.test(ev.detail) ? 'Create' : 'Change'} ${ev.arg}?`}</b>

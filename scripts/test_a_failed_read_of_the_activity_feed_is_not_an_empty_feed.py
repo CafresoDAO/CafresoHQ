@@ -40,6 +40,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 import night_runner as _nr   # noqa: E402
+from server_source import server_source
 
 failures = []
 
@@ -80,7 +81,7 @@ def strip_py_comments(src):
     return ''.join(out)
 
 
-SERVE = open(os.path.join(ROOT, 'serve.py')).read()
+SERVE = server_source()
 
 
 def lift(src, name):

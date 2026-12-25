@@ -1,34 +1,7 @@
 """The crew: many jobs at once, jobs that wait their turn, jobs that repeat, and
 agents that hand work to each other.
 
-workbench.py runs one job in one folder. This decides which job starts, and when:
-
-    queue       jobs that could not start yet: every place was taken, another job
-                was changing that folder, the job before it was still going, or it
-                was asked for at a later time
-    schedules   jobs that start by the clock (a cron line and a time zone)
-    until       a night shift: when a job ends early, the office asks for the
-                next piece of the same work, until that time
-    helpers     an agent asks several questions of the folder at once. Each goes
-                to a look-only job of its own, and the answers come back
-    hand off    an agent passes its unfinished job on, to start when it ends
-
-All of it is in <state>/crew.json, so it outlives the tab and the office. What a
-job IS lives in its run file; its 'started' line carries `via` (who asked for
-it), `helperOf`, `hops` and `commands`.
-
-Rules that hold whoever asks:
-    · an agent never gets another agent more access than it has itself;
-    · an AI the person did not pick for this job joins only after their yes, as
-      it would be sent what is in the folder;
-    · a chain of hand-offs is at most MAX_HOPS long before a person must step in;
-    · a job is taken off the list before it starts, so a crash can lose a start
-      but never start the same job twice;
-    · nothing starts by itself once the day's spending limit is reached.
-
-Two offices may share one state folder (a second window, a deploy overlapping
-the old one). Every change is made under a file lock, and only the process
-holding crew.lead starts anything.
+workbench.py runs one job in one folder.
 """
 import contextlib
 import copy

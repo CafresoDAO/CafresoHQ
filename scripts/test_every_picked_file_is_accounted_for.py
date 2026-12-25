@@ -64,10 +64,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-SERVE_RAW = (ROOT / 'serve.py').read_text(encoding='utf-8')
+SERVE_RAW = server_source()
 FS_RAW = (ROOT / 'fs_routes.py').read_text(encoding='utf-8')
 FLOOR_JSX = (ROOT / 'app' / 'floor.jsx').read_text(encoding='utf-8')
 VAULT_JSX = (ROOT / 'views' / 'vault.jsx').read_text(encoding='utf-8')

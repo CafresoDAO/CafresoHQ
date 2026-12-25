@@ -51,6 +51,7 @@ if proc.returncode != 0:
     sys.exit(1)
 
 import json
+from server_source import server_source
 lists = json.loads(proc.stdout.strip().splitlines()[-1])
 HOST, ROUTES, KEY = lists['host'], lists['routes'], lists['key']
 
@@ -74,7 +75,7 @@ for path in ('/lmstudio/models', '/ollama/models',
 #
 # The whole failure mode here was a hand-maintained list drifting behind the
 # thing it was meant to shadow. Pin the derivation itself.
-src = (ROOT / 'serve.py').read_text()
+src = server_source()
 m = re.search(r'_HOST_DATA_PREFIXES = \((.*?)\n\n', src, re.S)
 ok('_HOST_DATA_PREFIXES is defined in serve.py', m is not None)
 if m:

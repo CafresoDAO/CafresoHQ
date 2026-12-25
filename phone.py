@@ -5,23 +5,6 @@ a shell. A phone is not let in there. It gets its own door: a second listener
 on the home network that is encrypted, asks for a key on every call, and opens
 onto the few routes a phone needs (see `may`). The door exists only while a
 phone is paired or being paired.
-
-Pairing, once per phone:
-
-  1. The office page (on this computer) asks for a code: POST /devices/pair.
-     The answer is a link, shown as a QR code. It holds the door's addresses, a
-     one-time code and the fingerprint of the door's certificate.
-  2. The phone checks the certificate against that fingerprint, then trades the
-     code for a key of its own: POST /devices/claim.
-  3. The phone sends that key as X-Cafreso-Device from then on.
-
-A code works once, for five minutes, and dies after five wrong guesses. Only a
-hash of each key is kept here, so the file cannot be used to get in. Taking a
-phone off the list shuts it out at once.
-
-Alerts go through a relay, because only the app's maker can hold Apple's
-sending key. The relay is told what kind of thing happened and the coworker's
-name. What the job was about never leaves the office.
 """
 import hashlib
 import hmac

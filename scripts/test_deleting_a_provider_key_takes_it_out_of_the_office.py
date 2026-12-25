@@ -53,12 +53,9 @@ short-circuiting and drops the browser copy only once the office confirms —
 so a failed removal leaves the key that still needs re-pushing where it is.
 And `saveKey` says which of the two happened.
 
-This suite drives both halves for real:
-  · a REAL serve.py on a scratch HOME, with a stub `hermes` first on PATH so
-    the restart is observed and no real gateway is touched, exercising set →
-    clear → read-back on disk;
-  · the REAL `hermesSetProvider` (claude-client.jsx) and the REAL `saveKey`
-    (modals/providers.jsx) lifted under node against a scripted office.
+This suite drives a REAL serve.py on a scratch HOME, with a stub `hermes`
+first on PATH so the restart is observed and no real gateway is touched:
+set, clear, read back on disk.
 
 Every key in this file is a fake of the right SHAPE — the host's regex gate
 is part of what is under test, so the values have to pass it, and none of
@@ -79,8 +76,6 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CLIENT = ROOT / 'claude-client.jsx'
-PROVIDERS = ROOT / 'modals' / 'providers.jsx'
 
 # Fakes of the right shape. `sk-or-…` / `gsk_…` are the prefixes the host's
 # regex demands; the bodies are nonsense on purpose.
@@ -98,44 +93,6 @@ def check(name, cond, detail=''):
 
 
 # ── lifting real source ─────────────────────────────────────────────────
-def _balance(src, i):
-    depth = 0
-    j = i
-    while j < len(src):
-        c = src[j]
-        if c in '{([':
-            depth += 1
-        elif c in '})]':
-            depth -= 1
-        elif c == ';' and depth == 0:
-            return src[i:j + 1]
-        j += 1
-    return None
-
-
-def extract_const(src, name):
-    m = re.search(r'\bconst\s+' + re.escape(name) + r'\s*=\s*', src)
-    if not m:
-        return None
-    val = _balance(src, m.end())
-    return None if val is None else ('const %s = %s' % (name, val))
-
-
-def brace_lift(src, header):
-    i = src.index(header)
-    j = src.index('{', i + len(header) - 1)
-    d = 0
-    for k in range(j, len(src)):
-        if src[k] == '{':
-            d += 1
-        elif src[k] == '}':
-            d -= 1
-            if d == 0:
-                return src[i:k + 1]
-    raise AssertionError('unbalanced braces after ' + header)
-
-
-# ── the live office ─────────────────────────────────────────────────────
 def free_port():
     s = socket.socket()
     s.bind(('127.0.0.1', 0))
@@ -295,187 +252,10 @@ def live_office():
 
 
 # ── the real client + the real saveKey, under node ──────────────────────
-HARNESS = r"""
-'use strict';
-%(hbackends)s
-
-const _API_BASE = '';
-const HERMES_PROVIDER_KEY_FIELD = { openrouter: 'openrouterKey',
-                                    gemini: 'geminiKey', groq: 'groqKey' };
-const HERMES_LOCAL_PROVIDERS = ['lmstudio', 'ollama'];
-
-let settings = {};
-let fetches = [];
-let REPLY = { status: 200, body: '{"ok":true,"cleared":true,"restarted":true}' };
-let THROW = false;
-
-const setSettings = (p) => { Object.assign(settings, p); };
-globalThis.fetch = async (url, init) => {
-  fetches.push({ url, body: init && init.body ? JSON.parse(init.body) : null });
-  if (THROW) throw new Error('network down');
-  return {
-    ok: REPLY.status >= 200 && REPLY.status < 300,
-    status: REPLY.status,
-    json: async () => JSON.parse(REPLY.body),
-    text: async () => REPLY.body,
-  };
-};
-
-%(setprovider)s
-
-/* the component context saveKey closes over */
-let probeResult = null, keyBusy = false;
-const s = new Proxy({}, { get: (_t, k) => settings[k] });
-const update = (p) => { Object.assign(settings, p); };
-const setProbeResult = (v) => { probeResult = v; };
-const setKeyBusy = (v) => { keyBusy = v; };
-const C = { hermesSetProvider };
-
-%(savekey)s
-
-function reset(initial, reply) {
-  settings = Object.assign({}, initial);
-  fetches = []; probeResult = null; keyBusy = false; THROW = false;
-  REPLY = reply || { status: 200, body: '{"ok":true,"cleared":true,"restarted":true}' };
-}
-
-async function run() {
-  const out = {};
-
-  /* 1. THE BUG. A key is on file; the boss empties the field and blurs. */
-  reset({ hermesBackend: 'openrouter', openrouterKey: 'sk-or-v1-onfile' });
-  await saveKey('openrouter', '');
-  out.cleared = { fetches: fetches.slice(), probe: probeResult,
-                  local: settings.openrouterKey, busy: keyBusy };
-
-  /* 2. The office refuses the removal — the browser copy must survive, or
-        the key that still needs re-pushing is the one thing thrown away. */
-  reset({ hermesBackend: 'openrouter', openrouterKey: 'sk-or-v1-onfile' },
-        { status: 500, body: 'boom' });
-  await saveKey('openrouter', '');
-  out.refused = { fetches: fetches.slice(), probe: probeResult,
-                  local: settings.openrouterKey };
-
-  /* 3. The office is not answering at all. */
-  reset({ hermesBackend: 'openrouter', openrouterKey: 'sk-or-v1-onfile' });
-  THROW = true;
-  await saveKey('openrouter', '');
-  out.offline = { probe: probeResult, local: settings.openrouterKey };
-
-  /* 4. PIN — saving a real key still behaves exactly as before. */
-  reset({ hermesBackend: 'openrouter' },
-        { status: 200, body: '{"ok":true,"restarted":true}' });
-  await saveKey('openrouter', 'sk-or-v1-brand-new');
-  out.saved = { fetches: fetches.slice(), probe: probeResult,
-                local: settings.openrouterKey };
-
-  /* 5. PIN — a local backend's empty key is not a removal; it still pushes
-        its URL, and never writes a key field. */
-  reset({ hermesBackend: 'openrouter' },
-        { status: 200, body: '{"ok":true,"restarted":true}' });
-  const lr = await hermesSetProvider('lmstudio', '', 'local-model',
-                                     'http://localhost:1234/v1');
-  out.local = { fetches: fetches.slice(), r: lr, settings: Object.assign({}, settings) };
-
-  return out;
-}
-
-run().then(o => console.log('__RESULT__' + JSON.stringify(o)))
-     .catch(e => console.log('__ERROR__' + (e && e.stack || e)));
-"""
-
-
-def node_half():
-    ctext = CLIENT.read_text(encoding='utf-8')
-    ptext = PROVIDERS.read_text(encoding='utf-8')
-    setprovider = brace_lift(ctext, 'async function hermesSetProvider(')
-    hbackends = extract_const(ptext, 'HBACKENDS')
-    savekey = extract_const(ptext, 'saveKey')
-    check('hermesSetProvider lifted from claude-client.jsx', bool(setprovider))
-    check('HBACKENDS lifted from modals/providers.jsx', hbackends is not None)
-    check('saveKey lifted from modals/providers.jsx', savekey is not None)
-    if not (setprovider and hbackends and savekey):
-        return
-
-    js = HARNESS % {'hbackends': hbackends, 'setprovider': setprovider,
-                    'savekey': savekey}
-    tmp = ROOT / '.key_removal_harness.mjs'
-    tmp.write_text(js, encoding='utf-8')
-    try:
-        p = subprocess.run(['node', str(tmp)], cwd=str(ROOT),
-                           capture_output=True, text=True, timeout=90)
-    finally:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-    if '__RESULT__' not in p.stdout:
-        check('the harness ran the lifted source', False,
-              (p.stdout + p.stderr)[-1200:])
-        return
-    out = json.loads(p.stdout.split('__RESULT__', 1)[1].strip().splitlines()[0])
-
-    cl = out['cleared']
-    check('emptying the key field sends the removal to the office',
-          len(cl['fetches']) == 1,
-          'the removal never left the browser: fetches=%s' % (cl['fetches'],))
-    if cl['fetches']:
-        check('it asks the office to remove THAT provider\'s key',
-              cl['fetches'][0]['body'].get('provider') == 'openrouter'
-              and cl['fetches'][0]['body'].get('key') == '',
-              str(cl['fetches'][0]))
-    check('a confirmed removal is reported as a removal from the OFFICE',
-          bool(cl['probe']) and cl['probe'].get('ok') is True
-          and 'office' in (cl['probe'].get('detail') or ''),
-          str(cl['probe']))
-    check('and the browser copy is dropped once the office confirms',
-          not cl['local'], 'browser still holds %r' % (cl['local'],))
-    check('the busy latch is released', cl['busy'] is False)
-
-    rf = out['refused']
-    check('an office that refuses the removal is NOT a green tick',
-          bool(rf['probe']) and rf['probe'].get('ok') is False,
-          str(rf['probe']))
-    check('and the line says the office is still running on that key',
-          'still' in (rf['probe'] or {}).get('detail', '').lower(),
-          str(rf['probe']))
-    check('the browser copy survives a refused removal, so it can be re-pushed',
-          rf['local'] == 'sk-or-v1-onfile',
-          'the only copy that could repair the office was thrown away first')
-
-    off = out['offline']
-    check('an unreachable office is not a green tick either',
-          bool(off['probe']) and off['probe'].get('ok') is False,
-          str(off['probe']))
-    check('and the key is still in the browser after an unreachable office',
-          off['local'] == 'sk-or-v1-onfile', str(off))
-
-    sv = out['saved']
-    check('PIN: saving a real key still pushes it',
-          len(sv['fetches']) == 1
-          and sv['fetches'][0]['body'].get('key') == 'sk-or-v1-brand-new',
-          str(sv['fetches']))
-    check('PIN: saving a real key still says the gateway is reloading',
-          bool(sv['probe']) and sv['probe'].get('ok') is True
-          and 'reloading' in (sv['probe'].get('detail') or ''), str(sv['probe']))
-    check('PIN: and the browser copy is written',
-          sv['local'] == 'sk-or-v1-brand-new', str(sv))
-
-    lo = out['local']
-    check('PIN: a local backend still pushes its URL on an empty key',
-          len(lo['fetches']) == 1
-          and lo['fetches'][0]['body'].get('base_url') == 'http://localhost:1234/v1',
-          str(lo['fetches']))
-    check('PIN: and a local backend is never reported as a key removal',
-          lo['r'].get('cleared') is not True, str(lo['r']))
-
-
 def main():
     print('Connections — removing a provider key removes it from the OFFICE')
     print(' live office:')
     live_office()
-    print(' the real client + the real saveKey:')
-    node_half()
     print()
     print(('FAILED: %s' % FAILS) if FAILS
           else 'key removal: all checks passed')

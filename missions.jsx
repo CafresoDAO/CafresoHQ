@@ -2,7 +2,7 @@ import { Sprite } from './sprites.jsx';
 import { HQ } from './hq-runtime.jsx';
 import { CafresoHQChain, CafresoHQClient } from './claude-client.jsx';
 import { CafresoHQModals } from './modals.jsx';
-import { snagCause, snagSentence, toolActivity } from './app/floor.jsx';
+import { snagCause, toolActivity } from './app/floor.jsx';
 /* ==========================================================================
    CafresoHQ — research missions
 
@@ -99,15 +99,7 @@ const INTERVAL_PRESETS = [
   { label: 'every 20 min', ms: 20 * MIN },
 ];
 
-/* Slugify a topic into a vault-friendly folder name.
-
-   Same class, same twin as `slugify` in app/artifacts.jsx and `filePath` in
-   modals/starter.jsx (`#279`): `[^a-z0-9]` deletes every non-Latin script
-   wholesale, so every mission a non-English office ever ran was pointed at
-   the one folder `Research/untitled` — where its notes sit on top of the
-   previous mission's, VAULT_NEW being an overwrite. `\p{L}\p{N}` under /u
-   still turns `.` and `/` into `-`, so a topic still cannot walk out of the
-   vault, and the cap counts code points rather than UTF-16 units. */
+/* Slugify a topic into a vault-friendly folder name. */
 function topicSlug(topic) {
   const cleaned = String(topic || '').trim().toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, '-')
@@ -171,14 +163,9 @@ function buildProjectStudyPrompt(mission, agent, notesIndex, fileTree) {
     ``,
     `Rules:`,
     `  - Read 1-3 project files, then write ONE focused note. Don't try to document everything at once.`,
-    /* The third site of the same twin (`#279`, `#285`). This one names a
-       TAG rather than a path, so it survived both earlier passes — but the
-       collapse is identical and lands one level down: every non-Latin
-       project name reduced to the bare string `-`, so `tags: [project-study,
-       -]` went on EVERY note of EVERY project a non-English office studied.
-       The tag index is how those notes are found again; one shared tag for
-       all of them is the same as no tag at all. `topicSlug` is already the
-       function that answers this question correctly — ask it. */
+    /* The tag index is how those notes are found again; one shared tag for all of
+       them is the same as no tag at all. `topicSlug` is already the function that
+       answers this question correctly — ask it. */
     `  - Use frontmatter: ---\\ntags: [project-study, ${topicSlug(mission.projectName)}]\\n---`,
     `  - Wikilink to other notes you've written ([[other-note]]) to build a connected knowledge graph.`,
     `  - Include code snippets with \`\`\` fences when they clarify how something works.`,
@@ -284,23 +271,8 @@ async function runMissionIteration(ctx) {
       .map(f => ({ path: f.path, title: f.title }));
   } catch (_e) {}
 
-  /* For project-study missions, also fetch the project file tree so the
-     agent knows what files are available to read.
-
-     Through CafresoHQClient.toolExec, NOT a bare fetch('/tools/exec'). The
-     API does not live at the page root: _API_BASE is '/u/<slug>' when Caddy
-     serves the office behind the gateway, and a whole other ORIGIN when the
-     UI is on the canister and the shell injects `?api=…`. Every other tool
-     call in the office already goes through the client for exactly that
-     reason (hq-runtime's DIR_LIST/FILE_READ/BASH all do). This one hard-coded
-     the path, so on every hosted deployment the POST landed on the wrong
-     origin/prefix, `data.ok` was never true, and the prompt handed the agent
-     `(could not list files)` — for a study mission, whose entire brief is
-     "read 1-3 files", every round for the whole night.
-
-     `meta.failed` for the second half of the same defect: DIR_LIST soft-fails
-     with ok:true and `Not a directory: <path>` AS the result (serve.py), which
-     the old `if (data.ok)` accepted and listed to the agent as a filename. */
+  /* For project-study missions, also fetch the project file tree so the agent
+     knows what files are available to read. */
   let fileTree = [];
   if (mission.type === 'project-study' && mission.projectPath) {
     try {
@@ -434,13 +406,9 @@ async function runMissionIteration(ctx) {
      its own `scheduled` flag but leaves the queued frame, which would
      repaint raw text over this one frame later. */
   const cleaned = HQ.cleanHarmony(HQ.visibleReply(buf, agent && agent.name));
-  /* [MISSION_COMPLETE] deliberately survives visibleReply — it is not a tool
-     call, it is the coworker saying the research is finished, and
-     isMissionComplete() below reads it from `cleaned`. But it is still
-     machine syntax, and writing `cleaned` straight to the message would have
-     put it on the boss's morning transcript: a marker I would have shipped
-     to the screen while fixing markers on the screen. Detection keeps it;
-     the display does not. */
+  /* [MISSION_COMPLETE] deliberately survives visibleReply — it is not a tool call,
+     it is the coworker saying the research is finished, and isMissionComplete()
+     below reads it from `cleaned`. */
   const shown = cleaned.replace(/\[\s*MISSION_COMPLETE\s*\]/gi, '')
     .replace(/\n{3,}/g, '\n\n').trim();
   flush.cancel();
@@ -678,11 +646,7 @@ function useMissionRunner(missions, setMissions, ctx) {
          and the user sees activity. Subsequent iterations honor interval. */
       const fireIn = m.iterations === 0 ? 1000 : m.intervalMs;
 
-      /* Named so it can re-arm itself: the old anonymous callback RETURNED
-         when it fired while the previous iteration was still unwinding —
-         and since a stalled mission never touches `missions` state, the
-         scheduling effect never re-ran and the mission sat 'running'
-         forever with no timer. Now it retries shortly instead of dropping. */
+      /* Now it retries shortly instead of dropping. */
       const fire = async () => {
         delete timersRef.current[m.id];
         if (runningRef.current[m.id]) {
@@ -715,18 +679,9 @@ function useMissionRunner(missions, setMissions, ctx) {
             }
             return;
           }
-          /* Fire-time lease check. The `!_haveMissionLease()` gate up in the
-             scheduling loop only stops NEW timers from being armed — a tab
-             that loses the lease AFTER arming one (heartbeat starved by
-             background-tab timer throttling, a laptop suspend, the pagehide
-             handover) still holds that timer, and this call's result used to
-             be discarded. Its next fire then ran a full iteration
-             concurrently with the new leader tab's: duplicate vault notes,
-             double token burn, racing PUTs — the exact failure the lease
-             block above says it exists to prevent. When we still hold (or
-             can reclaim a stale) lease this same call renews the heartbeat,
-             as before; when another tab verifiably owns it, stand down and
-             let the leader do the work. */
+          /* When we still hold (or can reclaim a stale) lease this same call renews the
+             heartbeat, as before; when another tab verifiably owns it, stand down and let
+             the leader do the work. */
           if (!_haveMissionLease()) return;
           const agent = ctxWithSetters.agentsRef.current.find(a => a.id === latest.agentId);
           if (!agent) {
@@ -735,23 +690,14 @@ function useMissionRunner(missions, setMissions, ctx) {
             return;
           }
           const result = await runMissionIteration({ ...ctxWithSetters, mission: latest, agent, signal: controller.signal });
-          /* The self-declared-complete stop (allowSelfComplete + the
-             [MISSION_COMPLETE] marker) is a FIFTH way a mission stops
-             running, alongside the four standDown() call sites above — but
-             it's decided INSIDE runMissionIteration, not here, and its
-             return value used to be discarded entirely. The agent came back
-             `{ completed: true }` while still standing at their desk
-             captioned "on mission", the same invariant the comment above
-             standDown() claims is fixed for all four OTHER stop reasons. */
+          /* The agent came back `{ completed: true }` while still standing at their desk
+             captioned "on mission", the same invariant the comment above standDown()
+             claims is fixed for all four OTHER stop reasons. */
           if (result && result.completed) {
             standDown(m.agentId);
           }
         } catch (err) {
-          /* Bug-of-bugs: anything thrown by runMissionIteration after the
-             agentStream try/catch (e.g., a missing dependency) used to
-             vanish into an unhandled rejection and freeze the mission.
-             Now we surface it explicitly. AbortError is intentional and
-             shouldn't count against the error streak. */
+          /* AbortError is intentional and shouldn't count against the error streak. */
           if (err && err.name === 'AbortError') return;
           console.error('[mission] iteration error:', err);
           setMissions(prev => prev.map(x => x.id === m.id ? { ...x,
@@ -794,13 +740,9 @@ const nsBase = () => {
 };
 const nsFetch = (path, opts) =>
   fetch(nsBase() + path, { credentials: 'include', ...(opts || {}) }).then(r => r.json().catch(() => {
-    /* A non-JSON body (an HTML error page from a proxy in front of serve.py,
-       an empty 502, a stray 404) used to reach every caller as a raw
-       SyntaxError — "Unexpected token '<' ... is not valid JSON" — which
-       schedule()'s catch then put on screen verbatim, exactly the raw dump
-       §7 forbids. Still rejects, so load()'s "office offline" handling is
-       unchanged; only the MESSAGE is cleaned, to one honest sentence naming
-       the actual HTTP status instead of a parser's opinion of the body. */
+    /* Still rejects, so load()'s "office offline" handling is unchanged; only the
+       MESSAGE is cleaned, to one honest sentence naming the actual HTTP status
+       instead of a parser's opinion of the body. */
     throw new Error(`the server's answer couldn't be read (HTTP ${r.status}${r.statusText ? ' ' + r.statusText : ''})`);
   }));
 
@@ -1009,17 +951,12 @@ function NightShiftSection({ agents }) {
             : <select value={agentId} onChange={e => setAgentId(e.target.value)}>
                 {agents.map(a => <option key={a.id} value={a.id}>{a.name} · {a.role}</option>)}
               </select>}
-          {/* Every other surface in the office ties a coworker to their OWN
-              brain (the "powered by" chip, the model picker, the front-desk
-              card) — this is the one picker that doesn't. night_runner.py's
-              llm_call() -> resolve_backend(ctx.hermes_home) reads ONE shared,
-              operator-configured backend, with no per-agent override; the
-              schedule's agentName only feeds the persona line and the run's
-              byline. Picking Kip over Vera changes whose name signs the
-              notes, not whose brain writes them — confirmed live, and this
-              was the one place that didn't say so. Tool restriction is
-              already disclosed a few rows down ("night tools only");
-              honesty about the brain deserved the same treatment. */}
+          {/* Every other surface in the office ties a coworker to their OWN brain (the
+             "powered by" chip, the model picker, the front-desk card) — this is the one
+             picker that doesn't. night_runner.py's llm_call() ->
+             resolve_backend(ctx.hermes_home) reads ONE shared, operator-configured
+             backend, with no per-agent override; the schedule's agentName only feeds the
+             persona line and the run's byline. */}
           {/* Gated with the picker it explains: "writes under this name"
               describes a choice, and there is no choice to describe. */}
           {!noCrewNote(agents) && <span className="hint">writes under this name — all night shifts share one brain (each coworker's own model in Settings → Agents doesn't apply here)</span>}
@@ -1117,11 +1054,9 @@ function MissionsModal({ open, onClose, agents, missions, onStart, onStop, onRes
   const [folder, setFolder] = useSM('');
   const [allowSelfComplete, setAllowSelfComplete] = useSM(false);
   // A project is studyable if it has a local filesystem path — that's true for
-  // both folder-added projects (source 'local') and cloned GitHub repos
-  // (source 'github:<url>'), since the agent reads files via the container's
-  // DIR_LIST/FILE_READ on `projectPath`. NOTE: the old check `p.type === 'local'`
-  // never matched — projects carry `source`, not `type`, so this list was always
-  // empty and the STUDY PROJECT dropdown never populated.
+  // both folder-added projects (source 'local') and cloned GitHub repos (source
+  // 'github:<url>'), since the agent reads files via the container's
+  // DIR_LIST/FILE_READ on `projectPath`.
   const localProjects = (projects || []).filter(p => p && p.path);
   const selectedProject = localProjects.find(p => p.id === projectId);
   /* Elevated agents are locked out of missions unless the operator explicitly
@@ -1293,35 +1228,11 @@ function MissionsModal({ open, onClose, agents, missions, onStart, onStop, onRes
                       </div>
                       {nextLabel && <div className="mc-next">⏳ {nextLabel}</div>}
                       {m.lastAction && <div className="mc-last">last: {m.lastAction.slice(0, 200)}{m.lastAction.length > 200 ? '…' : ''}</div>}
-                      {/* `pauseNote` was written by two paths and read by
-                          none — the reload scrub sets "paused on reload —
-                          resume to continue", and STOP ALL sets its own, and
-                          neither ever reached a screen. A pause the boss
-                          caused deserves a plain line, not the ⚠ below it:
-                          that row is for things that went wrong, and neither
-                          of these did.
-
-                          It then spent a round gated on `!m.lastError`, which
-                          re-made the same mistake in a narrower place. That
-                          gate was reasoning about the GLYPH — don't stamp a
-                          boss-stop with a ⚠ — and quietly turned into
-                          suppression, because `lastError` is never cleared
-                          while a mission lives. One error in a mission's
-                          whole life hid its pause note permanently.
-
-                          What that cost, measured live on two paused
-                          missions side by side: the one with an old error
-                          showed "⚠ that brain is not signed in yet — add it
-                          in Settings", and the one without showed "paused on
-                          reload — resume to continue". Both were paused by
-                          the same reload and both needed the same click. The
-                          card that stayed silent about it was also the one
-                          sending the boss off to fix a brain that was not
-                          the reason it had stopped.
-
-                          So: the pause note goes FIRST, because it is about
-                          the mission's state right now and it carries the
-                          way forward. */}
+                      {/* `pauseNote` was written by two paths and read by none — the reload scrub sets
+                         "paused on reload — resume to continue", and STOP ALL sets its own, and
+                         neither ever reached a screen. A pause the boss caused deserves a plain line,
+                         not the ⚠ below it: that row is for things that went wrong, and neither of
+                         these did. */}
                       {m.pauseNote && (
                         <div className="mc-last" style={{opacity:0.8}}>{m.pauseNote.slice(0, 200)}</div>
                       )}
@@ -1398,36 +1309,8 @@ function MissionsModal({ open, onClose, agents, missions, onStart, onStop, onRes
                       </option>
                     ))}
                   </select>}
-              {/* §7: a failure is one honest sentence PLUS a way forward.
-                  This line had two faults, and the first is the worse one.
-
-                  It rendered UNCONDITIONALLY. Measured on the real office
-                  with Vera selected — who holds web, email, cal AND vault,
-                  is not disabled, and can start a mission right now — the
-                  modal still read "NEEDS WEB SEARCH AND VAULT NOTES — TURN
-                  THEM ON IN SETTINGS → ROSTER". The office telling a boss to
-                  go fix something that is not broken is the same fault as a
-                  verdict about a graph with no shape: a true-sounding
-                  sentence attached to a case it does not describe. It now
-                  appears only when the selected coworker actually lacks
-                  something, and names WHICH.
-
-                  Second, "turn them on in Settings → Agents" is a treasure
-                  map, not a way forward — and the boss most likely to read
-                  it is the §3 zero-config one, who has never opened
-                  Settings and whose front-desk hire arrives with ['web'].
-                  The north star is "no expertise required"; a route out
-                  that requires knowing the app's furniture is not one.
-
-                  So the tools are handed over here, on the spot. This grants
-                  nothing the boss could not already grant in two clicks
-                  elsewhere — it is the same `onUpdateAgent` the Roster
-                  uses. What it changes is that the permission is asked for
-                  at the moment it is needed, by name, with the consequence
-                  said out loud, which is what a permissions decision should
-                  look like. Whether a detected brain should ARRIVE with
-                  Vault Notes on is still open and still the boss's call;
-                  this deliberately does not answer it. */}
+              {/* §7: a failure is one honest sentence PLUS a way forward. This line had two
+                 faults, and the first is the worse one. */}
               {(() => {
                 const miss = selectedAgent ? missingTools(selectedAgent) : [];
                 if (!selectedAgent || miss.length === 0) return null;
@@ -1532,23 +1415,10 @@ function MissionsModal({ open, onClose, agents, missions, onStart, onStop, onRes
                 ? (projectId ? `${Math.round(duration / interval)} rounds × file reads + Library writes${isElevated ? ' · 🛡 file and shell access' : ''}` : 'select a project to start')
                 : (topic.trim() ? `${Math.round(duration / interval)} rounds × ~3 brain calls each${isElevated ? ' · 🛡 file & shell access' : ''}` : 'enter a topic to start')
             }</div>
-            {/* canDoMode is in here because the dropdown alone does not hold
-                the line. Disabling an <option> stops it being CHOSEN; it does
-                not stop it being the value already there, and the default
-                agent is picked by useValidAgentId without consulting tools.
-
-                So a boss whose default hire lacks Vault Notes could type a
-                topic, press START, and get a mission that ran its full
-                duration and wrote nothing. Measured, not reasoned: a 15-minute
-                research mission on Llama (tools: ['web']) reached round 4,
-                reported "Wrote 1" in its own transcript, and left
-                `writes: null`, `folder: null` and no Research/ directory
-                anywhere. The Night Shift's whole promise is notes in the vault
-                by morning; this spent the night and delivered none.
-
-                The §7 route out already sits under the AGENT row — "turn them
-                on in Settings → Agents" — so a blocked START now has a reason
-                and somewhere to go. */}
+            {/* canDoMode is in here because the dropdown alone does not hold the line.
+               Disabling an <option> stops it being CHOSEN; it does not stop it being the
+               value already there, and the default agent is picked by useValidAgentId
+               without consulting tools. */}
             <button className="px-btn primary" onClick={submit}
               disabled={mode === 'project-study'
                 ? (!projectId || !agentId || !canDoMode(selectedAgent) || (isElevated && !elevatedAuth))

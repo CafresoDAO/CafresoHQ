@@ -36,6 +36,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 FAILS = []
@@ -138,7 +139,7 @@ def upload(base, folder, files):
 # ── the premise, before the fix means anything ───────────────────────────
 def premise_checks():
     print('=== the premise ===')
-    serve = strip_comments((ROOT / 'serve.py').read_text(encoding='utf-8'))
+    serve = strip_comments(server_source())
     a = serve.find("if path == '/vault/list'")
     b = serve.find("if path == '/vault/note'", a)
     section = serve[a:b] if 0 <= a < b else ''

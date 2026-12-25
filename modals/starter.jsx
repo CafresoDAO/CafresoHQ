@@ -83,27 +83,7 @@ const STARTER_TASKS = [
   },
 ];
 
-/* Vault-relative path for a deliverable: Research/how-small-teams-price.md
-
-   The class was `[^a-z0-9]`, which is not "unsafe characters" — it is "not
-   the Latin alphabet". Every letter of every other script fell through it,
-   so a subject written in Japanese, Russian, Greek, Hebrew or Arabic slugged
-   to the empty string and landed on the `|| 'note'` fallback. Measured:
-   filePath('Drafts', '顧客への提案メール', 'md') and
-   filePath('Drafts', '新製品の価格戦略', 'md') both return `Drafts/note.md`.
-
-   VAULT_NEW's own doc line is "create a new note (OVERWRITES if exists)",
-   and the brief hands the coworker that exact path — so the second starter
-   task a non-Latin office ever runs destroys the first one's deliverable and
-   reports the same green path back. Silent, and only the newest file is left
-   to find.
-
-   `\p{L}\p{N}` with /u keeps letters and digits from every script and still
-   turns `.` and `/` into `-`, so the traversal the old class was really
-   guarding against remains impossible. The 48-cap counts CODE POINTS, not
-   UTF-16 units, so an astral CJK-extension character is never sliced in half
-   into a lone surrogate; the trim runs again after the cut so the cap cannot
-   leave a dangling `-`. */
+/* Vault-relative path for a deliverable: Research/how-small-teams-price.md */
 function filePath(folder, subject, ext) {
   const cleaned = String(subject).toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
@@ -114,46 +94,16 @@ function filePath(folder, subject, ext) {
 
 /* Whether this coworker can actually file into the boss's cabinet. Front-desk
    hires claim ['web'] or ['files','shell','web'] — none claim 'vault' — so the
-   honest default is "deliver it in the reply".
-
-   The claim is necessary and not sufficient. `toolsForAgent` also awaits
-   `isVaultReady()`, so a coworker who ticked Vault Notes gets none of
-   VAULT_NEW/APPEND/READ when the vault is unreachable — and this function
-   is what puts "Save it to Research/<slug>.md" into the brief. Measured
-   2026-08-16: switching Settings → Connections → MARKDOWN VAULT to
-   OBSIDIAN REST with Obsidian closed takes every VAULT_* marker out of the
-   system prompt, and the starter card went on giving the assignment
-   anyway. A brief that asks for a file the coworker has no tool to write
-   is a snag the office manufactured itself.
-
-   `vaultReadySync()` is `undefined` before the first probe answers. Unknown
-   is not yes: the reply-inline branch is the one that cannot fail, so that
-   is where an unestablished fact lands. */
+   honest default is "deliver it in the reply". */
 function canFileToVault(agent) {
   if (!(agent && (agent.tools || []).includes('vault'))) return false;
   return HQ.vaultReadySync() === true;
 }
 
-/* Same honesty rule as canFileToVault, applied to the OUTCOME LINE rather
-   than the brief. `build` already adapts what it asks for — "if you
-   searched, name the source; if it came from what you already know, say so
-   plainly" — and it says "Never invent a citation" outright. The card the
-   boss reads did not adapt: it promised "A short, sourced brief" on any
-   machine.
-
-   Measured on the first-run path with no search key: the delivered brief
-   cited "a study by the University of California, Davis" with a fabricated
-   department reference. The model ignoring an instruction is the documented
-   thing the office cannot catch — but the office CAN stop promising the
-   part it has no way to deliver, and that promise is what made the invented
-   citation look like the feature working.
-
-   Two conditions, because there are two ways to not have search. The
-   office-level one covers the task board, where no coworker is assigned yet
-   and the honest answer to "who will source this" is nobody-known-yet.
-   Unknowable → do NOT promise: the mirror of officeHasBrain's
-   unknowable → do not alarm. Both say don't assert what you can't stand
-   behind. */
+/* `build` already adapts what it asks for — "if you searched, name the source;
+   if it came from what you already know, say so plainly" — and it says "Never
+   invent a citation" outright. The card the boss reads did not adapt: it
+   promised "A short, sourced brief" on any machine. */
 function officeCanSearch() {
   try {
     const s = CafresoHQClient.getSettings();

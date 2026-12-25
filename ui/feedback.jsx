@@ -1,5 +1,5 @@
 import { ToastCtx } from './primitives.jsx';
-const { useState, useEffect, useLayoutEffect, useRef, useMemo, createContext, useContext } = React;
+const { useState, useEffect, useRef } = React;
 const TOAST_KINDS = {
   info:    { icon: 'ℹ',  duration: 3500 },
   success: { icon: '✓',  duration: 3500 },
@@ -63,16 +63,10 @@ function ToastProvider({ children }) {
   const dismissingRef = useRef(new Set());  // ids already mid-exit-animation
 
   const dismiss = React.useCallback((id) => {
-    /* The ✕ button (below) never disables itself during the 220ms exit
-       animation — `.is-leaving` is CSS-only, no pointer-events:none — so a
-       double-click, or a click racing the toast's own auto-dismiss timer,
-       calls dismiss() twice for the same id. Both calls used to schedule
-       their own setTimeout, and both unconditionally shifted one entry off
-       the queue: one user dismissal drained two queued toasts, and the
-       second's `[...stack, queued].slice(-TOAST_VISIBLE_MAX)` could evict a
-       toast that was still visible with its own auto-dismiss timer still
-       running — an active, unread notification disappearing with no
-       dismissal of its own. Guard re-entry per id instead. */
+    /* The ✕ button (below) never disables itself during the 220ms exit animation —
+       `.is-leaving` is CSS-only, no pointer-events:none — so a double-click, or a
+       click racing the toast's own auto-dismiss timer, calls dismiss() twice for the
+       same id. */
     if (dismissingRef.current.has(id)) return;
     dismissingRef.current.add(id);
     setStack(s => {
@@ -252,13 +246,7 @@ function DialogHost() {
   const onKey = (e) => {
     if (e.key === 'Escape') { e.stopPropagation(); done(cancelValue); }
     if (e.key === 'Enter') {
-      /* Enter must NOT resolve OK when focus sits on a different button —
-         the old `req.kind === 'confirm'` arm made this branch fire for ANY
-         Enter in a confirm dialog, so Tab→Cancel→Enter resolved TRUE (the
-         keydown bubbles here and settles the promise before the Cancel
-         button's own native click can resolve false): the keyboard path to
-         declining a danger dialog performed the deletion instead. Let a
-         non-OK button's native Enter activation (its onClick) do its job. */
+      /* Let a non-OK button's native Enter activation (its onClick) do its job. */
       if (e.target instanceof HTMLButtonElement && e.target !== okRef.current) return;
       e.stopPropagation(); done(okValue());
     }
@@ -471,19 +459,10 @@ function CommandPaletteProvider({ children }) {
     close();
     /* Defer the run() so the palette closes/blurs first — avoids weird
        focus issues when the command opens another modal. */
-    /* #397: `close()` has already run, so a command that dies is
-       indistinguishable from one that did its job — and this went to the
-       console. `## 395` left it alone reasoning that every registered
-       command is a navigation call or a modal toggle. Enumerated: it is
-       not. TWO of the commands in app/commands.jsx are `run: async` and do
-       real work behind a dialog — `ws.del.<id>` (await hqConfirm, then
-       delete a workspace) and `comms.who-can` (await hqPrompt, then
-       whoCan/grantedTools/HQ.capabilityFacts over the whole roster). For
-       exactly those two the try/catch below was INERT: an async function
-       throws by returning a rejected promise, which a synchronous catch
-       never sees, so the boss got not even the console line — just an
-       unhandledrejection and a palette that closed on nothing. Catch both
-       shapes, and say it on the surface the palette itself lives on. */
+    /* TWO of the commands in app/commands.jsx are `run: async` and do real work
+       behind a dialog — `ws.del.<id>` (await hqConfirm, then delete a workspace) and
+       `comms.who-can` (await hqPrompt, then whoCan/grantedTools/HQ.capabilityFacts
+       over the whole roster). */
     setTimeout(() => {
       const failed = (e) => {
         console.error(e);
@@ -592,19 +571,6 @@ function PaletteUI({ query, setQuery, selectedIdx, setSelectedIdx, grouped, flat
             placeholder="Search commands…"
             value={query}
             onChange={e => { setQuery(e.target.value); setSelectedIdx(0); }}
-            /* No onKeyDown here — the dialog div below already carries
-               handleKey, and a native keydown on this input bubbles up to
-               it same as it would from anywhere else in the dialog (the
-               close button, an empty-state div, etc). Attaching the SAME
-               handler here too used to mean every keystroke ran handleKey
-               twice per event (input handler, then the bubbled copy at the
-               div): ArrowDown/ArrowUp skipped two rows instead of one —
-               unreachable via keyboard for a row at an odd offset from the
-               current selection whenever the list length made the second
-               step land back on an already-visited index — and Enter
-               invoked onPick (so cmd.run()) twice, double-firing whatever
-               the selected command does (a second confirm dialog, a
-               second dispatch, etc). */
           />
           <button className="oc-palette-close" onClick={onClose} aria-label="Close">✕</button>
         </div>

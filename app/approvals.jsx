@@ -51,11 +51,7 @@ function formatToolInput(input) {
   const keys = Object.keys(input);
   if (!keys.length) return '';
 
-  /* Past the cap, keep BOTH ends and elide the middle. Slicing off the tail
-     (the first cut's approach, and this file's own approach until this fix)
-     recreates the exact bug documented above at a bigger threshold: a
-     buried `rm -rf /important` living past char 8000 would still vanish
-     from the approval box, unmarked as anything but "the end got cut". */
+  /* Past the cap, keep BOTH ends and elide the middle. */
   const clip = (s) => {
     const t = String(s);
     if (t.length <= APPROVAL_VALUE_CAP) return t;
@@ -82,27 +78,8 @@ function formatToolInput(input) {
 
 /* The approval row's HEADLINE, built here rather than at the call site.
 
-   The bidi guard above was applied to the detail box and to nothing else,
-   and the row has TWO surfaces carrying the requester's own bytes. The
-   headline (`Bash: <summary>`) was assembled inline in app.jsx out of
-   `p.summary`, which claude_approval_hook.py fills with the first 200
-   characters of the actual command, and painted raw by every surface that
-   shows it: the corner tray (features.jsx `ap-title`), the Team inbox row
-   (views/core.jsx "needs a stamp: …"), and — the one that outlives the
-   decision — the receipt, which `recordReceipt` copies straight from
-   `ap.title` into the "stamped approvals · audit trail".
-
-   So a command carrying U+202E painted a REORDERED headline while the
-   escaped detail box below it showed the truth: the two halves of the
-   same consent row disagreed, and the half the boss reads first, the half
-   the audit trail keeps forever, was the lying one. Worse, the hook's
-   200-char cut can slice an override off from its POP DIRECTIONAL
-   FORMATTING, leaving an unterminated control that reorders the rest of
-   the row too ("by claude-code · in <cwd>").
-
-   Same treatment as the value box, for the same reason and with the same
-   rule: escape to a visible `\uXXXX`, never strip — nothing about the
-   claim disappears, only its power to reorder how it reads. */
+   The bidi guard above was applied to the detail box and to nothing else, and
+   the row has TWO surfaces carrying the requester's own bytes. */
 function approvalTitle(tool, summary, input) {
   const head = String(tool == null ? 'tool' : tool);
   const sum = summary == null ? '' : String(summary);

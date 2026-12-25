@@ -1,7 +1,7 @@
 import { CHAT_CUT_NOTE, CHAT_GONE_NOTE, floorEmit, snagOpener } from './floor.jsx';
 import { otherBrains, withRouteOut } from './cast.jsx';   // import-free module — no cycle
 import { CafresoHQClient } from '../claude-client.jsx';
-const { useState: useStateA, useEffect: useEffectA, useMemo: useMemoA, useRef: useRefA, useCallback: useCallbackA } = React;
+const { useState: useStateA, useEffect: useEffectA, useRef: useRefA } = React;
 
 /* One-time storage-key migration: legacy openclaw_* / cafresoai. keys -> cafresohq.*
    Copies (never deletes) so existing sessions keep working. Idempotent. */
@@ -105,12 +105,6 @@ function useStored(key, initial, transform, onLoad) {
    through it, so the durable record never receives what the filter exists to
    keep out of it. The two are separate on purpose — do not unify them. */
 function useFileStored(lsKey, fileScope, fileName, initial, transform, { sensitive = false, persistTransform = null, mergeOnDirty = false } = {}) {
-  /* #418's option, read from the SAME options object in its own statement:
-     the destructure above is pinned verbatim by the early-activity guard
-     (`mergeOnDirty = false` must be its last name), so a fourth name there
-     fails the suite. Same options bag for the caller; one more line here.
-     No brace of either kind may appear in this comment: three guards lift
-     this function by counting braces, comments included. */
   const { absorb = null } = arguments[5] || {};
   const [val, setVal] = useStateA(() => {
     const fallback = () => (typeof initial === 'function' ? initial() : initial);
@@ -146,56 +140,14 @@ function useFileStored(lsKey, fileScope, fileName, initial, transform, { sensiti
   // when the session hasn't touched it yet.
   const dirtyRef = useRefA(false);
 
-  /* Has the mount fetch settled yet? Until it has, this session has never
-     SEEN the file, so nothing it holds is authoritative — the value is just
-     `initial`.
-
-     Measured 2026-08-08, and it is data loss on the core entity. An office
-     with one hired coworker (file written 08-07 17:10) was opened in a
-     FRESH BROWSER CONTEXT. Empty mirror → `val` seeds to []. A boot-time
-     mutation set dirtyRef, which both PUT the empty array over the file
-     AND made the arriving fetch return early rather than restore it.
-     agents.json: 2 bytes, mtime 08-08 08:50. The task from that run still
-     names `a_local_ollama` — a coworker who no longer exists.
-
-     I recorded this yesterday as MY testing mistake ("never clear a mirror
-     key to reset a file-backed value"). It is not a testing hazard. It is
-     what happens to any boss who opens their office in a second browser,
-     clears site data, or picks up a different device.
-
-     The fix is narrow: hold the FILE write until the fetch has settled.
-     localStorage still updates immediately, so nothing feels laggy, and
-     with no edit in that window dirtyRef stays false, the fetch adopts the
-     real roster, and the office comes back whole. */
+  /* Has the mount fetch settled yet? Until it has, this session has never SEEN the
+     file, so nothing it holds is authoritative — the value is just `initial`. */
   const hydratedRef = useRefA(false);
   /* The file as this page last read or wrote it, as text. What another device
      changed since is the difference from this. */
   const fileRef = useRefA(null);
 
-  /* Does this BROWSER still owe disk a write it never managed to pay?
-     `pendingRef` is the debt within one page; this is the debt across a
-     reload, and until now nothing carried it.
-
-     Measured 2026-09-05 against a real `python3 serve.py` on a scratch
-     office, driving this exact hook headlessly (test_durability_retry.py
-     said "the hook cannot be driven headlessly" — it can, see
-     scripts/test_an_edit_made_while_the_office_was_down_is_not_deleted.py).
-     File on disk: one task, "yesterday". The boss adds "the thing I just
-     did" while the office is restarting. The 1500ms PUT fires into a dead
-     port and fails; localStorage holds both tasks; the toast fires. The
-     office comes back. The boss reloads — and a freshly reloaded tab has
-     `dirtyRef` false, so the mount fetch below adopts the STALE file,
-     mirrors it back over localStorage at 331, and the next write PUTs it.
-     Measured `afterReload` and `fileAfterReload`: `[{"id":"old"}]`. The
-     edit is gone from BOTH halves, and the one surface that ever mentioned
-     it died with the page that showed it.
-
-     The toast was the whole remedy, and a toast cannot survive the reload
-     it is warning you about. So the failure leaves a NOTE instead — a
-     sibling key in the same store as the value, so the two are cleared
-     together and can never disagree — and the mount fetch reads it as
-     "local is newer than the file", heals disk, and clears it. Read once,
-     on the first render, before anything this session does can clear it. */
+  /* Does this BROWSER still owe disk a write it never managed to pay? */
   const unpaidKey = lsKey + '::unpaid';
   const unpaidRef = useRefA(null);
   if (unpaidRef.current === null) {
@@ -204,13 +156,7 @@ function useFileStored(lsKey, fileScope, fileName, initial, transform, { sensiti
   }
 
   const persist = React.useCallback((v) => {
-    /* What goes to disk is not the floor. Measured 2026-08-15: during a
-       transient helper's 30-second grace, this wrote the RAW roster —
-       `transient: true` and all, a field persistableAgents can never emit —
-       into memory/agents.json, and serve.py rendered hq-agents.md listing
-       Sub-fact-3j9 as a member of staff. Close the office mid-grace and
-       nothing ever takes them off the record. useStored's write path has
-       applied its transform all along; this one silently didn't. */
+    /* What goes to disk is not the floor. */
     const out = persistTransform ? persistTransform(v) : v;
     try { localStorage.setItem(lsKey, JSON.stringify(out)); } catch (err) {
       /* Sensitive keys (API keys) have NO file fallback — if this write
@@ -238,12 +184,7 @@ function useFileStored(lsKey, fileScope, fileName, initial, transform, { sensiti
     clearTimeout(writeRef.current);
     clearTimeout(paidRef.current);
     writeRef.current = setTimeout(() => {
-      /* Unlike the localStorage.setItem above, a failed PUT here used to
-         vanish into a bare .catch(() => {}) — the UI looked fine (localStorage
-         already has the edit) but the on-disk record silently kept its old
-         contents, so the NEXT session's mount-fetch above adopts the stale
-         file and the edit reverts with zero warning. Surface it the same way
-         the localStorage failure a few lines up already does. */
+      /* Surface it the same way the localStorage failure a few lines up already does. */
       fetch(`${window._API_BASE || ''}/hq/${fileScope}/${fileName}`, {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
@@ -336,34 +277,10 @@ function useFileStored(lsKey, fileScope, fileName, initial, transform, { sensiti
         hydratedRef.current = true;     // settled: file writes may proceed
         if (data == null) return;
         try { fileRef.current = JSON.stringify(data); } catch (_e) {}
-        /* Local edits win — but only REAL ones. If what this session holds
-           is still byte-identical to the seed it started with, nobody has
-           edited anything; a boot effect just wrote the initial value back.
-           Adopt the file in that case, or a fresh browser deletes the
-           office's staff.
-
-           `mergeOnDirty` is the one escape hatch from "keep theirs": a plain
-           snapshot transform (tasksOnLoad, persistableAgents-shaped, or none)
-           has no way to reconcile a fetched file against a live edit, so
-           returning here — discarding the fetch outright — is the safe
-           choice for those. A log-shaped transform (mergeByIdCap,
-           mergeMessages) is different: it already reads the CURRENT in-memory
-           value itself (via a ref closure) and unions it with whatever the
-           fetch returns, so skipping it here doesn't protect anything — it
-           just throws the fetched history away.
-
-           Measured on `activity` (mergeOnDirty not yet wired for it before
-           this fix): seed three historical entries on disk, load fresh, fire
-           one `cafresohq:agentActivity` event ~200ms in (the same event the
-           agent_runner shim dispatches for every vault write) so dirtyRef
-           flips true before the mount fetch resolves. The fetch landed with
-           the three entries, `untouched` was false (a real edit happened),
-           and this `return` fired — `transform` (mergeByIdCap) never ran.
-           The three historical entries, one of them an unread ATTENTION row,
-           never entered state. The next activity write's debounced PUT then
-           overwrote hq-state/activity.json with just the session's own new
-           entries — the coworker's unresolved failure was gone from disk,
-           silently, with no error anywhere. */
+        /* Local edits win — but only REAL ones. If what this session holds is still
+           byte-identical to the seed it started with, nobody has edited anything; a boot
+           effect just wrote the initial value back. Adopt the file in that case, or a
+           fresh browser deletes the office's staff. */
         let untouched = false;
         try { untouched = JSON.stringify(valRef.current) === seedRef.current; } catch (_e) {}
         /* We are about to keep theirs, not adopt the fetch — but any edit
@@ -374,20 +291,11 @@ function useFileStored(lsKey, fileScope, fileName, initial, transform, { sensiti
            session on a different browser/device never sees it. */
         if (dirtyRef.current && !untouched && !mergeOnDirty) persist(valRef.current);
         if (dirtyRef.current && !untouched && !mergeOnDirty) return;   // a real edit, no safe merge — keep theirs
-        /* #408 — the SECOND way local can be ahead of the file, and the one
-           the two lines above cannot see. They test `dirtyRef`, which is a
-           fact about THIS page: did someone edit since it loaded. The debt
-           outlives the page. An edit an EARLIER page made whose PUT was
-           refused (office restarting, disk full, laptop asleep) lives only
-           in localStorage, and a freshly reloaded tab is `untouched` and
-           not `dirty` by construction — so without the unpaid note that
-           edit is indistinguishable from "this browser knows nothing" and
-           the stale file wins, then gets mirrored back over it at 331.
-
-           A separate statement rather than a wider condition on those two
-           on purpose: seven suites (#177's, #232's, #379's) string-match
-           them verbatim as the wiring they guard, and the flush-then-return
-           shape is theirs. This adds a case; it does not restate one. */
+        /* An edit an EARLIER page made whose PUT was refused (office restarting, disk
+           full, laptop asleep) lives only in localStorage, and a freshly reloaded tab is
+           `untouched` and not `dirty` by construction — so without the unpaid note that
+           edit is indistinguishable from "this browser knows nothing" and the stale file
+           wins, then gets mirrored back over it at 331. */
         if (unpaidRef.current && !mergeOnDirty) { persist(valRef.current); return; }
         const merged = transform ? transform(data) : data;
         valRef.current = merged;
@@ -459,28 +367,12 @@ function useFileStored(lsKey, fileScope, fileName, initial, transform, { sensiti
       .catch(() => { hydratedRef.current = true; });
   }, []);  // intentionally runs once on mount
 
-  /* #418 — the other tab. `useStored` absorbed another tab's write on the
-     `storage` event (which fires in every tab EXCEPT the one that wrote);
-     this hook did not, so `## 413`'s move of the chat onto it traded that
-     for file durability. Measured with two tabs over one localStorage map
-     and one stub file: B sends m4, its PUT lands; A sends m5, its PUT
-     writes A's copy — [m1,m2,m3,m5] — over the file, localStorage and every
-     tab that reloads. Last writer wins, and the loser's message is gone.
+  /* Last writer wins, and the loser's message is gone.
 
-     `absorb(theirs, mine)` is the caller's merge, handed the parsed event
-     value and the value THIS hook holds right now (valRef, not a render-old
-     ref: a send this tab made a moment ago and has not rendered yet is in
-     valRef and nowhere else). It is opt-in for the same reason mergeOnDirty
-     is: a snapshot store has no safe union with another tab's copy, and
-     replacing it wholesale while the boss is mid-edit is the clobber
-     useStored's `hasFocus` guard existed to avoid. A log-shaped store can
-     union, so it does — focused or not, because the union keeps ours.
-
-     Set into state, NEVER persisted: localStorage already holds theirs (it
-     is what fired the event), disk is theirs or about to be, and a persist
-     here would fire the same event back at them and the two tabs would
-     re-announce each other forever. The union reaches disk on this tab's
-     next real edit, which is exactly the write that used to erase it. */
+     `absorb(theirs, mine)` is the caller's merge, handed the parsed event value
+     and the value THIS hook holds right now (valRef, not a render-old ref: a send
+     this tab made a moment ago and has not rendered yet is in valRef and nowhere
+     else). */
   const absorbRef = useRefA(absorb);
   absorbRef.current = absorb;
   useEffectA(() => {
@@ -562,15 +454,11 @@ const ks = (n) => {
   } catch (_) {}
   return STORE_KEY + ':' + n + ':' + slug;
 };
-/* One-time downgrade: windowsEnabled defaulted to true for every boss from
-   day one, and useStored's own write effect persists the initial value
-   ~300ms after mount even with zero interaction — so almost every browser
-   that has ever loaded this app already has an EXPLICIT "true" on disk for
-   this key, not an absence useStored's new `false` default would catch.
-   That recorded "true" is the old code's default, not a real choice: force
-   it off once, gated by a sentinel so a boss who deliberately re-enables it
-   afterward (Settings -> Appearance -> Advanced) keeps that choice on the
-   next reload instead of being fought back to full-page every time. */
+/* One-time downgrade: windowsEnabled defaulted to true for every boss from day
+   one, and useStored's own write effect persists the initial value ~300ms after
+   mount even with zero interaction — so almost every browser that has ever
+   loaded this app already has an EXPLICIT "true" on disk for this key, not an
+   absence useStored's new `false` default would catch. */
 (function _migrateWindowsEnabledDefault(){
   try {
     const SENTINEL = STORE_KEY + ':windowsEnabledDefaultV2';
@@ -602,23 +490,7 @@ const mergeByIdCap = (inMem, fetched, cap = 200) => {
   for (const e of (Array.isArray(inMem) ? inMem : [])) byId.set(e.id, e);
   return [...byId.values()].sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, cap);
 };
-/* Evict oldest-first, but never below `floor` entries per thread.
-   The chat is ONE array interleaving every room (direct, team, project:*,
-   meeting:*, research), and both caps used to be a plain slice(-N) over it —
-   so the budget was shared and the noisiest room spent all of it. Measured:
-   20 direct messages followed by a project room streaming 90 left the saved
-   file with ZERO direct entries; a reload opened onto an empty Direct room
-   the boss had been talking in that same morning. The in-memory ceiling did
-   the same to the live transcript.
-
-   Fairness here is a floor, not a quota: eviction walks oldest-first and
-   skips any message whose thread is already down to its last `floor`
-   entries. A busy room still pays first — it is the one over budget — and a
-   quiet room keeps enough of its tail to still read as a conversation. The
-   total can exceed `max` by at most (threads × floor), which is small and
-   bounded by rooms that actually have history. Returns the SAME array when
-   nothing needs dropping so React state setters can bail out on reference
-   equality. */
+/* Evict oldest-first, but never below `floor` entries per thread. */
 const capChatFair = (xs, max, floor = 15) => {
   if (!Array.isArray(xs) || xs.length <= max) return xs;
   const counts = new Map();
@@ -627,24 +499,9 @@ const capChatFair = (xs, max, floor = 15) => {
     counts.set(t, (counts.get(t) || 0) + 1);
   }
   const kept = [];
-  /* What each thread lost, so the survivors can say so. Same decision the
-     message registry made two functions down, on the surface the boss
-     actually reads: a bounded record has to say it is bounded.
-
-     Reproduced 2026-09-03 on a scratch office (127.0.0.1:8897) seeded with
-     130 turns in one thread. One reload showed 100, opening on "turn 31";
-     localStorage already held 80, opening on "turn 51". A second reload
-     brought the screen down to match — fifty turns of conversation gone for
-     good — and nothing anywhere on the surface said so. The thread simply
-     began at turn 51, which reads exactly like a beginning.
-
-     PER THREAD, not one total. The registry is a flat list, so its count can
-     ride on the single oldest survivor; this array interleaves every room
-     and the view shows one room at a time, so a Direct thread announcing
-     fifty dropped turns that were actually the project room's would be a
-     second wrong answer rather than a fix. Carries `droppedBefore` off a
-     departing message the same way the registry does, so this is everything
-     the thread has ever shed and not the size of the most recent pass. */
+  /* What each thread lost, so the survivors can say so. Same decision the message
+     registry made two functions down, on the surface the boss actually reads: a
+     bounded record has to say it is bounded. */
   const dropped = new Map();
   let toDrop = xs.length - max;
   for (const m of xs) {
@@ -672,48 +529,17 @@ const capChatFair = (xs, max, floor = 15) => {
 // Cap chat history at 80 entries so localStorage doesn't bloat — fairly,
 // per thread, so one busy room can't evict another room's history.
 /* `streaming` is translated, not dropped. Dropping it is right for the flag
-   itself — a spinner restored on load belongs to a run that died with the
-   last page and would blink forever — but the FACT it carried is the only
-   thing that tells a finished reply from one the page outlived, and the
-   write path was throwing that fact away.
-
-   Measured 2026-09-05 against a real `python3 serve.py` and a real local
-   brain: ask a coworker something, kill and restart the server mid-answer,
-   reload. `useStored`'s 300ms debounce is re-armed by every token frame, so
-   nothing of the answer is ever written while it streams — the record on
-   disk is still the placeholder the dispatcher seeded, `text: ''`. With
-   `streaming` gone it is an ordinary message, and the transcript comes back
-   as `<div class="msg-body"></div>` under KIP · DEEP RESEARCH: the coworker's
-   name over a blank bubble, no error, no note, nothing anywhere saying the
-   answer was cut off. Tasks (tasksOnLoad), missions (missionsOnLoad) and the
-   roster (persistableAgents) all learned this; the chat did not.
-
-   `interrupted` is a durable marker and never a live one: chatOnLoad below
-   spends it on the way in, and the finalize (`streaming: false`) that ends
-   every real reply re-persists the record without it. */
+   itself — a spinner restored on load belongs to a run that died with the last
+   page and would blink forever — but the FACT it carried is the only thing that
+   tells a finished reply from one the page outlived, and the write path was
+   throwing that fact away. */
 const persistableChat = (xs) => capChatFair(xs, 80)
   .map(({ streaming, error, ...rest }) => (streaming ? { ...rest, interrupted: true } : rest));
 
-/* Load-scrub for the chat, the read-side twin of the marker above. A reply
-   the page outlived is said out loud, in the same voice tasksOnLoad uses for
-   the run that died with it, and the marker is spent here so a later write
-   cannot re-stamp it onto a bubble that is fine.
-
-   Two endings because there are two: nothing had streamed at all (the common
-   one — the debounce means the placeholder is usually all that reached
-   disk), and something had. Neither invents an answer; both say what is
-   missing and offer the way back.
-
-   Both sentences are OFFICE VOICE and live in app/floor.jsx beside the visit
-   templates, which is what keeps them out of the model's context: the note
-   is written into `text`, and `text` is what `chatToMessages` sends as that
-   coworker's own `assistant` turn. Measured under node on this exact chain,
-   an interrupted reply that contributed nothing to the envelope before #348
-   arrived at the brain as `{ role: 'assistant', content: '_(nothing came
-   back — … Ask again when you want it.)_' }` — a turn the coworker never
-   spoke, in the slot every chat API reads as "you said this". They are
-   stripped at the choke point now (#349); say them on the screen, never in
-   the prompt. */
+/* Load-scrub for the chat, the read-side twin of the marker above. A reply the
+   page outlived is said out loud, in the same voice tasksOnLoad uses for the run
+   that died with it, and the marker is spent here so a later write cannot
+   re-stamp it onto a bubble that is fine. */
 const chatOnLoad = (xs) => (Array.isArray(xs) ? xs : []).map(m => {
   if (!m || !m.interrupted) return m;
   const { interrupted, ...rest } = m;
@@ -721,31 +547,9 @@ const chatOnLoad = (xs) => (Array.isArray(xs) ? xs : []).map(m => {
   return { ...rest, text: body ? body + '\n\n' + CHAT_CUT_NOTE : CHAT_GONE_NOTE };
 });
 
-/* #413 — the union that lets the conversation be file-backed at all.
-   `chat` moved from useStored to useFileStored, and useFileStored's mount
-   fetch has a "keep theirs" guard that is right for a snapshot (tasks,
-   agents) and catastrophic for a log. Measured on the swap before this
-   function existed: a fresh browser, the real conversation on disk, and the
-   boss types one word inside the ~300ms before the fetch resolves. dirtyRef
-   is true and the value is no longer the seed, so the fetch was discarded —
-   and #232's replay then PUT the one-message local chat OVER the file.
-   Every conversation the office had ever held, deleted by the first
-   keystroke on a new device. `mergeOnDirty: true` plus this transform is
-   what makes the swap safe, exactly as it is for `messages` and `activity`.
-
-   Concatenation order, not a sort: the streaming placeholder
-   (ui/chat.jsx:806) carries no `ts` at all, so a ts sort would file every
-   live reply at the top of the transcript. The file is the older half and
-   the in-memory list is the newer one, so file-order-then-new-arrivals is
-   the chronology. In-memory wins on a shared id — it is the fresher copy of
-   a reply that is still being written.
-
-   `chatOnLoad` runs on the FETCHED side only. It spends the `interrupted`
-   marker into a sentence, and a record this session is streaming right now
-   has not been interrupted by anything. The cap is 100 to match the
-   in-memory ceiling at app.jsx:1738 rather than persistableChat's 80 — the
-   union is what state holds, and the write filter caps it again on the way
-   to disk. */
+/* `chat` moved from useStored to useFileStored, and useFileStored's mount fetch
+   has a "keep theirs" guard that is right for a snapshot (tasks, agents) and
+   catastrophic for a log. */
 /* Local messages the file does not have are one of two things. Said since the
    page opened, or in an edit whose save failed: new, so they go at the end.
    Or left in this browser from a while ago, on a device that has not been
@@ -789,25 +593,9 @@ const mergeChat = (inMem, fetched, stale = null) => {
   return capChatFair([...(_chatTrimmed(out) ? [] : older), ...out, ...newer], 100);
 };
 
-/* #418 — the cross-tab half of mergeChat, for useFileStored's `absorb`.
-   `theirs` is what another tab just wrote to localStorage: persistableChat's
-   output, so a reply THAT tab is streaming arrives here as `interrupted:
-   true` with no `streaming`. Two things differ from the mount union above.
-
-   Shared id: theirs wins, unless ours is `streaming`. At mount the in-memory
-   copy is the fresher one by construction; across tabs the fresher copy is
-   whichever tab is writing the record, and only the streaming tab writes
-   it. Letting ours win unconditionally froze the other tab's reply at the
-   first absorbed frame; letting theirs win unconditionally replaced a live
-   reply with a copy of itself stamped cut-off. Ours-while-streaming is the
-   one rule that is right in both directions, and it is what lets the
-   finished reply reach the other tab on the finalize write.
-
-   No chatOnLoad: the marker on the other tab's live reply is a durable fact
-   for a reload to spend, not a sentence to append while the reply is still
-   arriving over there. It is carried through untouched, so a tab that dies
-   mid-stream still leaves the note for the next boot. Order is theirs-then-
-   ours, as the mount union orders file-then-live, for the same reason. */
+/* `theirs` is what another tab just wrote to localStorage: persistableChat's
+   output, so a reply THAT tab is streaming arrives here as `interrupted: true`
+   with no `streaming`. Two things differ from the mount union above. */
 const absorbChat = (inMem, theirs) => {
   const live = Array.isArray(inMem) ? inMem : [];
   const mine = new Map();
@@ -825,15 +613,7 @@ const absorbChat = (inMem, theirs) => {
 };
 
 /* The cross-tab merge for lists of records with an id: tasks, coworkers,
-   projects, meetings, workflows, pins. Two tabs of one office used to write
-   whole lists over each other, so a task added in one tab was deleted by the
-   next click in the other.
-
-   `was` is the list as it stood before the other tab wrote. With it, a record
-   missing on one side is either new here or deleted there, and an edited field
-   is told from an untouched one. Where both changed the same field, theirs is
-   the later write and wins. `keep(mine, theirs)` holds on to a record only
-   this tab can speak for. */
+   projects, meetings, workflows, pins. */
 const mergeLists = (theirs, mine, was, keep = null) => {
   if (!Array.isArray(theirs) || !Array.isArray(mine)) return mine;
   const base = new Map((Array.isArray(was) ? was : []).filter(x => x && x.id).map(x => [x.id, x]));
@@ -898,54 +678,12 @@ const makeScreenEmitter = (agentId) => {
   };
 };
 
-/* The chat bubble for a failed run — the THIRD surface that speaks about a
-   failure, after the floor bubble and the inbox row, and until now the only
-   one still improvising.
-
-   Watching one real failure land on all three at once: the inbox said "that
-   brain isn't signed in yet", the floor said the same, and the bubble said
-   "The shared Cafreso brain isn't responding right now — it may be waking
-   up". Nothing was waking up. There was no key. The bubble guessed, because
-   the no-key branch fired on the CONNECTION state and then narrated the
-   CAUSE — and it was a guess it made for every failure alike, 429s and
-   timeouts included, before appending the raw error in parentheses anyway.
-   The other branch just dumped `raw`, which §7 bans outright.
-
-   So: name the cause with the same classifier the other two surfaces use,
-   and keep the shared-brain line for what it's genuinely good for — telling
-   a zero-config user that BYOK is a way out. Advice, after the diagnosis,
-   not instead of it. */
-/* …and the classifier is snagCause, because the subject here IS a brain.
-   This bubble is the coworker speaking about their OWN failed run.
-
-   It said officeCause for a while, and that was collateral from the census
-   that split the two: twelve call sites were pushing file and vault
-   failures through snagCause and getting "couldn't reach that brain" for a
-   failed delete, so they were moved. This file was on the list and should
-   not have been — every one of chatErrorText's three call sites is an
-   agent run (dispatch, delegate, task). The fix for a misdiagnosis was
-   applied to the one surface that had been diagnosing correctly.
-
-   The two tables disagree on every failure a coworker can actually have.
-   Measured against verbatim errors from a live office, bubble vs floor:
-
-     brain unreachable  "the office isn't answering — check it's still
-                        running"  ·  vs "couldn't reach that brain — it
-                        looks offline from here"
-     model not on disk  "the office couldn't find that — it may have been
-                        moved or renamed"  ·  vs "that brain isn't
-                        installed on this machine — pick another coworker,
-                        or install it and try again"
-     no key            `Ollama 401: no api key` VERBATIM  ·  vs "that brain
-                        isn't signed in yet — add it in Settings"
-
-   The first sends the boss to check the office, which is the one thing on
-   their screen that is demonstrably fine. The second describes a lost
-   file when nothing was lost — and OFFICE_CAUSES has no model-not-found
-   rule at all, because installing models is not something an office does.
-   The third falls through to cleanCause and prints a vendor name, an HTTP
-   code and the words "api key" — the raw dump §7 forbids and the word §6
-   bans, in the surface this comment was written to stop improvising. */
+/* Watching one real failure land on all three at once: the inbox said "that
+   brain isn't signed in yet", the floor said the same, and the bubble said "The
+   shared Cafreso brain isn't responding right now — it may be waking up".
+   Nothing was waking up. There was no key. */
+/* This file was on the list and should not have been — every one of
+   chatErrorText's three call sites is an agent run (dispatch, delegate, task). */
 /* `selfId` — the coworker who just failed. handoffHint can only ask whose
    BRAIN is ready, and for a local model that probe says "yes" even when the
    named model is not installed, so it cheerfully offers the coworker that
@@ -996,20 +734,7 @@ const chatErrorText = (err, agents, selfId) => {
 const MESSAGES_CAP = 500;
 const HISTORY_CAP = 30;
 
-/* Trim one record's history, keeping the OPENING entry and counting what
-   went.
-
-   `slice(-30)` kept the newest thirty, which is the wrong thirty. The entry
-   a handoff gets read FOR — `created`, who asked, and the note saying what
-   for — is the first thing out the door. Reproduced 2026-08-16 on a seeded
-   office: a 45-event record rendered "history (30 events)" and opened with
-   "created · Kip — event 16 of 45". Not "resumed at 16" — `created`, as
-   though that were the beginning. Nothing in the list and nothing in the
-   count distinguished it from a complete trail.
-
-   `historyDropped` accumulates instead of being recomputed. This runs on
-   every read of an already-trimmed record and h[0] survives each pass, so
-   what an earlier trim took is no longer countable from h alone. */
+/* Trim one record's history, keeping the OPENING entry and counting what went. */
 const trimHistory = (m) => {
   const h = Array.isArray(m.history) ? m.history : [];
   if (h.length <= HISTORY_CAP) return { ...m, history: h };
@@ -1062,12 +787,9 @@ const mergeMessages = (inMem, fetched) => {
   return persistableMessages([...byId.values()]);
 };
 
-// Message states form a directed lifecycle. Every transition appends to
-// history, and history is capped (see trimHistory) — so the trail is the
-// opening entry plus the most recent HISTORY_CAP-1, with the count of what
-// was dropped carried on the record. Bounded and said out loud, rather than
-// complete: this comment used to promise the trail was never lost, which
-// the cap two functions up had been quietly disproving. `terminal` states
-// can't be transitioned out of (except via explicit reopen).
+// Message states form a directed lifecycle. Every transition appends to history,
+// and history is capped (see trimHistory) — so the trail is the opening entry
+// plus the most recent HISTORY_CAP-1, with the count of what was dropped carried
+// on the record.
 
 export { absorbChat, capChatFair, chatErrorText, chatOnLoad, k, ks, makeScreenEmitter, mergeByIdCap, mergeChat, chatIdsAtBoot, mergeLists, mergeMessages, persistableAgents, persistableChat, persistableMessages, useFileStored, useStored };

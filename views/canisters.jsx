@@ -6,12 +6,7 @@ import { CafresoHQChain } from '../claude-client.jsx';
 const { useState, useEffect } = React;
 import { Btn } from '../ui/primitives.jsx';
 
-/* PUBLISHED — everything this office has put on the public internet. The
-   stamp on a publish used to be the last anyone heard of it: the link went
-   past in chat and nothing in the office listed what was live. The list
-   comes from the shell that holds the boss's identity (it owns the public
-   host), so outside that shell this says where to go instead of pretending
-   to be empty. */
+/* PUBLISHED — everything this office has put on the public internet. */
 function sizeWords(n) {
   n = Number(n) || 0;
   if (n >= 1000000) return (n / 1000000).toFixed(1) + ' MB';

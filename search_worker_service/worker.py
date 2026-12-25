@@ -5,52 +5,14 @@ Extracted from serve.py (the CafresoHQ "HQ" monolith) so a search worker can
 run on its own, minimal, stdlib-only image: no terminal/PTY, no Hermes agent
 gateway, no vault, no UI. Joins the on-chain search network, claiming queued
 queries from cafresohq_state over HMAC-signed plain HTTPS (Python has no IC
-agent — the canister verifies HMAC-SHA256 over the raw body against the
-secret registered from the browser). Pipeline per job: Brave (this instance's
-own key) -> a directly-configured LLM backend -> graph snapshot -> fulfill.
-Fulfilled answers become public on-chain library entries attributed (and
-paid) to WORKER_PRINCIPAL.
+agent — the canister verifies HMAC-SHA256 over the raw body against the secret
+registered from the browser). Pipeline per job: Brave (this instance's own
+key) -> a directly-configured LLM backend -> graph snapshot -> fulfill.
+Fulfilled answers become public on-chain library entries attributed (and paid)
+to WORKER_PRINCIPAL.
 
 Every function/section below is ported verbatim from serve.py's _sw_*/
-_brave_*/_gap_*/_news_*/_topics_* code unless a comment says otherwise. Only
-FOUR things are genuinely redesigned for standalone operation (search for
-"standalone-service design" below for the full rationale):
-
-  1. Model/backend selection no longer follows a co-located Hermes gateway's
-     config.yaml (there isn't one here). It follows the SAME public canister
-     config channel the gpuNode.enabled pause switch already uses
-     (_operator_config()), extended with a non-secret searchWorker.{model,
-     backendUrl} field an operator can publish live from the admin panel.
-     WORKER_BACKEND_KEY (the real secret) is local-only, NEVER read from that
-     public channel.
-  2. The Hermes-agent-gateway fallback tier is gone (nothing to fall back
-     to) — unresolved backend just means sources-only, same end state the
-     original "no model reachable" path always had.
-  3. The shared-trial-key log notice is dropped (non-critical, FYI-only).
-  4. A tiny status HTTP listener replaces the two status routes that used to
-     live on serve.py's main Handler (/gap/status, /news/status) — see
-     _StatusHandler / main() at the bottom of this file.
-
-Env vars:
-  SEARCH_WORKER=1                    required to join the network at all
-  WORKER_PRINCIPAL=<principal>       registered via ai.cafreso.com settings
-  WORKER_SECRET=<64-hex secret>      shown once at registration
-  BRAVE_API_KEY=<your Brave key>
-  SEARCH_STATE_URL=<override>        defaults to mainnet
-  WORKER_JOB_BUDGET / WORKER_IDLE_TIMEOUT / WORKER_MAX_TOKENS / WORKER_DEEP_BUDGET / WORKER_DEEP_TOPICS
-  WORKER_MODEL / WORKER_BACKEND_URL / WORKER_BACKEND_KEY   local model config (see above)
-  GAP_CRON / GAP_INTERVAL_MIN / GAP_PER_RUN_MAX
-  NEWS_CRON / NEWS_INTERVAL_MIN / NEWS_PER_RUN_MAX
-  TOPICS_CRON / TOPICS_INTERVAL_H
-  CAFRESOHQ_HQ_STATE_DIR              ledger/state JSON files (default ./hq-state)
-  STATUS_PORT                         status HTTP listener (default 8788)
-
-Operational rule spanning every deployment of this image: only ONE instance
-total should ever have GAP_CRON/NEWS_CRON/TOPICS_CRON enabled at a time. Each
-instance keeps its own local "already asked" ledger, uncoordinated via the
-canister — two instances with crons on would submit duplicate questions.
-Additional/redundant instances run with SEARCH_WORKER=1 but crons off,
-contributing job-claiming capacity only.
+_brave_*/_gap_*/_news_*/_topics_* code unless a comment says otherwise.
 """
 import hashlib
 import http.server
@@ -126,43 +88,10 @@ def _operator_config():
         return _operator_cfg['data']
 
 
-# ---- Ai Cafreso Search — network worker ------------------------------------
-# Opt-in: this container joins the on-chain search network, claiming queued
-# queries from cafresohq_state over HMAC-signed plain HTTPS (Python has no IC
-# agent — the canister verifies HMAC-SHA256 over the raw body against the
-# secret registered from the browser). Pipeline per job: Brave (this
-# container's own key) → local LLM (hermes gateway first, night-runner
-# provider fallback) → graph snapshot → fulfill. Fulfilled answers become
-# public on-chain library entries attributed (and paid) to WORKER_PRINCIPAL.
-#
-#   SEARCH_WORKER=1
-#   WORKER_PRINCIPAL=<principal registered via ai.cafreso.com settings>
-#   WORKER_SECRET=<64-hex secret shown once at registration>
-#   BRAVE_API_KEY=<your free Brave key>
-#   SEARCH_STATE_URL=<override for local-replica testing; defaults to mainnet>
-#   WORKER_JOB_BUDGET=<seconds for the whole claim→fulfill window; default 200>
-#   WORKER_IDLE_TIMEOUT=<seconds of LLM silence before giving up; default 25>
-#   WORKER_MAX_TOKENS=<completion cap for the answer; default 700>
-#   WORKER_MODEL=<OPTIONAL override; by default search follows the operator's
-#                 HQ brain picker — see _sw_model()>
-#
-# The model comes from the brain picker by default, deliberately: an operator
-# who switches their brain in HQ expects search to follow, and a stale
-# WORKER_MODEL pin pointing at a model the backend no longer has loaded fails
-# EVERY job (silently, sources-only) with no hint as to why.
-#
-# The loop is SINGLE-THREADED by design: the canister's replay guard requires
-# each worker's signed timestamps to strictly increase, which serialized calls
-# guarantee for free. Workers run standalone — this loop makes only outbound
-# calls and never touches the idle tracker, so it will not keep a fleet
-# container awake by itself; a worker box must have idle-stop disabled.
-#
-# EVERY job runs against one wall-clock deadline. The canister's claim lease is
-# 240s (CLAIM_LEASE_NS) and is NOT renewable — heartbeat does not touch
-# claimedAt and there is no renew op. Overrunning it is silent and lossy: the
-# fulfill comes back not-your-claim, the work is discarded, attempts increments,
-# and three strikes fail the job for good. So Brave + LLM + graph + upload all
-# have to fit inside _SW_JOB_BUDGET, which sits 40s inside the lease.
+# Pipeline per job: Brave (this container's own key) → local LLM (hermes gateway
+# first, night-runner provider fallback) → graph snapshot → fulfill. Fulfilled
+# answers become public on-chain library entries attributed (and paid) to
+# WORKER_PRINCIPAL.
 _SW_ENABLED = os.environ.get('SEARCH_WORKER', '').strip() == '1'
 _SW_PRINCIPAL = os.environ.get('WORKER_PRINCIPAL', '').strip()
 _SW_SECRET_HEX = os.environ.get('WORKER_SECRET', '').strip()
@@ -232,30 +161,8 @@ def _sw_call(op, extra_lines):
             return 0, {'error': str(e)[:200]}
 
 
-# ── Brave quota ledger ──────────────────────────────────────────────────────
 # Brave Search API moved to pay-as-you-go metered pricing in Feb 2026 (no more
-# fixed free/base tiers): $0.003-$0.005/query, $5/mo credit auto-applied. So
-# this is no longer "Brave's plan allows N queries" — it's a self-imposed
-# SPEND ceiling. 3000/month is ~$15/month at the conservative (high) end of
-# that per-query range, i.e. an intentional "grow the library" budget, not the
-# old default-safe 1000. Its 50/s rate limit is irrelevant next to that —
-# volume (now: dollars) is what binds, and nothing else in this process was
-# counting it. Note the canister's searchDailyBudget is 500/day
-# (main.mo:1823) = ~15,000/month, i.e. 15x this quota: that cap has never bound
-# because volume is low, and it does NOT protect the key. This ledger does.
-#
-# Four spenders, and they are NOT equal. Priority is encoded as a reserve each
-# one may not dip below, so scarcity degrades in a fixed order:
-#   human  — a person is waiting. Served until the quota is gone.
-#   deep   — user-requested deep research. Yields once the month is 15% left.
-#   gap    — the hourly cron's machine-invented library questions. Yields at
-#            35%, so it starves ahead of both human demand.
-#   news   — the hourly breaking-news cron. Newest and least proven of the
-#            three machine spenders, so it has the lowest priority of all:
-#            yields at 40%, ahead of gap, so a slow news day never crowds out
-#            gap questions and neither ever touches human/deep headroom.
-# This is what "weigh human questions more" means in the only place it can be
-# enforced: the budget.
+# fixed free/base tiers): $0.003-$0.005/query, $5/mo credit auto-applied.
 _BRAVE_CAP = int(os.environ.get('BRAVE_MONTHLY_CAP', '') or 3000)
 _BRAVE_RESERVE = {'human': 0.0, 'deep': 0.15, 'gap': 0.35, 'news': 0.40}
 _brave_lock = threading.Lock()
@@ -321,24 +228,10 @@ def _brave_refund(kind, n):
 
 
 def _sw_brave(q, deadline=None, kind='human', vertical='web', extras=None):
-    """This worker's own Brave key. Every row now carries the FULL harvest the
-    quota paid for — description, publish date, thumbnail, favicon, extra
-    snippets — and it all flows into the on-chain entry graph (deliberate
-    posture change 2026-07: we pay per query, we keep what it returns; the
-    old title+url-only conservatism kept discarding bought data).
-
-    Pass extras={} to also receive the response's free-riding blocks:
+    """Pass extras={} to also receive the response's free-riding blocks:
     extras['faq'] (people-also-ask pairs) and extras['infobox'] (entity card),
     which cost nothing beyond the web query they ride on.
-
-    vertical='news' hits Brave's news endpoint instead — fresh, dated,
-    publisher-attributed results for time-sensitive questions. Same key, same
-    monthly cap, so it spends the same lane as a web query.
-
-    kind=None means PREPAID: the query was already reserved and counted at
-    submit time (the gap/news crons keep their reservation for every question
-    they actually submit — see _gap_run/_news_run), so metering it again here
-    would double-bill the month. Skip the ledger entirely for those."""
+    """
     key = os.environ.get('BRAVE_API_KEY', '').strip()
     if not key:
         return None
@@ -689,25 +582,9 @@ def _sw_chat(url, headers, payload, deadline, stream=True, usage_opt=True):
             tokens = int((data.get('usage') or {}).get('total_tokens') or 0)
             return text, data.get('model') or '', tokens, False
 
-        # Streaming: bound the FIRST token by TTFT (prefill on a saturated box is
-        # slow but not unbounded), then tighten to the idle timeout once tokens
-        # are flowing. Best-effort — see _sw_sock.
-        #
-        # min() with _sw_left(deadline), not the flat constant alone. Found by a
-        # single readline() blocking for the WHOLE 25s/60s constant regardless of
-        # how little of the caller's actual deadline was left — a 3-SECOND
-        # deadline against a stalled backend took 25.0 seconds to return, not 3,
-        # because the socket's own timeout only ever knew the flat TTFT/idle
-        # window, never the deadline. The loop-top `deadline` check (below)
-        # can only fire BETWEEN reads; it cannot interrupt a read already in
-        # flight, so the read itself has to be the thing that's actually bounded
-        # by whatever time is left. The whole-suite symptom of this: 49 REAL
-        # minutes for a test file whose own fake server has zero network
-        # latency, because several deliberately-stalled fixtures each ate a
-        # full flat window instead of their intended few-second deadline. Same
-        # bug, in production, against a real backend that goes quiet mid-answer:
-        # the worker's "always come back in time" promise silently did not
-        # hold at anything finer than 25-60s.
+        # Streaming: bound the FIRST token by TTFT (prefill on a saturated box is slow
+        # but not unbounded), then tighten to the idle timeout once tokens are flowing.
+        # Best-effort — see _sw_sock.
         _sw_settimeout(r, min(_SW_TTFT_TIMEOUT, _sw_left(deadline) or _SW_TTFT_TIMEOUT))
         chunks, model, tokens, deltas, truncated = [], '', 0, 0, False
         while True:
@@ -800,18 +677,7 @@ def _sw_stream_or_block(url, headers, payload, deadline):
 
 
 def _sw_schema(n):
-    """Strict json_schema for the {summary, notes} answer.
-
-    Two deliberate choices:
-    - `summary` is FIRST in properties. Constrained decoders emit in schema
-      order, and _sw_salvage_json depends on summary-before-notes to rescue a
-      deadline-truncated answer.
-    - notes enumerates keys "1".."N" with `required` rather than a typed
-      additionalProperties. OpenAI-flavoured strict mode REJECTS a typed
-      additionalProperties, and `required` makes a note per source structurally
-      mandatory instead of a polite request the model may ignore (observed:
-      gpt-oss-20b dropping notes and blowing the word budget on some prompts).
-    """
+    """Strict json_schema for the {summary, notes} answer."""
     keys = [str(i + 1) for i in range(n)]
     return {'type': 'json_schema', 'json_schema': {
         'name': 'search_analysis', 'strict': True,
@@ -949,18 +815,9 @@ def _sw_color(name):
 
 
 def _sw_graph(q, results, notes=None, extras=None):
-    """Query hub → result ring → domain ring, wrapped exactly as
-    graph-viewer.html expects. Result nodes carry url/domain/note attributes
-    so the viewer can render hover cards and click-through — plus the full
-    Brave harvest (age/img/snippet, favicons on domains) since the 2026-07
-    keep-what-we-paid-for posture change. The graphJson blob is the schema-free
-    seam: everything here lands on-chain through the existing library_put.
-
-    extras (from _sw_brave): 'faq' becomes faint kind:'suggest' ghost nodes —
-    questions the web says people also ask, which the viewer renders as an
-    exploration frontier around the answer; 'infobox' becomes one kind:'entity'
-    card node. Both are visual-only: reducers ignore unknown kinds gracefully,
-    so old viewers just show them as plain nodes."""
+    """Query hub → result ring → domain ring, wrapped exactly as graph-viewer.html
+    expects.
+    """
     import math
     notes = notes or {}
     extras = extras or {}
@@ -1401,25 +1258,10 @@ def _sw_process(job, deadline=None):
         for r in results:
             lines.append('%s %s' % (P(r['title']), P(r['url'])))
         lines.append(P(graph))
-        # 12th line — askedBy for fast jobs (deep jobs use this slot for pages).
-        # The canister accepts the 11-line envelope too, so appending is safe
-        # across the deploy window. 'ai-news' is its own value, never folded
-        # into 'ai-gap' or 'human' — see the news-cron block below for why.
-        #
-        # CRITICAL: only send this for a job that was ALWAYS fast. The canister
-        # disambiguates the trailing line by the job's ORIGINALLY-SUBMITTED
-        # mode (jobMode(id), fixed at submit time), not by what actually
-        # happened here — so for a job submitted as 'deep' that degraded to
-        # this single-shot path (planning/Brave failed above), the canister
-        # still treats this slot as pagesJson and would store the literal
-        # string "human"/"ai-gap" as this entry's "research pages", corrupting
-        # research.json for a "Deep Research"-labeled entry that has none.
-        # Confirmed live: two entries' research.json bodies were exactly the
-        # 5-byte string "human" from this exact path. Omitting the line here
-        # keeps lines.size() <= 11+nSrc, so the canister's own
-        # `lines.size() > 11 + nSrc` guard naturally skips pagesJson (stays
-        # "") AND askedBy (deep jobs hardcode askedBy="human" regardless, so
-        # nothing is lost by not sending it).
+        # 12th line — askedBy for fast jobs (deep jobs use this slot for pages). The
+        # canister accepts the 11-line envelope too, so appending is safe across the
+        # deploy window. 'ai-news' is its own value, never folded into 'ai-gap' or
+        # 'human' — see the news-cron block below for why.
         if mode != 'deep':
             lines.append(P('ai-gap' if is_gap else 'ai-news' if is_news_cron else 'human'))
         # Always attempt fulfill, even past our budget: the budget is soft and
@@ -1518,12 +1360,9 @@ _gap_lock = threading.Lock()
 
 
 def _hourly_next_run_ms(after_ms=None, offset_min=0, interval_min=60):
-    """Epoch-ms of the next `interval_min`-aligned tick + offset_min, strictly
-    after `after_ms` (or now). Timezone-invariant on purpose — "on the hour"
-    doesn't need a calendar, only a clock, so this sidesteps the DST-drift trap
-    the old once/day-at-a-fixed-ET-hour scheduler had to work around
-    explicitly. Shared by the gap/news/weather crons, each at its own interval
-    and a small offset, so they don't all hit Brave/NWS in the same second."""
+    """Epoch-ms of the next `interval_min`-aligned tick + offset_min, strictly after
+    `after_ms` (or now).
+    """
     interval_ms = max(1, interval_min) * 60_000
     off = (offset_min * 60_000) % interval_ms
     now_ms = after_ms if after_ms else int(time.time() * 1000)
@@ -1827,11 +1666,6 @@ def _gap_loop():
     now_ms = int(time.time() * 1000)
     bound = max(2 * GAP_INTERVAL_MIN, 180) * 60_000
     if not nxt or abs(nxt - now_ms) > bound:
-        # No schedule, one stale enough it would otherwise fire immediately on
-        # boot, OR (the migration case) a next-run left over from the OLD
-        # once/day-at-10am scheduler — that value is a future timestamp, so a
-        # past-only staleness check would never catch it and gap would
-        # silently stay on the daily cadence until that old run time arrived.
         # Bounding BOTH directions around "now" catches that too.
         nxt = _gap_next_run_ms()
         _night_save('gap-schedule.json', {'nextRunAt': nxt})
@@ -2182,13 +2016,9 @@ def _topics_loop():
 if TOPICS_ENABLED and _SW_ENABLED and _SW_PRINCIPAL:
     threading.Thread(target=_topics_loop, daemon=True, name='topics-cron').start()
 
-# ── Status HTTP listener ─────────────────────────────────────────────────────
-# This IS the status surface now: the in-process worker copy was deleted from
-# serve.py (2026-08), and serve.py's /gap/status and /news/status are thin
-# proxies to this listener (WORKER_STATUS_URL), so the admin analytics
-# dashboard and the operator's curl habits keep working unchanged. /brave/*
-# (a separate, general-purpose Brave search proxy, unrelated to this worker's
-# own quota-metered _sw_brave()) stays in serve.py and has no equivalent here.
+# /brave/* (a separate, general-purpose Brave search proxy, unrelated to this
+# worker's own quota-metered _sw_brave()) stays in serve.py and has no
+# equivalent here.
 class _StatusHandler(http.server.BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass   # the loop threads already print their own progress lines
