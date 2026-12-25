@@ -3,6 +3,7 @@
   "files": [
     "serve.py",
     "connect_routes.py",
+    "first_run.py",
     "exporters.py",
     "fs_routes.py",
     "os_tools.py",
@@ -23,6 +24,7 @@
     "crew.py",
     "prices.py",
     "wrist.py",
+    "hermes_import.py",
     "ic_agent.py",
     "market_worker.py",
     "claude_approval_hook.py",

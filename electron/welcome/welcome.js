@@ -8,6 +8,9 @@ const api = window.cafreso;
 const $ = sel => document.querySelector(sel);
 
 $('#finish').addEventListener('click', () => api.finish());
+$('#hosted').addEventListener('click', async () => {
+  $('#hostedNote').hidden = !(await api.openHosted());
+});
 $('#atlogin').addEventListener('change', async e => {
   e.target.checked = !!(await api.setOpenAtLogin(e.target.checked));
 });
@@ -18,7 +21,7 @@ $('#addMenu').addEventListener('click', async () => {
   $('#menuNote').textContent = r.message;
 });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') api.finish();
+  if (e.key === 'Escape') window.close();
 });
 
 api.state().then(s => {

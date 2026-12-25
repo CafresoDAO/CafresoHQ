@@ -24,7 +24,7 @@ import { ChatWindow, MSG_STATES, WindowFrame, _chatAnchor, _railRight } from './
 
 const { useState: useStateA, useEffect: useEffectA, useMemo: useMemoA, useRef: useRefA, useCallback: useCallbackA } = React;
 const { Rail, OfficeView, Ticker, ChatPanel, AgentCards, Ico, InspectPanel, CEOPanel, TokenHUD, TopbarMenu, ShortcutHud, Toast, NAV_ITEMS, Btn, ToastProvider, CommandPaletteProvider, useCommands, NotificationBell, NotificationCenter, OnboardingTour, OnboardingKeyStep, GettingStarted, gsCollapsedSeed, gsCollapsedStore, VocabCtx, getVocab, PaletteFab } = CafresoHQUI;
-const { HireModal, SettingsModal, WorkflowModal, MeetingRoomModal, InboxModal, FurnishModal,
+const { HireModal, HermesImport, SettingsModal, WorkflowModal, MeetingRoomModal, InboxModal, FurnishModal,
         StarterTasksModal, DeliverySheet } = CafresoHQModals;
 const { TaskBoard, MeetingRoom, MeetingPicker, FocusMode, ApprovalTray, ReceiptTray, ReceiptsModal, MorningReportModal, StandupModal, SEED_TASKS, SEED_MEMORY } = CafresoHQV2;
 const { MissionsModal, useMissionRunner } = CafresoHQMissions;
@@ -7478,7 +7478,7 @@ ${d.text}` : d.text,
   const renderViewBody = (view) => {
     switch (view) {
       case 'home':
-        return <HomeView projects={projects} />;
+        return <HomeView projects={projects} agents={agents} />;
       case 'chat':
         // Mobile primary view — chat panel fills the whole view area.
         return (
@@ -8890,6 +8890,8 @@ ${d.text}` : d.text,
            is standing, instead of sending them to find Settings → Agents. */
         onUpdateAgent={onUpdateAgent}
         onStart={onStartMission} onStop={onStopMission} onResume={onResumeMission} onClear={onClearMission}/>
+      {/* After the other windows: it opens from inside Settings and Hire. */}
+      <HermesImport agents={agents} onHire={onHire}/>
       <MeetingRoomModal
         open={chatMeetingModalOpen}
         onClose={() => setChatMeetingModalOpen(false)}
