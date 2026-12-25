@@ -32,6 +32,9 @@
 .build-job { display: flex; gap: var(--s-2); align-items: center; width: 100%; min-height: 44px; padding: var(--s-2); border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .build-job:hover { background: var(--quiet-soft); }
 .build-job b { display: block; font-size: var(--t-sm); font-weight: 600; } .build-job small { color: var(--ink-3); font-size: var(--t-xs); }
+.build-term { height: 56vh; min-height: 300px; padding: var(--s-2); border-radius: var(--r-md); background: #15171a; overflow: hidden; }
+.build-term:focus-within { box-shadow: var(--focus); }
+.build-term-box { height: 100%; }
 @media (max-width: 720px) {
   .build-split { grid-template-columns: minmax(0, 1fr); }
   .build-side { position: static; }

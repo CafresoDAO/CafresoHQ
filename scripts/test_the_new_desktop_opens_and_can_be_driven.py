@@ -200,6 +200,13 @@ const recorder = (permission, hidden) => `
     r.desk = await p.locator('.sh-win:visible').count() === 0 && new URL(p.url()).hash === '#home';
     r.errors = errors.slice();
 
+    await p.click('.home-link:has-text("Hire a coworker")');
+    await p.click('.work-role:has-text("Reviewer")');
+    await p.locator('.c-sheet').getByLabel('Name').fill('Nora');
+    await p.locator('.c-sheet').getByRole('button', { name: 'Hire', exact: true }).click();
+    await p.locator('.work-name', { hasText: 'Nora' }).waitFor();
+    r.hired = await p.locator('.work-who', { hasText: 'Nora' }).innerText();
+
     await p.keyboard.press('Control+k');
     await p.keyboard.type('office as it was');
     await p.keyboard.press('Enter');
@@ -470,6 +477,7 @@ def main():
     check('the command bar finds an app from a few letters and opens it', 'Open Library' in (r.get('found') or '') and r.get('ran') == 'library' and r.get('barShut'), (r.get('found'), r.get('ran')))
     check('notifications say nothing is waiting, and Esc closes them', 'Nothing is waiting for your yes' in (r.get('tray') or '') and r.get('escaped'), r.get('tray'))
     check('a window closes, and the brand shows the desk', r.get('closed') and r.get('desk'), (r.get('closed'), r.get('desk')))
+    check('someone is hired from Home, with a role', 'Reviewer' in (r.get('hired') or ''), r.get('hired'))
     check('the office opens on the new desktop, and one switch makes the old office open first and back', [r.get('doorNew'), r.get('doorOld'), r.get('doorBack')] == ['/os', '/', '/os'], [r.get('doorNew'), r.get('doorOld'), r.get('doorBack')])
     check('the old office opens inside a window', r.get('oldOffice') == '/hq.html', r.get('oldOffice'))
 

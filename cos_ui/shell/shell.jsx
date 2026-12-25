@@ -68,7 +68,8 @@ export function Shell() {
         pushToast({ id: ev.id, at: ev.at, title: who + ' needs your yes', text: what, tone: 'asks', tray: true });
         alerts.tell(who + ' needs your yes', what, () => setSheet('tray'));
       } else if (d.notify) {
-        const go = placeOf(ev);
+        const go = d.place ? { app: d.app, place: d.place } : placeOf(ev);
+        if (d.place && document.hasFocus() && decodeURIComponent(window.location.hash) === '#' + d.app + '/' + d.place) return;      // you are looking at it
         pushToast({ id: ev.id, at: ev.at, title: ev.text, tone: d.tone || '', app: d.app || (go && go.app), place: go && (!d.app || d.app === go.app) ? go.place : '' });
       }
     });
