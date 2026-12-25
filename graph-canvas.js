@@ -12,16 +12,23 @@
  */
 import Sigma from 'sigma';
 
+// Asked for exactly as Sigma asks, and several at once: Sigma keeps a context for each of its layers,
+// and a browser that draws WebGL in software can hand out one and refuse the next.
+const PROBES = 3;
 export function hasWebGL() {
+  const held = [];
   try {
-    const c = document.createElement('canvas');
-    const gl = c.getContext('webgl2') || c.getContext('webgl');
-    if (!gl) return false;
-    // Browsers allow only so many live contexts; give this one back.
-    const lose = gl.getExtension('WEBGL_lose_context');
-    if (lose) lose.loseContext();
+    for (let i = 0; i < PROBES; i++) {
+      const c = document.createElement('canvas'), how = { preserveDrawingBuffer: false, antialias: false };
+      const gl = c.getContext('webgl2', how) || c.getContext('webgl', how);
+      if (!gl || gl.isContextLost()) return false;
+      held.push(gl);
+    }
     return true;
-  } catch (_) { return false; }
+  } catch (_) { return false; } finally {
+    // Browsers allow only so many live contexts; give these back.
+    for (const gl of held) { const lose = gl.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext(); }
+  }
 }
 
 // The few WebGL calls Sigma makes outside its programs, answered by a 2D canvas.
@@ -143,5 +150,13 @@ class CanvasSigma extends Sigma {
 }
 
 export function createRenderer(graph, container, settings) {
-  return new (hasWebGL() ? Sigma : CanvasSigma)(graph, container, settings);
+  if (hasWebGL()) {
+    const before = new Set(container.childNodes);
+    try { return new Sigma(graph, container, settings); } catch (e) {
+      // It can still be refused between the question and the asking. Clear what Sigma left half made.
+      console.warn('Library graph: WebGL failed, drawing without it', e);
+      for (const el of [...container.childNodes]) if (!before.has(el)) el.remove();
+    }
+  }
+  return new CanvasSigma(graph, container, settings);
 }
