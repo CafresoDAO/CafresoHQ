@@ -137,7 +137,7 @@ const out = {};
   const step = '.fr-step:has-text("Hermes is on this computer")';
   await p.waitForSelector(step);
   out.step = await p.innerText(step);
-  if (shots) await p.screenshot({ path: shots + '/0-home.png' });
+  if (shots) { await p.waitForTimeout(4000); await p.locator(step).scrollIntoViewIfNeeded(); await p.screenshot({ path: shots + '/0-home.png' }); }
   await p.click(step + ' button');
   await p.waitForSelector('.hermes-import li');
   await p.click('.modal:has(.hermes-import) button:has-text("Cancel")');
