@@ -233,21 +233,38 @@ function FolderPicker({ cwd, setCwd, projects, close }) {
 }
 
 /* ── The box ─────────────────────────────────────────────────────────────── */
+/* What was typed but not sent, kept while you look at something else. */
+const DRAFT = 'cafresohq-home-draft:';
+const readDraft = (id) => { try { return sessionStorage.getItem(DRAFT + id) || ''; } catch (_e) { return ''; } };
+const keepDraft = (id, text) => { try { if (text) sessionStorage.setItem(DRAFT + id, text); else sessionStorage.removeItem(DRAFT + id); } catch (_e) { /* private mode: only the draft is lost */ } };
+
+/* An example gives a start to an empty box. It never wipes what is in it. */
+export function withIdea(typed, idea) {
+  const old = IDEAS.find(i => typed.startsWith(i[1]));
+  const own = (old ? typed.slice(old[1].length) : typed).trim();
+  if (!own) return idea;
+  return /\s$/.test(idea) ? idea + own : idea + '\n\n' + own;
+}
+
 function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects, agents, continuing, onStarted, onLined, seed, newAccess, setNewAccess }) {
-  const [text, setText] = useState('');
+  const slot = continuing ? continuing.id : 'new';
+  const [text, setText] = useState(() => readDraft(slot));
+  useEffect(() => { keepDraft(slot, text); }, [slot, text]);
   const [cwd, setCwd] = useState('');
-  /* A follow-up keeps its job's access and leaves the choice for new jobs alone:
-     looking at a job that edits freely must not make the next one do so. */
-  const [forThis, setForThis] = useState('ask');
-  const [access, setAccess] = continuing ? [forThis, setForThis] : [newAccess, setNewAccess];
+  /* What you picked for new jobs is remembered. What an example or an older
+     job came with holds for this one box only: looking at a job that edits
+     freely must not make the next one do so. */
+  const [once, setOnce] = useState('');
+  const access = once || (continuing ? 'ask' : newAccess);
+  const setAccess = (a) => { if (continuing) setOnce(a); else { setOnce(''); setNewAccess(a); } };
   const [agentId, setAgentId] = useStored(k('homeCoworker'), '');
   const coworker = (agents || []).find(a => a.id === agentId);
   const [busy, setBusy] = useState(false), [err, setErr] = useState('');
   const [when, setWhen] = useState(NOW);
   const going = !!continuing && continuing.going;      // then this waits for it to end
   const box = useRef(null);
-  useEffect(() => { if (seed) { setText(seed.text); if (canUse(choice.driver, seed.access)) setAccess(seed.access); if (box.current) box.current.focus(); } }, [seed]);
-  useEffect(() => { if (continuing && ['ask', 'auto', 'look'].includes(continuing.access)) setAccess(continuing.access); }, [continuing && continuing.id]);
+  useEffect(() => { if (seed) { setText(t => withIdea(t, seed.text)); if (canUse(choice.driver, seed.access)) setOnce(seed.access); if (box.current) box.current.focus(); } }, [seed]);
+  useEffect(() => { if (continuing && ['ask', 'auto', 'look'].includes(continuing.access)) setOnce(continuing.access); }, [continuing && continuing.id]);
   const real = canUse(choice.driver, access) ? access : 'auto';
   const picked = ais.find(a => a.id === choice.driver && a.state.ok);
   const needsModel = picked && !(AI[choice.driver] || {}).rules && !choice.model;
@@ -260,7 +277,7 @@ function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects,
     try {
       const r = await sendJob({ prompt: text.trim(), driver: choice.driver, model: choice.model, access: real,
         ...(continuing ? { continueFrom: continuing.id } : { cwd, ...(coworker ? { agentId, agentName: coworker.name } : {}) }) }, continuing ? NOW : when);
-      setText(''); setWhen(NOW);
+      setText(''); keepDraft(slot, ''); setOnce(o => (continuing ? o : '')); setWhen(NOW);
       if (r.id) onStarted(r.id); else onLined();
     } catch (e) { setErr(e.message); }
     setBusy(false);
@@ -413,7 +430,7 @@ function Changes({ run, live, onUndone }) {
     setSure(false);
     try {
       const r = await api(`/runs/${run.id}/undo`, {});
-      setDoc(d => ({ ...(d || { files: [] }), undone: true }));
+      setDoc(d => ({ ...(d || { files: [] }), undone: r.undone !== false }));
       setNote(r.kept.length ? `Put back, except ${r.kept.join(', ')}: changed again since, or too big to keep a copy of.` : '');
       onUndone();
     } catch (e) { setNote(e.message); }

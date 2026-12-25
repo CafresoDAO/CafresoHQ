@@ -57,6 +57,45 @@ const _addProjectMkdir = async (client, path, source) => {
 const _addedProjectSay = (name, madeAt) => (madeAt
   ? `Added project "${name}" — there was no folder at ${madeAt}, so the office made one.`
   : `Added project "${name}"`);
+/* An edit you have not saved is kept for its project while you are on another
+   screen. It used to go with the screen, without a word. `mtime` and `hash`
+   come along, so a coworker's change in between still raises the banner. */
+const HELD = 'cafresohq-held-edit:';
+const dropHeldEdit = (slot) => { try { sessionStorage.removeItem(HELD + slot); } catch (_e) { /* nothing was held */ } };
+function useHeldEdit(slot, openFile, setOpenFile) {
+  const had = useRV('');
+  React.useEffect(() => {
+    if (!slot) return;
+    try {
+      const held = JSON.parse(sessionStorage.getItem(HELD + slot) || 'null');
+      if (held && held.path) setOpenFile(o => o || held);
+    } catch (_e) { /* nothing to bring back */ }
+  }, [slot]);
+  React.useEffect(() => {
+    const before = had.current;
+    had.current = openFile ? slot : '';
+    if (!slot) return;
+    if (openFile && openFile.dirty) {
+      try { sessionStorage.setItem(HELD + slot, JSON.stringify(openFile)); } catch (_e) { dropHeldEdit(slot); }
+    } else if (openFile || before === slot) dropHeldEdit(slot);
+  }, [slot, openFile]);
+}
+/* Ctrl or Cmd S saves the open file, not the web page. */
+function useSaveKey(save) {
+  const ref = useRV(save);
+  ref.current = save;
+  React.useEffect(() => {
+    const key = (e) => {
+      if ((e.key !== 's' && e.key !== 'S') || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      if (e.target && e.target.closest && e.target.closest('.xterm')) return;   // the terminal has its own Ctrl S
+      e.preventDefault();
+      ref.current();
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+}
+
 function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
   const LS = (k, d) => { try { const v = localStorage.getItem('ws:' + k); return v == null ? d : JSON.parse(v); } catch (_e) { return d; } };
   const LSset = (k, v) => { try { localStorage.setItem('ws:' + k, JSON.stringify(v)); } catch (_e) {} };
@@ -99,6 +138,7 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
     if (m === mode) return;
     const cur = openFileRef.current;
     if (cur && cur.dirty && !(await window.hqConfirm('Discard unsaved changes to ' + baseName(cur.path) + '?', { okLabel: 'Discard', danger: true }))) return;
+    if (project) dropHeldEdit('w:' + project.id);
     setMode(m); LSset('mode', m);
   };
   /* Same never-silently-drop-edits contract, plus: nothing else here was
@@ -113,6 +153,7 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
     if (id === selectedId) return;
     const cur = openFileRef.current;
     if (cur && cur.dirty && !(await window.hqConfirm('Discard unsaved changes to ' + baseName(cur.path) + '?', { okLabel: 'Discard', danger: true }))) return;
+    dropHeldEdit('w:' + selectedId);
     Object.values(pulseTimers.current).forEach(clearTimeout);
     pulseTimers.current = {};
     clearTimeout(idleTimer.current);
@@ -181,6 +222,8 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
   React.useEffect(() => { if (project) LSset('selid', project.id); }, [project && project.id]);
 
   const [openFile, setOpenFile] = useSV(null);   // {path, content, mtime, hash, dirty, binary}
+  useHeldEdit(project && mode === 'workspace' ? 'w:' + project.id : '', openFile, setOpenFile);
+  useSaveKey(() => { const f = openFileRef.current; if (mode === 'workspace' && f && f.dirty && saveRef.current) saveRef.current(false); });
   const [previewMode, setPreviewMode] = useSV(false);
   const [busy, setBusy] = useSV(false);
   const [err, setErr] = useSV(null);
@@ -302,6 +345,7 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
         }
         toast('info', `Filed your changes to ${baseName(live.path)} before opening ${baseName(path)}.`);
       }
+      if (r.binary) { setOpenFile({ path, content: '', binary: true, unreadable: true }); setPreviewMode(true); setBusy(false); return; }
       setOpenFile({ path, content: r.content, mtime: r.mtime, hash: r.hash, dirty: false, binary: false });
       setPreviewMode(false);
     } catch (e) {
@@ -326,13 +370,13 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
 
   /* ── conflict-safe save: re-stat before writing, never silently clobber ── */
   const save = async (force) => {
-    const f = openFileRef.current; if (!f) return;
+    const f = openFileRef.current; if (!f || f.binary) return;
     setBusy(true); setErr(null);
     try {
       if (!force && f.hash) {
         try { const st = await C.fsStat(f.path); if (st && st.hash && st.hash !== f.hash) { setConflict(true); setBusy(false); return; } } catch (_e) {}
       }
-      await C.toolExec('FILE_WRITE', f.path, { body: f.content });
+      await C.toolExec('FILE_WRITE', f.path, { body: f.content, edited: true });
       let nh = f.hash, nm = f.mtime;
       try { const st2 = await C.fsStat(f.path); if (st2 && st2.ok) { nh = st2.hash; nm = st2.mtime; } } catch (_e) {}
       /* The textarea stays live through this save's three round trips, so
@@ -365,7 +409,8 @@ function WorkspaceView({ projects, setProjects, agents = [], onSwitchView }) {
       const r = await C.fsReadText(path);
       const live = openFileRef.current;
       if (live && live.path === path && live.dirty) { setConflict(true); return; }
-      setOpenFile(o => (o && o.path === path && !o.dirty) ? { ...o, content: r.content, mtime: r.mtime, hash: r.hash, dirty: false } : o);
+      setOpenFile(o => (o && o.path === path && !o.dirty) ? { ...o, content: r.content, mtime: r.mtime, hash: r.hash, dirty: false, binary: !!r.binary, unreadable: !!r.binary } : o);
+      if (r.binary) setPreviewMode(true);
       setPreviewNonce(n => n + 1);
     } catch (_e) {}
   };
@@ -1001,6 +1046,8 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
   const openFileRef = React.useRef(null); React.useEffect(() => { openFileRef.current = openFile; }, [openFile]);
   const openSeqRef = React.useRef(0);
   const saveFileRef = React.useRef(null);
+  useHeldEdit(selected ? 'c:' + selected : '', openFile, setOpenFile);
+  useSaveKey(() => { const f = openFileRef.current; if (f && f.dirty && saveFileRef.current) saveFileRef.current(false); });
   const baseName = (p) => String(p || '').split(/[\/\\]/).pop();
   /* Clearing the deck SEEDS the buffer, exactly as WorkspaceView's
      switchProject and commitProject do (#409) — so it claims a number too.
@@ -1270,6 +1317,7 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
       }
       // Decided HERE, not before the read: a binary click that superseded a
       // text read used to leave the text file in the preview pane.
+      if (r.binary) { setOpenFile({ path, content: '', dirty: false, binary: true, unreadable: true }); setPreviewMode(true); setBusy(false); return; }
       setPreviewMode(false);
       setOpenFile({ path, content: r.content, mtime: r.mtime, hash: r.hash, dirty: false });
     } catch (e) {
@@ -1284,7 +1332,7 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
      writing so a coworker's concurrent edit is never silently clobbered —
      this view used to skip that check entirely. */
   const saveFile = async (force) => {
-    if (!openFile) return;
+    if (!openFile || openFile.binary) return;
     setBusy(true); setErr(null);
     try {
       if (!force && openFile.hash) {
@@ -1293,7 +1341,7 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
           if (st && st.hash && st.hash !== openFile.hash) { setConflict(true); setBusy(false); return; }
         } catch (_e) {}
       }
-      await CafresoHQClient.toolExec('FILE_WRITE', openFile.path, { body: openFile.content });
+      await CafresoHQClient.toolExec('FILE_WRITE', openFile.path, { body: openFile.content, edited: true });
       let nh = openFile.hash, nm = openFile.mtime;
       try { const st2 = await CafresoHQClient.fsStat(openFile.path); if (st2 && st2.ok) { nh = st2.hash; nm = st2.mtime; } } catch (_e) {}
       /* Same typed-during-save guard as WorkspaceView's save(): only the
@@ -1320,7 +1368,7 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
     setErr(null);
     try {
       const r = await CafresoHQClient.fsReadText(path);
-      setOpenFile(o => (o && o.path === path) ? { ...o, content: r.content, mtime: r.mtime, hash: r.hash, dirty: false } : o);
+      setOpenFile(o => (o && o.path === path) ? { ...o, content: r.content, mtime: r.mtime, hash: r.hash, dirty: false, binary: !!r.binary, unreadable: !!r.binary } : o);
       setConflict(false);
     } catch (e) {
       setErr((e && e.message) || String(e));
@@ -1662,7 +1710,7 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
                 <button onClick={() => saveFile(true)}>Keep mine</button>
               </div>
             )}
-            {previewMode
+            {previewMode || openFile.binary
               ? <FilePreview file={openFile} />
               : <IDEEditor
                   value={openFile.content}
@@ -1943,7 +1991,7 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
                     <button className={`px-btn ${!previewMode ? 'primary' : 'secondary'}`} style={{fontSize:9, padding:'3px 9px'}} onClick={() => setPreviewMode(false)}>Code</button>
                     <button className={`px-btn ${previewMode ? 'primary' : 'secondary'}`} style={{fontSize:9, padding:'3px 9px'}} onClick={() => setPreviewMode(true)} title="Render this file (HTML, PDF, image, markdown…)">Preview</button>
                   </span>
-                  {!previewMode && (
+                  {!previewMode && !openFile.binary && (
                     <span className="ide-stats">
                       {openFile.content.split('\n').length} ln · {openFile.content.length} ch · {ideLangFromPath(openFile.path).toUpperCase()}
                     </span>
@@ -1958,7 +2006,7 @@ function ProjectsView({ projects, setProjects, agents = [], onSwitchView }) {
                     <button onClick={() => saveFile(true)}>Keep mine</button>
                   </div>
                 )}
-                {previewMode
+                {previewMode || openFile.binary
                   ? <FilePreview file={openFile} />
                   : <IDEEditor
                       value={openFile.content}

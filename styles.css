@@ -696,7 +696,7 @@ body.night select.oc-input {
   bottom: var(--sp-7);
   left: 50%;
   transform: translateX(-50%);
-  z-index: var(--z-toast);
+  z-index: calc(var(--z-modal) + 10);   /* a dialog must not hide why it failed */
   display: flex;
   flex-direction: column-reverse;
   gap: var(--sp-3);
@@ -3399,6 +3399,7 @@ body.night .subord-name { color: var(--accent-teal, #00d4b5); }
   /* Tap-to-reveal toggle button */
   .msg-actions-toggle {
     background: transparent;
+    color: var(--ink);
     border: 1px solid var(--ink-3);
     border-radius: var(--radius-1);
     padding: 2px 8px;

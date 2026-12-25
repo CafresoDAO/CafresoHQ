@@ -27,6 +27,7 @@ Three rules hold for every brain:
 
 serve.py owns the HTTP and hands in the few things that belong to it.
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -678,10 +679,11 @@ class Kit(object):
         except OSError as e:
             print('[kit] could not write the record: %s' % e)
 
-    def do(self, name, args, agent, look=False, ask=None):
+    def do(self, name, args, agent, look=False, ask=None, during=None):
         """Do it here and now. ask(question, detail) returns when the person has
         said yes, and raises when they have not; without one, what needs a yes
-        is not done. → (text, failed)"""
+        is not done. `during` is entered while it runs, not while the person
+        decides. → (text, failed)"""
         try:
             plan = self.plan(name, args, agent, look)
         except Refused as e:
@@ -690,7 +692,8 @@ class Kit(object):
             if ask is None:
                 return 'Not done: that needs the person\'s yes, and this kind of job cannot ask. Say what you would have done.', True
             ask(plan.ask, plan.shown)
-        return self._run(plan, agent, name, 'approved' if plan.ask else 'automatic')
+        with during() if during else contextlib.nullcontext():
+            return self._run(plan, agent, name, 'approved' if plan.ask else 'automatic')
 
     def call(self, name, args, agent='', cwd='', look=False):
         """The same for a brain over HTTP: {ok, result, failed}, or {ok, pending:

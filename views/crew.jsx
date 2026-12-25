@@ -128,11 +128,12 @@ function Row({ tone, title, meta, onOpen, children }) {
 }
 
 function Repeating({ s, act, onOpen }) {
-  const [edit, setEdit] = useState(null), [sure, setSure] = useState(false);
+  const [edit, setEdit] = useState(null), [sure, setSure] = useState(false), [err, setErr] = useState('');
   const shape = { ...NOW, ...fromCron(s.cron), until: s.until, commands: s.commands.join('\n'), catchUp: s.catchUp };
   const save = async (e) => {
     e.preventDefault();
-    if (await act('/crew/schedules', { id: s.id, prompt: edit.prompt, cron: toCron(edit.when), tz: zone(), until: edit.when.until, commands: edit.when.commands, catchUp: edit.when.catchUp })) setEdit(null);
+    setErr('');
+    if (await act('/crew/schedules', { id: s.id, prompt: edit.prompt, cron: toCron(edit.when), tz: zone(), until: edit.when.until, commands: edit.when.commands, catchUp: edit.when.catchUp }, 'POST', setErr)) setEdit(null);
   };
   return (<>
     <Row tone={!s.enabled ? '' : s.last && toneOf(s.last) === 'bad' ? 'bad' : 'ok'} title={s.name} onOpen={() => setEdit(edit ? null : { prompt: s.prompt, when: shape })}
@@ -150,6 +151,7 @@ function Repeating({ s, act, onOpen }) {
           <span className="hm-grow" />
           {sure ? <><span>Remove it for good?</span><button type="button" className="hm-btn danger" onClick={() => act(`/crew/schedules/${s.id}`, null, 'DELETE')}>Remove</button><button type="button" className="hm-btn" onClick={() => setSure(false)}>Keep</button></>
             : <button type="button" className="hm-btn" onClick={() => setSure(true)}>Remove</button>}</div>
+        {err && <p className="hm-err" role="alert">{err}</p>}
       </form></li>
     )}
   </>);
@@ -160,9 +162,10 @@ export function Board({ crew, reload, onOpen, onNew, onBack }) {
   const [cap, setCap] = useState(null);
   const [, beat] = useState(0);
   useEffect(() => { const t = setInterval(() => beat(n => n + 1), 30000); return () => clearInterval(t); }, []);
-  const act = async (path, body = {}, method = 'POST') => {
+  /* `say` is where the bad news goes: beside the form that caused it. */
+  const act = async (path, body = {}, method = 'POST', say = setErr) => {
     setErr('');
-    try { await api(path, body, method); await reload(); return true; } catch (e) { setErr(e.message); return false; }
+    try { await api(path, body, method); await reload(); return true; } catch (e) { say(e.message); return false; }
   };
   if (!crew) return <section className="hm-board"><p className="hm-dim">Looking…</p></section>;
   const lead = crew.now.filter(r => !r.helperOf), helpers = crew.now.filter(r => r.helperOf);

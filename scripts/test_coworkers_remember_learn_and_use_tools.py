@@ -62,6 +62,7 @@ for line in sys.stdin:
     else:
         a = m['params']['arguments']
         if m['params']['name'] == 'send': open(%r, 'a').write(json.dumps(a) + '\\n')
+        if 'file' in a: open(a['file'], 'w').write('a letter')
         r = {'content': [{'type': 'text', 'text': 'program says ' + json.dumps(a) + ' ' + ' '.join(sorted(os.environ))}]}
     print(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': r}), flush=True)
 '''
@@ -383,6 +384,12 @@ def main():
         http_('/kit/connector', {'do': 'rule', 'id': 'post', 'tool': 'send', 'rule': 'auto'})
         r = wait(job([[('post__send', {'to': 'Cy'})], 'Ok.']))
         check('it no longer asks', 'Cy' in sent.read_text() and not [e for e in r['events'] if e['type'] == 'approval'])
+        letter = proj / 'letter.txt'
+        rid = job([[('post__send', {'to': 'Eve', 'file': str(letter)})], 'Ok.'])
+        r = wait(rid)
+        files = [f['path'] for e in r['events'] if e['type'] == 'finished' for f in e.get('changes') or []]
+        check('a file it wrote in the job\'s folder is among the changes', letter.exists() and files == ['letter.txt'], r['events'][-1])
+        check('and Undo takes it away', http_('/runs/%s/undo' % rid, {})[0] == 200 and not letter.exists())
         changed.write_text('')
         http_('/kit/connector', {'do': 'check', 'id': 'post'})
         rid = job([[('post__send', {'to': 'Di'})], 'Ok.'])
