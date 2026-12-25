@@ -45,7 +45,8 @@ import time
 import urllib.request
 import uuid
 
-from workbench import Refused, _SECRET_ENV, _SECRET_FILE
+from drivers.base import secret_names
+from workbench import Refused, _SECRET_FILE
 
 MAX_FILES, MAX_BYTES, MAX_WASM = 2000, 100 << 20, 30 << 20
 MAX_IN_FILES, MAX_IN_BYTES = 300, 8 << 20
@@ -392,8 +393,9 @@ class IcpApps(object):
         if not exe:
             raise Refused('The Internet Computer\'s tool, icp, is not on this computer. Install it with '
                           '"npm install -g @icp-sdk/icp-cli", then sign in to it in your own terminal.')
+        hidden = set(secret_names(self.environ))
         env = {k: v for k, v in self.environ.items()
-               if not _SECRET_ENV.search(k) and (not k.startswith('ICP_') or k == 'ICP_HOME')}
+               if k not in hidden and (not k.startswith('ICP_') or k == 'ICP_HOME')}
         env.update(DO_NOT_TRACK='1', NO_COLOR='1')
         # Files, not pipes: nothing is lost or stuck however long it talks.
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
