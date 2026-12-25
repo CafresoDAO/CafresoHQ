@@ -554,7 +554,7 @@ def ask_for_connector(kernel, coworker, connector, why='', job='', stop=None):
 HOW_TO_KEEP = ('To keep something for later jobs (a decision, a preference, how something works here), write it on a line of its own '
                'that starts with "Remember:". One short fact per line, only what will still matter next time, never a password or a key. '
                'For something everyone here should know, start the line with "Remember for everyone:".\n'
-               'When you worked something out that took effort (how it works, why it was decided, what was tried and failed), write a note too, '
+               'When you worked something out that took effort (how it works, why it was decided, what was tried), write a note too, '
                'even if nobody asked. Start it on a line of its own with "Note: " and a plain title, write as much as it takes, link other notes '
                'as [[Their title]], and close it with a line that says "End of note". One subject per note; as many notes as you have subjects.')
 _KEEP = re.compile(r'^[ \t>*-]*\**Remember( for everyone)?:\**[ \t]*(\S.*)$', re.M)
