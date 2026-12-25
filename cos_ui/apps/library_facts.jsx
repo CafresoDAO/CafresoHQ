@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useLoad, useAction, api } from '../kernel/os.jsx';
 import { Card, Button, Avatar, Stack, Row, Grow, Hint, Label, Field, Input, TextArea, Select, Toggle, Meter, Empty, Sheet, Banner, Loaded, Pill, ago } from '../design/ui.jsx';
+import { Pages } from './library_notes.jsx';
 
 const enc = encodeURIComponent;
 const many = (n, one, more) => `${n} ${n === 1 ? one : (more || one + 's')}`;
@@ -82,13 +83,13 @@ function NoteSheet({ who, path, onClose }) {
   const [run, busy] = useAction();
   useEffect(() => { if (load.data && text === null) setText(load.data.text); }, [load.data]);   // eslint-disable-line react-hooks/exhaustive-deps
   const save = () => run(() => api.post('/cos/kit/memory/note', { who, path, text }), 'Saved').then(ok => ok && onClose());
-  const remove = () => run(() => api.post('/cos/kit/memory/note/remove', { who, path }), 'Topic removed. You can bring it back under History').then(ok => ok && onClose());
+  const remove = () => run(() => api.post('/cos/kit/memory/note/remove', { who, path }), 'Removed. You can bring it back under History').then(ok => ok && onClose());
   return (
-    <Sheet title={load.data ? load.data.title : 'Topic'} onClose={onClose}
-           actions={<><Button kind="danger" disabled={busy} onClick={remove}>Remove this topic</Button><Grow />
+    <Sheet title={load.data ? (/^#\s+(.+)/.exec(load.data.text) || [])[1] || load.data.title : 'Note'} onClose={onClose}
+           actions={<><Button kind="danger" disabled={busy} onClick={remove}>Remove it</Button><Grow />
              <Button onClick={onClose}>Leave it</Button><Button kind="primary" disabled={busy || !String(text || '').trim()} onClick={save}>Save</Button></>}>
       {!load.data ? <Loaded load={load}><span /></Loaded>
-        : <div className="library-edit"><TextArea value={text || ''} onChange={e => setText(e.target.value)} aria-label="The whole topic" style={{ minHeight: 260 }} /></div>}
+        : <div className="library-edit"><TextArea value={text || ''} onChange={e => setText(e.target.value)} aria-label="All of it" style={{ minHeight: 260 }} /></div>}
       <Hint>This is a plain Markdown file in your Library folder. You can also open it in any editor.</Hint>
     </Sheet>
   );
@@ -136,6 +137,7 @@ export function KnownBy({ who, d, os, note, onNote, empty, placeholder }) {
           </div>
         ))}
       </section> : null}
+      <Pages pages={load.data && load.data.pages} onOpen={(p) => onNote(p.path)} />
       {note ? <NoteSheet who={who} path={note} onClose={() => onNote('')} /> : null}
       {whole ? <ListSheet who={who} onClose={() => setWhole(false)} /> : null}
     </Loaded>
@@ -146,6 +148,7 @@ export function KnownBy({ who, d, os, note, onNote, empty, placeholder }) {
 export function Everything({ d, os }) {
   const load = useLoad('/cos/kit/facts', { on: 'kit.' });
   const [show, setShow] = useState(30);
+  const [note, setNote] = useState(null);
   const facts = load.data ? [...load.data.facts].sort((a, b) => Math.max(b.at, b.changed) - Math.max(a.at, a.changed)) : [];
   return (
     <Loaded load={load}>
@@ -154,6 +157,8 @@ export function Everything({ d, os }) {
       {facts.length ? <Facts facts={facts.slice(0, show)} d={d} os={os} showWho />
         : <Empty title="Nothing here yet">As coworkers finish jobs they write down what is worth keeping, and it shows up here with their name on it. You can also start: pick Every coworker and write what you would tell someone on their first day.</Empty>}
       {facts.length > show ? <Button onClick={() => setShow(show + 50)}>Show more</Button> : null}
+      <Pages pages={load.data && load.data.pages} onOpen={setNote} nameOf={nameOf} />
+      {note ? <NoteSheet who={note.who} path={note.path} onClose={() => setNote(null)} /> : null}
     </Loaded>
   );
 }

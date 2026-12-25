@@ -15,12 +15,13 @@ import rooms from './rooms.js';
 import watch from './watch.js';
 import brains from './brains.js';
 import kit from './kit.js';
+import map from './map.js';
 import chain from './chain.js';
 import trust from './trust.js';
 import machine from './machine.js';
 import build from './build.js';
 
-const parts = [kernel, work, rooms, watch, brains, kit, chain, trust, machine, build];
+const parts = [kernel, work, rooms, watch, brains, kit, map, chain, trust, machine, build];
 const routes = [];
 for (const p of parts) {
   for (const [key, fn] of Object.entries(p.routes || {})) {

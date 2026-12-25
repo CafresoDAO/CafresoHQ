@@ -6,6 +6,7 @@ import { useLoad, useAction, api } from '../kernel/os.jsx';
 import { Page, Card, Button, Pill, Avatar, Stack, Row, Grow, Hint, Label, Field, Input, TextArea, Select, Toggle, Meter,
          Empty, Tabs, Sheet, List, Item, Spinner, Banner, Loaded, ago } from '../design/ui.jsx';
 import { KnownBy, Everything, JobKnowledge, History } from './library_facts.jsx';
+import { MapTab } from './library_map.jsx';
 import './library.css';
 
 const enc = encodeURIComponent;
@@ -22,13 +23,14 @@ const remember = (d) => {
   seen.connectors = (d.connectors || []).length;
 };
 
-/* #library/memory/coworker:Mara · #library/knows/Mara · #library/job/<id> · #library/history · #library/skills/<id> · #library/connectors/<id> */
+/* #library/memory/coworker:Mara · #library/knows/Mara · #library/job/<id> · #library/map · #library/history · #library/skills/<id> · #library/connectors/<id> */
 function placeOf(params) {
   const [head, ...rest] = String(params || '').split('/');
   const tail = rest.join('/');
   if (head === 'knows' && tail) return { tab: 'memory', who: 'coworker:' + tail };
   if (head === 'memory') return { tab: 'memory', who: tail || 'team' };
   if (head === 'job' && tail) return { tab: 'memory', who: 'all', job: tail };
+  if (head === 'map') return { tab: 'map' };
   if (head === 'history') return { tab: 'history' };
   if (head === 'skills') return { tab: 'skills', skill: tail, add: tail === 'add' };
   if (head === 'connectors') return { tab: 'connectors', connector: tail, add: tail === 'add' };
@@ -56,17 +58,17 @@ function LibraryApp({ params, os }) {
   }
   const d = load.data;
   return (
-    <Page title="Library" sub={os.phone ? '' : 'What your office knows, where it came from, and who may use it. The same on any AI.'}
-          actions={<Button small={os.phone} onClick={() => os.open('classic', 'library')}>{os.phone ? 'Map' : 'See it as a map'}</Button>}>
+    <Page title="Library" sub={os.phone ? '' : 'What your office knows, where it came from, and who may use it. The same on any AI.'}>
       <SearchBox q={q} setQ={setQ} />
       <Loaded load={load}>
-        {d ? (q.trim() ? <SearchResults q={q.trim()} onOpen={openHit} /> : (
+        {d ? (q.trim() && place.tab !== 'map' ? <SearchResults q={q.trim()} onOpen={openHit} /> : (
           <>
             <Waiting d={d} os={os} go={go} />
             <div className="library-tabs"><Tabs value={place.tab} onChange={(tab) => go({ tab, who: place.who })}
-                  tabs={[['memory', os.phone ? 'Facts' : 'What they know'], ['skills', `Skills${d.skills.length && !os.phone ? ' · ' + d.skills.length : ''}`],
+                  tabs={[['memory', os.phone ? 'Facts' : 'What they know'], ['map', 'Map'], ['skills', `Skills${d.skills.length && !os.phone ? ' · ' + d.skills.length : ''}`],
                          ['connectors', `Connectors${d.connectors.length && !os.phone ? ' · ' + d.connectors.length : ''}`], ['history', 'History']]} /></div>
             {place.tab === 'memory' ? <MemoryTab d={d} place={place} go={go} os={os} /> : null}
+            {place.tab === 'map' ? <MapTab d={d} q={q} setQ={setQ} go={go} os={os} /> : null}
             {place.tab === 'history' ? <History /> : null}
             {place.tab === 'skills' ? <SkillsTab d={d} place={place} go={go} os={os} reload={load.reload} /> : null}
             {place.tab === 'connectors' ? <ConnectorsTab d={d} place={place} go={go} os={os} reload={load.reload} /> : null}

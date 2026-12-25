@@ -121,7 +121,8 @@ trust.can(kernel, coworker, what) -> bool                                      #
 
 kit.brief(kernel, coworker, job='', about='', project='', budget=...) -> str   # what a job is told; with a job id, that is written down
 kit.remember(kernel, coworker, note, shared=False, topic='', project='', job='')   # shared=True asks the person first
-kit.heard(kernel, coworker, said, job='') -> int          # keeps the "Remember:" lines of any AI's answer
+kit.write_note(kernel, coworker, title, text, shared=False, project='', job='', add=False)   # a whole note with [[links]]; shared=True asks first
+kit.heard(kernel, coworker, said, job='') -> int          # keeps the "Remember:" lines and the "Note: … End of note" blocks of any AI's answer
 kit.tools_for(kernel, coworker, job='', project='') -> {name: (tool, run)}         # for AIs that can use tools
 
 watch.record(kernel, room_id, seconds=20) -> path of a short recording, or None
@@ -149,7 +150,11 @@ POST /cos/rooms/<id>/keep { seen } | /throw-away | /rewind { point } | /save { l
 GET  /cos/watch/<room>         -> { screen: bool, mode: 'watching'|'driving', by, text: [recent lines] }
 POST /cos/watch/<room>/take-over | /hand-back
 GET  /cos/brains               -> { brains: [{id, label, kind, state, speed, why}], order: [id] }
-GET  /cos/kit/facts?who=       -> { facts: [{id, text, who, by, job, job_title, at, always, topic, used, jobs}], total, core_max }
+GET  /cos/kit/facts?who=       -> { facts: [{id, text, who, by, job, job_title, at, always, topic, used, jobs}], total, core_max,
+                                    pages: [{path, title, start, words, who, by, at}] }
+GET  /cos/kit/map              -> { notes: [{path, title, subject, by, you, at, words, open, fact?}], links: [[a, b]],
+                                    subjects: [{name, other}], near: [[a, b, how much]], total }   # a, b are places in the lists
+POST /cos/kit/map/texts        { paths } -> { texts: {path: Markdown} }
 POST /cos/kit/facts/change | forget | always | give       { who, id, ... }
 GET  /cos/kit/changes          -> { changes, days };  POST /cos/kit/changes/<id>/undo
 GET  /cos/kit/jobs/<id>        -> { title, told: {coworker, at, facts, left_out}, learned: [fact] }
@@ -162,6 +167,12 @@ GET  /cos/machine              -> { kind, name, memory, disk, cpus, gpu, rooms_m
 ### How the Library keeps a fact
 
 The words are plain Markdown in the Library folder, and the person may edit them in any editor. `cos/kit_facts.py` reads facts out of those files: one line of `MEMORY.md` (told before every job), or one paragraph of a note (told when a job is about it). A fact's id is made from its place and its words. What Markdown cannot hold (who wrote it, in which job, which jobs were told it, and the log for putting things back) is kept beside the office's own state, never in the notes. Lose that record and every fact is still there; it only no longer says where it came from.
+
+A note written whole (`cos/kit_notes.py`, in `notes/pages/`) is one thing, not a pile of facts: it is listed, moved, put back and drawn as one.
+
+### The map
+
+`cos/kit_map.py` sorts everything in the Library into subjects using words the notes themselves use, so no AI is asked and the names are always real. `cos_ui/apps/library_map_shape.js` turns that into a brain: a region for each subject, a fold for each note, as big as there is in the note. It is plain geometry with nothing random in it. `library_map_paint.js` draws it on a 2D canvas, because Cafreso Linux has no graphics card, and draws nothing while nothing changes. Colour says one thing: how lately a note was written.
 
 ## Frontend
 
