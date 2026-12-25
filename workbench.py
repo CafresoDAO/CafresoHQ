@@ -63,6 +63,7 @@ import uuid
 
 import job_state
 import os_sandbox
+import on_windows
 import os_sandbox_win
 import prices
 import runs
@@ -627,6 +628,10 @@ class Toolbox(object):
         text = _text(full.read_bytes())
         if text is None:
             raise Refused('%s is not a text file.' % rel)
+        # An AI writes a new line as \n and is never told that this file uses
+        # Windows ones, so its text is given the file's own.
+        if '\r\n' in text and text.count('\r\n') == text.count('\n'):
+            old, new = (re.sub('\r?\n', '\r\n', t) for t in (old, new))
         n = text.count(old)
         if n != 1:
             raise Refused('old appears %d times in %s. Read the file again and copy a longer, exact piece.' % (n, rel))
@@ -820,7 +825,9 @@ def _run_as_guest(cmd, cwd, reads, own_home, secs, stop, env, record=None):
                GIT_CONFIG_KEY_1='http.sslBackend', GIT_CONFIG_VALUE_1='openssl', GCM_INTERACTIVE='never',
                NPM_CONFIG_CACHE=str(own_home / 'AppData/Local/npm-cache'))
     shell = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'cmd.exe')
-    spec = {'line': '"%s" /d /s /c "%s"' % (shell, cmd), 'cwd': cwd, 'home': str(own_home), 'env': env,
+    line, more = on_windows.in_utf8(cmd, shell, '/d /s /c')
+    env = dict({'PYTHONIOENCODING': 'utf-8'}, **env, **more)
+    spec = {'line': line, 'cwd': cwd, 'home': str(own_home), 'env': env,
             'reads': [str(p) for p in reads]}
     with tempfile.TemporaryDirectory(prefix='cafreso-') as tmp:
         path = os.path.join(tmp, 'job.json')
@@ -842,12 +849,17 @@ def _run_open(cmd, cwd, secs, stop, env, shell=True, record=None):
     """→ the same, with nothing between the command and the computer."""
     extra = {'start_new_session': True} if os.name != 'nt' else {
         'creationflags': getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)}
+    family = None
+    if os.name == 'nt' and shell:       # the sandbox (shell=False) keeps its own together
+        cmd, env, extra = on_windows.for_a_command(cmd, env)
     with tempfile.TemporaryFile() as out:
         try:
-            p = subprocess.Popen(cmd, shell=shell, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+            p = subprocess.Popen(cmd, shell=shell and os.name != 'nt', cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                  stdout=out, stderr=subprocess.STDOUT, **extra)
         except OSError as e:
             raise Refused('That command could not start: %s' % e)
+        if os.name == 'nt' and shell:
+            family = on_windows.keep_together(p)
         end, note = time.monotonic() + secs, ''
         try:
             if record:
@@ -862,11 +874,12 @@ def _run_open(cmd, cwd, secs, stop, env, shell=True, record=None):
                 time.sleep(0.05)
         finally:
             _end_group(p)
+            on_windows.end_family(family)
             if record:
                 record.ended(p.pid)
         size = out.seek(0, os.SEEK_END)
         out.seek(max(0, size - OUTPUT_MAX * 4))
-        text = out.read().decode('utf-8', 'replace')
+        text = on_windows.words(out.read(), cut=size > OUTPUT_MAX * 4)
     return note, p.returncode, text, size
 
 

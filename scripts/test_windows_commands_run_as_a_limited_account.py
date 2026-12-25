@@ -68,6 +68,24 @@ subprocess.run(['cmd', '/c', 'mklink', '/J', str(proj / 'link'), str(other)], ca
     'print("own", u.urlopen("http://127.0.0.1:%d/"%s.server_port,timeout=5).status)')
 
 
+PEEK = """
+import ctypes, sys
+u = ctypes.WinDLL('user32')
+for f in (u.OpenWindowStationW, u.OpenDesktopW, u.OpenInputDesktop):
+    f.restype = ctypes.c_void_p
+u.SetProcessWindowStation.argtypes = [ctypes.c_void_p]
+if u.OpenWindowStationW(sys.argv[1], False, 0x37F):
+    print('OPEN: the whole station')
+for part in (0x1, 0x2, 0x100, 0x200, 0x20000):
+    s = u.OpenWindowStationW(sys.argv[1], False, part)
+    if s and u.SetProcessWindowStation(s):
+        for right in (0x1, 0x2, 0x4, 0x8, 0x10, 0x20, 0x40, 0x80, 0x100, 0x20000):
+            if u.OpenDesktopW(sys.argv[2], 0, False, right) or u.OpenInputDesktop(0, False, right):
+                print('OPEN: %x through %x' % (right, part))
+print('looked')
+"""
+
+
 def run(cmd, secs=40, stop=None):
     """→ (it worked, what it said)"""
     t = time.time()
@@ -132,11 +150,15 @@ try:
           'git init -q . && git add a.js && git -c user.name=a -c user.email=a@b.c commit -qm first && git log --oneline', 'first')
     r = subprocess.run(['git', '-C', str(proj), 'status', '--short'], capture_output=True, text=True)
     check("the person's own git works there afterwards", r.returncode == 0, r.stderr)
+    works('git copies a repository', 'git clone -q https://github.com/octocat/Hello-World hw && dir /b hw', 'README')
+    r = subprocess.run(['git', '-C', str(proj / 'hw'), 'status', '--short'], capture_output=True, text=True)
+    check("the person's own git works in that too", r.returncode == 0, r.stderr)
     works('node runs, and programs from it', 'node a.js', '42')
     works('npm installs a package', 'npm init -y && npm install is-odd && node -e "console.log(require(\'is-odd\')(3))"', 'true', 90)
     works('npx runs one', 'npx --yes esbuild --version', '0.', 90)
     works('python makes an environment and installs into it',
           'python -m venv v && v\\Scripts\\python -m pip install -q six && v\\Scripts\\python -c "import six;print(6*7)"', '42', 120)
+    works('it prints any alphabet', 'echo Ünï 日本 é', 'Ünï 日本 é')
     works('PowerShell runs', 'powershell -NoProfile -Command "6*7"', '42')
     works('a program can talk to its own server', 'python server.py', 'own 200')
     works('git reaches the internet', 'git ls-remote https://github.com/octocat/Hello-World HEAD', 'HEAD')
@@ -167,6 +189,18 @@ try:
     held = subprocess.run(['powershell', '-NoProfile', '-Command', 'Get-Clipboard'], capture_output=True, text=True).stdout
     ok, said = run('powershell -NoProfile -Command "Get-Clipboard"')
     check('read what the person copied', 'hunter2' in held and 'hunter2' not in said, held + said)
+    # Copying the screen, reading keys and pressing them all need the person's
+    # desktop open first. The office's own names, because a build machine may
+    # not be on WinSta0.
+    station = sw.ctypes.create_unicode_buffer(256)
+    sw._object_info(sw._station_now(), 2, station, 512, None)
+    desktop = sw.ctypes.create_unicode_buffer(256)
+    user32 = sw.ctypes.WinDLL('user32')
+    user32.GetThreadDesktop.restype = sw._H
+    sw._object_info(user32.GetThreadDesktop(sw.ctypes.WinDLL('kernel32').GetCurrentThreadId()), 2, desktop, 512, None)
+    (proj / 'peek.py').write_text(PEEK)
+    ok, said = run('python peek.py "%s" "%s"' % (station.value, desktop.value))
+    check('open the desktop the person is looking at', ok and 'looked' in said and 'OPEN' not in said, said)
     ok, said = run('powershell -NoProfile -Command "(Invoke-CimMethod -ClassName Win32_Process -MethodName Create '
                    '-Arguments @{CommandLine=\'cmd /c ping -n 40 127.0.0.1\'}).ReturnValue"', 60)
     left = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq ping.exe'], capture_output=True, text=True).stdout

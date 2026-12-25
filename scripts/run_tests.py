@@ -16,6 +16,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -83,7 +84,7 @@ def discover() -> tuple[list[tuple[str, int, bool]], list[str]]:
     """Every suite on disk, with overrides applied. Also returns the
     overrides that name a file which is no longer there."""
     over = {p: (t, slow) for p, t, slow in SUITE_OVERRIDES}
-    found = sorted({str(p.relative_to(ROOT))
+    found = sorted({p.relative_to(ROOT).as_posix()
                     for g in TEST_GLOBS for p in ROOT.glob(g)})
     suites = [(p, *over.get(p, (DEFAULT_TIMEOUT, False))) for p in found]
     orphans = [p for p in over if p not in set(found)]
@@ -111,7 +112,9 @@ def run(path: str, timeout: int) -> tuple[bool, str, str]:
     try:
         proc = subprocess.run(
             [sys.executable, str(full)],
-            cwd=ROOT, capture_output=True, text=True, timeout=timeout,
+            cwd=ROOT, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout,
+            # Windows reads and prints files in its own old alphabet unless told.
+            env=dict(os.environ, PYTHONUTF8='1') if os.name == 'nt' else None,
         )
     except subprocess.TimeoutExpired:
         return False, f'TIMEOUT after {timeout}s', ''

@@ -74,8 +74,8 @@ def premise_checks() -> None:
     check('…and _vault_hidden_part still flags a leading dot',
           real_hidden_part('Slides/.pptx') == '.pptx')
     check('…while a listing still drops any dotted part',
-          "if any(part.startswith('.') for part in p.relative_to(root).parts):"
-          in src)
+          'in kg_builder.vault_walk(root)' in src and "if e.name.startswith('.'):"
+          in (ROOT / 'kg_builder.py').read_text(encoding='utf-8'))
 
 
 def resolver_checks(exporters) -> None:

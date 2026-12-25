@@ -9,9 +9,18 @@
 <body>
   <main class="card" aria-labelledby="title">
     <img class="mark" src="../build/icon.png" alt="" width="84" height="84"/>
-    <h1 id="title">Your office is ready</h1>
-    <p class="lead">Next: connect an AI and hire two coworkers.</p>
-    <button class="primary" id="finish">Open my office</button>
+    <h1 id="title">Where should your office run?</h1>
+    <div class="where">
+      <button class="place" id="finish">
+        <b>On this computer</b>
+        <span>Ready now. Your files and jobs stay here.</span>
+      </button>
+      <button class="place" id="hosted">
+        <b>Hosted by Cafreso</b>
+        <span>Opens in your browser. Sign in and use it from any computer.</span>
+      </button>
+    </div>
+    <p class="lead" id="hostedNote" role="status" hidden>Your hosted office is opening in your browser. You can close this window, or open an office here too.</p>
     <div class="options">
       <label class="option" id="loginRow">
         <input type="checkbox" id="atlogin"/>

@@ -6588,6 +6588,19 @@ body.night .welcome-crew-card { background: #312842; }
 .connect-dot.ok { background: var(--accent-leaf); }
 .connect-change { padding: 4px 2px; border: 0; background: none; font: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 
+/* ── Import from Hermes (modals/hermes-import.jsx) ───── */
+.hermes-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 4px 12px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 10px; font-family: 'Inter'; font-size: 13px; line-height: 1.5; color: var(--ink); }
+.hermes-offer > span { flex: 1 1 200px; }
+.hermes-import { font-family: 'Inter'; font-size: 14px; line-height: 1.5; color: var(--ink); }
+.hermes-import p { margin: 0 0 10px; }
+.hermes-import ul { list-style: none; margin: 0 0 14px; padding: 0; }
+.hermes-import li { margin-bottom: 8px; border: 1px solid var(--rule); border-radius: 10px; }
+.hermes-import label { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 10px 12px; cursor: pointer; }
+.hermes-import input { width: 18px; height: 18px; margin: 2px 0 0; flex: none; }
+.hermes-import small { display: block; font-size: 13px; color: var(--ink-2); }
+.hermes-import .hermes-stays { margin-bottom: 6px; font-size: 13px; color: var(--ink-2); }
+.hermes-import .hermes-bad { color: var(--accent-rose, #c44); }
+
 /* ── Connect an AI (ui/connect.jsx): the step before the starter crew ───── */
 .connect-opt { border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); margin-bottom: 10px; }
 .connect-opt.is-open { border-color: var(--ink); }
@@ -12772,6 +12785,7 @@ body.night .modal-head, body.night .modal-foot { background: #2e2840; }
 .lib-file-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-file-meta { font-size: 11px; opacity: 0.5; white-space: nowrap; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
 .lib-fresh { font-size: 8px; color: #7f6df2; }
+.lib-more { display: block; margin: 8px auto; font-size: 11px; }
 .lib-files-empty { padding: 28px 16px; font-size: 13px; opacity: 0.55; text-align: center; }
 .lib-show-graph { position: absolute; top: 9px; right: 12px; font-size: 11px; }
 .lib-back { font-size: 11px; white-space: nowrap; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
@@ -13087,9 +13101,23 @@ body.night .rail nav a.active svg { filter: none; }
 .hm-ideas button { text-align: left; background: none; border: 1px solid var(--rule); border-radius: 10px; padding: 12px 14px; display: grid; gap: 4px; align-content: start; }
 .hm-ideas button:hover { background: var(--paper-2); }
 .hm-ideas span { color: var(--ink-2); font-size: var(--text-13); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.hm-first { margin-top: var(--sp-7); }
-.hm-first > b { display: block; font-size: var(--text-18); margin-bottom: 10px; }
-.hm-first .welcome-crew-lede { display: none; }
+.hm-page { display: block; width: 100%; height: min(60vh, 520px); border: 0; border-bottom: 1px solid var(--rule); background: #fff; }
+
+/* Getting started (ui/first-run.jsx) */
+.fr { margin-top: var(--sp-7); }
+.fr-steps { list-style: none; margin: 0; padding: 0; }
+.fr-step { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; padding-bottom: 20px; position: relative; }
+.fr-step:not(:last-child)::before { content: ''; pointer-events: none; position: absolute; left: 13px; top: 30px; bottom: 2px; width: 2px; background: var(--rule); }
+.fr-mark { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--rule); display: grid; place-items: center; font-weight: 700; font-size: var(--text-13); }
+.fr-step.is-done .fr-mark { background: var(--accent-sun); border-color: var(--accent-sun); color: #241c10; }
+.fr-step.is-warn .fr-mark { border-color: var(--danger, #c33); color: var(--danger, #c33); }
+.fr-body > b { font-size: var(--text-16, 16px); line-height: 28px; }
+.fr-body > p { margin: 2px 0 10px; }
+.fr-body .connect-ai { margin-top: 10px; }
+.fr .welcome-crew-lede { display: none; }
+.fr a { color: inherit; font-weight: 600; }
+.hm-start .fr-done { display: flex; align-items: center; gap: 12px; margin: var(--sp-7) 0; padding: 10px 14px; border: 1px solid var(--rule); border-radius: 10px; }
+.fr-done > span:nth-child(2) { flex: 1; }
 
 .hm-job { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .hm-head { display: flex; align-items: center; gap: var(--sp-5); padding: 12px 24px; border-bottom: 1px solid var(--rule); }
