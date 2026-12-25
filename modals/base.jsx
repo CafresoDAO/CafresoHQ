@@ -53,10 +53,11 @@ function ModelPicker({ value, onChange, refreshKey }) {
            something. Static lists only; nothing here is detected, so the
            CLI goes first on the chance that it is there. */
         
-        const EXPERTS = ['sonnet', 'opus', 'pro', 'gpt-4o', 'llama-3.3-70b'];
-        const FAST = ['haiku', 'flash', 'gpt-4o-mini', '8b'];
+        const EXPERTS = ['sonnet', 'opus', 'pro', 'gpt-oss-120b', 'llama-3.3-70b'];
+        const FAST = ['haiku', 'flash', '-mini', '8b'];
         const tagTier = (id, baseLabel) => {
           const s = id.toLowerCase();
+          if (s === 'default') return 'its own pick (recommended)';
           if (EXPERTS.some(t => s.includes(t))) return baseLabel + ' ⚡️ Expert';
           if (FAST.some(t => s.includes(t))) return baseLabel + ' 🚀 Fast';
           return baseLabel;

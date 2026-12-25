@@ -68,7 +68,7 @@ import os_sandbox_win
 import prices
 import runs
 from drivers.base import DriverError, home_tools, secret_names
-from drivers.local_http import ToolsUnsupported, hang_up
+from drivers.local_http import NoRoom, ToolsUnsupported, hang_up
 
 ACCESS = ('look', 'ask', 'auto')
 MAX_TURNS = 200
@@ -811,6 +811,7 @@ class Toolbox(object):
         self.own_home, self.record = own_home, record
         self.allowed_commands = set()
         self.extra = {}          # name -> function(args), tools the office adds to this job
+        self.read_max = READ_MAX # less for a model that was loaded with little room
 
     def run(self, name, args):
         if name in self.extra:
@@ -848,9 +849,9 @@ class Toolbox(object):
             start = 1
         out, size, n = [], 0, start - 1
         for line in lines[start - 1:]:
-            if out and size + len(line) > READ_MAX:
+            if out and size + len(line) > self.read_max:
                 break
-            out.append(line[:READ_MAX])
+            out.append(line[:self.read_max])
             size += len(line)
             n += 1
         body = ''.join(out)
@@ -1827,6 +1828,14 @@ class Bench(object):
                 msgs[0] = {'role': 'system', 'content': system + '\n\n' + text_protocol(tools)}
                 record.say(plain=True)
                 continue
+            except NoRoom as e:
+                # A model on this computer is often loaded with a few thousand
+                # tokens of room, less than one file. Carry on with less in hand.
+                budget = _less(msgs, tools if native else None, e, budget)
+                if not budget:
+                    raise
+                box.read_max = max(1500, min(box.read_max, budget // 3))
+                continue
             if job['stop'].is_set():
                 return
             r = dict(r, text=runs.clean(r['text']), toolCalls=runs.clean(r['toolCalls']))
@@ -2048,6 +2057,37 @@ def _conversation(talk, evs):
         out.append(m)
     fill()
     return out
+
+
+LEFT_OUT = '\n[the rest did not fit in this model\'s memory; read it in smaller parts, or search it]'
+
+
+def _size(msgs):
+    return sum(len(m.get('content') or '') + len(json.dumps(m.get('tool_calls') or '')) for m in msgs)
+
+
+def _less(msgs, tools, full, budget):
+    """The model said the conversation does not fit. Cut tool output, the newest
+    included, until it should, and return the new budget; 0 when what is left is
+    the job itself, which nobody may cut."""
+    size, fixed = _size(msgs), len(json.dumps(tools or []))
+    if full.need and full.room:
+        # A quarter of the room is kept for its thinking and its answer.
+        target = int((size + fixed) * full.room / full.need * .75) - fixed
+    else:
+        target = min(size, budget) // 2
+    _shorten(msgs, target)
+    over = _size(msgs) - target
+    for m in sorted((m for m in msgs if m['role'] == 'tool' or (m.get('content') or '').startswith('RESULT of ')),
+                    key=lambda m: -len(m['content'])):
+        if over <= 0:
+            break
+        c = m['content']
+        keep = max(400, len(c) - over - len(LEFT_OUT))
+        if keep + len(LEFT_OUT) < len(c):
+            m['content'] = c[:keep] + LEFT_OUT
+            over -= len(c) - len(m['content'])
+    return max(target, 1) if _size(msgs) < size else 0
 
 
 def _shorten(msgs, budget):

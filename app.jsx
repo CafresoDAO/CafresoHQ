@@ -549,6 +549,7 @@ function App() {
     if (tourSeen) return;
     if (!welcomeHere) return;
     let cancelled = false;
+    hireSeenRef.current = hireOpenRef.current;
     const t = setTimeout(async () => {
       const isNewOffice = await decideFirstRunWelcome({
         agentsCount: firstRunAgentsRef.current.length,
@@ -593,8 +594,9 @@ function App() {
       setFirstRunQuiet(true);
       setTimeout(() => {
         /* Faster than us: the boss already opened the hire sheet from an
-           empty desk. Leave the board they asked for alone. */
-        if (cancelled || hireOpenRef.current || firstRunAgentsRef.current.length > 0) { setFirstRunQuiet(false); return; }
+           empty desk. Leave the board they asked for alone, and do not
+           open another over the floor if they have already closed it. */
+        if (cancelled || hireSeenRef.current || firstRunAgentsRef.current.length > 0) { setFirstRunQuiet(false); return; }
         setHireWelcome(true); setHireOpen(true);
       }, 1600);
     /* The wait is for the roster to be read at start-up. Someone who came
@@ -664,6 +666,8 @@ function App() {
   }, []);
   const [hireOpen, setHireOpen] = useStateA(false);
   const hireOpenRef = useRefA(false); hireOpenRef.current = hireOpen;
+  /* Stays true after the sheet is closed again: see the first-run welcome. */
+  const hireSeenRef = useRefA(false); if (hireOpen) hireSeenRef.current = true;
   /* The coworker being offered a first assignment (null = sheet closed).
      Set by onHire on a genuinely first hire — see OFFICE_AS_INTERFACE §3.4. */
   const [starterFor, setStarterFor] = useStateA(null);
