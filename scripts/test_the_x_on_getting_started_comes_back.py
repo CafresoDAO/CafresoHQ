@@ -254,7 +254,7 @@ def storage_flag(ws):
 
 def to_office(ws):
     """The checklist belongs to the office floor; a phone opens on Home."""
-    wait_for(ws, "!!document.querySelector('.hm-box, .office-wrap')", 30, 'Home or the office to open')
+    wait_for(ws, "!!document.querySelector('.hm-start, .office-wrap')", 30, 'Home or the office to open')
     evaluate(ws, "(() => { [...document.querySelectorAll('.rail nav a, .mtab')]"
                  ".filter(a => /Office/i.test(a.textContent)).forEach(a => a.click()); return 1; })()")
 

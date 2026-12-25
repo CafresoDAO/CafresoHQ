@@ -85,9 +85,9 @@ start a Hermes gateway, so the default brain has nothing listening on
 sh Start-CafresoHQ.sh                # serve.py + the Hermes gateway + TLS notes
 ```
 
-**What a local run exposes.** `serve.py` binds `127.0.0.1` only, so the
-`📱 Mobile / LAN` address it prints is *not* reachable from your phone unless
-you also set `CAFRESOHQ_BIND` (and, off loopback, `CAFRESOHQ_API_KEY`). The
+**What a local run exposes.** `serve.py` binds `127.0.0.1` only. Set
+`CAFRESOHQ_BIND` (and, off loopback, `CAFRESOHQ_API_KEY`) to reach it from your
+network; only then does it print a `📱 Mobile / LAN` address. The
 `/fs` read routes are keyless by design and default to serving **`$HOME/Documents`
 and nothing above it** — `$HOME` itself, and everything outside that tree, is
 refused. Narrow it with `CAFRESOHQ_ALLOWED_DIRS` before running the office on a
