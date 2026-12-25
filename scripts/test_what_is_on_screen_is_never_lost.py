@@ -83,7 +83,7 @@ WALK_A = KIT + r'''
     const access = () => p.innerText('.hm-pick:has-text("Access") .hm-pick-v');
     await box.fill('my own long idea');
     out.accessBefore = await access();
-    await p.click('.hm-ideas button:nth-child(1)');
+    await p.click('.hm-ideas button:nth-child(1)'); await p.waitForTimeout(300);
     out.idea = await box.inputValue();
     out.ideaAccess = await access();
     await rail(p, 'Library'); await rail(p, 'Home');
