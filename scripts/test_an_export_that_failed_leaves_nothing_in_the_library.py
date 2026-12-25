@@ -141,7 +141,7 @@ def structural_checks() -> None:
     if guard is not None:
         body = ast.get_source_segment(src, guard) or ''
         check('the guard returns the door\'s own response unchanged',
-              'return door(' in body)
+              'got = door(' in body and 'return got' in body)
         check('…and does its cleanup in a finally, so a door that raises is '
               'cleaned up too', 'finally:' in body)
         check('…and only removes a claim that is still ZERO bytes',
