@@ -412,6 +412,8 @@ class CodexDriver(Driver):
             system = (system + '\n\n' + NO_HANDS_NOTE).strip()
         if task.get('kit'):
             held = [*held, *server_args('cafreso-office', task['kit'], required=False)]
+        if task.get('room') and not computer and not task.get('readOnly'):
+            held = [*held, *server_args('cafreso-room', task['room'])]
         if system:
             prompt = system + '\n\n' + prompt
 

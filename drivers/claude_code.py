@@ -216,13 +216,14 @@ class ClaudeCodeDriver(Driver):
         # The office's computer tools replace the CLI's own hands: same machine,
         # but in the office's sandbox and behind the office's approvals.
         computer = task.get('computer') if tools else None
+        room = task.get('room') if tools and not computer else None
         hands = task.get('hands')
         cmd = [bin_, '--print',
                '--output-format', 'stream-json',
                '--verbose',
                '--input-format', 'text']
         kit = task.get('kit')          # the coworker's memory, skills and connectors
-        ours = {**({'cafreso-computer': computer} if computer else {}), **({'cafreso-office': kit} if kit else {})}
+        ours = {name: spec for name, spec in (('cafreso-computer', computer), ('cafreso-room', room), ('cafreso-office', kit)) if spec}
         kits = ['mcp__cafreso-office'] if kit else []
         talk_only = bool(task.get('talkOnly'))
         system = (task.get('system') or '').strip()
@@ -264,6 +265,8 @@ class ClaudeCodeDriver(Driver):
             edits = any(t in tools for t in ('Edit', 'Write', 'MultiEdit', 'NotebookEdit'))
             cmd += ['--permission-mode', 'acceptEdits' if edits else 'default']
             free = [*(t for t in tools if t not in _FILE_TOOLS), *kits]
+            if room:            # its commands run in the job's room, never here
+                free.append('mcp__cafreso-room')
             if free:
                 cmd += ['--allowed-tools', ','.join(free)]
             # The member's own Claude settings may allow more than this task does.

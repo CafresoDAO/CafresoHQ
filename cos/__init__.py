@@ -43,6 +43,7 @@ class Office(object):
         self.within_allowed = None  # fn(path) -> bool
         self.os_tools = None        # fn() -> os_tools.OsTools or None
         self.port = None            # fn() -> the office's own port
+        self.scheme = lambda: 'http'    # or https, when the office signs its own certificate
         self.root = ''              # folder serve.py lives in
         for k, v in handles.items():
             setattr(self, k, v)

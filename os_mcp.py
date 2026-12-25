@@ -12,8 +12,10 @@ office checks every call, asks the person when it should, and runs it.
               CAFRESOHQ_JOB       a Home job's id: then these are that job's own
                                   tools (workbench.py), in the job's folder,
                                   instead of the computer's
-              CAFRESOHQ_TOOLS     'kit' for the coworker's memory, skills and
-                                  connectors (coworker_kit.py) instead
+              CAFRESOHQ_TOOLS     whose tools: /os, this computer's (default); a
+                                  room's (cos/runtime_hands.py); or 'kit', the
+                                  coworker's memory, skills and connectors
+                                  (coworker_kit.py)
               CAFRESOHQ_LOOK      set when the job may only look
 
 Standard library only.
@@ -29,8 +31,9 @@ import urllib.request
 
 URL = os.environ.get('CAFRESOHQ_HQ_URL', 'http://127.0.0.1:8787').rstrip('/')
 JOB = os.environ.get('CAFRESOHQ_JOB', '')
-KIT = os.environ.get('CAFRESOHQ_TOOLS') == 'kit'
-NAME = 'cafreso-job' if JOB else 'cafreso-office' if KIT else 'cafreso-computer'
+TOOLS = os.environ.get('CAFRESOHQ_TOOLS', '/os')
+KIT = TOOLS == 'kit'
+NAME = 'cafreso-job' if JOB else 'cafreso-office' if KIT else 'cafreso-computer' if TOOLS == '/os' else 'cafreso-room'
 AGENT, LOOK = os.environ.get('CAFRESOHQ_AGENT', ''), bool(os.environ.get('CAFRESOHQ_LOOK'))
 if JOB:
     LIST, CALL, RESULT = '/runs/%s/tools' % JOB, '/runs/%s/tool' % JOB, '/runs/%s/tool?call=' % JOB
@@ -38,7 +41,7 @@ elif KIT:
     LIST = '/kit/tools?agent=%s%s' % (urllib.parse.quote(AGENT), '&look=1' if LOOK else '')
     CALL, RESULT = '/kit/call', '/kit/result?id='
 else:
-    LIST, CALL, RESULT = '/os/tools', '/os/call', '/os/result?id='
+    LIST, CALL, RESULT = TOOLS + '/tools', TOOLS + '/call', TOOLS + '/result?id='
 _out = threading.Lock()
 # The office is on this machine; a proxy set for the brain must not see this.
 _handlers = [urllib.request.ProxyHandler({})]
@@ -96,7 +99,7 @@ def handle(msg):
         return                      # a notification, or an answer to nothing
     if method == 'initialize':
         about = 'The tools for this job.' if JOB else 'Your memory, skills and connectors.' if KIT else \
-            office('/os/tools?agent=' + urllib.parse.quote(AGENT), timeout=10).get('about') or 'Tools for this computer.'
+            office(LIST + '?agent=' + urllib.parse.quote(AGENT), timeout=10).get('about') or 'Tools for this computer.'
         send({'id': mid, 'result': {
             'protocolVersion': params.get('protocolVersion') or '2025-06-18',
             'capabilities': {'tools': {}},

@@ -1605,7 +1605,7 @@ _cos = _cos_mod.Kernel(_hq_state_dir, _cos_mod.Office(
     new_approval=lambda payload: _new_approval(payload), drop_approval=_withdraw_approval,
     tell=lambda kind, name, rid='': _alerts.tell(kind, name, rid),
     allowed_dirs=lambda: list(_cafresohq_allowed_dirs), within_allowed=_within_allowed_dirs,
-    os_tools=lambda: _os_tools_live(), port=lambda: PORT,
+    os_tools=lambda: _os_tools_live(), port=lambda: PORT, scheme=lambda: _OFFICE_SCHEME,
     root=os.path.dirname(os.path.abspath(__file__)))).load()
 
 

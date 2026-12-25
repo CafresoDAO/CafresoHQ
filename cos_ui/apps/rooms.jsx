@@ -4,10 +4,10 @@ import { useMemo, useState } from 'react';
 import { registerApp } from '../kernel/apps.js';
 import { useLoad, useAction, api } from '../kernel/os.jsx';
 import { Page, Card, Button, Pill, StatePill, Loaded, Empty, Stack, Row, Grow, Hint, Label, Avatar, Sheet, Field,
-         Input, Banner, Tabs, Meter, ago, clock } from '../design/ui.jsx';
+         Input, Banner, Spinner, Tabs, Meter, ago, clock } from '../design/ui.jsx';
 import './rooms.css';
 
-const KIND_WORDS = { container: 'A computer of its own', sandbox: 'A held copy of the project', folder: 'A copy of the project' };
+const KIND_WORDS = { container: 'A computer of its own', linux: 'A computer of its own', sandbox: 'A held copy of the project', folder: 'A copy of the project' };
 const CHANGE_WORDS = { added: 'New', changed: 'Changed', removed: 'Removed' };
 const many = (n, one, more) => `${n} ${n === 1 ? one : (more || one + 's')}`;
 const sizeWords = (n) => n >= 1 << 30 ? (n / (1 << 30)).toFixed(1) + ' GB' : n >= 1 << 20 ? Math.round(n / (1 << 20)) + ' MB'
@@ -51,6 +51,49 @@ function KindCard({ can }) {
   );
 }
 
+/* Where this computer cannot make separate computers itself: the Cafreso Linux
+   underneath that can (cos/linux.py). Downloaded only after a yes. */
+function LinuxCard({ linux, reload }) {
+  const [ask, setAsk] = useState('');
+  const [run, busy] = useAction();
+  if (!linux || !linux.supported) return null;
+  const act = async (what, done) => { await run(() => api.post('/cos/rooms/linux/' + what), done); setAsk(''); reload(); };
+  const working = linux.state === 'working';
+  const close = () => setAsk('');
+  return (
+    <Card flat>
+      <Row gap={3} wrap>
+        <Grow style={{ minWidth: 240 }}>
+          <Label>Cafreso Linux</Label>
+          {working ? <Row gap={2}><Spinner /><div>{linux.step}…</div></Row>
+            : linux.ready ? <Hint>Set up. New rooms are Linux computers of their own. {linux.on ? `${many(linux.on, 'room')} on now.` : 'It is off while no room needs it.'}</Hint>
+              : <Hint>Rooms here are copies of a project. With Cafreso Linux each one is a separate computer where a coworker can install and run anything, without touching yours.</Hint>}
+          {working ? <Hint>This happens once and takes a few minutes. You can go on working.</Hint> : null}
+        </Grow>
+        {working ? null : linux.ready
+          ? <Button small disabled={busy} onClick={() => setAsk('remove')}>Remove</Button>
+          : <Button kind="primary" disabled={busy} onClick={() => setAsk('set-up')}>{linux.error ? 'Try again' : 'Set up Cafreso Linux'}</Button>}
+      </Row>
+      {!working && linux.error ? <Banner tone="bad">{linux.error}</Banner> : null}
+      {!working && linux.note ? <Banner>{linux.note}</Banner> : null}
+      {ask === 'set-up' ? (
+        <Sheet title="Set up Cafreso Linux on this computer?" onClose={close}
+               actions={<><Button onClick={close}>Not now</Button><Button kind="primary" disabled={busy} onClick={() => act('set-up')}>Set it up</Button></>}>
+          <Hint>It downloads {linux.size} and takes a few minutes, once. Nothing in it can open your other files, this office or your home network.</Hint>
+          {linux.why ? <Hint>{linux.why}. {linux.asks}</Hint> : null}
+          <Hint>You can remove it here at any time.</Hint>
+        </Sheet>
+      ) : null}
+      {ask === 'remove' ? (
+        <Sheet title="Remove Cafreso Linux from this computer?" onClose={close}
+               actions={<><Button onClick={close}>Keep it</Button><Button kind="danger" disabled={busy} onClick={() => act('remove', 'Cafreso Linux was removed')}>Remove it</Button></>}>
+          <Hint>This frees the space it takes. Whatever coworkers installed in their rooms goes with it. Their work on your projects stays in the rooms, and your own files are not touched.</Hint>
+        </Sheet>
+      ) : null}
+    </Card>
+  );
+}
+
 function RoomCard({ room, os }) {
   return (
     <Card onPress={() => os.open('rooms', room.id)} aria-label={whose(room)}>
@@ -77,7 +120,7 @@ function RoomCard({ room, os }) {
   );
 }
 
-function RoomList({ data, os, show, setShow }) {
+function RoomList({ data, os, show, setShow, reload }) {
   const rooms = data.rooms || [];
   const can = data.can || {};
   const gone = data.gone || [];
@@ -87,6 +130,7 @@ function RoomList({ data, os, show, setShow }) {
   return (
     <>
       {can.kind ? <KindCard can={can} /> : null}
+      <LinuxCard linux={can.linux} reload={reload} />
       {rooms.length ? (
         <>
           <Row gap={3} wrap>
@@ -274,13 +318,13 @@ function RoomPage({ id, os, can }) {
                       {room.state === 'asleep' ? <Hint>It is asleep and uses no memory. It wakes by itself when a coworker needs it.</Hint> : null}
                     </Stack>
                   </Card>
-                  <Card flat>
+                  {d.reached ? <Card flat>
                     <Stack gap={2}>
                       <Label>Web sites it opened</Label>
                       {(d.reached || []).length ? <ul className="rooms-sites">{d.reached.slice(0, 10).map(s => <li key={s}>{s}</li>)}</ul> : <Hint>None so far.</Hint>}
                       {(d.refused || []).length ? <><Label>Turned away</Label><ul className="rooms-sites">{d.refused.slice(0, 10).map(s => <li key={s}>{s}</li>)}</ul></> : null}
                     </Stack>
-                  </Card>
+                  </Card> : null}
                 </Stack>
               </div>
             ) : null}
@@ -363,7 +407,7 @@ function RoomsApp({ params, os }) {
   if (place && !FILTERS.includes(place)) return <RoomPage id={place} os={os} can={load.data && load.data.can} />;
   return (
     <Page title="Rooms" sub="Every job gets a computer of its own. Nothing leaves a room until you press Keep.">
-      <Loaded load={load}>{load.data ? <><SharedFolder shared={load.data.shared} /><RoomList data={load.data} os={os} show={show} setShow={setPicked} /></> : null}</Loaded>
+      <Loaded load={load}>{load.data ? <><SharedFolder shared={load.data.shared} /><RoomList data={load.data} os={os} show={show} setShow={setPicked} reload={load.reload} /></> : null}</Loaded>
     </Page>
   );
 }
