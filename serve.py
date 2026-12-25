@@ -1864,6 +1864,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if not self._rebind_host_gate():
             return False
         if path.startswith(('/terminal/', '/browser/fetch', '/browser/screenshot')):
+            # The screens fetch these. Nobody opens one as a page, unless
+            # something sent their browser here: a link, a redirect, a coworker.
+            if (self.headers.get('Sec-Fetch-Mode') or '').lower() == 'navigate':
+                self._send_json(403, {'error': 'origin not allowed'})
+                return False
             if self.headers.get('Origin'):
                 return self._state_change_gate()
             if (self.headers.get('Sec-Fetch-Site') or '').lower() in ('cross-site', 'same-site'):
