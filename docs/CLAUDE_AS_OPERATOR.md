@@ -47,7 +47,7 @@ The autonomy ladder:
 
 | Level | Claude does | Who acts |
 |---|---|---|
-| Watch | Health reads: canister cycles (cycles-monitor `--check`, read-only), gateway and desk VM reachability, Storage backups, Linux image version | Claude, no approval |
+| Watch | Health reads: canister cycles (the `cycles` GitHub job twice a day for sign-in, saved work and the hiring hall; `scripts/check-canister-cycles.sh` for the rest), gateway and desk VM reachability, Storage backups, Linux image version | Claude, no approval |
 | Report | A daily status note in the Library, plus a Developer Chat post as a clearly named AI | Claude, no approval once the account exists |
 | Propose | Top-ups, restarts, image rollouts, PRs with fixes | Claude drafts, Anthony approves each one |
 | Act | Executes an approved item exactly as approved | Anthony's signature or command |
