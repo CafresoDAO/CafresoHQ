@@ -39,9 +39,11 @@ import cos
 
 from . import kit_facts
 from . import kit_files as files
+from . import kit_notes
 from . import kit_skills as sk
 from .kit_connectors import Connectors
 from .kit_files import Refused, Scope, scope_of, safe_name, shown, words, title_of
+from .kit_map import Map
 from .kit_search import Index
 
 BRIEF_BUDGET = 8000             # characters put in front of a job unless the caller says otherwise
@@ -62,6 +64,7 @@ class _Kit(object):
         self.skills = sk.Skills(self.lib, self.state)
         self.connectors = Connectors(self.state)
         self.index = Index(self.lib)
+        self.map = Map(self.lib, self.facts)
         self.waiting = {}
         self.stop = threading.Event()
         self.lock = threading.RLock()
@@ -168,6 +171,40 @@ def remember(kernel, coworker, note, shared=False, topic='', project='', job='')
         kernel.emit('kit.remembered', ('%s noted for %s: %s' % (name, project, _say(text))) if project
                     else '%s remembered: %s' % (name, _say(text)), coworker=name, job=job, scope=scope.who, path=path)
     return {'saved': True, 'waiting': False, 'text': said}
+
+
+def write_note(kernel, coworker, title, text, shared=False, project='', job='', add=False):
+    """A coworker writes a whole note: a title, as much text as it takes, and
+    [[links]] to other notes. Its own and a project's are saved at once; one
+    for everyone asks the person first (the `share` door).
+    -> {'saved', 'waiting', 'text', 'path'}"""
+    K = _k(kernel)
+    name = _who(K, coworker)['name'] or files.HOME
+    title_of_job = _job_title(K, job)
+    try:
+        title, text = kit_notes.check(title, text)
+        if shared:
+            team = Scope('team')
+
+            def do():
+                path, _ = K.facts.track(team, lambda: kit_notes.write(K.memory, team, title, text, add), name, job, title_of_job)
+                K.index.dirty()
+                kernel.emit('kit.shared', 'Every coworker can now read the note %s' % title, coworker=name, job=job,
+                            what='note', scope='team', path=team.folder + '/' + path)
+            _propose(K, 'note', 'Give every coworker the note “%s”' % _say(title), '%s wrote this note and wants every coworker to have it:\n\n%s'
+                     % (name, text if len(text) < 6000 else text[:6000] + '\n\n…and %s more characters.' % format(len(text) - 6000, ',')),
+                     name, job, do, target='Team notes, in your Library', text=title)
+            return {'saved': False, 'waiting': True, 'text': 'The person has been asked whether every coworker should have this note.', 'path': ''}
+        scope = Scope('project', project) if project else Scope('coworker', name)
+        path, said = K.facts.track(scope, lambda: kit_notes.write(K.memory, scope, title, text, add), name, job, title_of_job)
+    except Refused as e:
+        return {'saved': False, 'waiting': False, 'text': str(e), 'path': ''}
+    K.index.dirty()
+    path = scope.folder + '/' + path
+    if not said.startswith('That was already'):
+        kernel.emit('kit.remembered', '%s wrote a note%s: %s' % (name, ' for ' + project if project else '', _say(title)),
+                    coworker=name, job=job, scope=scope.who, path=path)
+    return {'saved': True, 'waiting': False, 'text': said, 'path': path}
 
 
 def _propose(K, what, title, detail, coworker, job, do, target='', text='', stop=None, skill=''):
@@ -516,15 +553,22 @@ def ask_for_connector(kernel, coworker, connector, why='', job='', stop=None):
 # ── A coworker's own hands on the Library, during a job ──────────────────────
 HOW_TO_KEEP = ('To keep something for later jobs (a decision, a preference, how something works here), write it on a line of its own '
                'that starts with "Remember:". One short fact per line, only what will still matter next time, never a password or a key. '
-               'For something everyone here should know, start the line with "Remember for everyone:".')
+               'For something everyone here should know, start the line with "Remember for everyone:".\n'
+               'When you worked something out that took effort (how it works, why it was decided, what was tried and failed), write a note too, '
+               'even if nobody asked. Start it on a line of its own with "Note: " and a plain title, write as much as it takes, link other notes '
+               'as [[Their title]], and close it with a line that says "End of note". One subject per note; as many notes as you have subjects.')
 _KEEP = re.compile(r'^[ \t>*-]*\**Remember( for everyone)?:\**[ \t]*(\S.*)$', re.M)
-LINES_MAX = 8                       # facts taken from one answer
+LINES_MAX = 24                      # facts taken from one answer
 
 
 def heard(kernel, coworker, said, job=''):
-    """Keep the "Remember:" lines of an answer. This is how any AI, with
-    tools or without, writes in the Library. -> how many were kept or asked about"""
+    """Keep the notes and the "Remember:" lines of an answer. This is how any
+    AI, with tools or without, writes in the Library. -> how many were kept or asked about"""
     n, seen = 0, set()
+    whole, said = kit_notes.in_answer(said)
+    for everyone, title, text in whole:
+        got = write_note(kernel, coworker, title, text, shared=everyone, job=job, add=True)
+        n += got['saved'] or got['waiting']
     for everyone, note in _KEEP.findall(re.sub(r'(?s)```.*?```', '', str(said or ''))):
         note = note.strip().strip('*').strip()
         if note and note not in seen and len(seen) < LINES_MAX:
@@ -548,6 +592,18 @@ def tools_for(kernel, coworker, job='', project='', stop=None):
         return remember(kernel, coworker, (a or {}).get('fact'), shared=whose in ('everyone', 'team'), topic=str((a or {}).get('topic') or ''),
                         project=project if whose == 'project' else '', job=job)['text']
 
+    def note(a):
+        a = a or {}
+        whose = str(a.get('for') or 'me').lower()
+        return write_note(kernel, coworker, a.get('title'), a.get('text'), shared=whose in ('everyone', 'team'),
+                          project=project if whose == 'project' else '', job=job, add=str(a.get('replace') or '').lower() not in ('yes', 'true'))['text']
+
+    mine_first = [Scope('coworker', who['name'])] + ([Scope('project', project)] if project else []) + [Scope('team')]
+
+    def read(a):
+        got = kit_notes.find(K.memory, mine_first, (a or {}).get('title'))
+        return got[2] if got else 'There is no note called that. Use library_find to look for it.'
+
     def find(a):
         want = str((a or {}).get('about') or '').strip()
         if not want:
@@ -556,7 +612,8 @@ def tools_for(kernel, coworker, job='', project='', stop=None):
                 for f in K.facts.of(sc)]
         w = words(want)
         rows = sorted(((len(w & words(f['text'] + ' ' + f['topic'])), f) for f in rows), key=lambda x: -x[0])
-        return '\n\n'.join('%s%s' % (f['topic'] + ': ' if f['topic'] else '', f['text'][:1500]) for n, f in rows[:8] if n) \
+        return '\n\n'.join('%s%s' % (f['topic'] + (' (a note; library_read opens all of it): ' if kit_facts.is_page(f['path']) else ': ')
+                                     if f['topic'] else '', f['text'][:1500]) for n, f in rows[:8] if n) \
             or 'Nothing in the Library about that.'
     out = {
         'library_save': (tool('library_save', 'Keep one fact in the office\'s Library for later jobs: a decision, a preference, how something works. '
@@ -565,6 +622,14 @@ def tools_for(kernel, coworker, job='', project='', stop=None):
                                'topic': 'Leave empty for something to have in mind in every job. Otherwise the topic to file it under.',
                                'for': '"me" (the default), "project" for whoever works on this project, or "everyone", which asks the person first.'},
                               ('fact',)), keep),
+        'library_note': (tool('library_note', 'Write a whole note in the office\'s Library: how something works, why it was decided, what was tried. '
+                              'Write one for each subject you worked out. A note with the same title is added to. Never a password or a key.',
+                              {'title': 'A plain title, like "How the pricing page is built".',
+                               'text': 'The note, in Markdown, as long as it needs to be. Link other notes as [[Their title]].',
+                               'for': '"me" (the default), "project" for whoever works on this project, or "everyone", which asks the person first.',
+                               'replace': '"yes" to replace the note with this title instead of adding to it.'},
+                              ('title', 'text')), note),
+        'library_read': (tool('library_read', 'Read one note in full.', {'title': 'The note\'s title.'}, ('title',)), read),
         'library_find': (tool('library_find', 'Look up what you, the team or this project already know about something.',
                               {'about': 'What to look for, in a few words.'}, ('about',)), find)}
     if K.skills.usable(who):
@@ -833,7 +898,10 @@ def mount(kernel):
             [Scope('team')] + [Scope('coworker', a['name']) for a in _roster(K)] + [Scope('project', p) for p in _projects(K, paths)])
         out = [f for sc in scopes for f in K.facts.of(sc, paths)]
         core = {sc.who: (paths.get(sc.core_path) or (0, 0))[1] for sc in scopes}
-        return {'facts': out[:1000], 'total': len(out), 'core_max': files.CORE_MAX, 'core_size': core}
+        pages = [p for sc in scopes for p in K.facts.pages(sc, paths)]
+        pages.sort(key=lambda p: -p['at'])
+        out = [f for f in out if not kit_facts.is_page(f['path'])]
+        return {'facts': out[:1000], 'total': len(out), 'pages': pages[:1000], 'core_max': files.CORE_MAX, 'core_size': core}
 
     def fact_act(req):
         sc, fid, act = scope_of(req.body.get('who')), str(req.body.get('id') or ''), req.params.get('act')
@@ -855,6 +923,13 @@ def mount(kernel):
         K.index.dirty()
         kernel.emit('kit.remembered', said, scope=out.get('who') or sc.who, by='person')
         return out
+
+    def map_get(req):
+        scopes = [Scope('team')] + [Scope('coworker', a['name']) for a in _roster(K)] + [Scope('project', p) for p in _projects(K, K.lib.paths())]
+        return dict(K.map.make(scopes), elsewhere=K.lib.elsewhere)
+
+    def map_texts(req):
+        return {'texts': K.map.texts([p for p in req.body.get('paths') or [] if isinstance(p, str)])}
 
     def changes_get(req):
         return {'changes': K.facts.changes(), 'days': kit_facts.CHANGES_DAYS}
@@ -1082,6 +1157,7 @@ def mount(kernel):
             ('GET', '/cos/kit/memory/note', note_get), ('POST', '/cos/kit/memory/note', note_set),
             ('POST', '/cos/kit/memory/note/remove', note_remove),
             ('GET', '/cos/kit/facts', facts_get), ('POST', '/cos/kit/facts/<act>', fact_act),
+            ('GET', '/cos/kit/map', map_get), ('POST', '/cos/kit/map/texts', map_texts),
             ('GET', '/cos/kit/changes', changes_get), ('POST', '/cos/kit/changes/<id>/undo', change_undo),
             ('GET', '/cos/kit/jobs/<id>', job_get),
             ('GET', '/cos/kit/brief', brief_get), ('GET', '/cos/kit/knows', knows),

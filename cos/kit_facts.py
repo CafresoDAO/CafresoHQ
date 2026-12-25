@@ -30,6 +30,7 @@ TOLD_MAX = 400                          # jobs whose brief is kept
 FACTS_MAX = 20000                       # facts, here or gone, whose origin is kept
 JOBS_MAX = 12                           # jobs remembered beside one fact
 MORE = 'more to remember'
+PAGES = 'notes/pages/'
 _DATE = re.compile(r'\d{4}-\d{2}-\d{2}$')
 
 
@@ -45,10 +46,19 @@ def fact_id(who, text):
     return hashlib.sha256(('%s\0%s' % (who, _flat(text))).encode('utf-8')).hexdigest()[:14]
 
 
-def pieces(text, short):
+def is_page(path):
+    """A note written whole (cos/kit_notes.py). It is kept, moved and put back as one thing."""
+    return path.startswith(PAGES)
+
+
+def pieces(text, path):
     """[(first line, line after the last, text, date)] of the facts in a file.
-    short: the always-in-mind list, where each "- " line is a fact of its own."""
+    In the always-in-mind list each "- " line is a fact of its own, a note
+    written whole is one, and in any other file each paragraph is."""
+    short = path == 'MEMORY.md'
     lines, out, start = text.split('\n'), [], None
+    if is_page(path):
+        return [(0, len(lines), text.strip(), '')] if text.strip() else []
 
     def close(end):
         nonlocal start
@@ -73,6 +83,18 @@ def pieces(text, short):
             start = i
     close(len(lines))
     return out
+
+
+def page_title(path, text):
+    m = re.match(r'#\s+(.+)', text)
+    return _flat(m.group(1))[:90] if m else files.title_of(path)
+
+
+def opening(text, most=280):
+    """The first words of a note, without its title and its marks."""
+    body = re.sub(r'(?m)^#{1,6} .*$', '', text)
+    body = _flat(re.sub(r'\[\[([^\]|]*\|)?([^\]]*)\]\]', r'\2', body)).replace('**', '')
+    return body if len(body) <= most else body[:most - 1].rstrip() + '…'
 
 
 class Facts(object):
@@ -125,7 +147,7 @@ class Facts(object):
         short = path == 'MEMORY.md'
         text = self.lib.read(scope.folder + '/' + path) or ''
         return [{'id': fact_id(scope.who, said), 'text': said, 'date': day, 'path': path, 'always': short,
-                 'topic': '' if short else files.title_of(path)} for _a, _b, said, day in pieces(text, short)]
+                 'topic': '' if short else page_title(path, said) if is_page(path) else files.title_of(path)} for _a, _b, said, day in pieces(text, path)]
 
     def _paths(self, scope, paths=None):
         return ['MEMORY.md'] + [n['path'] for n in self.memory.notes(scope, paths) if n['path'] != files.BEFORE]
@@ -144,6 +166,21 @@ class Facts(object):
                              at=o.get('at', 0), changed=o.get('changed', 0), used=o.get('used', 0), jobs=o.get('jobs', []))
                     out.append(f)
             return out
+
+    def core_facts(self, scope):
+        """What is told before every job, with who wrote it."""
+        with self.lock:
+            known = self._origins()
+            return [dict(f, who=scope.who, by=(known.get(f['id']) or {}).get('by', ''), at=(known.get(f['id']) or {}).get('at', 0))
+                    for f in self._in(scope, 'MEMORY.md')]
+
+    def pages(self, scope, paths=None):
+        """The notes written whole, newest first, without their full text."""
+        out = [{'id': f['id'], 'who': f['who'], 'path': f['path'], 'title': f['topic'], 'start': opening(f['text']),
+                'words': len(f['text'].split()), 'by': f['by'], 'job': f['job'], 'job_title': f['job_title'],
+                'at': f['at'], 'used': f['used'], 'jobs': f['jobs']} for f in self.of(scope, paths) if is_page(f['path'])]
+        out.sort(key=lambda p: -p['at'])
+        return out
 
     def _find(self, scope, fid):
         for path in self._paths(scope):
@@ -185,12 +222,12 @@ class Facts(object):
         """Take one fact out of its file. An empty list or note goes with it."""
         full = scope.folder + '/' + path
         text = self.lib.read(full) or ''
-        for a, b, said, _day in pieces(text, path == 'MEMORY.md'):
+        for a, b, said, _day in pieces(text, path):
             if fact_id(scope.who, said) == fid:
                 lines = text.split('\n')
                 rest = lines[:a] + lines[b:]
                 left = re.sub(r'\n{3,}', '\n\n', '\n'.join(rest)).strip()
-                if pieces(left, path == 'MEMORY.md'):
+                if pieces(left, path):
                     self.lib.write(full, left + '\n')
                 else:
                     self.lib.delete(full)
@@ -201,7 +238,9 @@ class Facts(object):
         """Add one fact to a file, at the end."""
         full = scope.folder + '/' + path
         old = (self.lib.read(full) or '').rstrip()
-        if path == 'MEMORY.md':
+        if is_page(path):
+            new = text
+        elif path == 'MEMORY.md':
             new = (old + '\n' if old else '') + '- ' + _flat(text)
             if len(new) > files.CORE_MAX:
                 raise Refused('The always-in-mind list is full. Move something off it first, or keep this under a topic.')
@@ -217,15 +256,15 @@ class Facts(object):
         with self.lock:
             f = self._find(scope, fid)
             path = f['path']
-            said = _flat(text) if f['always'] else re.sub(r'\n\s*\n+', '\n', text)
-            if re.match(r'#{1,6} ', said):
+            said = _flat(text) if f['always'] else text if is_page(path) else re.sub(r'\n\s*\n+', '\n', text)
+            if re.match(r'#{1,6} ', said) and not is_page(path):
                 raise Refused('A line that starts with # is a heading. Start with a word.')
             new_id = fact_id(scope.who, said)
             if new_id == fid:
                 return fid
             full = scope.folder + '/' + path
             old = self.lib.read(full) or ''
-            a, b, _s, day = next(p for p in pieces(old, f['always']) if fact_id(scope.who, p[2]) == fid)
+            a, b, _s, day = next(p for p in pieces(old, path) if fact_id(scope.who, p[2]) == fid)
             put = ['- ' + said] if f['always'] else ([day] if day else []) + said.split('\n')
             lines = old.split('\n')
             new = '\n'.join(lines[:a] + put + lines[b:])
@@ -279,7 +318,10 @@ class Facts(object):
     # ── putting a change back ────────────────────────────────────────────────
     def changes(self, most=60):
         with self.lock:
-            return [dict(c) for c in reversed(self._changes()[-most:])]
+            def say(fs):
+                return [dict(f, text='%s: %s' % (page_title(f['path'], f['text']), opening(f['text'])) if is_page(f['path']) else f['text'])
+                        for f in fs]
+            return [dict(c, gone=say(c['gone']), new=say(c['new'])) for c in reversed(self._changes()[-most:])]
 
     def undo(self, cid):
         """Put back what one change took away and take away what it added.
@@ -292,6 +334,10 @@ class Facts(object):
             for f in c['gone']:                 # back in first, so a full list stops us before anything is lost
                 scope = files.scope_of(f['who'])
                 fid = fact_id(f['who'], f['text'])
+                if is_page(f['path']):          # put back whole, and only over what this change left there
+                    now = {x['id'] for x in self._in(scope, f['path'])}
+                    if now - {fact_id(n['who'], n['text']) for n in c['new']}:
+                        continue
                 if not any(x['id'] == fid for x in self._in(scope, f['path'])):
                     self._put(scope, f['path'], f['text'], f['date'])
                     did += 1
@@ -311,9 +357,12 @@ class Facts(object):
             told, known = [], self._origins()
             for scope in scopes:
                 for f in self.of(scope):
-                    if _flat(f['text'])[:680] not in text:
+                    page = is_page(f['path'])
+                    parts = [_flat(p)[:680] for p in re.split(r'\n\s*\n', f['text'])] if page else []
+                    if not (any(len(p) > 40 and p in text for p in parts) if page else _flat(f['text'])[:680] in text):
                         continue
-                    told.append({k: f[k] for k in ('id', 'who', 'text', 'topic', 'always', 'by', 'at')})
+                    told.append(dict({k: f[k] for k in ('id', 'who', 'text', 'topic', 'always', 'by', 'at')},
+                                     text=opening(f['text']) if page else f['text']))
                     o = known.setdefault(f['id'], {'by': '', 'at': 0})
                     jobs = o.setdefault('jobs', [])
                     if not any(j['id'] == job for j in jobs):
@@ -337,4 +386,5 @@ class Facts(object):
         with self.lock:
             ids = {i for i, o in self._origins().items() if o.get('job') == job}
             whos = {f['who'] for c in self._changes() if c['job'] == job for f in c['new']}
-            return [f for w in sorted(whos) for f in self.of(files.scope_of(w)) if f['id'] in ids]
+            return [dict(f, text='%s: %s' % (f['topic'], opening(f['text']))) if is_page(f['path']) else f
+                    for w in sorted(whos) for f in self.of(files.scope_of(w)) if f['id'] in ids]

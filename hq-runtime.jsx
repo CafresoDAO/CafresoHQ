@@ -2620,11 +2620,21 @@ function computerToolFor(agent, list) {
   };
 }
 
+/* A brain with no tools of its own (the front desk always is) read the marker
+   list as somebody else's: Claude's office wrote "I have no file-writing tool"
+   under dozens of steps and filed nothing, with VAULT_APPEND in the same
+   prompt. So say whose they are, and when to write. */
+function noteWritingLine(tools) {
+  return tools.some(t => t.name === 'VAULT_NEW' || t.name === 'VAULT_APPEND')
+    ? ['You CAN write files in the Library: VAULT_NEW and VAULT_APPEND above are your own tools, and the text you put in them is saved. Never say you have no way to write a file, a note or a log line; write it. When you worked something out that took effort (how it works, why it was decided, what failed), save a note about it even if nobody asked, one subject to a note, and link related notes as [[Title]].'] : [];
+}
+
 function toolsPromptSnippet(tools) {
   if (!tools.length) return '';
   return [
     'TOOL CALLS — you have these real tools available. To invoke one, output the bracketed call on its own line and STOP. The boss will execute it and append the result; then you continue.',
     ...tools.map(t => t.doc),
+    ...noteWritingLine(tools),
     /* The failure it is meant to prevent has a name, so name it: writing the answer
        you expect. */
     'Rules: only one tool call per turn; only invoke tools listed above; if a question needs no tool, just answer.',
@@ -2648,6 +2658,7 @@ function toolsPromptSnippetJson(tools) {
     '<<<END_TOOL>>>',
     'Available tools:',
     ...tools.map(t => `  ${t.name}: ${t.docShort || t.doc.replace(/^- /, '').split('\n')[0]}`),
+    ...noteWritingLine(tools),
     'Rules: emit exactly one <<<TOOL>>>…<<<END_TOOL>>> block per turn, on its own lines, then stop and wait for the result.',
     'NEVER write the result yourself. If you have not been handed one, you do not have one — do not guess it or list what you think it contains.',
   ].join('\n');

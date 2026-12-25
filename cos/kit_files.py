@@ -343,7 +343,7 @@ class Memory(object):
         if not want:
             return []
         pieces, seen_in = [], {}
-        for n in self.notes(scope, paths)[:200]:
+        for n in self.notes(scope, paths)[:2000]:
             rel = n['path']
             if rel == BEFORE:
                 continue

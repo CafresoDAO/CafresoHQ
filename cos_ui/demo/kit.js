@@ -2,6 +2,7 @@
    Everything here changes when buttons are pressed, so the preview can be clicked through. */
 import { demoEmit } from './index.js';
 import { factsOf } from './facts.js';
+import { noteHits } from './map.js';
 
 const now = Date.now();
 const min = 60 * 1000, hour = 60 * min, day = 24 * hour;
@@ -181,6 +182,7 @@ function searchAll(q) {
                  ['Weekly note/2026-12-18.md', 'Shipped: the new pricing page. Learned: rooms rewind in seconds. Next: wallets.'],
                  ['ckBAT Pulse/holders.csv', 'holders by day, exported from the price feed']];
   for (const [path, text] of filed) if (ok(path + ' ' + text)) hits.push({ path, kind: 'file', title: path.split('/').pop(), where: 'In the Library, in ' + path.split('/')[0], open: { tab: 'files', path }, snippet: text, changed: now, score: 1 });
+  hits.push(...noteHits(q));
   hits.sort((a, b) => b.score - a.score);
   return { hits, total: hits.length, took_ms: 3.2, searched: 5214 };
 }
