@@ -638,7 +638,7 @@ try:
     b = kit.brief_report(k, 'Mara', about='rebuild the pricing table on the Website', budget=6000)
     check('and the brief still fits its budget', b['size'] <= 6000)
 
-    print('\nBeside the office's own memory and skills (coworker_kit.py)')
+    print('\nBeside the coworkers\' own memory and skills (coworker_kit.py)')
     if coworker_kit is None:
         print('  (not in this checkout)')
     else:
