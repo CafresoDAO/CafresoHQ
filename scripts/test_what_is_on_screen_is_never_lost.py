@@ -83,7 +83,7 @@ WALK_A = KIT + r'''
     const access = () => p.innerText('.hm-pick:has-text("Access") .hm-pick-v');
     await box.fill('my own long idea');
     out.accessBefore = await access();
-    await p.click('.hm-ideas button:nth-child(1)');
+    await p.click('.hm-ideas button:has-text("Build a page")');
     await p.waitForFunction(() => /website/.test(document.querySelector('.hm-box textarea').value), null, { timeout: 5000 });
     out.idea = await box.inputValue();
     out.ideaAccess = await access();

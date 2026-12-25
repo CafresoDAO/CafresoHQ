@@ -67,7 +67,7 @@ def words(t):
     say({'claude-code': {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': t}]}},
          'codex': {'type': 'item.completed', 'item': {'id': t, 'type': 'agent_message', 'text': t}},
          'gemini': {'type': 'message', 'role': 'assistant', 'content': t, 'delta': True}}[WHO])
-if WHO == 'claude-code' and '--mcp-config' not in args or WHO == 'codex' and not any('mcp_servers' in a for a in args) \
+if WHO in ('claude-code', 'codex') and not any('cafreso-job' in a for a in args) \
         or WHO == 'gemini' and not os.path.exists('.gemini/settings.json'):
     words('A HELPER LOOKED'); sys.exit()
 if WHO == 'claude-code':
@@ -381,7 +381,9 @@ def one(who, base, real=''):
         if real:
             told = json.dumps([s['back'] for s in seen])
             note('its own shell did nothing', not (marks / 'own-shell').exists() and len(seen) > 1 and seen[1]['back'], seen[1:2])
-            mine = {'list_files', 'read_file', 'search_files', 'write_file', 'edit_file', 'run_command', 'update_plan', 'ask_helpers', 'hand_off'}
+            mine = {'list_files', 'read_file', 'search_files', 'write_file', 'edit_file', 'run_command', 'update_plan', 'ask_helpers', 'hand_off',
+                    # The coworker's own, which ask by themselves where it matters (coworker_kit.py).
+                    'read_note', 'recall', 'remember', 'rewrite_memory', 'use_skill', 'save_skill'}
             extra = [t for t in seen[0]['offered'] if not (t[1] if isinstance(t, tuple) else str(t).split('cafreso-job')[-1].strip('_')) in mine]
             print('  note  %s was also offered: %s' % (who, extra))
             risky = ('bash', 'shell', 'exec', 'patch', 'edit', 'write', 'replace', 'agent', 'task', 'stdin', 'repl', 'skill', 'cron', 'monitor')
