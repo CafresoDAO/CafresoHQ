@@ -91,7 +91,7 @@ def cold_start_log():
     """
     port = free_port()
     base = 'http://127.0.0.1:%d' % port
-    with tempfile.TemporaryDirectory() as state:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as state:
         out = Path(state) / 'stdout.log'
         # TLS_AUTO=0 keeps this deterministic on machines that do and do
         # not have mkcert; the banner's job is to name whichever scheme

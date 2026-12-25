@@ -497,7 +497,7 @@ const ORPHAN_TAG_NAMES =
   'DM_TO|TASK_DONE|TASK_PROGRESS|TASK_BLOCKED|HANDOFF_TO|HANDOFF|NEEDS[_ ]APPROVAL|' +
   'REQUEST_ELEVATION|SPAWN_SUBAGENT|HIRE_AGENT|HIRE_ASSISTANT|SEARCH|VAULT_SEARCH|' +
   'VAULT_READ|VAULT_NEW|VAULT_APPEND|MEMORY_LIST|MEMORY_READ|MEMORY_WRITE|' +
-  'MEMORY_APPEND|FILE_READ|FILE_WRITE|DIR_LIST|BASH|COMPUTER|BROWSER_FETCH|' +
+  'MEMORY_APPEND|FILE_READ|FILE_WRITE|DIR_LIST|BASH|COMPUTER|TOOLBOX|BROWSER_FETCH|' +
   'BROWSER_SCREENSHOT|EXPORT_PPTX|EXPORT_DOCX|EXPORT_PDF|GENERATE_IMAGE|GENERATE_VIDEO|' +
   /* These four were never in this list at all — not behind prose, not at
      line start either. Every one of them EXECUTES and then prints its own
@@ -656,7 +656,7 @@ function stripOrphanTags(text) {
    Written as a const first, which cost a red suite to remember. */
 function stripBlocks(text) {
   const NAMES = 'DM_TO|HANDOFF_TO|HANDOFF|HIRE_AGENT|HIRE_ASSISTANT|REQUEST_ELEVATION|' +
-    'SPAWN_SUBAGENT|VAULT_NEW|VAULT_APPEND|MEMORY_WRITE|MEMORY_APPEND|FILE_WRITE|COMPUTER|' +
+    'SPAWN_SUBAGENT|VAULT_NEW|VAULT_APPEND|MEMORY_WRITE|MEMORY_APPEND|FILE_WRITE|COMPUTER|TOOLBOX|' +
     'EXPORT_PPTX|EXPORT_DOCX|EXPORT_PDF|GENERATE_IMAGE|GENERATE_VIDEO|ASK_COWORKER';
   const re = new RegExp(
     '\\[\\s*(' + NAMES + ')\\s*:[^\\]\\n]*\\][\\s\\S]*?\\[\\s*\\/\\s*\\1\\s*\\]', 'gi');
@@ -882,6 +882,7 @@ function unsentBlocks(text, skipKinds) {
     ['VAULT_APPEND',    'nothing was appended in the cabinet — they started writing and stopped partway. Ask them to try again.'],
     ['FILE_WRITE',      'nothing was written to the workspace — they started the file and stopped partway. The file is unchanged. Ask them to try again.'],
     ['COMPUTER',        'nothing was done on the computer — they started writing the request and stopped partway. Ask them to try again.'],
+    ['TOOLBOX',         'that skill or connected service was not used — they started writing the request and stopped partway. Ask them to try again.'],
     ['EXPORT_PPTX',     'no deck was produced — they started the export and stopped partway. Nothing was created. Ask them to try again.'],
     ['EXPORT_DOCX',     'no document was produced — they started the export and stopped partway. Nothing was created. Ask them to try again.'],
     ['EXPORT_PDF',      'no PDF was produced — they started the export and stopped partway. Nothing was created. Ask them to try again.'],
@@ -1592,15 +1593,18 @@ const TOOL_REGISTRY = {
     requires: async () => (await CafresoHQClient.computerTools()).length > 0,
     doc: '- [COMPUTER: <tool>]\n<arguments as JSON>\n[/COMPUTER] — use this computer.',
     docShort: 'Use this computer: files, commands, programs, packages, settings.',
-    run: async (tool, { signal, cwd, meta, agentName }, body) => {
-      let args;
-      try { args = JSON.parse((body || '').trim() || '{}'); }
-      catch (_e) {
-        if (meta) meta.failed = true;
-        return 'Not done: the arguments were not valid JSON.';
-      }
-      return CafresoHQClient.computerCall(tool.trim(), args, { agent: agentName, cwd, signal, meta });
-    },
+    run: (tool, { signal, cwd, meta, agentName }, body) =>
+      runWithJson(CafresoHQClient.computerCall, tool, body, { agent: agentName, cwd, signal, meta }),
+  },
+  /* The coworker's skills, earlier jobs and connectors (coworker_kit.py). Bound
+     to the coworker, with its own list of tools, by kitToolFor. */
+  toolbox: {
+    name: 'TOOLBOX',
+    re: /\[\s*TOOLBOX\s*:\s*([^\]\n]+)\]\s*\n([\s\S]*?)\n?\[\s*\/\s*TOOLBOX\s*\]/i,
+    requires: () => true,
+    doc: '- [TOOLBOX: <tool>]\n<arguments as JSON>\n[/TOOLBOX] — use your skills and connected services.',
+    docShort: 'Use your skills and connected services.',
+    run: async () => 'TOOLBOX is bound at agent-build time — see toolsForAgent.',
   },
   /* Per-agent memory — each agent gets a private vault folder at
      `Agents/<Name>/`. Provides persistent notes that survive across
@@ -2314,6 +2318,9 @@ async function toolsForAgent(agent, { peers = [], askDepth = 0 } = {}) {
     out.push(TOOL_REGISTRY.browser_screenshot);
   }
 
+  const kit = await CafresoHQClient.kitTools(agent.id);
+  if (kit.length) out.push(kitToolFor(agent, kit));
+
   // Per-agent memory — every agent gets a private vault folder regardless
   // of capability flags. Folder root is `Agents/<safe-name>/`. Bind run()
   // to the live agent so paths are scoped server-side and the agent
@@ -2598,15 +2605,29 @@ async function toolsForAgent(agent, { peers = [], askDepth = 0 } = {}) {
   return out;
 }
 
+/* One marker, many tools: the arguments arrive as JSON between its tags. */
+async function runWithJson(call, tool, body, opts) {
+  let args;
+  try { args = JSON.parse((body || '').trim() || '{}'); }
+  catch (_e) {
+    if (opts.meta) opts.meta.failed = true;
+    return 'Not done: the arguments were not valid JSON.';
+  }
+  return call(tool.trim(), args, opts);
+}
+
+const toolLines = (list) => list.map(t => {
+  const need = t.inputSchema.required || [];
+  const args = Object.keys(t.inputSchema.properties || {}).map(k => k + (need.includes(k) ? '' : '?')).join(', ');
+  return `  ${t.name}(${args}): ${t.description}`;
+}).join('\n');
+
+const AS_JSON = ' Put the tool in "arg" and its arguments, as a JSON object in a string, in "body". The tools are:\n';
+
 /* COMPUTER, bound to one coworker so the approval card names who is asking,
    and with the machine's own list of tools written into its instructions. */
 function computerToolFor(agent, list) {
-  const lines = list.map(t => {
-    const props = t.inputSchema.properties || {};
-    const need = t.inputSchema.required || [];
-    const args = Object.keys(props).map(k => k + (need.includes(k) ? '' : '?')).join(', ');
-    return `  ${t.name}(${args}): ${t.description}`;
-  }).join('\n');
+  const lines = toolLines(list);
   const base = TOOL_REGISTRY.computer;
   return {
     ...base,
@@ -2615,8 +2636,23 @@ function computerToolFor(agent, list) {
       + (list.some(t => t.name === 'show_person') ? '  When you talk about a file, or something you built, use show_person so the boss can see it.\n' : '')
       + '  Tools that need the boss\'s yes ask for it themselves. If the answer is no, do not look for another way.\n'
       + '  Example:\n  [COMPUTER: run_command]\n  {"command": "ls -la"}\n  [/COMPUTER]',
-    docShort: base.docShort + ' Put the tool in "arg" and its arguments, as a JSON object in a string, in "body". The tools are:\n' + lines,
+    docShort: base.docShort + AS_JSON + lines,
     run: (tool, ctx, body) => base.run(tool, { ...ctx, agentName: agent.name }, body),
+  };
+}
+
+/* TOOLBOX, bound the same way. */
+function kitToolFor(agent, list) {
+  const lines = toolLines(list);
+  const base = TOOL_REGISTRY.toolbox;
+  return {
+    ...base,
+    doc: base.doc + ' The tools are:\n' + lines + '\n'
+      + '  A ? marks an argument you can leave out. Tools that need the boss\'s yes ask for it themselves. If the answer is no, do not look for another way.\n'
+      + '  Example:\n  [TOOLBOX: recall]\n  {"query": "invoice layout"}\n  [/TOOLBOX]',
+    docShort: base.docShort + AS_JSON + lines,
+    run: (tool, { signal, meta }, body) =>
+      runWithJson(CafresoHQClient.kitCall, tool, body, { agent: agent.id, signal, meta }),
   };
 }
 
@@ -3557,6 +3593,7 @@ FILE-DELIVERY RULE: There is no Library wired up this session, so there is nowhe
         `Save the first note with [MEMORY_WRITE: <path>]…[/MEMORY_WRITE]. Suggested layout: decisions/<topic>.md, references/<thing>.md, preferences.md, work/<slug>.md. Persists across sessions. These are your OWN notes, not the boss's Projects — a file the boss asked you to build belongs in the project folder via [FILE_WRITE], not here.`;
     }
   } catch (_e) { /* vault not configured — skip the memory note */ }
+  const kitNote = await CafresoHQClient.kitBrief(agent.id, prompt);
   /* Run on the brain that will really answer (see effectiveModel): a pinned brain with no key
      falls back to the shared Cafreso GPU and says so, instead of failing the run. Done before
      the tool format below is chosen, so it follows the real model. */
@@ -3569,7 +3606,7 @@ FILE-DELIVERY RULE: There is no Library wired up this session, so there is nowhe
   /* `orderedNote` sits AFTER `toolsNote` on purpose: it is a correction to
      the brief, and it reads as one only once the granted list has been
      stated. Before it, it is a third opinion. */
-  const sys = [base + toolsNote + orderedNote + elevatedNote + approvalNote, toolSnippet, agentMemoryNote, journalNote, mem, reg].filter(Boolean).join('\n\n');
+  const sys = [base + toolsNote + orderedNote + elevatedNote + approvalNote, toolSnippet, agentMemoryNote, kitNote, journalNote, mem, reg].filter(Boolean).join('\n\n');
 
   const messages = chat
     ? chatToMessages(chat, { selfName: agent.name }).concat([{ role: 'user', content: prompt }])

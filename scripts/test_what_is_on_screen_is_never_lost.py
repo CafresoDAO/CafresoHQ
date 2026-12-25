@@ -84,6 +84,7 @@ WALK_A = KIT + r'''
     await box.fill('my own long idea');
     out.accessBefore = await access();
     await p.click('.hm-ideas button:has-text("Build a page")');
+    await p.waitForFunction(() => /website/.test(document.querySelector('.hm-box textarea').value), null, { timeout: 5000 });
     out.idea = await box.inputValue();
     out.ideaAccess = await access();
     await rail(p, 'Library'); await rail(p, 'Home');
@@ -99,7 +100,7 @@ WALK_A = KIT + r'''
     await p.evaluate(() => document.activeElement.blur());
     await p.keyboard.press('Escape'); await p.waitForTimeout(200);
     out.paletteLeft = await shown();
-    const s = p.locator('button,a').filter({ hasText: /SETTINGS$/ }).first();
+    const s = p.locator('button,a').filter({ hasText: /Settings$/ }).first();
     await s.focus(); await p.keyboard.press('Enter'); await p.waitForTimeout(500);
     out.dialog = await p.locator('[role=dialog]').count();
     await p.keyboard.press('Escape'); await p.waitForTimeout(500);
@@ -298,7 +299,7 @@ def main():
         and got.get('accessAfter') == got.get('accessBefore'), 'accessBefore', 'ideaAccess', 'accessAfter')
     is_('Tab stays in the command list', 'oc-palette-input' in got.get('tabStays', ''), 'tabStays')
     is_('Escape closes it wherever the keyboard is', got.get('paletteLeft') == 0, 'paletteLeft')
-    is_('a dialog gives the keyboard back', got.get('dialog') and 'SETTINGS' in got.get('focusBack', ''), 'dialog', 'focusBack')
+    is_('a dialog gives the keyboard back', got.get('dialog') and 'Settings' in got.get('focusBack', ''), 'dialog', 'focusBack')
     is_('an edit in Projects is there when you come back', 'typed' in got.get('heldEdit', ''), 'heldEdit')
     is_('Ctrl S saves it, with the line ends it came with', got.get('savedEdit') == 'one\r\ntwo\r\ntyped', 'savedEdit')
     is_('a file in another encoding says so', 'not plain text' in got.get('unreadable', '') and got.get('saveOffered') == 0, 'unreadable', 'saveOffered')

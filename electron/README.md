@@ -56,6 +56,28 @@ only after it has answered a question.
    saved connections copied over once. Logs are in the `logs` folder there; the tray menu
    opens it.
 
+## While it is open
+
+- **Splash to office.** One splash stays up until the page says it is drawn
+  (`preload.js`), then the window appears finished. Typefaces are served by the
+  office (`assets/fonts`), so no network is needed to paint.
+- **Menu and shortcuts** (`menu.js`). New job is Ctrl/Cmd+N, rooms are
+  Ctrl/Cmd+1 to 5, Chat is Ctrl/Cmd+J, Settings is Ctrl/Cmd+comma. On Windows
+  and Linux the menu bar appears with Alt. Right click has cut, copy, paste,
+  links and spelling.
+- **Jobs** (`jobs.js`). A notification when a job ends or needs a yes, unless
+  the office is in front. Clicking it opens that job. The computer does not
+  fall asleep while a job works. Both have a switch in the menu.
+- **Closing and quitting.** Closing the window keeps the office in the tray.
+  Quitting with a job running asks first. Opened again within 10 minutes, the
+  office takes the job up where it was.
+- **Window** (`store.js`). Opens where it was, unless that screen is gone.
+- **An office that stops** is started again behind the open window, up to three
+  times in ten minutes; after that the app asks.
+
+Notifications on a Mac need an app macOS can identify, so an unsigned build may
+show none; the Dock icon bounces instead.
+
 ## Updates
 
 `updater.js` looks at the published GitHub Releases when the app opens and

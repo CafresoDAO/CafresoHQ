@@ -1,7 +1,7 @@
 {
   "name": "cafresohq",
   "productName": "CafresoHQ",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "CafresoHQ — your own office, on your own machine",
   "main": "main.js",
   "author": "Cafreso",
@@ -36,6 +36,11 @@
       "main.js",
       "launcher.js",
       "updater.js",
+      "menu.js",
+      "jobs.js",
+      "store.js",
+      "preload.js",
+      "tray/**",
       "welcome/**",
       "build/icon.png"
     ],

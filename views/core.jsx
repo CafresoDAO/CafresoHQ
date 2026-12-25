@@ -134,6 +134,7 @@ const VIEW_LABELS = {
   terminal:  'TERMINAL',
   canisters: 'CANISTERS',
   computer:  'COMPUTER',
+  kit:       'SKILLS AND TOOLS',
 };
 
 /* ---------------- Tasks (full board with filter + search) ---------------- */

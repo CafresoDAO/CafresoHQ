@@ -222,7 +222,7 @@ def sanity_checks(base, work):
 def main():
     print('two renames at once do not share the same destination')
     structure_checks()
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         work, state = Path(td) / 'work', Path(td) / 'state'
         work.mkdir(parents=True)
         base, kill = boot(work, state)

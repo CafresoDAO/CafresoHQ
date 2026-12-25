@@ -79,7 +79,7 @@ ERROR_STREAK_AUTO_PAUSE = 3
 # scripts/test_night_says_what_it_cannot_do.py is what stops the next one.
 NIGHT_ERROR_MAX = 50
 
-# The 23 TOOL_REGISTRY tools the night shift does NOT carry, each with the
+# The 24 TOOL_REGISTRY tools the night shift does NOT carry, each with the
 # office word for what was being reached for. The seam itself is deliberate
 # and stays: anything that signs, spends, publishes or mutates the host
 # filesystem needs the boss's identity, and at 3am nobody is holding it.
@@ -97,11 +97,12 @@ NIGHT_ERROR_MAX = 50
 # Phrases are short on purpose; see NIGHT_ERROR_MAX. The test asserts that
 # this table plus NIGHT_IGNORES covers every name in hq-runtime.jsx's
 # TOOL_REGISTRY, so a tool added to the browser cannot quietly become a
-# 24th silent no-op.
+# 25th silent no-op.
 NIGHT_CANNOT = {
     'ASK_COWORKER':       'a colleague',
     'BASH':               'shell commands',
     'COMPUTER':           'computer use',
+    'TOOLBOX':            'your skills',
     'BROWSER_SCREENSHOT': 'screenshots',
     'DM_TO':              'messaging',
     'EXPORT_DOCX':        'exports',

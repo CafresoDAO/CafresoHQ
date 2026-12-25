@@ -90,7 +90,7 @@ function ModelPicker({ value, onChange, refreshKey, lead = [], omit = '', label 
      Said out loud now, with the way back next to it. */
   return (
     <>
-      <select value={known ? value : ''} aria-label={label} onChange={e => onChange(e.target.value)}>
+      <select value={known ? value : ''} aria-label={label || 'Model'} onChange={e => onChange(e.target.value)}>
         {!known && <option value="">{loading ? 'loading…' : (value || '— pick a model —')}</option>}
         {lead.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
         {groups.filter(g => g.provider !== omit).map(g => (
