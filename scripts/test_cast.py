@@ -827,7 +827,7 @@ console.log(JSON.stringify(R));
           'claude-client.jsx: the Roster picker must be able to select what '
           'CONNECTIONS just told the boss to go set up')
     check('...each gated on its OWN authenticated flag, not on any other',
-          bool(re.search(r"if \(det && det\.authenticated\)", lmo_body)),
+          bool(re.search(r"\.filter\(id => \(cloudDriver\(id\) \|\| \{\}\)\.authenticated\)", lmo_body)),
           'claude-client.jsx: one configured key must not make the other two '
           'look available too')
     check('...and this group sits before the paid "credits" tier',

@@ -15,9 +15,9 @@ import subprocess
 import sys
 import threading
 
-from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error, explain_failure,
-                   ev_status, ev_token, ev_tool_call, ev_tool_result,
-                   home_tools, probe_cli, secret_names)
+from .base import (HANDS, HANDS_WAIT_MS, Driver, DriverError, TaskHandle, ev_done, ev_error, explain_failure,
+                   ev_status, ev_token, ev_tool_call, ev_tool_result, ev_usage,
+                   home_tools, probe_cli, secret_names, said_on_stderr)
 
 _GIT_BASH_DIRS = (r'C:\Program Files\Git\usr\bin',
                   r'C:\Program Files\Git\bin',
@@ -102,16 +102,63 @@ def sandbox_args(bin_, cwd, add_dirs=(), read_only=False):
 def computer_args(computer):
     """The office's computer tools (os_mcp.py) in place of Codex's own hands:
     the same machine, in the office's sandbox and behind the office's questions."""
-    q = json.dumps
+    return [*NO_HANDS, *server_args('cafreso-computer', computer)]
+
+
+def server_args(name, computer, required=True):
+    """One of the office's own MCP servers, for one run."""
+    def q(text):        # cmd.exe mangles double quotes; see _profile
+        return f"'{text}'" if sys.platform == 'win32' and "'" not in text else json.dumps(text)
     table = ', '.join([f'command = {q(computer["command"])}',
                        'args = [%s]' % ', '.join(map(q, computer['args'])),
                        'env = {%s}' % ', '.join(f'{k} = {q(v)}' for k, v in computer['env'].items()),
                        # Named, not written out: a command line can be read by others.
-                       'env_vars = ["CAFRESOHQ_API_KEY"]',
-                       'required = true', 'startup_timeout_sec = 30',
+                       'env_vars = [%s]' % q('CAFRESOHQ_API_KEY'),
+                       'required = true' if required else 'required = false', 'startup_timeout_sec = 30',
                        'tool_timeout_sec = 2400',       # a person may take half an hour to answer
-                       'default_tools_approval_mode = "approve"'])
-    return [*NO_HANDS, '-c', 'mcp_servers.cafreso-computer = {%s}' % table]
+                       'default_tools_approval_mode = %s' % q('approve')])
+    return ['-c', 'mcp_servers.%s = {%s}' % (name, table)]
+
+
+# What else a Codex can act through besides its shell: the person's connected
+# apps and plugins, a browser, their screen, their hooks, agents of its own.
+_MORE_HANDS = ('apps', 'plugins', 'browser_use', 'computer_use', 'in_app_browser', 'image_generation',
+               'hooks', 'multi_agent', 'code_mode', 'js_repl')
+
+
+def hands_args(bin_, hands):
+    """For a job where a person approves every change and command: the office's
+    tools for that job, and nothing else. The person's config.toml is left out,
+    because the tool servers in it would act without asking."""
+    version = _version(bin_)
+    if version and version < MIN_VERSION:
+        raise DriverError(TOO_OLD, status=503)
+
+    def q(text):        # see _profile
+        return f"'{text}'" if sys.platform == 'win32' and "'" not in text else json.dumps(text)
+    table = ', '.join([f'command = {q(hands["command"])}',
+                       'args = [%s]' % ', '.join(map(q, hands['args'])),
+                       'env = {%s}' % ', '.join(f'{k} = {q(v)}' for k, v in hands['env'].items()),
+                       'env_vars = [%s]' % q('CAFRESOHQ_API_KEY'),      # named, not written out
+                       'required = true', 'startup_timeout_sec = 30',
+                       'tool_timeout_sec = %d' % (HANDS_WAIT_MS // 1000),
+                       'default_tools_approval_mode = %s' % q('approve')])
+    off = [x for f in _MORE_HANDS for x in ('-c', f'features.{f}=false')]
+    return ['--ignore-user-config', '--ignore-rules', *_sign_in_place(q), *NO_HANDS, *off,
+            '-c', 'mcp_servers.%s = {%s}' % (HANDS, table)]
+
+
+def _sign_in_place(q):
+    """Where the person's Codex keeps its sign-in, when they changed that: the
+    one line of their config.toml a job cannot start without. The setting only,
+    never the sign-in itself."""
+    home = os.environ.get('CODEX_HOME', '').strip() or pathlib.Path.home() / '.codex'
+    try:
+        text = (pathlib.Path(home) / 'config.toml').read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return []
+    m = re.search(r'^\s*cli_auth_credentials_store\s*=\s*["\'](\w+)["\']', text, re.M)
+    return ['-c', 'cli_auth_credentials_store=%s' % q(m.group(1))] if m else []
 
 
 def _windows_left_open(*folders):
@@ -186,6 +233,24 @@ def _profile(bin_, cwd, add_dirs, read_only):
             '-c', 'shell_environment_policy.exclude = [%s]' % ', '.join(map(q, secret_names()))]
 
 
+# Names this office used to offer. OpenAI has dropped them from Codex, and the
+# first was the office's own choice for every Codex it hired, so a coworker still
+# on one gets what Codex picks instead of a refusal.
+_OLD_MODELS = ('gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini', 'o3', 'o4-mini')
+
+
+def model_args(model):
+    """`--model` only for a model somebody chose. Which ones a person may use
+    depends on their plan and changes every few weeks; Codex knows, and uses the
+    one in their own settings if they set one."""
+    model = (model or '').strip()
+    return [] if model in ('', 'default', *_OLD_MODELS) else ['--model', model]
+
+
+# Codex saying it is trying again. If that fails too, a real error follows.
+_RETRYING = re.compile(r'^(Reconnecting\.\.\.|Falling back from WebSockets)')
+
+
 def _content_text(value):
     """Codex message content arrives as str, block-list, or nested dict —
     flatten whatever shape shows up into plain text."""
@@ -241,10 +306,10 @@ class CodexDriver(Driver):
         'authMode': 'oauth-cli',
         'models': [],   # runtime-managed; default wire model below
         'capabilities': {'streaming': True, 'tools': True,
-                         'artifacts': True, 'workspaces': True},
+                         'artifacts': True, 'workspaces': True, 'mcp': True},
         'costHint': 'subscription',
     }
-    DEFAULT_MODEL = 'gpt-4.1'
+    DEFAULT_MODEL = ''   # Codex picks: see model_args
 
     def __init__(self):
         self.binary_override = os.environ.get('CAFRESOHQ_CODEX_BIN', '').strip()
@@ -324,6 +389,19 @@ class CodexDriver(Driver):
                 # not probed or probed clean -- never 'broken'.
                 'probeError': problem, 'probeDetail': pdetail}
 
+    def list_models(self):
+        """What this Codex offers, from its own catalog. [] when it will not say."""
+        bin_ = self.resolve()
+        if not bin_:
+            return []
+        try:
+            out = subprocess.run([bin_, 'debug', 'models'], capture_output=True, timeout=15,
+                                 stdin=subprocess.DEVNULL).stdout
+            rows = json.loads(out.decode('utf-8', 'replace')).get('models') or []
+            return [m['slug'] for m in rows if m.get('slug') and m.get('visibility') == 'list']
+        except Exception:
+            return []
+
     def configure(self, settings):
         path = str((settings or {}).get('binary') or '').strip()
         if path and not pathlib.Path(path).is_file():
@@ -358,10 +436,13 @@ class CodexDriver(Driver):
         computer = task.get('computer')
         # addDirs are passed verbatim — the host sends the extra dirs beyond
         # the cwd's own root (matching the old /codex/stream behavior).
-        held = (computer_args(computer) if computer else
+        hands = task.get('hands')
+        held = (hands_args(bin_, hands) if hands else computer_args(computer) if computer else
                 sandbox_args(bin_, cwd, task.get('addDirs') or [], bool(task.get('readOnly'))))
         if held == NO_HANDS:
             system = (system + '\n\n' + NO_HANDS_NOTE).strip()
+        if task.get('kit'):
+            held = [*held, *server_args('cafreso-office', task['kit'], required=False)]
         if system:
             prompt = system + '\n\n' + prompt
 
@@ -371,7 +452,7 @@ class CodexDriver(Driver):
                '-C', cwd, *held]
         # Codex talks directly to OpenAI (default provider).
         cmd += ['-c', 'model_provider="openai"']
-        cmd += ['--model', (task.get('model') or '').strip() or self.DEFAULT_MODEL]
+        cmd += model_args(task.get('model'))
         # Nobody is there to answer, so a refused command goes back to Codex.
         # "untrusted" stood here; Codex 0.179 will not start with it.
         cmd += ['-c', 'approval_policy="never"']
@@ -439,7 +520,9 @@ class CodexDriver(Driver):
                     stderr_buf.append(line)
             except Exception:
                 pass
-        threading.Thread(target=_drain, daemon=True).start()
+        reader = threading.Thread(target=_drain, daemon=True)
+        reader.start()
+        handle.private['stderrReader'] = reader
         handle.private['stderr'] = stderr_buf
         return handle
 
@@ -492,7 +575,7 @@ class CodexDriver(Driver):
                         # The cloud-requirements approval_policy downgrade
                         # notice always fires for `codex exec` and the run
                         # still completes — pure noise, don't surface it.
-                        if not ('disallowed by requirements' in msg
+                        if not (_RETRYING.search(msg) or 'disallowed by requirements' in msg
                                 or 'falling back to required value' in msg):
                             emitted = True
                             yield ev_error(msg, recoverable=True)
@@ -514,6 +597,9 @@ class CodexDriver(Driver):
                             yield ev_token(delta)
 
                 elif t in ('turn.completed', 'response.completed'):
+                    u = ev.get('usage') or {}
+                    if u:
+                        yield ev_usage(u.get('input_tokens'), u.get('output_tokens'), self.MANIFEST['costHint'])
                     text = _content_text(ev.get('last_agent_message')
                                          or ev.get('message') or '')
                     if text:
@@ -536,6 +622,8 @@ class CodexDriver(Driver):
                 elif t in ('error', 'turn.failed'):
                     msg = (ev.get('message')
                            or (ev.get('error') or {}).get('message') or str(ev))
+                    if t == 'error' and _RETRYING.search(msg):
+                        continue
                     emitted = True
                     yield ev_error(msg, recoverable=True)
         finally:
@@ -546,7 +634,7 @@ class CodexDriver(Driver):
                     proc.kill()
                 except Exception:
                     pass
-        stderr_text = (''.join(handle.private.get('stderr') or [])).strip()
+        stderr_text = said_on_stderr(handle)
         rc = proc.returncode
         # Three endings that all used to look like a silent successful run:
         # non-zero exit, zero exit with no events, zero exit + stderr noise.

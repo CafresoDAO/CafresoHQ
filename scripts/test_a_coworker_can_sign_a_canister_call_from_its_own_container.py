@@ -375,7 +375,7 @@ def test_wire():
 # ── 8. the key file ─────────────────────────────────────────────────────────
 def test_keyfile():
     print('the worker key file')
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         p = os.path.join(d, 'keys', 'worker.json')
         a = ic.Ed25519Identity.load_or_create(p)
         b = ic.Ed25519Identity.load_or_create(p)

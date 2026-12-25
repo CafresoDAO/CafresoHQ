@@ -205,14 +205,14 @@ def _model_block():
         _log('backend: anthropic (user-supplied key)')
         return (
             'model:\n'
-            '  default: claude-haiku-4-5\n'
+            '  default: claude-haiku-5-5\n'
             '  provider: anthropic\n'
         )
     if os.environ.get('GOOGLE_API_KEY', '').strip():
         _log('backend: gemini (user-supplied GOOGLE_API_KEY)')
         return (
             'model:\n'
-            '  default: gemini-2.5-flash\n'
+            '  default: gemini-3.8-flash\n'
             '  provider: gemini\n'
             '  base_url: https://generativelanguage.googleapis.com/v1beta\n'
         )
@@ -273,6 +273,18 @@ def _capability_block(mode: str) -> str:
     )
 
 
+def _carried_model():
+    """The model an older desktop office was on, left here by the launcher
+    (adoptOldHermes in electron/launcher.js) when the office got its own
+    folder. Only the `model:` block; everything else is written fresh."""
+    try:
+        with open(os.path.join(HERMES_HOME, 'model.yaml'), 'r', encoding='utf-8') as f:
+            block = f.read()
+        return block.rstrip('\n') + '\n' if block.startswith('model:') else ''
+    except OSError:
+        return ''
+
+
 def _write_config():
     cfg_path = os.path.join(HERMES_HOME, 'config.yaml')
     if os.path.exists(cfg_path):
@@ -284,7 +296,7 @@ def _write_config():
         '# CafresoHQ — auto-generated minimal Hermes config (in-container).\n'
         '# Backend chosen by key precedence at first boot; edit to customize.\n'
         '# capability_mode controls system-prompt size (lite=free-tier-safe).\n'
-        + _model_block() +
+        + (_carried_model() or _model_block()) +
         'approvals:\n'
         '  mode: manual\n'   # surface flagged tools to the HQ ApprovalTray (Phase 2)
         + _capability_block(mode)

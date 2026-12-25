@@ -164,6 +164,28 @@ const out = {};
   fs.writeFileSync(path.join(home, '.env'), 'API_SERVER_ENABLED=true\nAPI_SERVER_KEY=abc123\n');
   out.keyKept = L.hermesServerKey(home);
   out.keyMade = L.hermesServerKey(path.join(home, 'nope')).length;
+
+  // The office's Hermes and the member's own (~/.hermes) are kept apart.
+  const old = path.join(home, 'member'), data = path.join(home, 'data');
+  fs.mkdirSync(old);
+  fs.writeFileSync(path.join(old, '.env'), 'OPENROUTER_API_KEY=one\nANTHROPIC_API_KEY=theirs\nAPI_SERVER_KEY=theirs\n');
+  fs.writeFileSync(path.join(old, 'config.yaml'), '_config_version: 61\nmodel:\n  default: a/b\n  provider: openrouter\nterminal:\n  backend: local\n');
+  fs.writeFileSync(path.join(old, 'state.db'), 'theirs');
+  const was = fs.readdirSync(old).map(f => f + fs.readFileSync(path.join(old, f), 'utf8')).join();
+  delete process.env.HERMES_HOME; delete process.env.HERMES_API_PORT;
+  const mine = L.hermesHome(data), files = d => fs.readdirSync(d).sort();
+  L.adoptOldHermes({ home: mine, before: true, old });
+  out.apart = { home: path.relative(data, mine), files: files(mine), env: fs.readFileSync(path.join(mine, '.env'), 'utf8'),
+    model: fs.readFileSync(path.join(mine, 'model.yaml'), 'utf8'),
+    untouched: was === fs.readdirSync(old).map(f => f + fs.readFileSync(path.join(old, f), 'utf8')).join() };
+  fs.writeFileSync(path.join(mine, '.env'), 'changed');
+  L.adoptOldHermes({ home: mine, before: true, old });
+  out.apart.once = fs.readFileSync(path.join(mine, '.env'), 'utf8');
+  L.adoptOldHermes({ home: path.join(home, 'fresh'), before: false, old });
+  out.apart.fresh = files(path.join(home, 'fresh'));
+  out.hermesPort = [await L.findHermesPort('k', { from: 8642, taken: async () => false, ours: async () => false }),
+    await L.findHermesPort('k', { from: 8642, taken: async p => p === 8642, ours: async () => false }),
+    await L.findHermesPort('k', { from: 8642, taken: async () => true, ours: async () => true })];
   out.desktop = L.linuxDesktopEntry({ appImage: '/home/a b/Cafreso$HQ.AppImage', icon: 'cafresohq', hidden: true });
 
   out.adhoc = L.signedByATeam('Identifier=com.cafreso.hq\nSignature=adhoc\nTeamIdentifier=not set\n');
@@ -198,6 +220,16 @@ else:
               str(o['win']))
         check('without Hermes the office goes on and says where to pick a brain',
               o['missing'][0] == 'missing' and 'Settings' in o['missing'][1], str(o['missing']))
+        a = o['apart']
+        check('the office\'s Hermes has its own folder', a['home'] == 'hermes', a['home'])
+        check('an older office brings its own keys and model, and nothing else',
+              a['files'] == ['.env', 'model.yaml'] and a['env'] == 'OPENROUTER_API_KEY=one\n'
+              and a['model'] == 'model:\n  default: a/b\n  provider: openrouter\n', str(a))
+        check('the member\'s own Hermes folder is only read', a['untouched'])
+        check('that happens once', a['once'] == 'changed', a['once'])
+        check('a new office takes no keys it was not given', a['fresh'] == [], str(a['fresh']))
+        check('a Hermes on the usual port that is not ours is left alone, one that is ours is used',
+              o['hermesPort'] == [8642, 8643, 8642], str(o['hermesPort']))
         check('a gateway someone else started is used, not started again',
               o['theirs'] == ['running', 'already running'], str(o['theirs']))
         check('an existing gateway key is reused', o['keyKept'] == 'abc123')

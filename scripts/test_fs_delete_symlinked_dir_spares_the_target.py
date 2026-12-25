@@ -62,7 +62,7 @@ def main():
     import fs_routes  # noqa: E402
     import pathlib
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         allowed_root = Path(tmp).resolve()
 
         def _workspace_path(path, strict=False):

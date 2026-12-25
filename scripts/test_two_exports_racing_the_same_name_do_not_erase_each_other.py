@@ -93,7 +93,7 @@ def direct_race_checks() -> None:
     print("round 2 — many resolvers racing the identical name at once")
     import exporters  # noqa: PLC0415
 
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         exporters._vault_root = lambda: td
         exporters._vault_hidden_part = lambda rel: None
 
@@ -281,7 +281,7 @@ def plain_sanity_checks() -> None:
     print("round 4 — a plain single export still works")
     import exporters  # noqa: PLC0415
 
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         exporters._vault_root = lambda: td
         exporters._vault_hidden_part = lambda rel: None
         out = exporters._vault_binary_path(None, "Notes/plain.png", (".png",))

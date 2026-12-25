@@ -9,7 +9,7 @@ office and a Codex job on it, and pins what matters:
   - it changes files in the job's folder, and they are in the change list;
   - a file outside that folder waits in the approval tray, under its name, and
     a no is a no;
-  - a job that may only look is not given the tools.
+  - a job that may only look is not given the computer tools.
 
 A stand-in plays Codex. With a real one on PATH (or in CAFRESOHQ_TEST_CODEX) the
 same job runs through it, against a stand-in model.
@@ -201,7 +201,7 @@ def one_job(base, script, more=None, offered=None):
         said = [' '.join(a) for a in said if a[0] == 'exec']
         check('Codex has no shell of its own', 'features.shell_tool=false' in said[0] and 'mcp_servers' in said[0], said)
         check("the office's key is not on its command line", 'OFFICE-KEY' not in said[0])
-        check('a job that may only look gets no tools', 'mcp_servers' not in said[1], said[1])
+        check('a job that may only look gets no computer tools', 'cafreso-computer' not in said[1], said[1])
         if offered is not None:
             check('the model is offered the tools, and nothing that runs a command here', 'write_file' in ' '.join(offered[0])
                   and not {'shell', 'shell_command', 'exec_command', 'apply_patch'} & set(offered[0]), offered[0])

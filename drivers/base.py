@@ -38,7 +38,7 @@ _KNOWN_FAILURES = (
      'or start the office from a terminal where `node` works.'),
     (re.compile(r'not logged in|login required|please (?:run|use)[^\n]{0,40}login|'
                 r'OAuth session expired|could not be refreshed|invalid_grant|'
-                r'unauthenticated|Error authenticating', re.I),
+                r'unauthenticated|Error authenticating|set an Auth method|Invalid auth method', re.I),
      '{name} is not signed in on this machine. Sign in from Settings → '
      'Connections, then try again.'),
     (re.compile(r'usage limit|rate.?limit|RESOURCE_EXHAUSTED|quota exceeded|\b429\b', re.I),
@@ -90,6 +90,16 @@ def tidy_stderr(text, limit=300):
     return '\n'.join(out)[:limit].rstrip()
 
 
+def said_on_stderr(handle):
+    """What a command-line AI printed as it ended. A thread reads it, and the
+    program can be gone a moment before that thread has read the last lines,
+    which are the ones that say why."""
+    reader = handle.private.get('stderrReader')
+    if reader is not None:
+        reader.join(timeout=2)
+    return ''.join(handle.private.get('stderr') or []).strip()
+
+
 def explain_failure(name, stderr_text, rc=None):
     """One sentence for a CLI run that failed. See _KNOWN_FAILURES."""
     raw = _ANSI_RE.sub('', stderr_text or '')
@@ -124,6 +134,14 @@ def probe_cli(bin_, timeout=6):
 # JSONL/SSE without a class layer. Constructors below are the single source of
 # truth for payload shapes — drivers must emit through them, never hand-roll
 # dicts, so a schema change is one edit.
+
+# What the office's tools for one job are called when a runtime holds them. No
+# underscore: Gemini splits a tool's full name at the first one.
+HANDS = 'cafreso-job'
+# Milliseconds a runtime waits for one of them. Longer than any person is given
+# to answer: the office ends the job itself when nobody does.
+HANDS_WAIT_MS = 48 * 3600 * 1000
+
 
 def ev_status(state):
     # state: 'starting' | 'thinking' | 'working'
@@ -184,6 +202,18 @@ class Driver:
       computer    dict  — {command, args, env} of the office's MCP server for
                           this machine (os_mcp.py). A driver that honors it
                           turns its runtime's own file and shell tools OFF.
+      hands       dict  — the same shape, for one job where a person approves
+                          every change and command (workbench.py). The driver
+                          must give its runtime NOTHING else that can open,
+                          change or run anything: not its own tools, not the
+                          person's own tool servers. `cwd` is then an empty
+                          folder it may keep its settings files in. A driver
+                          that cannot promise this must refuse the task.
+      kit         dict  — {command, args, env} of the office's MCP server for
+                          this coworker's memory, skills and connectors
+                          (coworker_kit.py). Beside whatever tools the task
+                          has. Only for a driver whose MANIFEST says
+                          capabilities.mcp.
       agentName   str   — display name, for audit lines
       limits      dict  — {'maxTokens': int} caps drivers honor best-effort
     Path/allowlist validation is the HOST's job (serve.py) — drivers trust

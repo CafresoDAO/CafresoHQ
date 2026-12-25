@@ -13,9 +13,9 @@ import shutil
 import subprocess
 import threading
 
-from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error, explain_failure,
+from .base import (HANDS, HANDS_WAIT_MS, Driver, DriverError, TaskHandle, ev_done, ev_error, explain_failure,
                    ev_status, ev_token, ev_tool_call, ev_tool_result, ev_usage,
-                   probe_cli)
+                   probe_cli, said_on_stderr)
 
 # Tool names the CLI accepts for --disallowed-tools when a task runs with
 # tools off. --allowed-tools '' (empty string) is rejected by the CLI; a
@@ -71,7 +71,7 @@ class ClaudeCodeDriver(Driver):
         'authMode': 'oauth-cli',
         'models': [],   # runtime-managed; --model passes through when set
         'capabilities': {'streaming': True, 'tools': True,
-                         'artifacts': True, 'workspaces': True},
+                         'artifacts': True, 'workspaces': True, 'mcp': True},
         'costHint': 'subscription',
     }
 
@@ -216,14 +216,18 @@ class ClaudeCodeDriver(Driver):
         # The office's computer tools replace the CLI's own hands: same machine,
         # but in the office's sandbox and behind the office's approvals.
         computer = task.get('computer') if tools else None
+        hands = task.get('hands')
         cmd = [bin_, '--print',
                '--output-format', 'stream-json',
                '--verbose',
                '--input-format', 'text']
+        kit = task.get('kit')          # the coworker's memory, skills and connectors
+        ours = {**({'cafreso-computer': computer} if computer else {}), **({'cafreso-office': kit} if kit else {})}
+        kits = ['mcp__cafreso-office'] if kit else []
         talk_only = bool(task.get('talkOnly'))
         system = (task.get('system') or '').strip()
         if talk_only:
-            if tools or not self.can_talk_only():
+            if tools or kit or not self.can_talk_only():
                 raise DriverError(_NOT_HELD, status=503)
             cmd += _TALK_ONLY
             # A file, not an argument: it can be longer than a command line may
@@ -238,18 +242,28 @@ class ClaudeCodeDriver(Driver):
             # their hooks run with nobody asked. Only the person's own count.
             cmd += ['--setting-sources', 'user']
             system = '\n\n'.join(t for t in (system, _folder_notes(task.get('cwd'))) if t)
+        if ours:
+            cmd += ['--mcp-config', json.dumps({'mcpServers': ours})]
         if talk_only:
             pass
+        elif hands:
+            # --tools names every tool of its own it is given at all, so one a
+            # later version adds is not among them. Its config goes in a file:
+            # on Windows claude can be a .cmd, and cmd.exe mangles quotes.
+            conf = pathlib.Path(task['cwd']) / 'tools.json'
+            conf.write_text(json.dumps({'mcpServers': {HANDS: hands}}), encoding='utf-8')
+            cmd += ['--mcp-config', str(conf), '--strict-mcp-config',
+                    '--tools', ','.join(tools), '--disable-slash-commands',
+                    '--allowed-tools', ','.join(['mcp__' + HANDS, *tools])]
         elif computer:
-            cmd += ['--mcp-config', json.dumps({'mcpServers': {'cafreso-computer': computer}}),
-                    '--strict-mcp-config',
-                    '--allowed-tools', ','.join(['mcp__cafreso-computer',
+            cmd += ['--strict-mcp-config',
+                    '--allowed-tools', ','.join(['mcp__cafreso-computer', *kits,
                                                  *(t for t in tools if t.startswith('Web'))]),
                     '--disallowed-tools', _OWN_HANDS]
         elif tools:
             edits = any(t in tools for t in ('Edit', 'Write', 'MultiEdit', 'NotebookEdit'))
             cmd += ['--permission-mode', 'acceptEdits' if edits else 'default']
-            free = [t for t in tools if t not in _FILE_TOOLS]
+            free = [*(t for t in tools if t not in _FILE_TOOLS), *kits]
             if free:
                 cmd += ['--allowed-tools', ','.join(free)]
             # The member's own Claude settings may allow more than this task does.
@@ -259,7 +273,7 @@ class ClaudeCodeDriver(Driver):
             for d in (task.get('addDirs') or []):
                 cmd += ['--add-dir', d]
         else:
-            cmd += ['--disallowed-tools', _ALL_TOOLS]
+            cmd += (['--allowed-tools', ','.join(kits)] if kits else []) + ['--disallowed-tools', _ALL_TOOLS]
         model = (task.get('model') or '').strip()
         if model:
             cmd += ['--model', model]
@@ -267,10 +281,15 @@ class ClaudeCodeDriver(Driver):
             cmd += ['--append-system-prompt', system]
 
         env = dict(os.environ)
-        if computer:        # a person may take half an hour to answer
+        if ours:            # a person may take half an hour to answer
             env.setdefault('MCP_TOOL_TIMEOUT', '2400000')
             # These are its only hands: load them, rather than leave them to be looked for.
             env.setdefault('ENABLE_TOOL_SEARCH', 'false')
+        if hands:
+            env.update(MCP_TOOL_TIMEOUT=str(HANDS_WAIT_MS), ENABLE_TOOL_SEARCH='false',
+                       # The person's own claude_approval_hook.py steps aside:
+                       # the office is already asking.
+                       CAFRESOHQ_OFFICE_ASKS='1')
         for d in reversed(_GIT_BASH_DIRS):
             if os.path.isdir(d) and d not in env.get('PATH', ''):
                 env['PATH'] = d + os.pathsep + env.get('PATH', '')
@@ -293,6 +312,11 @@ class ClaudeCodeDriver(Driver):
         try:
             proc.stdin.write(prompt)
             proc.stdin.close()
+        except OSError:
+            # It quit without reading the question: not signed in, a switch it
+            # does not know. What it printed and how it exited say why, and
+            # stream() reports both; "stdin: Broken pipe" said nothing.
+            pass
         except Exception as e:
             self.cancel(handle)
             raise DriverError(f'stdin: {e}', status=500)
@@ -306,7 +330,9 @@ class ClaudeCodeDriver(Driver):
                     stderr_buf.append(line)
             except Exception:
                 pass
-        threading.Thread(target=_drain, daemon=True).start()
+        reader = threading.Thread(target=_drain, daemon=True)
+        reader.start()
+        handle.private['stderrReader'] = reader
         handle.private['stderr'] = stderr_buf
         handle.private['talkOnly'] = talk_only
         return handle
@@ -324,6 +350,11 @@ class ClaudeCodeDriver(Driver):
         # This driver — the office's flagship one — was the odd one out on
         # both counts. See the tail.
         err = ''
+        # What Claude Code itself said in place of the model: not signed in,
+        # out of usage. It comes dressed as the reply, and streamed as one it
+        # passed for an answer, so Settings called an AI nobody had signed in
+        # to "Working". Held here until the result says which it was.
+        own_words = ''
         # talkOnly: the CLI's first line lists what it loaded. Nothing it says
         # is passed on until that list is known to be empty.
         talk_only = handle.private.get('talkOnly')
@@ -363,6 +394,9 @@ class ClaudeCodeDriver(Driver):
                     msg = ev.get('message') or {}
                     for block in (msg.get('content') or []):
                         bt = block.get('type')
+                        if bt == 'text' and msg.get('model') == '<synthetic>':
+                            own_words = own_words or str(block.get('text') or '').strip()
+                            continue
                         if bt == 'text' and pieces:
                             continue
                         if bt == 'text' and block.get('text'):
@@ -433,10 +467,15 @@ class ClaudeCodeDriver(Driver):
         # however much text preceded it — codex.py and gemini_cli.py have
         # always said so; recoverable marks that the words already yielded
         # stand and this only says where the reply stops.
+        if own_words and not err and not emitted and not proc.returncode:
+            emitted = True
+            yield ev_token(own_words)
+        if own_words and err:
+            err = explain_failure('Claude Code', own_words) or err
         if err:
             yield ev_error(err[:600], recoverable=bool(emitted))
         elif proc.returncode:
-            stderr_text = ''.join(handle.private.get('stderr') or []).strip()
+            stderr_text = said_on_stderr(handle)
             yield ev_error(explain_failure('Claude', stderr_text, proc.returncode),
                            recoverable=bool(emitted))
         else:

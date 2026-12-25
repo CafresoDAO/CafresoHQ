@@ -73,7 +73,7 @@ def unit_checks(serve):
     # namespace a real lock, or the rewriter can't find either name.
     fn = (lift_function(serve, '_vault_write_local') + '\n\n'
           + lift_function(serve, '_vault_rewrite_wikilinks'))
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         vault = pathlib.Path(td)
         (vault / 'Research').mkdir()
         (vault / 'linker-utf8.md').write_text('Also see [[old-note]].\n',
@@ -189,7 +189,7 @@ def boot(vault_root, state_dir, work_dir):
 def live_checks():
     print()
     print('=== /vault/rename, live ===')
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         vault = pathlib.Path(td) / 'vault'
         (vault / 'Research').mkdir(parents=True)
         state = pathlib.Path(td) / 'state'

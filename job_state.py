@@ -204,11 +204,16 @@ class Record(object):
             if self.path.exists():           # not after the job has ended
                 save_json(self.path, self.doc)
 
-    def started(self, pid, group=False):
-        self._set(procs=self.doc['procs'] + [{'pid': pid, 'who': who(pid), 'group': group}])
+    def started(self, pid, group=False, acts=True):
+        """`acts` is False for an agent that can change nothing without the office."""
+        self._set(procs=self.doc['procs'] + [{'pid': pid, 'who': who(pid), 'group': group, 'acts': acts}])
 
     def ended(self, pid):
         self._set(procs=[p for p in self.doc['procs'] if p['pid'] != pid])
+
+    def scratch(self, path):
+        """The empty folder its agent starts in, to be removed if the office cannot."""
+        self._set(scratch=path)
 
     def stopped(self):
         self._set(stopped=True)

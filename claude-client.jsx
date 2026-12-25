@@ -181,6 +181,8 @@ let VaultBridge, CafresoHQChain;
 const LS_KEY = 'cafresohq_client_v1';
 
 const ANTHROPIC_MODELS = [
+  'claude-opus-5-6',
+  'claude-sonnet-5-6',
   'claude-opus-5-5',
   'claude-sonnet-5-5',
   'claude-haiku-5-5',
@@ -191,22 +193,22 @@ const ANTHROPIC_MODELS = [
 ];
 
 const GEMINI_MODELS = [
+  'gemini-3.8-flash',
   'gemini-3.1-pro-preview',
+  'gemini-3.5-flash-lite',
+  // Google keeps these two only for people who already used them.
   'gemini-2.5-pro',
-  'gemini-1.5-pro',
-  'gemini-1.5-flash',
   'gemini-2.5-flash',
 ];
 
 /* Claude Code (Pro/Max subscription) — invoked via subprocess on the proxy.
    Models match what the `claude` CLI accepts via --model. */
 const CLAUDECODE_MODELS = [
+  'claude-opus-5-6',
+  'claude-sonnet-5-6',
   'claude-opus-5-5',
   'claude-sonnet-5-5',
   'claude-haiku-5-5',
-  'claude-sonnet-4-5',
-  'claude-opus-4-5',
-  'claude-haiku-4-5',
   'sonnet',  // CLI shorthand
   'opus',
   'haiku',
@@ -219,22 +221,27 @@ const CAFRESOHQ_MODELS = CLAUDECODE_MODELS;
 
 /* Gemini CLI elevated agent (drivers/gemini_cli.py) — one-shot
    `gemini --prompt` runs under the user's own Google sign-in.
-   Models are what the CLI accepts via --model. */
+   'default' names no model, so the CLI uses the one its maker picks. */
 const GEMINI_CLI_MODELS = [
+  'default',
+  'gemini-3.1-pro-preview',
+  'gemini-3.8-flash',
   'gemini-2.5-pro',
   'gemini-2.5-flash',
 ];
 
-/* Codex CLI elevated agent — talks directly to OpenAI (model_provider=openai)
-   via OPENAI_API_KEY (BYOK / operator env). Models are real OpenAI ids. */
-const CODEX_MODELS = [
-  'gpt-4.1',
-  'gpt-4.1-mini',
-  'gpt-4o',
-  'gpt-4o-mini',
-  'o3',
-  'o4-mini',
-];
+/* Codex CLI elevated agent. 'default' names no model, so Codex uses the one
+   the person's plan gives it. The rest are asked of Codex itself
+   (codexModels), because names written here go stale. */
+const CODEX_MODELS = ['default'];
+
+async function codexModels() {
+  try {
+    const r = await fetch(_API_BASE + '/agent/models?driver=codex');
+    const live = r.ok ? ((await r.json()).models || []) : [];
+    return CODEX_MODELS.concat(live.filter(m => !CODEX_MODELS.includes(m)));
+  } catch (_e) { return CODEX_MODELS; }
+}
 
 /* Hermes Agent (Nous Research) — one driver among peers (north-star §3.1;
    the park list's first row retires "Hermes-as-default"). It is still the
@@ -264,13 +271,13 @@ const DEFAULTS = {
      serve.py /hermes/openrouter-key. The browser copy is convenience only. */
   openrouterKey: '',
   anthropicKey: '',
-  anthropicModel: 'claude-haiku-4-5-20251001',
+  anthropicModel: 'claude-haiku-5-5',
   lmstudioUrl: '/lmstudio/v1',
   lmstudioModel: '',
   ollamaUrl: '/ollama/v1',
   ollamaModel: '',
   claudecodeModel: 'sonnet',
-  codexModel: 'gpt-4.1',
+  codexModel: 'default',
   googleModel: 'gemini-3.1-pro-preview',
   googleKey: '',
   maxTokens: 1024,
@@ -279,7 +286,7 @@ const DEFAULTS = {
   /* Sub-agent model selection (Phase 3+):
      - 'inherit' (default): transient sub-agents use the same model as the
        agent that spawned them (cheapest cognitive load — no model-mixing).
-     - any provider-prefixed id (e.g. 'anthropic:claude-haiku-4-5-20251001'):
+     - any provider-prefixed id (e.g. 'anthropic:claude-haiku-5-5'):
        all sub-agents use that pinned model regardless of spawner.
      A spawning agent can override per-spawn with [SPAWN_SUBAGENT: role | model:<id>]
      syntax — that always wins over this setting. */
@@ -290,6 +297,9 @@ const DEFAULTS = {
        'claudecode:opus'): the chief of staff runs on that brain, whatever
        the default is. This is how Claude runs the office. */
   ceoModel: 'inherit',
+  /* Who answers when a brain does not: 'auto', 'off' or a model id. What
+     'auto' may pick is decided in drivers/brains.py. */
+  backupBrain: 'auto',
 };
 
 function loadSettings() {
@@ -600,7 +610,15 @@ async function streamAnthropic({ system, messages, model, temperature, maxTokens
     stream: true,
   };
   if (system) body.system = system;
-  if (typeof temperature === 'number') body.temperature = temperature;
+  /* Claude 4.7 and later refuse a temperature, and from 5 on they think first
+     and count it against the ceiling, so the answer's own length would go on
+     thinking. Older ones take the temperature and do not think unasked. */
+  if (/claude-3|-4-[0-6]\b|-4-20/.test(body.model)) {
+    if (typeof temperature === 'number') body.temperature = temperature;
+  } else {
+    body.output_config = { effort: 'low' };
+    body.max_tokens += 4096;
+  }
   const res = await fetchStreamHead('https://api.anthropic.com/v1/messages', {
     method: 'POST', signal,
     headers: {
@@ -749,10 +767,12 @@ async function streamOpenAICompat({ base, label, system, messages, model, temper
       if (j.choices && j.choices[0] && j.choices[0].finish_reason === 'length') truncated = true;
       const delta = j.choices && j.choices[0] && j.choices[0].delta;
       if (delta) {
-        if (delta.reasoning_content) sawReasoning = true;
-        if (delta.reasoning_content && onReasoning) {
+        /* Ollama and OpenRouter call the same field `reasoning`. */
+        const thinking = delta.reasoning_content || delta.reasoning;
+        if (thinking) sawReasoning = true;
+        if (thinking && onReasoning) {
           inReasoning = true;
-          try { onReasoning(delta.reasoning_content); } catch (_e) {}
+          try { onReasoning(thinking); } catch (_e) {}
         }
         if (delta.content) {
           // The thinking is over the moment real content starts; tell the
@@ -1369,8 +1389,11 @@ function parseModelId(id) {
    When the shared Cafreso GPU is available, the run goes there instead, and `note` says so
    out loud (callers show it out of band). With a key connected, or no shared brain, nothing
    changes. Callers must use the returned model for EVERYTHING, including the tool-call
-   format, because the shared brain is not the pinned one. */
-function effectiveModel(id) {
+   format, because the shared brain is not the pinned one. A brain that just failed is
+   swapped for its backup here too, so the next message does not wait on it again. */
+function effectiveModel(id, { elevated = false } = {}) {
+  const down = elevated ? null : _restingFor(fullModelId(id));
+  if (down) return { model: down.backup, note: `_(${down.note})_` };
   const { provider: pinned } = parseModelId(id);
   const provider = pinned || _settings.provider;
   const keyField = { anthropic: 'anthropicKey', google: 'googleKey' }[provider];
@@ -1413,6 +1436,101 @@ async function stream(opts) {
   return streamLMStudio(next);
 }
 
+/* ── When a brain does not answer ─────────────────────────────────────────
+   A local app gets closed, a server restarts, a plan runs out. Each used to
+   end the message there. Now the office asks its backup brain and says so.
+
+   Only before the first word: once part of an answer is on screen, a second
+   brain starting over would be two half answers. And never for a coworker
+   with file and shell access, who may already have changed something, and
+   whose hands a plain chat model does not have. */
+const _BRAIN_NAMES = { hermes: 'Hermes', anthropic: 'Claude', 'anthropic-api': 'Claude', claudecode: 'Claude Code',
+  cafresohq: 'Claude Code', codex: 'Codex', gemini: 'Gemini', 'gemini-api': 'Gemini', google: 'Gemini',
+  openai: 'OpenAI', openrouter: 'OpenRouter', groq: 'Groq', lmstudio: 'LM Studio', ollama: 'Ollama', custom: 'Your AI' };
+function brainName(id) { return _BRAIN_NAMES[parseModelId(id).provider] || 'That brain'; }
+
+/* A model id with its provider and name filled in from Settings. */
+function fullModelId(id) {
+  const { provider: pinned, model } = parseModelId(id);
+  const p = pinned || _settings.provider || 'hermes';
+  const own = { lmstudio: _settings.lmstudioModel, ollama: _settings.ollamaModel, claudecode: _settings.claudecodeModel,
+    codex: _settings.codexModel, anthropic: _settings.anthropicModel, google: _settings.googleModel,
+    hermes: _settings.hermesModel || 'hermes-agent' }[p];
+  return `${p}:${model || own || ''}`;
+}
+
+const _REST_MS = [60000, 120000, 300000];
+const _resting = new Map();      // model id → {until, times, backup, note}
+function _restingFor(id) {
+  const r = _resting.get(id);
+  return r && r.backup && r.until > Date.now() && _settings.backupBrain !== 'off' ? r : null;
+}
+onSettingsChange(() => _resting.clear());
+
+async function backupFor(id) {
+  const choice = _settings.backupBrain || 'auto';
+  if (choice === 'off') return '';
+  try {
+    const r = await fetch(`${_API_BASE}/agent/backup?for=${encodeURIComponent(id)}&choice=${encodeURIComponent(choice)}`,
+      { cache: 'no-store', credentials: 'include' });
+    return r.ok ? String((await r.json()).model || '') : '';
+  } catch (_e) { return ''; }
+}
+
+/* stream(), holding back the first words until they are plainly an answer.
+   → {result, error, said}: `said` false means nothing reached the caller. */
+async function _streamHeld(opts) {
+  let held = '', said = false, result, error = null;
+  const onToken = (t) => {
+    if (said) return opts.onToken(t);
+    held += t;
+    if (!held.trim() || /^\s*⚠/.test(held)) return undefined;
+    said = true;
+    return opts.onToken(held);
+  };
+  try { result = await stream({ ...opts, onToken }); } catch (e) { error = e; }
+  return { result, error, said, held };
+}
+
+/* What every caller gets as CafresoHQClient.stream. `onSwitch(note)` hears it
+   when a backup answered; without one the office shows a toast. `noBackup`
+   is for asking one particular brain, as a test does. */
+async function streamWithBackup(opts) {
+  if (!opts.onToken) throw new Error('stream() requires onToken');
+  const id = fullModelId(opts.model);
+  const stopped = () => !!(opts.signal && opts.signal.aborted);
+  if (opts.noBackup || opts.elevated || id.startsWith('cafresohq:')) {
+    const result = await stream(opts);
+    return result;
+  }
+  const began = Date.now();
+  const first = await _streamHeld(opts);
+  if (first.said || stopped() || (first.error && first.error.name === 'AbortError')) {
+    if (first.said && !first.error) _resting.delete(id);
+    if (first.error) throw first.error;
+    return first.result;
+  }
+  /* The first brain's own ending, for when nobody can stand in. */
+  const asItWas = () => {
+    if (first.error) throw first.error;
+    if (first.held) opts.onToken(first.held);
+    return first.result;
+  };
+  const backup = await backupFor(id);
+  if (!backup || stopped()) return asItWas();
+  const why = first.error || first.held.trim() ? '' : await hermesWhySilent(opts.model, (Date.now() - began) / 1000);
+  const second = await _streamHeld({ ...opts, model: backup });
+  if (stopped() || (second.error && second.error.name === 'AbortError')) { if (second.error) throw second.error; return second.result; }
+  if (!second.said) return asItWas();
+  const note = `${brainName(id)} did not answer, so this ran on ${brainName(backup)}.${why ? ' ' + why : ''}`;
+  const times = ((_resting.get(id) || {}).times || 0) + 1;
+  _resting.set(id, { until: Date.now() + _REST_MS[Math.min(times, _REST_MS.length) - 1], times, backup, note });
+  if (opts.onSwitch) opts.onSwitch(note);
+  else if (typeof window !== 'undefined' && window.cafresohqToast) window.cafresohqToast.warn(note);
+  if (second.error) throw second.error;
+  return second.result;
+}
+
 async function streamGoogle({ system, messages, model, temperature, maxTokens, onToken, onUsage, signal }) {
   const s = _settings;
   if (!s.googleKey) throw new Error('No Google API key — open Settings → Connections');
@@ -1428,7 +1546,8 @@ async function streamGoogle({ system, messages, model, temperature, maxTokens, o
   if (system) body.systemInstruction = { parts: [{ text: system }] };
 
   const generationConfig = {};
-  generationConfig.maxOutputTokens = maxTokens || s.maxTokens || 1024;
+  /* Gemini thinks first and counts it against the ceiling: room for both. */
+  generationConfig.maxOutputTokens = (maxTokens || s.maxTokens || 1024) + 4096;
   if (typeof temperature === 'number') generationConfig.temperature = temperature;
   body.generationConfig = generationConfig;
 
@@ -1680,15 +1799,30 @@ async function probe() {
   return { ok: false, detail: 'no models or unreachable' };
 }
 
+/* The models a connected service has, remembered for five minutes: the pickers
+   ask often and the lists are long. [] when it will not say. */
+const _cloudModels = new Map();
+async function cloudModels(id) {
+  const hit = _cloudModels.get(id);
+  if (hit && Date.now() - hit.at < 300000) return hit.models;
+  try {
+    const r = await fetch(_API_BASE + '/agent/models?driver=' + id);
+    const models = r.ok ? ((await r.json()).models || []) : [];
+    if (models.length) _cloudModels.set(id, { at: Date.now(), models });
+    return models;
+  } catch (_e) { return []; }
+}
+
 /* Build a grouped, prefixed list for model-picker UIs.
    Returns: [{ label, provider, options: [{ id, label }] }, ...] */
 async function localModelOptions() {
 
   // Tier Annotations
-  const EXPERTS = ['sonnet', 'opus', 'pro', 'gpt-4o', 'llama-3.3-70b'];
-  const FAST = ['haiku', 'flash', 'gpt-4o-mini', '8b'];
+  const EXPERTS = ['sonnet', 'opus', 'pro', 'gpt-oss-120b', 'llama-3.3-70b'];
+  const FAST = ['haiku', 'flash', '-mini', '8b'];
   const tagTier = (id, baseLabel) => {
     const s = id.toLowerCase();
+    if (s === 'default') return 'its own pick (recommended)';
     if (EXPERTS.some(t => s.includes(t))) return baseLabel + ' ⚡️ Expert';
     if (FAST.some(t => s.includes(t))) return baseLabel + ' 🚀 Fast';
     return baseLabel;
@@ -1724,7 +1858,7 @@ async function localModelOptions() {
       groups.push({
         label: 'Codex · file & shell access (OpenAI Codex CLI + tools)',
         provider: 'codex',
-        options: CODEX_MODELS.map(m => ({ id: 'codex:' + m, label: tagTier(m, m) })),
+        options: (await codexModels()).map(m => ({ id: 'codex:' + m, label: tagTier(m, m) })),
       });
     }
   } catch (_e) {}
@@ -1760,20 +1894,23 @@ async function localModelOptions() {
     };
     const CLOUD_DRIVER_DEFAULTS = {
       openrouter:   { label: 'OpenRouter',    model: 'openrouter/free' },
-      groq:         { label: 'Groq',          model: 'llama-3.3-70b-versatile' },
-      'gemini-api': { label: 'Google Gemini', model: 'gemini-2.5-flash' },
+      groq:         { label: 'Groq',          model: 'openai/gpt-oss-120b' },
+      'gemini-api': { label: 'Google Gemini', model: 'gemini-3.8-flash' },
     };
-    for (const id of ['openrouter', 'groq', 'gemini-api']) {
-      const det = cloudDriver(id);
-      if (det && det.authenticated) {
-        const { label, model } = CLOUD_DRIVER_DEFAULTS[id];
-        groups.push({
-          label: `${label} (server key)`,
-          provider: id,
-          options: [{ id: `${id}:${model}`, label: tagTier(model, model) }],
-        });
-      }
-    }
+    const keyed3 = ['openrouter', 'groq', 'gemini-api'].filter(id => (cloudDriver(id) || {}).authenticated);
+    const lists = await Promise.all(keyed3.map(cloudModels));
+    keyed3.forEach((id, i) => {
+      const { label, model } = CLOUD_DRIVER_DEFAULTS[id];
+      const option = (m) => ({ id: `${id}:${m}`, label: tagTier(m, m) });
+      const rest = lists[i].filter(m => m !== model);
+      /* OpenRouter marks what costs nothing. The rest spend the account's
+         credit, so they are a list of their own that says so. */
+      const free = id === 'openrouter' ? rest.filter(m => /:free$/.test(m)) : rest;
+      groups.push({ label: id === 'openrouter' ? 'OpenRouter · free' : `${label} (server key)`, provider: id,
+        options: [model, ...free].map(option) });
+      const paid = id === 'openrouter' ? rest.filter(m => !/:free$/.test(m)) : [];
+      if (paid.length) groups.push({ label: 'OpenRouter · uses your credit', provider: 'openrouter-paid', options: paid.map(option) });
+    });
     /* Connected on Home. No model of theirs is named here: each is asked what
        it has, because a name typed into this file goes stale. */
     const NEWER = { openai: 'OpenAI', 'anthropic-api': 'Claude (API key)', custom: 'Another AI' };
@@ -2256,7 +2393,8 @@ async function exportPdf(path, content) {
 }
 
 /* Read media provider/model from settings (Settings -> Media). Falls back
-   to OpenAI/dall-e-3 for images. Video's default is 'fal', NOT 'openai':
+   to OpenAI for images; with no model named, exporters.py picks the
+   provider's current one. Video's default is 'fal', NOT 'openai':
    exporters.py's openai video branch is a hardcoded 501 ("Sora API is
    gated"), so defaulting an unset video provider to openai guaranteed
    failure for every boss who hadn't visited Settings -> Media yet. fal is
@@ -2264,7 +2402,7 @@ async function exportPdf(path, content) {
 function _mediaConfig(kind /* 'image' | 'video' */) {
   const s = (typeof getSettings === 'function') ? getSettings() : (CafresoHQClient && CafresoHQClient.getSettings ? CafresoHQClient.getSettings() : {});
   const provider = (kind === 'video' ? s.videoProvider : s.imageProvider) || (kind === 'video' ? 'fal' : 'openai');
-  const model = (kind === 'video' ? s.videoModel : s.imageModel) || (kind === 'video' ? '' : 'dall-e-3');
+  const model = (kind === 'video' ? s.videoModel : s.imageModel) || '';
   return { provider, model };
 }
 
@@ -2866,13 +3004,14 @@ async function computerAbout(agent) {
 /* One computer tool, start to finish. When the person has to say yes, the
    office answers `pending` and this waits. If this stops asking, the office
    withdraws the request, so nothing runs for a coworker who has gone. */
-async function computerCall(tool, args, { agent, cwd, signal, meta } = {}) {
+const computerCall = (tool, args, opts) => _officeCall('/os', tool, args, opts);
+async function _officeCall(door, tool, args, { agent, cwd, signal, meta } = {}) {
   const read = async (r) => {
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) throw new Error(j.error || 'the office did not answer');
     return j;
   };
-  let j = await read(await fetch(_API_BASE + '/os/call', {
+  let j = await read(await fetch(_API_BASE + door + '/call', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ tool, args, agent, cwd }),
@@ -2884,19 +3023,48 @@ async function computerCall(tool, args, { agent, cwd, signal, meta } = {}) {
     const id = j.pending;
     let r;
     try {
-      r = await fetch(_API_BASE + '/os/result?id=' + encodeURIComponent(id), { cache: 'no-store', signal });
+      r = await fetch(_API_BASE + door + '/result?id=' + encodeURIComponent(id), { cache: 'no-store', signal });
     } catch (e) {
       if ((signal && signal.aborted) || (e && e.name === 'AbortError')) throw e;
       if (++drops > 5) throw new Error('the office stopped answering while this waited. It may or may not have been done, so look before doing it again');
       await new Promise(done => setTimeout(done, 1000));
       continue;
     }
-    if (drops && !r.ok) throw new Error('the line to the office dropped while this waited. It may or may not have been done, so look before doing it again');
-    j = await read(r);
+    try { j = await read(r); } catch (e) {      // forgotten by now: the answer may have gone out on the lost line
+      throw drops ? new Error('the line to the office dropped while this waited. It may or may not have been done, so look before doing it again') : e;
+    }
     drops = 0;
   }
   if (meta) { meta.failed = !!j.failed; meta.view = j.view || ''; }
   return j.result;
+}
+
+/* Memory, skills and connectors (coworker_kit.py), kept by the office for every
+   coworker and the same on any AI. The coworker goes by id. */
+const kitCall = (tool, args, opts) => _officeCall('/kit', tool, args, opts);
+async function _kitGet(path) {
+  const r = await fetch(_API_BASE + '/kit' + path, { cache: 'no-store' });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'The office did not answer.');
+  return j;
+}
+async function kitTools(agentId) {
+  try { return (await _kitGet('/tools?chat=1&agent=' + encodeURIComponent(agentId))).tools || []; }
+  catch (_e) { return []; }                 // an older office, or none answering
+}
+async function kitBrief(agentId, about) {
+  try { return (await _kitGet('/brief?chat=1&agent=' + encodeURIComponent(agentId) + '&about=' + encodeURIComponent(String(about || '').slice(0, 1500)))).text || ''; }
+  catch (_e) { return ''; }
+}
+const kitOverview = () => _kitGet('');
+/* The person's own changes. what: 'memory' | 'skill' | 'connector'. */
+async function kitChange(what, body) {
+  const r = await fetch(_API_BASE + '/kit/' + what, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.ok) throw new Error(j.error || 'The office did not answer.');
+  return j;
 }
 
 /* The Computer page (views/computer.jsx): what coworkers did on the machine,
@@ -3196,7 +3364,7 @@ function backendBase() { return _API_BASE || ''; }
 const CafresoHQClient = {
   getSettings, setSettings, onSettingsChange, hasUsableKey, backendHealth, backendBase,
   probeManagedBrain, managedBrain, sharedBrainDirect,
-  stream, listLMStudioModels, probe,
+  stream: streamWithBackup, backupFor, brainName, listLMStudioModels, probe,
   listOllamaModels, lmStudioModelDetails, localRegistry, formatRegistry,
   localModelOptions, parseModelId, effectiveModel,
   braveSearch, braveProbe,
@@ -3214,8 +3382,8 @@ const CafresoHQClient = {
   hermesExportConfig, hermesImportConfig,
   connectStatus, connectStart, agentsStatus, agentsInstall, agentDrivers, streamAgentContract,
   agentLogin, agentLoginStatus, agentLoginInput, agentLoginCancel, agentLogout,
-  cafresohqStatus, codexStatus, toolExec, computerTools, computerAbout, computerCall, computerDesk, computerView, computerTakeBack, computerStop, computerPicture, cloneRepo, fsUpload, fsMkdir, fsRename, fsDelete, fsReadText, fsStat, fsCollect, publishSite, publishFile, fileSharePage, sharePage,
-  ANTHROPIC_MODELS, CLAUDECODE_MODELS, CAFRESOHQ_MODELS, CODEX_MODELS, GEMINI_MODELS, HERMES_MODELS,
+  cafresohqStatus, codexStatus, toolExec, computerTools, computerAbout, computerCall, kitTools, kitBrief, kitCall, kitOverview, kitChange, computerDesk, computerView, computerTakeBack, computerStop, computerPicture, cloneRepo, fsUpload, fsMkdir, fsRename, fsDelete, fsReadText, fsStat, fsCollect, publishSite, publishFile, fileSharePage, sharePage,
+  ANTHROPIC_MODELS, CLAUDECODE_MODELS, CAFRESOHQ_MODELS, CODEX_MODELS, codexModels, GEMINI_MODELS, HERMES_MODELS,
 };
 
 export { CafresoHQClient, CafresoHQChain, VaultBridge };

@@ -171,7 +171,8 @@ def main():
     #
     # Read from disk rather than over _self_call: an authorization check
     # should not be able to fail because the office is busy answering itself.
-    with tempfile.TemporaryDirectory() as td:
+    # serve.py starts pieces of its own that may still be writing in here.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         mem = pathlib.Path(td) / 'memory'
         mem.mkdir(parents=True)
         (mem / 'agents.json').write_text(json.dumps([

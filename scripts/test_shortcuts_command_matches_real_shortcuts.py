@@ -143,14 +143,14 @@ console.log(JSON.stringify({ called, toasted, label: cmd.label, section: cmd.sec
     #        retired (locks the underlying facts, not just the copy) ──────
     check('ShortcutHud (the redirect target) still exists with its real '
           'entries intact',
-          '<kbd>⌘K</kbd><span>Command palette</span>' in panels
+          '<kbd>{MOD}K</kbd><span>Command palette</span>' in panels
           and '<kbd>/</kbd><span>Focus chat</span>' in panels,
           'ui/panels.jsx: ShortcutHud changed shape')
     hud_keys = re.findall(r'<kbd>([^<]+)</kbd><span>', panels[panels.index('SHORTCUTS'):panels.index('SHORTCUTS') + 1200])
     check('every key ShortcutHud advertises maps to a real handler in '
           "app.jsx's onKey (⌘K is exempt: it belongs to the command "
           'palette in ui/feedback.jsx, not to this handler)',
-          all(k == '⌘K' or re.search(r"e\.key === '%s'" % re.escape(k.lower()), app)
+          all(k == '{MOD}K' or re.search(r"e\.key === '%s'" % re.escape(k.lower()), app)
               for k in hud_keys),
           hud_keys)
     # What the removed "/ — graph filter" claim would need is a DOCUMENT-

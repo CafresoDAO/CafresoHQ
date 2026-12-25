@@ -248,7 +248,7 @@ def anchor_checks() -> None:
         return
 
     src = HARNESS.replace('__LIFTED__', sha + '\n' + anchor)
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         f = Path(td) / 'anchor.mjs'
         f.write_text(src, encoding='utf-8')
         p = subprocess.run([_node(), str(f)], capture_output=True, text=True, timeout=120)

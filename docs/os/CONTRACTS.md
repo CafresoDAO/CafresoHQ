@@ -135,11 +135,16 @@ GET  /cos/work                 -> { jobs: [job], coworkers: [{name, role, state,
 POST /cos/work/jobs            { prompt, coworker?, brain?, project?, room?: bool (default true), after?: job id }
                                -> { job }
 POST /cos/work/jobs/<id>/stop | /again | /hand-over { to }
+GET  /cos/work/talk/<name>     -> { coworker, messages: [{by: you|them, text, suggests, ok, at, job}], typing, answering, projects }
+POST /cos/work/talk/<name>     { text, project? }   a message is a job that may only look; /forget starts over
+POST /cos/work/coworkers       { name, role, how, new? } | /<name>/remove
+POST /cos/work/repeats         { id?, prompt, coworker?, project?, changes, every: day|weekdays|week|hour|once, at, day?, until?, tz? }
+POST /cos/work/repeats/<id>/on | /off | /start | /remove      (listed as `repeats` in GET /cos/work)
 POST /cos/work/stop-everything
 GET  /cos/rooms                -> { rooms: [room], can: {kind, why} }
 GET  /cos/rooms/<id>           -> { room, changes }
-POST /cos/rooms/<id>/keep | /throw-away | /rewind { point } | /save { label }
-      (a press in the app IS the person's yes for keep; rooms.keep() called from a job asks the door)
+POST /cos/rooms/<id>/keep { seen } | /throw-away | /rewind { point } | /save { label }
+      (a press in the app IS the person's yes for keep, for the changes whose `changes.seen` it sends back; rooms.keep() called from a job asks the door)
 GET  /cos/watch/<room>         -> { screen: bool, mode: 'watching'|'driving', by, text: [recent lines] }
 POST /cos/watch/<room>/take-over | /hand-back
 GET  /cos/brains               -> { brains: [{id, label, kind, state, speed, why}], order: [id] }

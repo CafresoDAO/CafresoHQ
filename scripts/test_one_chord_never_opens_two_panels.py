@@ -156,7 +156,7 @@ console.log(JSON.stringify({ opened }));
 
     # ── The panel's own list must not claim a chord it does not own ──────
     panels = PANELS.read_text(encoding='utf-8')
-    row = re.search(r'<kbd>⌘K</kbd><span>([^<]*)</span>', panels)
+    row = re.search(r'<kbd>{MOD}K</kbd><span>([^<]*)</span>', panels)
     check('the shortcuts panel still lists ⌘K', row is not None)
     if row is not None:
         check('and it no longer claims ⌘K toggles itself',

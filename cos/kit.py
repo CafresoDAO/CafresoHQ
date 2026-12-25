@@ -92,6 +92,11 @@ def _roster(K):
                 out.append({'id': str(a['id']), 'name': str(a['name']), 'role': str(a.get('role') or a.get('title') or '')[:80]})
     except (OSError, ValueError):
         pass
+    runtime = K.kernel.piece('runtime')
+    for a in runtime.people(K.kernel) if hasattr(runtime, 'people') else []:        # hired on the new desktop
+        if safe_name(a['name']) not in seen:
+            seen.add(safe_name(a['name']))
+            out.append({'id': a['name'], 'name': a['name'], 'role': a['role']})
     for p in K.lib.paths():
         if p.startswith('Agents/'):
             folder = p.split('/', 2)[1]

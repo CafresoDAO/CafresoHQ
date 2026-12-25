@@ -99,7 +99,7 @@ const FRONT_DESK = {
                    model: 'claudecode:sonnet', tools: ['files', 'code', 'web', 'wallet'], elevated: true,
                    poweredBy: 'Claude', found: 'We found your Claude subscription on this machine.' },
   'codex':       { id: 'a_cli_codex', name: 'Codex', role: 'Coding Agent', color: 'mint',
-                   model: 'codex:gpt-4.1', tools: ['files', 'code'], elevated: true,
+                   model: 'codex:default', tools: ['files', 'code'], elevated: true,
                    poweredBy: 'OpenAI', found: 'We found your Codex subscription on this machine.' },
   /* Gemini CLI (drivers/gemini_cli.py) — distinct from the 'gemini-api'
      cloud card below: this one is the agent CLI on this machine, working
@@ -108,7 +108,7 @@ const FRONT_DESK = {
      back office could detect and even install the CLI, but the front desk
      never offered it — a detected subscription the boss couldn't use. */
   'gemini':      { id: 'a_cli_gemini', name: 'Gemini', role: 'Coding Agent', color: 'blush',
-                   model: 'gemini:gemini-2.5-pro', tools: ['files', 'code'], elevated: true,
+                   model: 'gemini:default', tools: ['files', 'code'], elevated: true,
                    poweredBy: 'Google', found: 'We found your Google sign-in on this machine.' },
   /* North-star §3.1: no runtime gets special treatment, "not in code, not in
      copy, not in defaults" — and Hermes is the runtime that section names as
@@ -149,10 +149,10 @@ const FRONT_DESK = {
                    model: 'openrouter:openrouter/free', tools: ['web'], cloud: true,
                    poweredBy: 'OpenRouter', found: 'Your OpenRouter account is connected to this workspace.' },
   'groq':        { id: 'a_cloud_groq', name: 'Groq', role: 'Generalist', color: 'blush',
-                   model: 'groq:llama-3.3-70b-versatile', tools: ['web'], cloud: true,
+                   model: 'groq:openai/gpt-oss-120b', tools: ['web'], cloud: true,
                    poweredBy: 'Groq', found: 'Your Groq account is connected to this workspace.' },
   'gemini-api':  { id: 'a_cloud_gemini', name: 'Gemini', role: 'Generalist', color: 'cafresohq',
-                   model: 'gemini-api:gemini-2.5-flash', tools: ['web'], cloud: true,
+                   model: 'gemini-api:gemini-3.8-flash', tools: ['web'], cloud: true,
                    poweredBy: 'Google', found: 'Your Google AI account is connected to this workspace.' },
 };
 /* The readiness rule the shelf hires on, at module scope so the effect
@@ -291,7 +291,7 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
      unrelated write happened next. */
   const tools = formToolIds(toolsPicked);
   const [avatar, setAvatar] = useStateM('rose');
-  const [model, setModel] = useStateM('anthropic:claude-haiku-4-5-20251001');
+  const [model, setModel] = useStateM('anthropic:claude-haiku-5-5');
   const [modelManuallySet, setModelManuallySet] = useStateM(false);
 
   const updateRole = (newRole) => {
@@ -300,9 +300,9 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
       const isCoder = /coder|developer|engineer/i.test(newRole);
       if (isCoder) {
         // Try to default to an Expert model
-        setModel('anthropic:claude-sonnet-4-6');
+        setModel('anthropic:claude-sonnet-5-6');
       } else {
-        setModel('anthropic:claude-haiku-4-5-20251001');
+        setModel('anthropic:claude-haiku-5-5');
       }
     }
   };
@@ -356,7 +356,7 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
      and its state machine live in ui/signin.jsx (#435) so Settings mounts
      the very same one; `signin` keeps its name because the desk-card
      post-map below reads it. Polls stop when the modal closes. */
-  const signinCtl = useAgentSignin({ onSignedIn: () => loadDrivers(true), isAlive: () => driversAlive.current });
+  const signinCtl = useAgentSignin({ onSignedIn: () => loadDrivers(true), isAlive: () => driversAlive.current, open });
   const signin = signinCtl.signin;
 
   /* Reset the form whenever the modal (re)opens so a previous draft never bleeds
@@ -366,7 +366,7 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
     setName(''); setRole(HQ.ROLES[0]);
     setPrompt('You are a helpful coworker. Be concise and warm.');
     setTools(['web']); setAvatar('rose');
-    setModel('anthropic:claude-haiku-4-5-20251001'); setTemp(0.4);
+    setModel('anthropic:claude-haiku-5-5'); setTemp(0.4);
     setElevated(false); setShowBoard(true); setShowAll(false);
   }, [open]);
 

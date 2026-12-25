@@ -326,7 +326,7 @@ P''')
 
 
 def main():
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         rules(pathlib.Path(tmp).resolve())
     chains()
     packages()

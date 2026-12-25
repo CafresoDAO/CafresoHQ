@@ -158,7 +158,7 @@ def claim_checks():
           hasattr(fs_routes, 'claim_name'))
     if not hasattr(fs_routes, 'claim_name'):
         return
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         d = Path(td)
         path_for = lambda c: d / c
         fd, name, path, collided = fs_routes.claim_name('deck.pptx', path_for)
@@ -258,7 +258,7 @@ def main():
     print('two uploads at once do not get the same name')
     claim_checks()
     structure_checks()
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         vault, state, work = Path(td) / 'vault', Path(td) / 'state', Path(td) / 'work'
         for p in (vault, state, work):
             p.mkdir(parents=True)

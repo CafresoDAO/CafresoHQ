@@ -192,12 +192,33 @@ function Changes({ room, changes }) {
   );
 }
 
+/* ── Keep ───────────────────────────────────────────────────────────────────
+   The yes is for the changes in the sheet: `seen` says which those were, and
+   the office refuses when the room has changed since. */
+export const keepRoom = (id, changes) => api.post(`/cos/rooms/${id}/keep`, { seen: changes.seen });
+
+export function KeepSheet({ room, changes, busy, onClose, onKeep, onLook }) {
+  const files = changes.files || [], clashes = changes.clashes || [];
+  return (
+    <Sheet title={files.length ? `Keep ${many(files.length, 'change')} in ${room.name}?` : `Nothing to keep in ${room.name}`} onClose={onClose}
+           actions={<>{onLook ? <><Button onClick={onLook}>See what changed</Button><Grow /></> : null}<Button onClick={onClose}>Not yet</Button>
+             <Button kind="primary" disabled={busy || !files.length || clashes.length > 0} onClick={onKeep}>Keep {many(files.length, 'file')} in {room.name}</Button></>}>
+      {clashes.length
+        ? <Banner tone="bad">Nothing can be kept yet. These files changed in your real folder as well: {clashes.join(', ')}. Rewind the room or change your copy, then try again.</Banner>
+        : files.length ? <Hint>These files are copied from the room into your real folder. Nothing else in your folder is touched, and the room stays until you throw it away.</Hint>
+          : <Hint>This room is the same as your real folder.</Hint>}
+      <ul className="rooms-sheet-files">{files.slice(0, 40).map(f => <li key={f.path}><em>{CHANGE_WORDS[f.kind]}</em><span>{f.path}</span></li>)}</ul>
+      {files.length > 40 ? <Hint>and {files.length - 40} more.</Hint> : null}
+    </Sheet>
+  );
+}
+
 /* ── one room ─────────────────────────────────────────────────────────────── */
 function RoomPage({ id, os, can }) {
   const load = useLoad('/cos/rooms/' + encodeURIComponent(id), { on: 'room.' });
   const [run, busy] = useAction();
   const [tab, setTab] = useState('changes');
-  const [ask, setAsk] = useState(null);         // { what: 'keep' | 'throw' | 'rewind' | 'save', point }
+  const [ask, setAsk] = useState(null);         // { what: 'keep' | 'throw' | 'rewind' | 'save', point, changes }: what the page showed when Keep was pressed
   const [label, setLabel] = useState('');
   const back = <Button className="rooms-back" kind="ghost" onClick={() => os.open('rooms')}>← All rooms</Button>;
   if (load.error && !load.data) {
@@ -207,7 +228,6 @@ function RoomPage({ id, os, can }) {
   const room = d && d.room;
   const changes = (d && d.changes) || { files: [], diff: '' };
   const files = changes.files || [];
-  const clashes = changes.clashes || [];
   const points = room ? room.restore_points : [];
   const act = async (fn, done, leave) => { const out = await run(fn, done); setAsk(null); if (out !== undefined) { if (leave) os.open('rooms'); else load.reload(); } };
   const later = ask && ask.point ? points.length - 1 - points.findIndex(p => p.id === ask.point.id) : 0;
@@ -217,7 +237,7 @@ function RoomPage({ id, os, can }) {
           actions={room ? <>
             {os.has('watch') ? <Button onClick={() => os.open('watch', room.id)}>Watch</Button> : null}
             <Button kind="danger" onClick={() => setAsk({ what: 'throw' })}>Throw away</Button>
-            <Button kind="primary" disabled={!files.length || busy} onClick={() => setAsk({ what: 'keep' })}>Keep changes</Button>
+            <Button kind="primary" disabled={!files.length || busy} onClick={() => setAsk({ what: 'keep', changes })}>Keep changes</Button>
           </> : null}>
       {back}
       <Loaded load={load}>
@@ -289,15 +309,8 @@ function RoomPage({ id, os, can }) {
       </Loaded>
 
       {ask && ask.what === 'keep' && room ? (
-        <Sheet title={`Keep ${many(files.length, 'change')} in ${room.name}?`} onClose={() => setAsk(null)}
-               actions={<><Button onClick={() => setAsk(null)}>Not yet</Button>
-                 <Button kind="primary" disabled={busy || clashes.length > 0} onClick={() => act(() => api.post(`/cos/rooms/${room.id}/keep`), 'Kept in your real folder')}>Keep {many(files.length, 'file')} in {room.name}</Button></>}>
-          {clashes.length
-            ? <Banner tone="bad">Nothing can be kept yet. These files changed in your real folder as well: {clashes.join(', ')}. Rewind the room or change your copy, then try again.</Banner>
-            : <Hint>These files are copied from the room into your real folder. Nothing else in your folder is touched, and the room stays until you throw it away.</Hint>}
-          <ul className="rooms-sheet-files">{files.slice(0, 40).map(f => <li key={f.path}><em>{CHANGE_WORDS[f.kind]}</em><span>{f.path}</span></li>)}</ul>
-          {files.length > 40 ? <Hint>and {files.length - 40} more.</Hint> : null}
-        </Sheet>
+        <KeepSheet room={room} changes={ask.changes} busy={busy} onClose={() => setAsk(null)}
+                   onKeep={() => act(() => keepRoom(room.id, ask.changes), 'Kept in your real folder')} />
       ) : null}
       {ask && ask.what === 'throw' && room ? (
         <Sheet title="Throw this room away?" onClose={() => setAsk(null)}

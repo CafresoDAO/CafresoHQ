@@ -183,7 +183,8 @@ def office_ai_half(base):
         check('a night shift runs on the LM Studio the office is on', text == 'half an ans', text)
     ui = (ROOT / 'ui/connect.jsx').read_text(encoding='utf-8')
     keep = ui[ui.index('export function keepOfficeAI'):ui.index('function Step(')]
-    check('the office keeps the name of its AI, never a key', '{ model }' in keep and 'Key' not in keep)
+    check('the office keeps the names of its AI and backup, never a key',
+          "{ model: officeAI(s), backup: s.backupBrain || 'auto' }" in keep and 'Key' not in keep)
 
 
 def main():

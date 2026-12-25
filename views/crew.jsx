@@ -192,7 +192,7 @@ export function Board({ crew, reload, onOpen, onNew, onBack }) {
         return (
           <React.Fragment key={r.id}>
             <Row tone={toneOf(r)} title={r.prompt.split('\n')[0]} onOpen={r.kind === 'work' ? () => onOpen(r.id) : null}
-              meta={[doing(r), [r.driver ? aiLabel(r.driver) + (r.model ? ' · ' + shortModel(r.model) : '') : r.agentName, r.cwd && '📁 ' + baseName(r.cwd), lasted(Date.now() - r.startedAt), tally(r)].filter(Boolean).join(' · '), whoBy(r.via || {})]}>
+              meta={[doing(r), [r.agentId && r.agentName, r.driver ? aiLabel(r.driver) + (r.model ? ' · ' + shortModel(r.model) : '') : r.agentName, r.cwd && '📁 ' + baseName(r.cwd), lasted(Date.now() - r.startedAt), tally(r)].filter(Boolean).join(' · '), whoBy(r.via || {})]}>
               {r.waiting && <button type="button" className="hm-btn primary" onClick={() => onOpen(r.id)}>Answer</button>}
               <button type="button" className="hm-btn danger" onClick={() => act(`/runs/${r.id}/cancel`)}>Stop</button>
             </Row>

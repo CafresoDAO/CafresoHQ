@@ -79,7 +79,7 @@ def spawn(cli, cwd, resolvers, platform='darwin', which_map=None):
     return fs.responses, popen_calls
 
 
-with tempfile.TemporaryDirectory() as tmp:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     all_resolved = {'claude': '/bin/claude', 'codex': '/bin/codex',
                      'gemini': '/bin/gemini', 'hermes': '/bin/hermes'}
 

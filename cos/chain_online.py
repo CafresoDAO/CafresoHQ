@@ -313,7 +313,7 @@ class Online(object):
                 app['why'] = tool['why']
             elif not going:
                 app['can'] = True
-            if ids and tool['ok'] and not going:
+            if ids and tool['ok'] and not going and not room:       # its icp.yaml names the server that is asked
                 app['cycles'] = self._cycles(folder, ids, name)
             apps.append(app)
         return apps

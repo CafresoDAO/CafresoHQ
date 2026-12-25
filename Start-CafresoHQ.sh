@@ -7,7 +7,8 @@
 # the Projects terminal uses the stdlib PTY. One code path everywhere.
 #
 # Env overrides: PORT (default: the first free one from 8787), HERMES_API_PORT
-# (8642), HERMES_HOME, CAFRESOHQ_NO_OPEN=1 (do not open the browser).
+# (8642), HERMES_HOME, CAFRESOHQ_NO_OPEN=1 (do not open the browser),
+# CAFRESOHQ_DETAILS=1 (print the routes and certificate notes too).
 set -e
 
 # cd to the directory this script lives in (the repo root), regardless of caller.
@@ -92,10 +93,10 @@ if [ ! -f dist-ui/manifest.json ]; then
   fi
   if [ ! -d node_modules/esbuild ]; then   # an install that was cut short leaves the folder behind
     echo "[start] installing UI dependencies (npm install) — first run only…"
-    npm install || { echo "[start] ERROR npm install failed — see the output above"; exit 1; }
+    npm install --no-audit --no-fund --no-update-notifier --loglevel=error || { echo "[start] ERROR npm install failed — see the output above"; exit 1; }
   fi
   echo "[start] building the HQ UI bundle (npm run build) — first run only…"
-  npm run build || { echo "[start] ERROR npm run build failed — see the output above"; exit 1; }
+  npm run build --no-update-notifier || { echo "[start] ERROR npm run build failed — see the output above"; exit 1; }
 fi
 
 HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
@@ -120,7 +121,8 @@ if command -v hermes >/dev/null 2>&1; then
   else
     echo "[start] hermes gateway not responding — starting it…"
     [ -f docker/hermes-bootstrap.py ] && python3 docker/hermes-bootstrap.py || true
-    nohup hermes gateway run >"${HERMES_HOME}/gateway.log" 2>&1 &
+    # Hermes reads its own name for the port, serve.py reads ours.
+    API_SERVER_PORT="$HERMES_API_PORT" nohup hermes gateway run >"${HERMES_HOME}/gateway.log" 2>&1 &
     # Poll for the API server to bind in the background, so serve.py starts immediately
     (
       i=0
@@ -132,7 +134,7 @@ if command -v hermes >/dev/null 2>&1; then
     ) &
   fi
 else
-  echo "[start] WARN hermes CLI not installed — /hermes will 502 until you install it (Settings → Agents)"
+  echo "[start] Hermes is not installed, and that is fine: connect any AI you like on Home."
 fi
 
 # serve.py serves HTTPS in local mode ONLY when it can get a browser-TRUSTED
@@ -148,11 +150,14 @@ fi
 if command -v mkcert >/dev/null 2>&1; then
   echo "[start] mkcert found — HQ will get a browser-trusted HTTPS cert (embeds cleanly in ai.cafreso.com)"
 else
-  echo "[start] serving over plain HTTP (fine for local use). For the ai.cafreso.com embed"
-  echo "        or the iOS service worker, HQ needs a browser-TRUSTED cert: install mkcert →"
-  echo "        https://github.com/FiloSottile/mkcert  then re-run this script."
-  echo "        (Without it there is no HTTPS at all here — not a self-signed one. Set"
-  echo "         CAFRESOHQ_TLS_AUTO=1 if you want the self-signed fallback and will trust it.)"
+  # Nothing for a first run to do, so say it only to someone who asked.
+  if [ "${CAFRESOHQ_DETAILS:-}" = 1 ]; then
+    echo "[start] serving over plain HTTP (fine for local use). Safari inside ai.cafreso.com"
+    echo "        and the iOS service worker need a browser-TRUSTED cert: install mkcert →"
+    echo "        https://github.com/FiloSottile/mkcert  then re-run this script."
+    echo "        (Without it there is no HTTPS at all here — not a self-signed one. Set"
+    echo "         CAFRESOHQ_TLS_AUTO=1 if you want the self-signed fallback and will trust it.)"
+  fi
 fi
 
 # serve.py binds 127.0.0.1 by default in local mode (loopback-only = safe, no key
@@ -161,7 +166,7 @@ fi
 #   CAFRESOHQ_BIND=0.0.0.0 CAFRESOHQ_API_KEY=<secret> sh Start-CafresoHQ.sh
 # With no PORT, serve.py takes the first free one, or opens the office that is
 # already running.
-echo "[start] serving CafresoHQ${PORT:+ on :${PORT}}  (loopback-only; serve.py prints the exact URL + scheme)"
+echo "[start] opening your office${PORT:+ on port ${PORT}}"
 
 # Open it in the browser when there is a person and a screen. WSL's browser is
 # on the Windows side: Start-CafresoHQ.ps1 opens that one.

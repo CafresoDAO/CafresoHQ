@@ -281,7 +281,7 @@ def main():
 
     # ── 2. the office, for real ──────────────────────────────────────────
     live_detail = None
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         home = Path(td)
         (home / 'work').mkdir()
         (home / 'vault').mkdir()

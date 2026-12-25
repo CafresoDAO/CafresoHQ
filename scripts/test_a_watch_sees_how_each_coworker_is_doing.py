@@ -109,6 +109,18 @@ def moods_suite():
           and office[0]['asks'][0]['id'] == 'ce_9', out)
     check('the counts add up', out['waiting'] == 1 and out['working'] == 0, out)
     check('whoever needs the boss comes first', out['creatures'][0]['name'] == 'The office', out)
+
+    def asks(tool, summary, **given):
+        out = wrist.creatures(ROSTER, [], [{'id': 'ce_9', 'agent': 'Ollama', 'tool': tool, 'summary': summary, 'input': given}], NOW)
+        return out['creatures'][0]['asks'][0]['summary']
+    check('an ask says what would happen to the file, not only its name',
+          [asks('write_file', 'index.html'), asks('edit_file', 'app.py')] == ['Write index.html', 'Change app.py'], asks('write_file', 'index.html'))
+    long = 'npm test -- ' + 'x' * 200
+    check('a command is given whole, past the length of a line', asks('run_command', long[:90], command=long) == 'Run: ' + long)
+    check('one too long for the card says that it goes on',
+          'goes on' in asks('run_command', 'y' * 300, command='y' * 900))
+    check('a second line of a command cannot hide, nor can reordered letters',
+          asks('run_command', 'ls', command='ls\nrm -rf x\u202e') == 'Run: ls ⏎ rm -rf x\\u202e', asks('run_command', 'ls', command='ls\nrm -rf x\u202e'))
     out = wrist.creatures([], [], [], NOW)
     check('an empty office is not an empty watch', len(out['creatures']) == 1 and out['creatures'][0]['mood'] == 'asleep', out)
     out = wrist.creatures(ROSTER, [], [], NOW)

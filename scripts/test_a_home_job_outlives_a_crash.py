@@ -269,7 +269,11 @@ def cli_ais(p):
 
 
 def finish(p, ai, rid, d):
-    left = sorted(f.name for f in (p.state / 'runs' / (rid + '.files')).iterdir())
+    for _ in range(20):         # tidied just after the log says it is over
+        left = sorted(f.name for f in (p.state / 'runs' / (rid + '.files')).iterdir())
+        if not any(n.startswith(('job', 'talk', 'before')) for n in left):
+            break
+        time.sleep(0.1)
     check(ai + ': only what Undo needs is kept', not any(n.startswith(('job', 'talk', 'before')) for n in left), left)
     code, u = p.http('/runs/%s/undo' % rid, {})
     check(ai + ': Undo puts back what was there before the crash', code == 200 and not u['kept']
@@ -480,9 +484,9 @@ def small_things(p):
     (d / '.git' / 'hooks').mkdir(parents=True)
     (d / '.git' / 'hooks' / 'pre-push').write_text('theirs')
     c = workbench.Checkpoint(workbench.Folder(d), keep)
-    c.remember('a.txt', d / 'a.txt')
+    c.remember('a.txt')
     (d / 'a.txt').write_text('a')
-    c.remember('a.txt', d / 'a.txt')          # the second write of a new file
+    c.remember('a.txt')          # the second write of a new file
     (d / 'a.txt').write_text('b')
     (d / 'index.html').write_text('changed')
     with open(str(keep / 'before.jsonl'), 'a') as f:

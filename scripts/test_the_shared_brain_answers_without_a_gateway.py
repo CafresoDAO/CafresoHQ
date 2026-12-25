@@ -33,7 +33,7 @@ settings = (ROOT / 'modals' / 'settings.jsx').read_text(encoding='utf-8')
 
 # 1. a real office, no gateway: /health says the brain is reached directly
 port = 18000 + os.getpid() % 1000
-with tempfile.TemporaryDirectory() as tmp:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     env = dict(os.environ, PORT=str(port), CAFRESOHQ_BIND='127.0.0.1', CAFRESOHQ_FLEET_MODE='local',
                CAFRESOHQ_HQ_STATE_DIR=tmp, CAFRESOHQ_VAULT=tmp,
                LMSTUDIO_BASE_URL='http://127.0.0.1:9/v1', LMSTUDIO_MODEL='test-model')
