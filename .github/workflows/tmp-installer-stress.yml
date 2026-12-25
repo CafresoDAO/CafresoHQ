@@ -1,0 +1,82 @@
+# Temporary: how often does a freshly built Windows installer crash (0xC0000005), and where?
+name: tmp installer stress
+on:
+  push:
+    paths: ['.github/workflows/tmp-installer-stress.yml']
+permissions:
+  contents: read
+jobs:
+  stress:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            electron/package-lock.json
+      - working-directory: electron
+        run: npm ci --no-audit --no-fund
+      - uses: actions/cache/restore@v4
+        with:
+          path: electron/.cache
+          key: python-win-x64-${{ hashFiles('electron/scripts/prepare.mjs') }}
+      - working-directory: electron
+        run: node scripts/prepare.mjs --arch=x64
+      - working-directory: electron
+        run: npx electron-builder --win dir --x64 --publish never
+      - name: Build and install, again and again
+        working-directory: electron
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Continue'
+          $dumps = "$env:RUNNER_TEMP\dumps"; New-Item -ItemType Directory $dumps -Force | Out-Null
+          $k = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
+          New-Item $k -Force | Out-Null
+          Set-ItemProperty $k DumpFolder $dumps; Set-ItemProperty $k DumpType 2 -Type DWord
+          Move-Item dist\win-unpacked "$env:RUNNER_TEMP\app"
+          function Install($exe, $what) {
+            $t = Get-Date
+            $p = Start-Process $exe '/S' -PassThru -Wait
+            $s = ((Get-Date) - $t).TotalSeconds
+            if ($p.ExitCode -ne 0) { Write-Host ("CRASH $what exit 0x{0:X8} after {1:N1}s" -f $p.ExitCode, $s); return 1 }
+            return 0
+          }
+          function Clean {
+            $dir = "$env:LOCALAPPDATA\Programs\cafresohq"
+            $u = "$dir\Uninstall CafresoHQ.exe"
+            if (Test-Path $u) { Start-Process $u "/S _?=$dir" -Wait }
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          $until = (Get-Date).AddMinutes(27); $builds = 0; $first = 0; $again = 0; $badexe = 0
+          while ((Get-Date) -lt $until) {
+            $builds++
+            Remove-Item dist -Recurse -Force -ErrorAction SilentlyContinue
+            npx electron-builder --win nsis --x64 --prepackaged "$env:RUNNER_TEMP\app" --publish never *> "$env:RUNNER_TEMP\build.log"
+            $exe = (Get-ChildItem dist\*.exe | Select-Object -First 1).FullName
+            if (-not $exe) { Get-Content "$env:RUNNER_TEMP\build.log" -Tail 30; exit 1 }
+            if (Install $exe "build $builds, first run") {
+              $first++
+              $same = 0; 1..5 | ForEach-Object { $same += Install $exe "build $builds, same file again ($_)" }
+              if ($same) { $badexe++ }
+              "BADFILE build $builds sha $((Get-FileHash $exe).Hash) crashed again $same of 5"
+            }
+            Clean
+          }
+          "RESULT builds=$builds crashed_first=$first files_that_crash_again=$badexe"
+          Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000} -MaxEvents 6 -ErrorAction SilentlyContinue | ForEach-Object { $_.Message; '---' }
+          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x86\cdb.exe'
+          "cdb here: $(Test-Path $cdb)"
+          Get-ChildItem $dumps | Select-Object -First 3 | ForEach-Object {
+            "DUMP $($_.Name) $($_.Length)"
+            if (Test-Path $cdb) { & $cdb -z $_.FullName -y "srv*$env:RUNNER_TEMP\sym*https://msdl.microsoft.com/download/symbols" -c '.ecxr; r; u @eip-20 L20; kv 40; lm; !analyze -v; q' }
+          }
+          exit 0
