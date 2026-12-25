@@ -1012,8 +1012,8 @@ function honestyNotes(raw, opts) {
       }
     }
     if (names.length) {
-      const some = names.slice(0, 4).map(n => '`' + n + '`').join(', ') + (names.length > 4 ? ' and more' : '');
-      out.push(`_(${some}: no file was made on this run. ${o.self || 'This coworker'} has no computer access, so anything `
+      const some = names.slice(0, 4).map(n => '\x60' + n + '\x60').join(', ') + (names.length > 4 ? ' and more' : '');
+      out.push('_(' + some + ': no file was made on this run. ' + (o.self || 'This coworker') + ' has no computer access, so anything '
         + 'above is only text. For real files, switch on computer access for them in Settings.)_');
     }
   }
