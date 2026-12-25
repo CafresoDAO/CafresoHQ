@@ -8,6 +8,8 @@ module in this package, registering it in __init__.py, and nothing else.
 Stdlib-only on purpose: drivers ship inside the serve.py container image and
 must import with zero extra dependencies.
 """
+import os
+import pathlib
 import re
 import subprocess
 import threading
@@ -43,6 +45,38 @@ _KNOWN_FAILURES = (
      '{name} has reached its usage limit for now. Try again later, or give '
      'this to another coworker.'),
 )
+
+
+# Where people keep language tools in their home folder. A sandboxed command may
+# read these and nothing else there, so each entry is as narrow as the tool
+# allows: .config/git and .local/share/uv also hold saved passwords.
+_HOME_TOOLS = ('.nvm', '.pyenv', '.rbenv', '.rustup', '.asdf', '.volta', '.bun', '.deno', '.cargo/bin',
+               '.local/bin', '.local/lib', '.local/share/fnm', '.local/share/mise', '.local/share/uv/python',
+               '.local/share/uv/tools', '.npm-global')
+_GIT_SETTINGS = ('.gitconfig', '.config/git/config', '.config/git/ignore', '.config/git/attributes')
+_GIT_SECRET = re.compile(r'extraheader|https?://[^/\s"]+@|(?:password|token)\s*=', re.I)
+
+_SECRET_NAME = re.compile(r'KEY|TOKEN|SECRET|PASS|CREDENTIAL|PRIVATE|MNEMONIC|SEED|OCI_|_AUTH', re.I)
+_SECRET_VALUE = re.compile(r'\w://[^/\s@]*:[^/\s@]+@')        # an address with a password in it
+
+
+def home_tools(home):
+    """The paths in `home` a sandboxed command may read. Git settings with a
+    password written into them are left out."""
+    out = [pathlib.Path(home) / d for d in _HOME_TOOLS]
+    for f in (pathlib.Path(home) / d for d in _GIT_SETTINGS):
+        try:
+            if not _GIT_SECRET.search(f.read_text(encoding='utf-8', errors='replace')):
+                out.append(f)
+        except OSError:
+            pass
+    return out
+
+
+def secret_names(env=None):
+    """The names in an environment that hold a key or a password."""
+    return sorted(k for k, v in (os.environ if env is None else env).items()
+                  if _SECRET_NAME.search(k) or _SECRET_VALUE.search(v))
 
 
 def tidy_stderr(text, limit=300):

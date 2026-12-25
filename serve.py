@@ -571,7 +571,7 @@ _KEY_PROTECTED_PREFIXES = (
 # and curl has never needed an ACAO header.
 _HOST_DATA_PREFIXES = (
     '/fs', '/vault', '/projects', '/export', '/tools', '/terminal', '/hq/',
-    '/brave', '/gap/', '/news/', '/marketplace/', '/desk',
+    '/brave', '/gap/', '/news/', '/marketplace/', '/canister/', '/desk',
 ) + tuple(ROUTES) + tuple(p for p in _KEY_PROTECTED_PREFIXES
           if not p.startswith(('/fs', '/vault', '/projects', '/export',
                                '/tools', '/terminal', '/hq/', '/brave')))
@@ -1846,11 +1846,44 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return False
         return peer in ('127.0.0.1', '::1', '::ffff:127.0.0.1')
 
+    def _read_gate(self):
+        """Guard for every GET. Two pages a person may have open can reach
+        this port from their browser:
+
+          * one whose name was pointed at 127.0.0.1 (DNS rebinding). The browser
+            takes it for the office itself, so it could read every answer: the
+            Library, jobs, questions waiting for a yes. Its Host gives it away;
+          * any other, with <img src> or a plain fetch. It cannot read the
+            answer, but /terminal/spawn opens a program and /browser fetches an
+            address, answer or not. The browser says the request is cross-site.
+
+        The gateway of a hosted office has already asked who this is."""
+        path = self.path.split('?', 1)[0]
+        if not path.startswith(_HOST_DATA_PREFIXES) or self._from_gateway():
+            return True
+        if not self._rebind_host_gate():
+            return False
+        if path.startswith(('/terminal/', '/browser/fetch', '/browser/screenshot')):
+            if self.headers.get('Origin'):
+                return self._state_change_gate()
+            if (self.headers.get('Sec-Fetch-Site') or '').lower() in ('cross-site', 'same-site'):
+                self._send_json(403, {'error': 'origin not allowed'})
+                return False
+        return True
+
+    def do_HEAD(self):
+        # The built-in one would answer for any file beside serve.py.
+        if not self._static_path_allowed(self.path.split('?', 1)[0]):
+            return self.send_error(404, 'Not found')
+        return super().do_HEAD()
+
     def do_GET(self):
         if _desk.is_desk(self.path):
             return self._desk_route('GET')
         if not self._api_key_ok():
             return self._send_json(401, {'error': 'API key required'})
+        if not self._read_gate():
+            return
         # /idle is the signal the fleet's reap-idle uses to stop idle containers
         # (free the A1 pool + pause billing). Report seconds since the last
         # *user-facing* request. Health/idle pings themselves don't count as
