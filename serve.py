@@ -317,7 +317,7 @@ def _request_scheme(handler):
 # from /health and degrades gracefully rather than hard-failing across a
 # version-skewed deploy (UI on a canister, API in a slower-to-update container).
 API_VERSION = 1
-_OFFICE_VERSION = '1.1.0'
+_OFFICE_VERSION = '1.2.0'
 
 # ── Client path translation (Windows path → WSL mount) ───────────────────────
 # The HQ UI may run on Windows and store project paths in Windows form
