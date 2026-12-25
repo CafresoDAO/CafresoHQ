@@ -94,6 +94,25 @@ def _kill(pid, sig=None):
         pass
 
 
+def _group(pid):
+    """Every process still in the group and session that `pid` started."""
+    out = []
+    try:
+        names = os.listdir('/proc')
+    except OSError:
+        return out
+    for name in names:
+        if name.isdigit():
+            try:
+                with open('/proc/%s/stat' % name) as f:
+                    rest = f.read().rsplit(')', 1)[1].split()
+                if int(rest[2]) == pid and int(rest[3]) == pid:     # its group and its session
+                    out.append(int(name))
+            except (OSError, IndexError, ValueError):
+                pass
+    return out
+
+
 def _children(pids):
     """Those processes and everything under them (where the system lists them)."""
     tree, out, todo = {}, [], list(pids)
@@ -1156,8 +1175,11 @@ class Rooms(object):
                     if r['kind'] == 'container':
                         _kill(int(pid), signal.SIGTERM)     # the helper ends its command; the room itself stays
                     else:
-                        for p in _children([int(pid)]):
+                        for p in set(_children([int(pid)]) + _group(int(pid))):
                             _kill(p)
+                elif r['kind'] != 'container' and not _started(int(pid)):
+                    for p in _group(int(pid)):      # its first process went with the office; the rest did not
+                        _kill(p)
             r['pids'] = {}
             if r['kind'] == 'container' and _alive(r.get('keeper')):
                 self._open_gate(r)                  # still running: it is this office's room again
