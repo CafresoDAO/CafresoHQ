@@ -59,6 +59,16 @@ _ALLOWED_DIRS_EXPLICIT = False
 _within_allowed_dirs = None
 
 # ---- Filesystem browser (used by Projects path picker) ---------------
+def _no_origin(self, ctype):
+    """For a file that is a page. A coworker made it, and opened by its own
+    address it would be one of the office's own pages, able to answer the
+    office's questions with a yes. This takes that away, as the preview pane's
+    iframe does. (Anything ending in xml can carry a script.)"""
+    if 'html' in ctype or ctype.endswith('xml'):
+        self.send_header('Content-Security-Policy', 'sandbox allow-scripts allow-forms allow-popups allow-modals')
+    self.send_header('X-Content-Type-Options', 'nosniff')
+
+
 def _fs_browse(self):
     """GET /fs/browse?path=<dir>
     Returns a directory listing for the path picker popup.
@@ -260,6 +270,7 @@ def _fs_file(self):
         fmtime = 0
     self.send_response(200)
     self.send_header('Content-Type', ctype)
+    _no_origin(self, ctype)
     self.send_header('Content-Length', str(len(data)))
     self.send_header('Content-Disposition', disposition('inline', p.name))
     # Conflict-safety: the editor captures these on read and re-checks before
@@ -373,6 +384,7 @@ def _fs_site(self):
     ctype = mimetypes.guess_type(str(target))[0] or 'application/octet-stream'
     self.send_response(200)
     self.send_header('Content-Type', ctype)
+    _no_origin(self, ctype)
     self.send_header('Content-Length', str(len(data)))
     self.send_header('Cache-Control', 'no-store')
     self.end_headers()

@@ -17,7 +17,7 @@ import threading
 
 from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error, explain_failure,
                    ev_status, ev_token, ev_tool_call, ev_tool_result,
-                   probe_cli)
+                   home_tools, probe_cli, secret_names)
 
 _GIT_BASH_DIRS = (r'C:\Program Files\Git\usr\bin',
                   r'C:\Program Files\Git\bin',
@@ -30,14 +30,10 @@ MIN_VERSION = (0, 139, 0)
 TOO_OLD = ('Codex on this computer is too old to keep a coworker inside its folder. '
            'Update it with `npm install -g @openai/codex@latest`, then try again.')
 
-# Program folders a coworker's commands may read. The first group is outside
-# what Codex calls ':minimal'; the second is where people keep language tools
-# in their home folder. Read only, and only the ones that exist.
+# Program folders a coworker's commands may read, outside what Codex calls
+# ':minimal'. base.home_tools adds the ones in the home folder. Read only, and
+# only the ones that exist.
 _SHARED_TOOLS = ('/opt', '/usr/local', '/nix', '/snap', '/Applications', '/Library/Developer')
-_HOME_TOOLS = ('.nvm', '.pyenv', '.rbenv', '.rustup', '.asdf', '.volta', '.bun', '.deno',
-               '.cargo/bin', '.cargo/registry', '.local/bin', '.local/lib',
-               '.local/share/fnm', '.local/share/mise', '.local/share/uv',
-               '.npm-global', '.gitconfig', '.config/git')
 
 _versions = {}
 
@@ -142,7 +138,7 @@ def _profile(bin_, cwd, add_dirs, read_only):
     home = pathlib.Path.home()
     folders = [pathlib.Path(d).resolve() for d in (cwd, *add_dirs)]
     fs = {':root': 'deny', ':minimal': 'read', ':tmpdir': 'write', ':slash_tmp': 'write'}
-    reads = [pathlib.Path(d) for d in _SHARED_TOOLS] + [home / d for d in _HOME_TOOLS]
+    reads = [pathlib.Path(d) for d in _SHARED_TOOLS] + [home / '.cargo/registry', *home_tools(home)]
     reads.append(_program_folder(bin_))
     for d in os.environ.get('PATH', '').split(os.pathsep):
         # Tools somewhere unusual in the home folder: that folder and the lib
@@ -176,8 +172,18 @@ def _profile(bin_, cwd, add_dirs, read_only):
                       + ['%s = {%s = %s}' % (q(':workspace_roots'), q('.'), q(work))])
     # Of Windows' own kinds of sandbox, only this one can refuse a read.
     windows = ['-c', "windows.sandbox = 'elevated'"] if sys.platform == 'win32' else []
+    # A folder can carry its own .codex settings, whose tool servers and hooks run
+    # outside the sandbox when the person's own Codex trusts it. Not in a job.
+    here = folders[0]
+    top = next((d for d in (here, *here.parents) if (d / '.git').exists()), here)
+    trust = ', '.join('%s = {trust_level = %s}' % (q(str(d)), q('untrusted')) for d in dict.fromkeys((here, top)))
     return ['-c', 'permissions.cafresohq = {filesystem = {%s}}' % rules,
-            '-c', 'default_permissions = %s' % q('cafresohq'), *windows]
+            '-c', 'default_permissions = %s' % q('cafresohq'), *windows,
+            '-c', 'projects = {%s}' % trust,
+            # Codex starts each command by reading a file it keeps in ~/.codex,
+            # which is shut, and then the command ends before it begins.
+            '-c', 'features.shell_snapshot=false',
+            '-c', 'shell_environment_policy.exclude = [%s]' % ', '.join(map(q, secret_names()))]
 
 
 def _content_text(value):
