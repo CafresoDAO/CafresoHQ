@@ -3,6 +3,7 @@
   "files": [
     "serve.py",
     "connect_routes.py",
+    "first_run.py",
     "exporters.py",
     "fs_routes.py",
     "os_tools.py",
