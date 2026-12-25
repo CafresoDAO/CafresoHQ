@@ -667,6 +667,8 @@ _KEY_PROTECTED_PREFIXES = (
     '/crew',
     # /devices makes and removes the keys phones use to reach this office.
     '/devices',
+    # /import reads a member's own Hermes folder: its memory and skills.
+    '/import/',
     # /marketplace/worker/* switches the network coworker on and off and
     # points it at a canister — a stranger who can reach it can put this
     # office to work for other people's jobs (and stop it working for you).
@@ -3457,6 +3459,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._wrist()
         if self.path == '/devices':
             return self._devices_route('GET')
+        if self.path == '/import/hermes':
+            return self._import_hermes()
         if self.path in ('/gap/status', '/news/status'):
             return self._cron_status_proxy()
         if self.path.startswith('/brave/'):
@@ -5802,6 +5806,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     #                               screenshots are available so we can
     #                               surface the right hint.
     # ──────────────────────────────────────────────────────────────────────
+    def _import_hermes(self):
+        """GET /import/hermes: what the member's own Hermes folder can bring here.
+        Read only; see hermes_import.py. A hosted office's ~/.hermes is the
+        office's own brain, not the member's, so there is nothing to offer."""
+        if not self._rebind_host_gate():
+            return
+        if _fleet_mode not in ('', 'local'):
+            return self._send_json(200, {'found': False, 'folder': '', 'agents': []})
+        import hermes_import
+        return self._send_json(200, hermes_import.read())
+
     def _browser_status(self):
         cdp_ok, cdp_info = self._browser_cdp_probe()
         return self._send_json(200, {

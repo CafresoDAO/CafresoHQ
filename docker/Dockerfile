@@ -107,6 +107,7 @@ COPY phone.py                 ./phone.py
 COPY workbench.py job_state.py crew.py prices.py on_windows.py ./
 COPY icp_apps.py              ./icp_apps.py
 COPY wrist.py                 ./wrist.py
+COPY hermes_import.py         ./hermes_import.py
 # The hiring hall's side of the container (#427): the coworker's own IC
 # client and worker loop. serve.py imports market_worker lazily, so a
 # missing copy would not fail the boot — it would 500 the Offer tab.
