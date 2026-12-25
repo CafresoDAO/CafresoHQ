@@ -183,7 +183,10 @@ def _vault_binary_path(self, rel: str, allowed_ext: tuple) -> pathlib.Path:
                     'the folder.')
         else:
             raise ValueError(f'extension must be one of {allowed_ext}, got {ext}')
-    candidate = (root / rel).resolve()
+    # The folder, not the file: Windows cannot always resolve a name another
+    # export is making at this moment. A link at the name itself is never
+    # followed, because claim_name below only takes a name nothing holds.
+    candidate = (root / rel).parent.resolve() / pathlib.PurePath(rel).name
     try: candidate.relative_to(root)
     except ValueError: raise ValueError('path escapes vault directory')
     parent = candidate.parent
