@@ -218,7 +218,9 @@ def suite(kit, kind):
 
     sh('echo "<p>Second round</p>" >> index.html')
     n = asked()
-    st, body = k.call('POST', '/cos/rooms/%s/keep' % rid)
+    st, body = k.call('POST', '/cos/rooms/%s/keep' % rid, body={})
+    check('Keep that does not say what was seen keeps nothing', st == 409 and 'Second round' not in read('index.html'), body)
+    st, body = k.call('POST', '/cos/rooms/%s/keep' % rid, body={'seen': k.call('GET', '/cos/rooms/' + rid)[1]['changes']['seen']})
     check('Keep pressed in the app is the person\'s yes: it asks nobody and copies the change',
           st == 200 and body['kept'] == 1 and asked() == n and read('index.html').endswith('<p>Second round</p>\n'), body)
 
