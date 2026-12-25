@@ -270,6 +270,7 @@ def main():
     try:
         o.start()
         o.ask('/vault/configure', {'root': str(notes)})
+        o.wait(o.job(['Done.'], notes))                    # Home shows its examples once a first job is done
         walks = [subprocess.Popen(['node', '-e', w, o.base, str(o.work), str(o.state)], env=o.env, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, text=True) for w in (WALK_A, WALK_B)]
         got = {'errors': []}
