@@ -344,10 +344,10 @@ async function runMissionIteration(ctx) {
              the mission's own chat thread. Same two calls the other three
              streams already make on `done`. */
           logActivity && logActivity(toolActivity(agent, ev));
-          pulseGraph && pulseGraph(ev);
+          pulseGraph && pulseGraph(ev, agent);
           recordToolReceipt && recordToolReceipt(agent, ev);
         } else if (ev.phase === 'start') {
-          pulseGraph && pulseGraph(ev);
+          pulseGraph && pulseGraph(ev, agent);
         }
       },
       // No peers — missions are solo work, no DM noise.

@@ -11,6 +11,8 @@
  *   - InfraNodus-style analytics (Louvain communities, betweenness, bc2, structure,
  *     gaps) computed in analytics.worker.js; betweenness → node/label size,
  *     community → color
+ *   - the brain: one outline with five lobes (graph-brain.js), links as curved fibres, and the
+ *     coworkers shown beside the notes they read and write (visit)
  *   - imperative API for the React shell (color modes, filter, local mode, focus,
  *     snapshot export for public sharing)
  *
@@ -18,6 +20,7 @@
  */
 import { DirectedGraph } from 'graphology';
 import { createRenderer } from './graph-canvas.js';
+import { BRAIN, BRAIN_BOX, STEM, along, bend, folds, placeNotes, route } from './graph-brain.js';
 import FA2Layout from 'graphology-layout-forceatlas2/worker';
 import forceAtlas2 from 'graphology-layout-forceatlas2';
 
@@ -29,43 +32,52 @@ const COMMUNITY_COLORS = [
 const EDGE_SIZE = 0.6;        // Obsidian-thin links
 const EDGE_SIZE_FOCUS = 1.4;  // a focused node's own links
 
-/* Obsidian's graph look, one palette per theme: grey nodes on a flat ground,
-   hairline links, and one accent (the purple) for whatever has your attention.
-   Colours are solid, mixed against the ground: sigma's WebGL blending treats a
-   translucent colour as premultiplied, so rgba(255,255,255,0.13) drew as solid
-   white on the dark ground. */
+/* CafresoHQ's own paper and ink, one palette per theme, with the office's gold for whatever has your
+   attention and for writing, and its aqua for reading. Colours are solid, mixed against the ground:
+   sigma's WebGL blending treats a translucent colour as premultiplied, so rgba(255,255,255,0.13)
+   drew as solid white on the dark ground. */
 const THEMES = {
   dark: {
-    bg: '#1e1e1e', node: '#9a9a9a', attachment: '#b9a46c', office: '#6f8aa3',
-    dim: '#353535', edge: '#3d3d3d', edgeDim: '#262626',
-    accent: '#a88bfa', label: '#dcdcdc', labelDim: '#8a8a8a',
+    bg: '#17142a', node: '#9d96b5', attachment: '#c9b071', office: '#7f9cc0',
+    dim: '#352f4f', edge: '#3a3458', edgeDim: '#221e38',
+    accent: '#f8c840', read: '#58c8d8', label: '#ece7f7', labelDim: '#948cab',
+    brain: '#211c3a', rim: '#6a5f96', fold: 'rgba(196,184,255,0.17)',
   },
   light: {
-    bg: '#ffffff', node: '#8c8c8c', attachment: '#b08a35', office: '#5b7c99',
-    dim: '#e4e4e4', edge: '#d6d6d6', edgeDim: '#f3f3f3',
-    accent: '#7f6df2', label: '#222222', labelDim: '#9a9a9a',
+    bg: '#fffaf0', node: '#8d8172', attachment: '#a37b22', office: '#4f7396',
+    dim: '#e6dccb', edge: '#d9ccb8', edgeDim: '#f1e9da',
+    accent: '#b06d08', read: '#12788a', label: '#2b2115', labelDim: '#8a7a66',
+    brain: '#fbf0dd', rim: '#3a2a18', fold: 'rgba(110,76,34,0.17)',
   },
 };
 const OFFICE_TYPES = new Set(['task', 'agent', 'decision', 'message-thread', 'mission', 'receipt', 'proposal', 'risk', 'memory']);
 
-/* Labels and hover in Obsidian's manner: plain text under the dot, no boxes.
-   (Sigma's default hover paints a white card behind the label.) */
-function drawLabel(context, data, settings) {
-  if (!data.label) return;
-  const size = settings.labelSize;
-  context.font = `${settings.labelWeight} ${size}px ${settings.labelFont}`;
-  context.fillStyle = data.labelColor || settings.labelColor.color;
-  context.textAlign = 'center';
-  context.textBaseline = 'top';
-  context.fillText(data.label, data.x, data.y + data.size + 3);
-  context.textAlign = 'left';
-  context.textBaseline = 'alphabetic';
+/* Plain text under the dot, no boxes (sigma's default hover paints a white card behind the label).
+   A name that would run into one already written this frame is left out: `taken` is emptied before
+   every frame, and the most linked notes are offered first. */
+function labelDrawer(taken) {
+  return function drawLabel(context, data, settings) {
+    if (!data.label) return;
+    const size = settings.labelSize;
+    context.font = `${settings.labelWeight} ${size}px ${settings.labelFont}`;
+    const w = context.measureText(data.label).width / 2 + 3, y = data.y + data.size + 3;
+    const box = [data.x - w, y - 1, data.x + w, y + size + 2];
+    if (!data.mustLabel && taken.some((b) => box[0] < b[2] && b[0] < box[2] && box[1] < b[3] && b[1] < box[3])) return;
+    taken.push(box);
+    context.textAlign = 'center';
+    context.textBaseline = 'top';
+    if (settings.labelHalo) { context.lineWidth = 3; context.lineJoin = 'round'; context.strokeStyle = settings.labelHalo(); context.strokeText(data.label, data.x, y); }
+    context.fillStyle = data.labelColor || settings.labelColor.color;
+    context.fillText(data.label, data.x, y);
+    context.textAlign = 'left';
+    context.textBaseline = 'alphabetic';
+  };
 }
 function drawHover(context, data, settings) {
   const size = settings.labelSize;
   context.beginPath();
   context.arc(data.x, data.y, data.size + 2.5, 0, Math.PI * 2);
-  context.strokeStyle = data.ringColor || '#a88bfa';
+  context.strokeStyle = data.ringColor || '#f8c840';
   context.lineWidth = 1.5;
   context.stroke();
   if (!data.label) return;
@@ -104,12 +116,13 @@ function seedPositions(graph) {
 // seen from its left side: plans at the front, work on top, research at the back,
 // memory along the bottom, craft tucked in behind. Coordinates are in graph space
 // (x to the right, y up); only their proportions matter.
+// `at` is where its name goes, just outside the outline, and how much of it lies left of that point.
 const LOBES = [
-  { id: 'frontal', label: 'Plans', hint: 'deciding', cx: -47, cy: 4, rx: 27, ry: 26, hue: 262 },
-  { id: 'parietal', label: 'Work', hint: 'doing', cx: 3, cy: 31, rx: 26, ry: 17, hue: 205 },
-  { id: 'occipital', label: 'Research', hint: 'taking in', cx: 49, cy: 9, rx: 20, ry: 22, hue: 158 },
-  { id: 'temporal', label: 'Memory', hint: 'remembering', cx: -3, cy: -15, rx: 29, ry: 14, hue: 36 },
-  { id: 'cerebellum', label: 'Craft', hint: 'making', cx: 39, cy: -32, rx: 17, ry: 12, hue: 338 },
+  { id: 'frontal', label: 'Plans', hint: 'deciding', cx: -47, cy: 6, rx: 25, ry: 25, hue: 268, at: [-50, 40, 1] },
+  { id: 'parietal', label: 'Work', hint: 'doing', cx: 0, cy: 28, rx: 27, ry: 18, hue: 208, at: [2, 50.5, 0.5] },
+  { id: 'occipital', label: 'Research', hint: 'taking in', cx: 45, cy: 10, rx: 20, ry: 24, hue: 162, at: [45, 40, 0] },
+  { id: 'temporal', label: 'Memory', hint: 'remembering', cx: -8, cy: -12, rx: 32, ry: 16, hue: 38, at: [-30, -40, 0.5] },
+  { id: 'cerebellum', label: 'Craft', hint: 'making', cx: 41, cy: -28, rx: 17, ry: 12, hue: 340, at: [46, -48, 0.5] },
 ];
 const LOBE_BY_ID = Object.fromEntries(LOBES.map((l) => [l.id, l]));
 // A folder name decides the lobe; the deepest folder that says something wins, then
@@ -136,10 +149,14 @@ function lobeOf(id, type, raw) {
   if (raw && raw.isBinary) return 'cerebellum';
   return LOBE_TYPES[type] || 'temporal';
 }
-// Golden-angle spiral: fills an ellipse evenly, most-linked note in the middle.
-const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 const PULSE_MS = 1400;        // one ring spreading out from a note that was just touched
 const RECENT_MS = 24 * 3600 * 1000;   // a note touched in the last day keeps a faint glow
+const FRESH_MS = 7 * 24 * 3600 * 1000;  // links between notes touched this week are drawn brighter
+const LABEL_FROM = 6;         // a dot this big has its name written
+const HOP_MS = 420;           // a signal crossing one link
+const STAY_MS = 30 * 1000;    // a coworker stays by the last note they touched this long
+const MAX_TRAILS = 60;
+const MAX_RECENT = 24;
 const LAYOUT_MS = 450;        // gliding between the links layout and the brain
 
 // ── Motion ────────────────────────────────────────────────────────────────
@@ -226,7 +243,9 @@ class GraphEngine {
     this._listeners = {};
     this._raw = data;
     this.layout = opts.layout === 'brain' ? 'brain' : 'links';
-    this._pulses = [];                             // rings being drawn: { id, start }
+    this._pulses = [];                             // rings being drawn: { id, start, color }
+    this._trails = [];                             // signals on their way: { path, start, color, light }
+    this._people = new Map();                      // coworkers in the Library: key -> { note, path, start, ... }
     this._replay = null;                           // { cut } while the Library is replayed
 
     try { container.style.background = this.t.bg; } catch (_) {}
@@ -249,12 +268,13 @@ class GraphEngine {
       renderLabels: true,
       labelDensity: 0.55,
       labelGridCellSize: 90,
-      labelRenderedSizeThreshold: 7,       // labels fade in as you zoom, like Obsidian
+      labelRenderedSizeThreshold: LABEL_FROM,   // more names appear as you zoom in
       labelSize: 11,
       labelWeight: '400',
       labelColor: { color: this.t.label },
       labelFont: 'Inter, system-ui, -apple-system, sans-serif',
-      defaultDrawNodeLabel: drawLabel,
+      defaultDrawNodeLabel: labelDrawer(this._labels = []),
+      labelHalo: () => (this.layout === 'brain' ? this.t.brain : this.t.bg),
       defaultDrawNodeHover: drawHover,
       defaultNodeColor: this.t.node,
       defaultEdgeColor: this.t.edge,
@@ -270,7 +290,9 @@ class GraphEngine {
     });
 
     if ((kept || this.layout === 'brain') && opts.camera) { try { this.renderer.getCamera().setState(opts.camera); } catch (_) {} }
+    this._grain();
     this._addLayers();
+    if (this.layout === 'brain') { try { this.renderer.setCustomBBox(BRAIN_BOX); } catch (_) {} }
     if (this.layout === 'brain') this._recolor();   // lobe colours from the first frame, not after the analytics pass
     this._wireEvents();
     this._startLayout();
@@ -315,12 +337,19 @@ class GraphEngine {
     }
   }
 
-  /* Obsidian sizes a dot by how many links it has, so hubs read at a glance. */
+  /* Dots are smaller in a narrow pane and in a big Library, so they never merge into one mass. */
+  _grain() {
+    const { width } = this.renderer.getDimensions();
+    this._dot = Math.min(1, Math.max(0.4, width / 560)) * Math.max(0.3, Math.min(1, Math.sqrt(400 / Math.max(1, this.graph.order))));
+    this.renderer.setSetting('labelRenderedSizeThreshold', LABEL_FROM * this._dot);
+  }
+
+  /* A dot is sized by how many links it has, so hubs read at a glance. */
   _sizeByLinks() {
     let max = 1;
     this.graph.forEachNode((id) => { max = Math.max(max, this.graph.degree(id)); });
     this.graph.forEachNode((id) => {
-      this.graph.setNodeAttribute(id, 'size', 2.6 + Math.sqrt(this.graph.degree(id) / max) * 7.5);
+      this.graph.setNodeAttribute(id, 'size', 2.2 + Math.sqrt(this.graph.degree(id) / max) * 5.6);
     });
   }
 
@@ -414,7 +443,8 @@ class GraphEngine {
      re-fitting the whole map to the window, so everything shifts under the
      pointer. Holding the frame it had keeps the rest of the map still. */
   _holdFrame() { try { if (!this.renderer.getCustomBBox()) this.renderer.setCustomBBox(this.renderer.getBBox()); } catch (_) {} }
-  _releaseFrame() { try { this.renderer.setCustomBBox(null); this.renderer.refresh(); } catch (_) {} }
+  // At rest the links map is fitted to its notes, and the brain to its whole outline, however few notes it has.
+  _releaseFrame() { try { this.renderer.setCustomBBox(this.layout === 'brain' ? BRAIN_BOX : null); this.renderer.refresh(); } catch (_) {} }
 
   _ensureFa2() {
     if (!this.fa2) this.fa2 = new FA2Layout(this.graph, { settings: this._fa2Settings() });
@@ -431,35 +461,21 @@ class GraphEngine {
     });
   }
 
-  /* How big each lobe is drawn: a lobe with more notes grows, within limits that
-     keep the whole thing looking like a brain. */
+  /* The lobes, each reaching further the more notes it holds, within limits that keep the whole
+     thing looking like a brain. */
   _lobeShapes() {
     const total = Math.max(1, this.graph.order);
     return LOBES.map((l) => {
       const n = this._lobeCount[l.id] || 0;
-      const k = Math.max(0.8, Math.min(1.12, Math.sqrt((n / total) * LOBES.length)));
-      return { ...l, n, rx: l.rx * k, ry: l.ry * k };
+      return { ...l, n, reach: Math.max(0.75, Math.min(1.5, Math.sqrt((n / total) * LOBES.length))) };
     });
   }
 
-  /* Every note's place in the brain: its lobe's ellipse, filled in a spiral from the
-     most linked note outward. It depends only on the notes and their links, so the
-     same Library always draws the same brain. */
+  /* Every note's place in the brain (graph-brain.js): in its lobe, beside the notes it is linked to.
+     It depends only on the notes and their links, so the same Library always draws the same brain. */
   _brainPositions() {
-    const out = {};
     const g = this.graph;
-    for (const lobe of this._lobeShapes()) {
-      const ids = [];
-      g.forEachNode((id, a) => { if (a._lobe === lobe.id) ids.push(id); });
-      ids.sort((a, b) => (g.degree(b) - g.degree(a)) || (a < b ? -1 : 1));
-      const n = ids.length;
-      ids.forEach((id, k) => {
-        const r = n === 1 ? 0 : Math.sqrt((k + 0.5) / n) * 0.9;
-        const t = k * GOLDEN;
-        out[id] = [lobe.cx + Math.cos(t) * r * lobe.rx, lobe.cy + Math.sin(t) * r * lobe.ry];
-      });
-    }
-    return out;
+    return placeNotes(g.mapNodes((id, a) => ({ id, lobe: a._lobe, links: g.neighbors(id) })), this._lobeShapes());
   }
 
   _place(positions) {
@@ -489,16 +505,24 @@ class GraphEngine {
     cancelAnimationFrame(this._glide || 0);
     this._recolor();
     if (this._reduced) { this._place(to); this._releaseFrame(); this.fit(); return; }
-    // Both layouts are fitted to the window, so the frame is let go for the glide:
-    // the view scales smoothly from one to the other.
+    // The frame goes with the notes, so the view scales smoothly from one layout to the other.
     const start = performance.now();
+    const box = (pos) => {
+      const xs = Object.values(pos).map((p) => p[0]), ys = Object.values(pos).map((p) => p[1]);
+      const ends = (v) => [v.reduce((a, b) => Math.min(a, b), Infinity), v.reduce((a, b) => Math.max(a, b), -Infinity)];
+      return { x: ends(xs), y: ends(ys) };
+    };
+    const boxA = next === 'brain' ? box(from) : BRAIN_BOX, boxB = next === 'brain' ? BRAIN_BOX : box(to);
+    const between = (p, q, k) => p.map((v, i) => v + (q[i] - v) * k);
     const step = (now) => {
       const k = cssEase(Math.min(1, (now - start) / LAYOUT_MS));
       this.graph.forEachNode((id) => {
         const a = from[id], b = to[id];
         if (a && b) this.graph.mergeNodeAttributes(id, { x: a[0] + (b[0] - a[0]) * k, y: a[1] + (b[1] - a[1]) * k });
       });
+      try { this.renderer.setCustomBBox({ x: between(boxA.x, boxB.x, k), y: between(boxA.y, boxB.y, k) }); } catch (_) {}
       this._glide = k < 1 ? requestAnimationFrame(step) : 0;
+      if (!this._glide) this._releaseFrame();
     };
     this._glide = requestAnimationFrame(step);
   }
@@ -509,69 +533,241 @@ class GraphEngine {
       this.renderer.createCanvasContext('lobes', { beforeLayer: 'edges', style: { pointerEvents: 'none' } });
       this.renderer.createCanvasContext('pulses', { beforeLayer: 'mouse', style: { pointerEvents: 'none' } });
       this.renderer.resize(true);   // a layer added after construction is 300x150 until this
+      this.renderer.on('beforeRender', () => {
+        this._labels.length = 0;
+        // The note you point at has its name written on top; the others keep clear of it
+        const focus = this._focusId(), p = focus && this._spot(focus);
+        if (p) { const w = String(this.graph.getNodeAttribute(focus, 'label') || '').length * 3.4 + 6; this._labels.push([p.x - w, p.y - p.size - 4, p.x + w, p.y + p.size + 20]); }
+      });
       this.renderer.on('afterRender', () => { this._drawLobes(); this._drawPulses(); });
+      // Anything that moves or recolours a note redraws the links that hang on it
+      this.graph.on('nodeAttributesUpdated', () => { this._fibres = null; });
+      this.graph.on('eachNodeAttributesUpdated', () => { this._fibres = null; });
       // The first render has already happened, and a still map never renders again
       this.renderer.refresh();
     } catch (_) { /* the map still works without them */ }
   }
   _ctx(name) { try { return this.renderer.canvasContexts[name] || null; } catch (_) { return null; } }
+  _seen(id) { return this.graph.hasNode(id) && this._visible(id, this.graph.getNodeAttributes(id)); }
+  _xy(id) { const a = this.graph.getNodeAttributes(id); return [a.x, a.y]; }
+  _curve(a, b) {
+    const p = this._xy(a), q = this._xy(b);
+    return [p, bend(p[0], p[1], q[0], q[1], this.layout === 'brain' && this.graph.getNodeAttribute(a, '_lobe') !== this.graph.getNodeAttribute(b, '_lobe')), q];
+  }
+
+  /* The links as curved fibres in graph space, one path per lobe and freshness. Kept until a note
+     moves or what is shown changes, so moving the view only redraws them. */
+  _makeFibres() {
+    const g = this.graph, now = this.opts.now || Date.now(), groups = new Map();
+    const fresh = (a) => a._mtime && now - a._mtime < FRESH_MS;
+    g.forEachEdge((e, attr, s, t, as, at) => {
+      if (!this._visible(s, as) || !this._visible(t, at)) return;
+      const key = as._lobe + (fresh(as) && fresh(at) ? '+' : '');
+      if (!groups.has(key)) groups.set(key, { lobe: as._lobe, fresh: key.endsWith('+'), path: new Path2D() });
+      const [p, c, q] = this._curve(s, t), path = groups.get(key).path;
+      path.moveTo(p[0], p[1]); path.quadraticCurveTo(c[0], c[1], q[0], q[1]);
+    });
+    this._backdropKey = null;
+    return [...groups.values()];
+  }
+
+  /* Outline, folds, lobes and links. Painted once for each view of the brain and then copied, so a
+     hover costs nothing extra. */
+  _paintBrain(ctx, at, scale) {
+    if (!this._shape) {
+      const outline = new Path2D(), lines = new Path2D(), stem = new Path2D();
+      BRAIN.forEach(([x, y], i) => (i ? outline.lineTo(x, y) : outline.moveTo(x, y))); outline.closePath();
+      STEM.forEach(([x, y], i) => (i ? stem.lineTo(x, y) : stem.moveTo(x, y))); stem.closePath();
+      for (const [x1, y1, x2, y2] of folds()) { lines.moveTo(x1, y1); lines.lineTo(x2, y2); }
+      this._shape = { outline, lines, stem };
+    }
+    const { outline, lines, stem } = this._shape, px = 1 / scale;
+    const o = at(0, 0);
+    ctx.save();
+    ctx.transform(scale, 0, 0, -scale, o.x, o.y);   // from here on, graph coordinates
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.fillStyle = this.t.brain; ctx.strokeStyle = this.t.rim;
+    ctx.lineWidth = 2 * px; ctx.globalAlpha = 0.9; ctx.fill(stem); ctx.stroke(stem);
+    ctx.globalAlpha = 1; ctx.fill(outline);
+    ctx.save(); ctx.clip(outline);
+    for (const l of this._lobeShapes()) {
+      const r = Math.max(l.rx, l.ry) * 1.35, wash = ctx.createRadialGradient(l.cx, l.cy, 0, l.cx, l.cy, r);
+      const ink = (a) => `hsla(${l.hue}, 65%, ${this.dark ? 62 : 52}%, ${a})`;
+      wash.addColorStop(0, ink(this.dark ? 0.2 : 0.17)); wash.addColorStop(0.6, ink(this.dark ? 0.1 : 0.09)); wash.addColorStop(1, ink(0));
+      ctx.fillStyle = wash; ctx.fillRect(l.cx - r, l.cy - r, r * 2, r * 2);
+    }
+    ctx.strokeStyle = this.t.fold; ctx.lineWidth = 1.6 * px; ctx.stroke(lines);
+    ctx.restore();
+    if (this.edgeMode !== 'hover') {
+      // Many links are drawn lighter, so a big Library keeps its shape
+      const many = Math.max(0.35, Math.min(1, 24 / Math.sqrt(Math.max(1, this.graph.size))));
+      for (const f of this._fibres) {
+        const l = LOBE_BY_ID[f.lobe];
+        ctx.strokeStyle = `hsl(${l ? l.hue : 0}, ${this.dark ? 55 : 45}%, ${this.dark ? 72 : 40}%)`;
+        ctx.globalAlpha = (f.fresh ? 0.62 : 0.26) * many; ctx.lineWidth = (f.fresh ? 1.3 : 0.9) * px;
+        ctx.stroke(f.path);
+      }
+    }
+    ctx.globalAlpha = 1; ctx.strokeStyle = this.t.rim; ctx.lineWidth = 2 * px; ctx.stroke(outline);
+    ctx.restore();
+  }
 
   _drawLobes() {
     const ctx = this._ctx('lobes');
     if (!ctx) return;
     const { width, height } = this.renderer.getDimensions();
     ctx.clearRect(0, 0, width, height);
-    if (this.layout !== 'brain') return;
-    const vp = (x, y) => this.renderer.graphToViewport({ x, y });
-    const shapes = this._lobeShapes();
-    // The stem, so the five shapes read as a brain and not as five blobs
-    const s0 = vp(12, -27), s1 = vp(18, -54), sw = Math.abs(vp(8, 0).x - vp(0, 0).x);
-    ctx.beginPath(); ctx.moveTo(s0.x - sw / 2, s0.y); ctx.lineTo(s1.x - sw / 3, s1.y); ctx.lineTo(s1.x + sw / 3, s1.y); ctx.lineTo(s0.x + sw / 2, s0.y); ctx.closePath();
-    ctx.fillStyle = this.dark ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.04)'; ctx.fill();
-    for (const l of shapes) {
-      if (!l.n) continue;
-      const c = vp(l.cx, l.cy), ex = vp(l.cx + l.rx, l.cy), ey = vp(l.cx, l.cy + l.ry);
-      const rx = Math.abs(ex.x - c.x) * 1.06, ry = Math.abs(ey.y - c.y) * 1.08;
-      ctx.beginPath(); ctx.ellipse(c.x, c.y, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fillStyle = `hsla(${l.hue}, 60%, ${this.dark ? 60 : 45}%, ${this.dark ? 0.075 : 0.09})`; ctx.fill();
-      ctx.lineWidth = 1; ctx.strokeStyle = `hsla(${l.hue}, 55%, ${this.dark ? 68 : 40}%, 0.28)`; ctx.stroke();
-      // The name sits on the lobe's top edge; what it means shows once there is room
-      ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-      ctx.font = '600 12px Inter, system-ui, -apple-system, sans-serif';
-      const name = `${l.label} · ${l.n}`;
-      // A backing in the ground colour, so a name stays readable where lobes meet
-      const w = ctx.measureText(name).width + 12;
-      ctx.fillStyle = this.t.bg; ctx.globalAlpha = 0.82;
-      ctx.fillRect(c.x - w / 2, c.y - ry - 19, w, 17); ctx.globalAlpha = 1;
-      ctx.fillStyle = `hsla(${l.hue}, 55%, ${this.dark ? 80 : 30}%, 0.95)`;
-      ctx.fillText(name, c.x, c.y - ry - 6);
-      if (rx > 130) {
-        ctx.font = '400 11px Inter, system-ui, -apple-system, sans-serif';
-        ctx.fillStyle = `hsla(${l.hue}, 35%, ${this.dark ? 72 : 38}%, 0.75)`;
-        ctx.fillText(l.hint, c.x, c.y - ry - 24);
-      }
+    if (this.layout !== 'brain' || !width || !height) return;
+    let at = (x, y) => this.renderer.graphToViewport({ x, y });
+    const empty = !this.graph.order;
+    if (empty) {   // with no notes the renderer has nothing to fit the window to
+      const { x: [x0, x1], y: [y0, y1] } = BRAIN_BOX, fit = Math.min((width - 80) / (x1 - x0), (height - 80) / (y1 - y0));
+      at = (x, y) => ({ x: width / 2 + (x - (x0 + x1) / 2) * fit, y: height / 2 - (y - (y0 + y1) / 2) * fit });
+    }
+    const o = at(0, 0), scale = Math.abs(at(100, 0).x - o.x) / 100;
+    if (!(scale > 0)) return;
+    if (!this._fibres) this._fibres = this._makeFibres();
+    const key = [o.x.toFixed(2), o.y.toFixed(2), scale.toFixed(4), width, height, this.dark].join();
+    const k = ctx.canvas.width / width;
+    if (this._backdropKey !== key) {
+      const c = this._backdrop || (this._backdrop = document.createElement('canvas'));
+      c.width = ctx.canvas.width; c.height = ctx.canvas.height;
+      const b = c.getContext('2d'); b.scale(k, k);
+      this._paintBrain(b, at, scale);
+      this._backdropKey = key;
+    }
+    // While one note has your attention, the rest steps back and only its own links light up
+    const focus = this._focusId(), fade = focus && this._fx ? this._fx.t : 0;
+    ctx.globalAlpha = 1 - 0.45 * fade;
+    ctx.drawImage(this._backdrop, 0, 0, width, height);
+    ctx.globalAlpha = 1;
+    if (fade) {
+      ctx.strokeStyle = this.t.accent; ctx.lineWidth = 1.8; ctx.globalAlpha = 0.9 * fade; ctx.beginPath();
+      this.graph.forEachNeighbor(focus, (nb) => {
+        if (!this._seen(nb)) return;
+        const [p, c, q] = this._curve(focus, nb).map(([x, y]) => at(x, y));
+        ctx.moveTo(p.x, p.y); ctx.quadraticCurveTo(c.x, c.y, q.x, q.y);
+      });
+      ctx.stroke(); ctx.globalAlpha = 1;
+    }
+    this._drawGlow(ctx);
+    for (const l of this._lobeShapes()) {
+      if (!l.n && !empty) continue;       // an empty Library shows what each part is for
+      const p = at(l.at[0], l.at[1]);
+      const roomy = scale > 5, size = roomy ? 14 : 12;
+      ctx.font = `700 ${size}px Inter, system-ui, -apple-system, sans-serif`;
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      const w = ctx.measureText(l.label).width, tail = empty ? ` ${l.hint}` : ` ${l.n}${roomy ? ` ${l.n === 1 ? 'note' : 'notes'}, ${l.hint}` : ''}`;
+      ctx.font = `400 ${size}px Inter, system-ui, -apple-system, sans-serif`;
+      const x = p.x - (w + ctx.measureText(tail).width) * l.at[2];
+      ctx.fillStyle = this.t.labelDim; ctx.fillText(tail, x + w, p.y);
+      ctx.font = `700 ${size}px Inter, system-ui, -apple-system, sans-serif`;
+      ctx.fillStyle = `hsl(${l.hue}, ${this.dark ? 70 : 55}%, ${this.dark ? 80 : 32}%)`; ctx.fillText(l.label, x, p.y);
     }
   }
 
-  // ── Activity: pulses, the recent glow, and replay ─────────────────────
-  /* A ring spreads from each of these notes: something just touched them. */
-  pulse(ids) {
+  // ── Activity: signals, coworkers, the recent glow, and replay ─────────
+  // A still ring, in the office's gold, around what was touched in the last day.
+  _drawGlow(ctx) {
+    if (this._replay) return;
+    const wall = this.opts.now || Date.now();
+    ctx.strokeStyle = this.t.accent; ctx.lineWidth = 1.5;
+    const quiet = this._focusId() && this._fx ? 1 - 0.7 * this._fx.t : 1;
+    // Only the newest few, so a busy day in a big Library still points somewhere
+    const recent = this._recent || (this._recent = this.graph.filterNodes((_id, a) => a._mtime && wall - a._mtime >= 0 && wall - a._mtime <= RECENT_MS)
+      .sort((a, b) => this.graph.getNodeAttribute(b, '_mtime') - this.graph.getNodeAttribute(a, '_mtime')).slice(0, MAX_RECENT));
+    recent.forEach((id) => {
+      const age = wall - this.graph.getNodeAttribute(id, '_mtime');
+      const p = this._spot(id); if (!p) return;
+      ctx.globalAlpha = quiet * (0.3 + 0.6 * (1 - age / RECENT_MS)); ctx.beginPath(); ctx.arc(p.x, p.y, p.size + 2.5, 0, Math.PI * 2); ctx.stroke();
+    });
+    ctx.globalAlpha = 1;
+  }
+  _spot(id) {
+    const d = this.renderer.getNodeDisplayData(id);
+    if (!d || d.hidden) return null;
+    const v = this.renderer.framedGraphToViewport(d);
+    return { x: v.x, y: v.y, size: this.renderer.scaleSize(d.size) };
+  }
+
+  /* These notes fire: a ring spreads from each, and a signal runs out along its links. */
+  pulse(ids, color) {
     const now = performance.now();
     for (const id of [].concat(ids || [])) {
       if (!this.graph.hasNode(id)) continue;
       if (this._pulses.length > 80) this._pulses.shift();
-      this._pulses.push({ id, start: now });
+      this._pulses.push({ id, start: now, color: color || this.t.accent });
+      if (this._reduced || this._replay) continue;
+      this.graph.neighbors(id).slice(0, 8).forEach((nb) => this._trail([id, nb], color || this.t.accent, true));
     }
     this._animatePulses();
   }
+  _trail(path, color, light) {
+    if (this._trails.length >= MAX_TRAILS) this._trails.shift();
+    this._trails.push({ path, color, light, start: performance.now() });
+  }
+
+  /* A coworker goes to a note to read or write it. They travel there along the links from the note
+     they were at, when the two are joined, and the view stays where you put it. */
+  visit(who, id, kind) {
+    if (!who || who.id == null || !this.graph.hasNode(id)) return false;
+    const key = String(who.id), was = this._people.get(key), color = kind === 'write' ? this.t.accent : this.t.read;
+    let path = [id];
+    if (was && was.note !== id && this.graph.hasNode(was.note) && !this._reduced) {
+      path = route(was.note, id, (n) => this.graph.neighbors(n)) || [was.note, id];
+      this._trail(path, color);
+    }
+    const start = performance.now();
+    this._people.set(key, { who, kind, note: id, path, start, arrives: start + (path.length - 1) * HOP_MS, last: Date.now(), color, rung: false });
+    this._emit('people', this.people());
+    this._animatePulses();
+    this._leaveSoon();
+    return true;
+  }
+  people() { return [...this._people.values()].map(({ who, kind, note, last }) => ({ who, kind, note, last })); }
+  leave(whoId) { if (this._people.delete(String(whoId))) { this._emit('people', this.people()); this._drawPulses(); } }
+  // A map rebuilt under them keeps the coworkers where they were standing
+  settlePeople(people) {
+    for (const p of people || []) {
+      if (!this.graph.hasNode(p.note) || Date.now() - p.last > STAY_MS) continue;
+      this._people.set(String(p.who.id), { ...p, path: [p.note], start: 0, arrives: 0, rung: true, color: p.kind === 'write' ? this.t.accent : this.t.read });
+    }
+    this._emit('people', this.people());
+    this._leaveSoon();
+  }
+  _leaveSoon() {
+    clearTimeout(this._leaveTimer);
+    if (!this._people.size) return;
+    const next = Math.min(...[...this._people.values()].map((p) => p.last)) + STAY_MS - Date.now();
+    this._leaveTimer = setTimeout(() => {
+      for (const [k, p] of this._people) if (Date.now() - p.last >= STAY_MS) this._people.delete(k);
+      this._emit('people', this.people()); this._drawPulses(); this._leaveSoon();
+    }, Math.max(50, next));
+  }
+  // Where on a path of notes something is, `t` links along it, in the window's own pixels
+  _onPath(path, t) {
+    if (path.some((id) => !this.graph.hasNode(id))) return null;
+    const i = Math.min(Math.max(0, Math.floor(t)), path.length - 1);
+    if (i >= path.length - 1) { const [x, y] = this._xy(path[path.length - 1]); return this.renderer.graphToViewport({ x, y }); }
+    const [x, y] = along(...this._curve(path[i], path[i + 1]), t - i);
+    return this.renderer.graphToViewport({ x, y });
+  }
+
   _animatePulses() {
-    if (this._pulseRaf || !this._pulses.length) return;
+    if (this._pulseRaf) return;
     const step = () => {
       this._pulseRaf = 0;
       const now = performance.now();
       this._pulses = this._pulses.filter((p) => now - p.start < (this._reduced ? PULSE_MS * 1.5 : PULSE_MS));
+      this._trails = this._trails.filter((t) => now - t.start < t.path.length * HOP_MS);
+      let walking = false;
+      for (const p of this._people.values()) {
+        if (now < p.arrives) walking = true;
+        else if (!p.rung) { p.rung = true; this._pulses.push({ id: p.note, start: now, color: p.color }); }
+      }
       this._drawPulses();
-      if (this._pulses.length) this._pulseRaf = requestAnimationFrame(step);
+      // Nothing left on the move: stop. A quiet Library costs nothing.
+      if (this._pulses.length || this._trails.length || walking) this._pulseRaf = requestAnimationFrame(step);
     };
     this._pulseRaf = requestAnimationFrame(step);
   }
@@ -580,34 +776,37 @@ class GraphEngine {
     if (!ctx) return;
     const { width, height } = this.renderer.getDimensions();
     ctx.clearRect(0, 0, width, height);
-    const at = (id) => {
-      const d = this.renderer.getNodeDisplayData(id);
-      if (!d || d.hidden) return null;
-      const v = this.renderer.framedGraphToViewport(d);
-      return { x: v.x, y: v.y, size: this.renderer.scaleSize(d.size) };
-    };
-    // A faint, still glow on what was touched in the last day
-    const wall = this.opts.now || Date.now();
-    if (!this._replay) {
-      this.graph.forEachNode((id, a) => {
-        const age = wall - (a._mtime || 0);
-        if (!a._mtime || age < 0 || age > RECENT_MS) return;
-        const p = at(id); if (!p) return;
-        const k = 1 - age / RECENT_MS;
-        ctx.beginPath(); ctx.arc(p.x, p.y, p.size + 4 + 3 * k, 0, Math.PI * 2);
-        ctx.strokeStyle = this.t.accent; ctx.globalAlpha = 0.12 + 0.3 * k; ctx.lineWidth = 1.5; ctx.stroke();
-      });
-    }
+    if (this.layout !== 'brain') this._drawGlow(ctx);
     const now = performance.now();
+    ctx.lineCap = 'round';
+    for (const tr of this._trails) {
+      const head = (now - tr.start) / HOP_MS, end = tr.path.length - 1;
+      ctx.strokeStyle = tr.color;
+      // A bright head and a tail that thins out behind it
+      for (let k = 0; k < 9; k++) {
+        const a = head - k * 0.07, b = a - 0.08;
+        if (b >= end || a <= 0) continue;
+        const p = this._onPath(tr.path, Math.min(a, end)), q = this._onPath(tr.path, Math.max(0, b));
+        if (!p || !q) break;
+        ctx.globalAlpha = (1 - k / 9) * (tr.light ? 0.6 : 1); ctx.lineWidth = (tr.light ? 2 : 3.6) * (1 - k / 14);
+        ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+      }
+    }
     for (const pl of this._pulses) {
-      const p = at(pl.id); if (!p) continue;
+      const p = this._spot(pl.id); if (!p) continue;
       // With reduced motion the ring does not travel: it appears, holds and goes
       const k = this._reduced ? 0.45 : Math.min(1, (now - pl.start) / PULSE_MS);
       const fade = this._reduced ? 0.7 : 1 - k;
-      ctx.beginPath(); ctx.arc(p.x, p.y, p.size + 3 + 26 * (1 - Math.pow(1 - k, 3)), 0, Math.PI * 2);
-      ctx.strokeStyle = this.t.accent; ctx.globalAlpha = 0.85 * fade; ctx.lineWidth = 2; ctx.stroke();
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.size + 3 + 22 * (1 - Math.pow(1 - k, 3)), 0, Math.PI * 2);
+      ctx.strokeStyle = pl.color; ctx.globalAlpha = 0.85 * fade; ctx.lineWidth = 2; ctx.stroke();
     }
     ctx.globalAlpha = 1;
+    const places = {};
+    for (const [key, p] of this._people) {
+      const v = this._onPath(p.path, p.arrives > p.start ? (now - p.start) / HOP_MS : p.path.length - 1);
+      if (v && this._seen(p.note)) places[key] = { x: v.x, y: v.y };
+    }
+    this._emit('places', places);
   }
 
   /* Replay: the Library fills in, note by note, in the order each was last edited.
@@ -632,13 +831,15 @@ class GraphEngine {
       while (shown < want) { fresh.push(times[shown][1]); shown++; }
       if (fresh.length) {
         this._replay.cut = times[shown - 1][0];
+        this._fibres = null;
         this._refreshReducers();
         this.pulse(fresh.slice(-6));
         this._emit('replay', { at: times[shown - 1][0], done: false, shown, total });
       }
       if (shown < total) this._replayRaf = requestAnimationFrame(step);
-      else { this._replay = null; this._replayRaf = 0; this._refreshReducers(); this._emit('replay', { at: times[total - 1][0], done: true, shown: total, total }); }
+      else { this._replay = null; this._replayRaf = 0; this._fibres = null; this._refreshReducers(); this._emit('replay', { at: times[total - 1][0], done: true, shown: total, total }); }
     };
+    this._fibres = null;
     this._refreshReducers();
     this._replayRaf = requestAnimationFrame(step);
     return true;
@@ -646,7 +847,7 @@ class GraphEngine {
   stopReplay() {
     if (!this._replay && !this._replayRaf) return;
     cancelAnimationFrame(this._replayRaf || 0);
-    this._replay = null; this._replayRaf = 0;
+    this._replay = null; this._replayRaf = 0; this._fibres = null;
     this._refreshReducers();
     this._emit('replay', { done: true, stopped: true });
   }
@@ -744,11 +945,17 @@ class GraphEngine {
   }
 
   _baseColor(id, d) {
-    // In the brain a dot takes its lobe's colour, unless a specific colouring was chosen
-    if ((this.colorMode === 'plain' || this.colorMode === 'community') && this.layout === 'brain') {
+    // A note takes the colour of its part of the brain, on the links map too, unless a specific
+    // colouring was chosen. One left alone for months sinks back toward the paper.
+    if ((this.colorMode === 'plain' || (this.colorMode === 'community' && this.layout === 'brain')) && this.opts.lobes !== false) {
       const l = LOBE_BY_ID[d._lobe];
       // The renderer reads rgb(), not hsl()
-      if (l) { const [r, g, b] = hslToRgb(l.hue, this.dark ? 0.62 : 0.55, this.dark ? 0.7 : 0.42); return `rgb(${Math.round(r)},${Math.round(g)},${Math.round(b)})`; }
+      if (l) {
+        const [r, g, b] = hslToRgb(l.hue, this.dark ? 0.7 : 0.58, this.dark ? 0.72 : 0.42);
+        const color = `rgb(${Math.round(r)},${Math.round(g)},${Math.round(b)})`;
+        const days = d._mtime ? ((this.opts.now || Date.now()) - d._mtime) / 86400000 : 0;
+        return mixColor(color, this.t.brain, 0.45 * Math.max(0, Math.min(1, (days - 7) / 83)));
+      }
     }
     if (this.colorMode === 'plain') {
       if (d._type === 'artifact' || (d._node && d._node.isBinary)) return this.t.attachment;
@@ -808,9 +1015,10 @@ class GraphEngine {
     const focus = this._focusId();
     const k = this._fx ? this._fx.t : 1;            // how far the highlight has faded in
     const mix = (a, b) => (k >= 1 ? b : k <= 0 ? a : mixColor(a, b, k));
+    res.size = data.size * (this._dot || 1);
     res.ringColor = this.t.accent;
     // The note you have open keeps the accent, as Obsidian marks the active file.
-    if (id === this.active) { res.color = this.t.accent; res.forceLabel = true; res.zIndex = 2; }
+    if (id === this.active) { res.color = this.t.accent; res.forceLabel = true; res.mustLabel = true; res.zIndex = 2; }
     if (focus && k > 0) {
       const nbrs = this._nbrCache || (this._nbrCache = this._neighborhood(focus));
       if (nbrs && !nbrs.has(id)) {
@@ -819,7 +1027,7 @@ class GraphEngine {
         res.zIndex = 0;
       } else {
         res.zIndex = 1;
-        if (k > 0.5) res.forceLabel = true;     // the hovered note and its neighbours are named
+        if (k > 0.5) res.forceLabel = true;     // the hovered note's neighbours are named, where there is room
         if (id === focus) { res.highlighted = true; res.color = mix(res.color, this.t.accent); res.zIndex = 2; }
       }
     }
@@ -832,6 +1040,8 @@ class GraphEngine {
     if (!this._visible(s, this.graph.getNodeAttributes(s)) || !this._visible(tg, this.graph.getNodeAttributes(tg))) {
       res.hidden = true; return res;
     }
+    // The brain draws its links as curves on its own layer (_drawFibres)
+    if (this.layout === 'brain' && this._ctx('lobes')) { res.hidden = true; return res; }
     const focus = this._focusId();
     const k = this._fx ? this._fx.t : 1;
     const mix = (a, b) => (k >= 1 ? b : k <= 0 ? a : mixColor(a, b, k));
@@ -971,7 +1181,7 @@ class GraphEngine {
 
   // ── Public imperative API ─────────────────────────────────────────────
   setColorMode(mode) { this.colorMode = mode; this._recolor(); }
-  setEdgeMode(mode) { this.edgeMode = mode || 'always'; this._refreshReducers(); }
+  setEdgeMode(mode) { this._backdropKey = null; this.edgeMode = mode || 'always'; this._refreshReducers(); }
   setColorFor(fn) { this.colorFor = fn; if (this.colorMode !== 'community') this._recolor(); }
   /* Accepts either a predicate over the RAW node record, or a plain string.
      The React shell passes nodeMatchesFilter wrapped in a closure, so the
@@ -979,12 +1189,14 @@ class GraphEngine {
      accent folding) works on this renderer instead of being matched as one
      literal substring. The string path stays as the grammarless fallback. */
   setFilter(f) {
+    this._fibres = null;
     if (typeof f === 'function') { this.filterFn = f; this.filterText = ''; }
     else { this.filterFn = null; this.filterText = (f || '').toLowerCase().trim(); }
     this._refreshReducers();
   }
-  setHidden(idSet) { this.hidden = idSet instanceof Set ? idSet : new Set(idSet || []); this._refreshReducers(); }
+  setHidden(idSet) { this._fibres = null; this.hidden = idSet instanceof Set ? idSet : new Set(idSet || []); this._refreshReducers(); }
   setLocalMode(rootId, depth) {
+    this._fibres = null;
     if (!rootId || !depth) { this.localSet = null; this._refreshReducers(); return; }
     const set = new Set([rootId]);
     let frontier = [rootId];
@@ -1067,9 +1279,9 @@ class GraphEngine {
     return { graph: exp, analytics, ts: this.opts.now || 0 };
   }
 
-  resize() { try { this.renderer.refresh(); this.renderer.getCamera().setState(this.renderer.getCamera().getState()); } catch (_) {} }
+  resize() { try { this._grain(); this.renderer.refresh(); this.renderer.getCamera().setState(this.renderer.getCamera().getState()); } catch (_) {} }
   setDark(dark) {
-    this.dark = dark; this.t = THEMES[dark ? 'dark' : 'light'];
+    this.dark = dark; this.t = THEMES[dark ? 'dark' : 'light']; this._backdropKey = null;
     try { this.container.style.background = this.t.bg; } catch (_) {}
     try { this.renderer.setSetting('labelColor', { color: this.t.label }); } catch (_) {}
     this._recolor();
@@ -1085,7 +1297,7 @@ class GraphEngine {
 
   destroy() {
     clearTimeout(this._fa2Timer);
-    try { cancelAnimationFrame(this._glide || 0); cancelAnimationFrame(this._pulseRaf || 0); cancelAnimationFrame(this._replayRaf || 0); } catch (_) {}
+    try { cancelAnimationFrame(this._glide || 0); cancelAnimationFrame(this._pulseRaf || 0); clearTimeout(this._leaveTimer); cancelAnimationFrame(this._replayRaf || 0); } catch (_) {}
     try { this.container.removeEventListener('keydown', this._onKey); this.container.removeEventListener('pointerdown', this._onPointerFocus); } catch (_) {}
     try { if (this._fx && this._fx.raf) cancelAnimationFrame(this._fx.raf); } catch (_) {}
     try { this.fa2 && this.fa2.kill(); } catch (_) {}

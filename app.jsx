@@ -3635,31 +3635,23 @@ ${d.text}` : d.text,
       agentId: agent && agent.id, agentName: agent && agent.name, agentColor: agent && agent.color,
     });
     const g = window.CafresoHQGraph;
-    if (!g || !g.pulse) return;
+    if (!g || !g.visit) return;
     const name = ev.name;
     if (name === 'VAULT_READ' || name === 'VAULT_APPEND' || name === 'VAULT_NEW') {
-      /* Once, on `start`. `pulse` is the engine's focusNode: it animates the
-         camera to the note AND takes over the selection, so firing on both
-         phases yanked the boss's view twice for a single trip. Which phase
-         to keep is the same question the activity feed answered, with the
-         opposite answer: the feed is a RECORD, so it waits for the outcome;
-         this is a LIVE signal — "they're reaching for that note right now",
-         the graph's version of the present-tense task placard — so it goes
-         at the start, where no claim about the outcome is being made. That
-         also disposes of the failed case: there is no after-the-fact pulse
-         left to light up a note a failed append never changed. */
+      /* On `start`: this is a live signal, "they are reaching for that note right now", and it makes
+         no claim about the outcome. The coworker walks to the note on the map; the boss's view is
+         left alone (this used to move the camera and take the selection on every read). */
       if (ev.phase !== 'start') return;
       const path = String(ev.arg || '').trim();
-      g.pulse(path.endsWith('.md') ? path : path + '.md');
+      g.visit(agent, path.endsWith('.md') ? path : path + '.md', name === 'VAULT_READ' ? 'read' : 'write');
     } else if (name === 'VAULT_SEARCH' && ev.phase === 'done' && ev.result && !ev.failed) {
-      /* Search is the exception, and for the same reason: the hits don't
-         exist until `done`. A failed search has no hits — its result is the
-         explanation — so the bullet pattern below would find nothing, but
-         say so rather than relying on that. */
-      // Result is a formatted bullet list; extract paths via the "• <path>" pattern.
+      /* Search waits for `done`, when its hits exist. A failed search has none: its result is the
+         explanation. Paths come from the formatted list, "• <path>". */
+      const hits = [];
       const re = /^•\s+([^\n]+)/gm;
       let m;
-      while ((m = re.exec(ev.result)) !== null) g.pulse(m[1].trim());
+      while ((m = re.exec(ev.result)) !== null) hits.push(m[1].trim());
+      g.light(hits);
     }
   };
 
