@@ -32,6 +32,7 @@ import pathlib
 import re
 import sys
 import tempfile
+from server_source import server_source
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -167,7 +168,7 @@ def main():
          fs_routes._within_allowed_dirs) = saved_env
 
     # ── structure: the Library door asks the same function ──────────────
-    serve = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    serve = server_source()
     check('the Library door reads the name through part_filename',
           re.search(r'raw_name = fs_routes\.part_filename\(part\)', serve))
     check('the Library door no longer asks get_filename directly',

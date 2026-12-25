@@ -50,10 +50,10 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 VAULT_JSX = ROOT / 'views' / 'vault.jsx'
-SERVE_PY = ROOT / 'serve.py'
 FAILS = []
 
 
@@ -68,7 +68,7 @@ def main():
     print("bridgeSearch folds accents the same way serve.py's /vault/search does")
 
     src = VAULT_JSX.read_text(encoding='utf-8')
-    serve_src = SERVE_PY.read_text(encoding='utf-8')
+    serve_src = server_source()
 
     fold_m = re.search(
         r"const _foldAccents = \(s\) => \{\n(.*?)\n\};\n",

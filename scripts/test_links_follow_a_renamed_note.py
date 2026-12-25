@@ -26,6 +26,7 @@ import re
 import sys
 import tempfile
 import threading
+from server_source import server_source
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FAILS = []
@@ -48,7 +49,7 @@ def lift_function(src, name):
 
 def main():
     print('links follow a renamed note')
-    serve = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    serve = server_source()
 
     # ── structure: the route calls the rewriter and reports the counts ──
     check('the fs rename calls the rewriter',

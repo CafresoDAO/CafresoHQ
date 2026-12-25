@@ -43,10 +43,10 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILDER = ROOT / 'scripts' / 'build_ui_bundle.mjs'
-SERVE = ROOT / 'serve.py'
 LAUNCHER = ROOT / 'Start-CafresoHQ.sh'
 FAILS = []
 
@@ -97,7 +97,7 @@ def serve_not_built_message():
     matching here and the first one ast.walk reaches is the short one, so
     take the LONGEST — the advice is the half this test is about.
     """
-    tree = ast.parse(SERVE.read_text(encoding='utf-8'))
+    tree = ast.parse(server_source())
     found = [node.value for node in ast.walk(tree)
              if isinstance(node, ast.Constant) and isinstance(node.value, str)
              and 'HQ UI not built' in node.value]

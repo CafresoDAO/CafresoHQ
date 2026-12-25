@@ -26,22 +26,10 @@
    already-persisted coworkers are harmless because no surface reads them.
    If you want jobs completed, it is `xpStats(experience, agentId)`. */
 
-/* Streak length at which a card calls it "on fire" (🔥). One number, read
-   by both twin surfaces (the roster card in views/core.jsx and the
-   Performance-review panel in ui/panels.jsx) so the same `xp.streak` value
-   earns the same badge everywhere.
-
-   Before this constant existed, each file hardcoded its own threshold —
-   the roster card fired at `>= 3` (documented live: "Jobs 3 🔥" in
-   OFFICE_AS_INTERFACE #155), the panel at `>= 2` — an inconsistency present
-   since both were introduced in the same commit (76b8070) and never
-   reconciled. A coworker sitting at streak 2 read as "just delivering,
-   nothing special" on the roster tile and "2 🔥 — on a hot streak" the
-   moment the boss opened their Performance review, for the identical fact
-   about the identical coworker. Measured live: hired Llama, seeded the
-   ledger with two 'done' entries via /hq/state/experience, and the roster
-   card showed "JOBS 2" with no flame while the panel opened on the same
-   card showed "CURRENT STREAK 2 🔥". */
+/* Streak length at which a card calls it "on fire" (🔥). One number, read by both
+   twin surfaces (the roster card in views/core.jsx and the Performance-review
+   panel in ui/panels.jsx) so the same `xp.streak` value earns the same badge
+   everywhere. */
 const XP_HOT_STREAK = 3;
 
 /* Kind → [singular, plural]. Kinds mirror the starter cards
@@ -67,32 +55,10 @@ function taskKind(task) {
   return (s && s !== 'task' && s !== 'mission' && XP_KIND_LABEL[s]) ? s : 'task';
 }
 
-/* Append one entry. Returns the ledger unchanged when the entry is
-   malformed, or when this job's completion is still STANDING — a job
-   completes once, which makes every double-fire path safe (an agent
-   re-emitting [TASK_DONE:…], a mission's self-complete racing its deadline
-   sweep).
-
-   "Standing" is the whole of it, and it used to say "ever". A task that is
-   completed, re-opened (the board lets a done card go back to a column —
-   see `applyStatus`'s own note about a re-opened task's stale age) and then
-   snagged could never be completed AGAIN: the retry's 'done' matched a
-   completion from days earlier and went on the floor. Two things then stuck
-   forever, both of them wrong and both of them read as current:
-
-     • the retry's coworker got no credit — no job, no streak, nothing on
-       the résumé ledger for work they actually delivered; and
-     • `xpLastAttempt` reads this job's NEWEST entry, so with the success
-       dropped the newest one stayed the snag. The inbox card kept warning
-       "Mira hit a snag on this" and the workflow panel kept counting the
-       step as "1 failed — needs you" on a step that had since succeeded —
-       against modals/collab.jsx's promise, in that file's own words, that
-       it "clears itself the moment a retry succeeds".
-
-   So: scan back to this job's newest entry only. A 'done' standing there is
-   a double-fire and is dropped exactly as before; a 'snag' there means the
-   job really was re-attempted, and a re-attempt that succeeded is a
-   completion the log has never recorded. */
+/* Returns the ledger unchanged when the entry is malformed, or when this job's
+   completion is still STANDING — a job completes once, which makes every
+   double-fire path safe (an agent re-emitting [TASK_DONE:…], a mission's
+   self-complete racing its deadline sweep). */
 function xpRecord(ledger, { agentId, kind, outcome, taskId, title, at } = {}) {
   const prev = Array.isArray(ledger) ? ledger : [];
   if (!agentId || (outcome !== 'done' && outcome !== 'snag')) return prev;

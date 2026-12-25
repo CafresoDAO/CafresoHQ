@@ -1,6 +1,6 @@
 import { CafresoHQClient } from '../claude-client.jsx';
 import { keyOpener } from '../app/floor.jsx';
-const { useState, useEffect, useLayoutEffect, useRef, useMemo, createContext, useContext } = React;
+const { useState, useEffect } = React;
 const NOTIF_KIND_ICON = {
   receipt:  '📋',
   agent:    '✦',
@@ -59,11 +59,6 @@ function resolveSpotlight(target, onRect, env) {
   const setT = e.setTimeout || ((f, ms) => setTimeout(f, ms));
   const clearT = e.clearTimeout || ((t) => clearTimeout(t));
   const every = e.every || 100;
-  /* 2.5s, not 0.5s. A step whose action navigates has to wait for the whole
-     view to mount: the floor took ~1.4s to put .mas-plus on screen, well
-     past six 80ms attempts, so the old budget gave up on a control that was
-     about to appear — and with the ring cleared up front, giving up early
-     means no ring at all. */
   const budget = e.budget || 2500;
 
   let done = false, timer = null, mo = null, waited = 0;
@@ -96,16 +91,11 @@ function resolveSpotlight(target, onRect, env) {
 
   if (look()) return () => {};
 
-  /* Watch, don't only wait. Measured on the mobile first-run (office 9280,
-     2026-08-16): the card turned over to "Hire your first coworker", the
-     .mas-plus it names was in the DOM at a real 36×36 **55ms later** — and
-     the ring did not appear until the next retry tick, long after the thing
-     it points at was sitting on screen. The boss reads an instruction that
-     highlights nothing while the control is right there. The first attempt
-     runs in the same tick as step.action(), before React has rendered the
-     view that action opened, so on any navigating step it cannot succeed —
-     which made the ring's arrival a property of the poll interval rather
-     than of the target. A mutation is the actual event we are waiting for;
+  /* The boss reads an instruction that highlights nothing while the control is
+     right there. The first attempt runs in the same tick as step.action(), before
+     React has rendered the view that action opened, so on any navigating step it
+     cannot succeed — which made the ring's arrival a property of the poll interval
+     rather than of the target. A mutation is the actual event we are waiting for;
      wait for that instead. */
   if (Obs && doc && doc.body) {
     mo = new Obs(() => { look(); });
@@ -120,15 +110,7 @@ function resolveSpotlight(target, onRect, env) {
     waited += every;
     if (look()) return;
     if (waited >= budget) {
-      /* Give up pointing rather than keep pointing at the last thing.
-         A step whose target never resolves used to fall out of this retry
-         loop leaving `spotlight` exactly where the PREVIOUS step put it —
-         so the ring stayed on the control the boss had already been shown
-         while the card described a different one. Seen on the last step of
-         the mobile first-run: the spotlight sat on the command-palette
-         button (56×56 at 315,632) while the card said to tap a button in
-         the topbar. An unfindable target is a bug in the step, and the
-         honest render of it is no highlight at all. */
+      /* Give up pointing rather than keep pointing at the last thing. */
       finish(null);
       return;
     }
@@ -194,15 +176,7 @@ function OnboardingTour({ open, steps = [], onClose, onComplete }) {
     if (!open || !step) { setSpotlight(null); return; }
     if (step.action) try { step.action(); } catch (_e) {}
     if (!step.target) { setSpotlight(null); return; }
-    /* Drop the previous step's ring first. React batches this with the
-       synchronous first look inside resolveSpotlight, so a target that
-       resolves immediately never flickers — but one that has to wait for a
-       view to mount no longer leaves the old ring sitting under the new
-       words. Timed on the mobile first-run: the step before this one rings
-       the command palette, and the ring stayed there for ~1s after the card
-       had already changed to "Hire your first coworker" while the floor
-       came up. A second of pointing at the wrong control is still pointing
-       at the wrong control. */
+    /* Drop the previous step's ring first. */
     setSpotlight(null);
     /* Returned as the cleanup, which this effect did not have. Without it
        the retry chain outlives the step that started it: press Next twice
@@ -328,22 +302,10 @@ function OnboardingKeyStep() {
     return () => { dead = true; };
   }, []);
   /* The OTHER zero-config path — a fleet-managed HQ with its own brain wired
-     server-side (LMSTUDIO_BASE_URL, see /health's `brain` field in serve.py
-     and probeManagedBrain() in claude-client.jsx). This is a DIFFERENT
-     mechanism from the shared OpenRouter trial above: it writes no
-     trial.json, so /hermes/trial-status.active stays false on exactly the
-     boxes this covers. Before this, the check above was the ONLY thing this
-     step asked, so a managed container that already has a working brain
-     — confirmed by the topbar's own ⚠ ADD AI KEY chip staying hidden, by
-     app.jsx's hasKey/officeCanWork, by the getting-started checklist's
-     "Your AI brain" step reading DONE — still had this step tell the boss
-     "it needs your own free key from OpenRouter" and walk them through
-     signing up for one they do not need. Same class of bug as the CEO's old
-     opening line (app.jsx) and emptyOfficeNote (app/cast.jsx): a fixed
-     string answering a question this component never actually asked.
-     `managedBrain()` returns the cached answer (null unknown, object found,
-     false checked-and-none) from the SAME probe those other surfaces read,
-     so this step can only ever agree with them. */
+     server-side (LMSTUDIO_BASE_URL, see /health's `brain` field in serve.py and
+     probeManagedBrain() in claude-client.jsx). This is a DIFFERENT mechanism from
+     the shared OpenRouter trial above: it writes no trial.json, so
+     /hermes/trial-status.active stays false on exactly the boxes this covers. */
   const [managedBrain, setManagedBrain] = useState(() => (C && C.managedBrain) ? C.managedBrain() : null);
   useEffect(() => {
     let dead = false;
@@ -361,17 +323,10 @@ function OnboardingKeyStep() {
     const trimmed = (key || '').trim();
     if (!trimmed || saving) return;
     setSaving(true); setSaved(null); setSaveDetail('');
-    /* `hermesSetOpenRouterKey` NEVER throws and never returns ok:false — a
-       400 from the container comes back as {ok: true, serverStored: false,
-       detail: 'server 400: invalid OpenRouter key'}, and so does an office
-       the browser could not reach at all. So `serverStored` is the only
-       thing in the reply that means the key landed, and the old code read
-       its falsehood as the cheerful state 'local' — a rejected key, a
-       truncated paste, a stray space, all of it under a green tick reading
-       "✓ Key saved. (Stored in this browser — your container will pick it
-       up.)" Nothing would ever pick it up; there was nothing to pick up.
-       Settings → Connections has always read this correctly (see saveKey in
-       modals/providers.jsx), and this step is that same read. */
+    /* `hermesSetOpenRouterKey` NEVER throws and never returns ok:false — a 400 from
+       the container comes back as {ok: true, serverStored: false, detail: 'server
+       400: invalid OpenRouter key'}, and so does an office the browser could not
+       reach at all. */
     try {
       const r = (C && C.hermesSetOpenRouterKey)
         ? await C.hermesSetOpenRouterKey(trimmed)
@@ -482,11 +437,8 @@ function OnboardingKeyStep() {
         {saved === 'err'   && ('✕ ' + keyOpener(saveDetail) + '.')}
         {!saved && (onTrial
           ? 'Optional — your own key gives unlimited use and lets you pick the model.'
-          /* No tab named here on purpose. This line is read on a managed
-             container as often as a self-hosted one, and CONNECTIONS — the
-             tab that would be right for a self-hoster — is filtered out of
-             the nav on managed. A destination that exists for only half the
-             readers is the §5 problem, not the fix for it. */
+          /* A destination that exists for only half the readers is the §5 problem, not the
+             fix for it. */
           : 'Free · unique to you · you can change it anytime in Settings.')}
       </div>
       <div style={{ marginTop: 'var(--sp-2)', fontSize: 'var(--text-9)', color: 'var(--ink-3)' }}>
@@ -506,18 +458,10 @@ function OnboardingKeyStep() {
    a new user is never left at a dead end (e.g. agents that error with no key).
    Steps auto-check from live app state passed in as props. */
 /* `onCollapsedChange` exists because this card is not the only bottom-anchored
-   onboarding surface: app.jsx also renders a coach-mark pill, and the pill
-   only exists while this checklist is undismissed — so on a phone they are
-   ALWAYS both on screen at once. Measured at 375×812: the pill covered this
-   card by 155px, its entire height. The owner of that collision is app.jsx
-   (it renders both), so it needs to know whether this card is expanded.
-   Still local state — this only reports, never obeys. */
-/* The card remembers being collapsed. It used to open fully on every load,
-   so a boss who had tucked it away found it back on top of their work each
-   time — and it sits over every view's content until all six steps are done.
-   One reader for both the card and app.jsx's mirror of it, so the two can
-   never start out disagreeing. The key holds "gettingStarted" so Settings →
-   Account → New-user guide → Reset clears it with the rest. */
+   onboarding surface: app.jsx also renders a coach-mark pill, and the pill only
+   exists while this checklist is undismissed — so on a phone they are ALWAYS
+   both on screen at once. */
+/* The card remembers being collapsed. */
 const GS_COLLAPSED_KEY = 'cafresohq:gettingStartedCollapsed';
 function gsCollapsedSeed() {
   try {
@@ -547,19 +491,12 @@ function GettingStarted({ hasKey, hired, chatted, assigned, built, sawWork, onAd
     if (!collapsed) setCollapsed(true);
   }, [view]);
   const steps = [
-    /* The hint renders under `!s.done` and nowhere else, so this sentence
-       is on screen in EXACTLY the state that makes it false: it announced
-       "Gemma 4 by Cafreso is included" only to bosses whose office had no
-       brain at all. Managed containers do include Gemma, which is why the
-       line was written — but on those the step is already ticked and the
-       hint never renders, so the true reading was the one nobody saw.
-       Two messages away the CEO says "We don't have a shared brain here".
-
-       Names no tab on purpose: CONNECTIONS, the right door for a
-       self-hoster, is filtered out of the nav on managed — see the note on
-       OnboardingKeyStep's footer for why naming a half-existing
-       destination is the §5 problem rather than the fix for it. The button
-       below exists for every reader. */
+    /* The hint renders under `!s.done` and nowhere else, so this sentence is on
+       screen in EXACTLY the state that makes it false: it announced "Gemma 4 by
+       Cafreso is included" only to bosses whose office had no brain at all. Managed
+       containers do include Gemma, which is why the line was written — but on those
+       the step is already ticked and the hint never renders, so the true reading was
+       the one nobody saw. */
     { k: 'key',   done: !!hasKey,   n: 1, label: 'Connect an AI',            hint: 'Your plan, a free account, or this computer.', act: onAddKey, cta: 'Connect' },
     { k: 'hire',  done: !!hired,    n: 2, label: 'Hire a coworker', hint: 'Click an empty desk.', act: onHire,  cta: 'Hire' },
     { k: 'chat',  done: !!chatted,  n: 3, label: 'Chat with your team',      hint: 'Say hi to your CEO.',            act: onChat,  cta: 'Open chat' },
@@ -606,20 +543,11 @@ function GettingStarted({ hasKey, hired, chatted, assigned, built, sawWork, onAd
     React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 } },
       React.createElement('div', { style: { fontWeight: 700, color: '#F5D25D', flex: 1 } }, allDone ? "You're all set 🎉" : 'Getting started'),
       React.createElement('span', { style: { color: '#8f8676' } }, doneCount + '/' + steps.length),
-        /* `gs-collapse` / `gs-dismiss`: a hook that is identity, not prose.
-         Five headless-layout harnesses in scripts/ opened this card and then
-         clicked `.gs-coach button[title="Dismiss"]` to get it out of the way
-         — pinning a user-facing tooltip, so the moment that sentence had to
-         change (see the ✕ below) four of them stopped being able to render
-         the office at all and failed on "the app rendered so it could be
-         measured". The prose is what this test file asserts; the class is
-         what everything else should reach for. No CSS claims either name. */
+        /* `gs-collapse` / `gs-dismiss`: a hook that is identity, not prose. */
       React.createElement('button', { onClick: () => setCollapsed(true), className: 'gs-collapse', title: 'Collapse', style: { cursor: 'pointer', background: 'none', border: 'none', color: '#8f8676', fontSize: 14, lineHeight: 1, padding: 2 } }, '–'),
-      /* `## 412.` The tooltip names the way back, because the click is otherwise
-         indistinguishable from the "–" beside it: same 14px, same grey,
-         same 2px padding, and only one of the two is permanent. It used to
-         read "Dismiss" full stop — the shorter word for the more expensive
-         button. See the `cafresohq:showGettingStarted` listener in app.jsx. */
+      /* The tooltip names the way back, because the click is otherwise
+         indistinguishable from the "–" beside it: same 14px, same grey, same 2px
+         padding, and only one of the two is permanent. */
       React.createElement('button', { onClick: onDismiss, className: 'gs-dismiss', title: 'Dismiss — bring it back from the command palette (Show getting started checklist)', style: { cursor: 'pointer', background: 'none', border: 'none', color: '#8f8676', fontSize: 14, lineHeight: 1, padding: 2 } }, '✕'),
     ),
     steps.map((s) => React.createElement('div', { key: s.k, style: { display: 'flex', alignItems: 'flex-start', gap: 9, padding: '6px 0', borderTop: '1px solid rgba(255,255,255,0.05)' } },

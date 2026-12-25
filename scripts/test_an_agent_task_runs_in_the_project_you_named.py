@@ -21,6 +21,7 @@ import ast
 import pathlib
 import sys
 import tempfile
+from server_source import server_source
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 fails = []
@@ -44,7 +45,7 @@ def lift(name, src):
     raise SystemExit('could not find ' + name + ' in serve.py')
 
 
-src = (ROOT / 'serve.py').read_text()
+src = server_source()
 
 with tempfile.TemporaryDirectory() as tmp:
     # .resolve() up front: on macOS the temp root is itself a symlink, and

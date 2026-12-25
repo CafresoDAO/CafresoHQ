@@ -19,6 +19,7 @@ one has to be added here to be forgotten there.
 import pathlib
 import re
 import sys
+from server_source import server_source
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 fails = []
@@ -33,7 +34,7 @@ def ok(label, cond, detail=''):
 
 # Lift the real pattern out of serve.py rather than restating it here — a copy
 # would pass while the shipped one rotted.
-src = (ROOT / 'serve.py').read_text()
+src = server_source()
 m = re.search(r'_LOG_SECRET_RE = _re\.compile\(\s*(r\'[^\']+\')', src)
 ok('the access log compiles a redaction pattern', m is not None,
    'no _LOG_SECRET_RE found in serve.py')

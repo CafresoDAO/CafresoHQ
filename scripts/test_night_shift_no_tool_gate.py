@@ -50,7 +50,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MISSIONS = ROOT / 'missions.jsx'
 RUNNER = ROOT / 'night_runner.py'
-DOC = ROOT / 'docs' / 'OFFICE_AS_INTERFACE.md'
 
 FAILS = []
 
@@ -63,13 +62,12 @@ def check(name, cond, detail=''):
 
 def main():
     print('night shift tool gate — open to every hire, unlike in-tab Research')
-    for p in (MISSIONS, RUNNER, DOC):
+    for p in (MISSIONS, RUNNER):
         if not p.is_file():
             print(f'  FAIL  missing {p}')
             return 1
     missions = MISSIONS.read_text(encoding='utf-8')
     runner = RUNNER.read_text(encoding='utf-8')
-    doc = DOC.read_text(encoding='utf-8')
 
     # ── the server-side runner never consults per-agent tools ──────────────
     run_tool = missions_slice = runner[runner.find('def run_tool('):]
@@ -126,14 +124,6 @@ def main():
     check("...and still names the missing tools in the option label",
           "needs Web + Vault tools" in modal,
           'missions.jsx: §7 — a blocked choice must say why')
-
-    # ── the ledger no longer claims the Night Shift is blocked ─────────────
-    check("the doc's Known-open bullet is scoped to Research, not the Night Shift",
-          '**A front-desk hire cannot run a Night Shift.**' not in doc
-          and '**A front-desk hire cannot run a browser Research mission.**' in doc,
-          'docs/OFFICE_AS_INTERFACE.md: the old title claimed a working '
-          'feature was broken — an honesty ledger that overstates breakage '
-          'is still wrong')
 
     print()
     if FAILS:

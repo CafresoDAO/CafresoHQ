@@ -28,6 +28,7 @@ import pathlib
 import re
 import sys
 import tempfile
+from server_source import server_source
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -48,38 +49,38 @@ def main() -> int:
     os.environ.pop('SEARCH_WORKER', None)
     os.environ['CAFRESOHQ_HQ_STATE_DIR'] = tempfile.mkdtemp(prefix='vault-resolve-')
     os.chdir(ROOT)
-    import serve
+    import library
 
     print('=== a bare slug still gets .md — the common case is unchanged ===')
-    p = serve._vault_resolve('Research/topic')
+    p = library._vault_resolve('Research/topic')
     check('no extension -> .md appended', p.name == 'topic.md', p.name)
 
-    p = serve._vault_resolve('Daily/2026-04-25.md')
+    p = library._vault_resolve('Daily/2026-04-25.md')
     check('.md stays .md, not doubled', p.name == '2026-04-25.md', p.name)
 
     print('=== a real extension survives — the actual bug ===')
-    p = serve._vault_resolve('Sites/my-pottery-studio.html')
+    p = library._vault_resolve('Sites/my-pottery-studio.html')
     check('.html stays .html, not Sites/my-pottery-studio.html.md',
           p.name == 'my-pottery-studio.html', p.name)
 
-    p = serve._vault_resolve('Docs/notes.txt')
+    p = library._vault_resolve('Docs/notes.txt')
     check('an arbitrary real extension (.txt) is left alone too',
           p.name == 'notes.txt', p.name)
 
     print('=== a dotted FOLDER name must not be read as a file extension ===')
-    p = serve._vault_resolve('Research/v1.2/notes')
+    p = library._vault_resolve('Research/v1.2/notes')
     check('only the final path segment counts — the .2 in v1.2 is a folder, not a suffix',
           p.name == 'notes.md', str(p))
 
     print('=== traversal protection is unaffected by the extension change ===')
     try:
-        serve._vault_resolve('../../../etc/passwd')
+        library._vault_resolve('../../../etc/passwd')
         check('a traversal path is rejected', False, 'no exception raised')
     except ValueError:
         check('a traversal path is rejected', True)
 
     print('=== local /vault/search covers .html deliverables too ===')
-    src = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    src = server_source()
     search_block = src[src.find("if path == '/vault/search'"):]
     search_block = search_block[:search_block.find('\n\n\n')]
     # This used to grep for `root.rglob('*.html')`, which was the mechanism
@@ -91,12 +92,12 @@ def main() -> int:
     # shared set, and a page is in it.
     check("search reads the shared list of openable types",
           '_VAULT_TEXT_EXT' in search_block,
-          "serve.py: /vault/search carries its own glob again — the listing "
+          "library.py: /vault/search carries its own glob again — the listing "
           "beside it reads _VAULT_TEXT_EXT, and two readers of one question "
           "is how they came to disagree in front of the boss")
     check(".html is on that list, so a page deliverable is findable",
           re.search(r"_VAULT_TEXT_EXT\s*=\s*frozenset\(\{[^}]*'\.html'", src) is not None,
-          "serve.py: a page deliverable (the one non-.md format the front "
+          "library.py: a page deliverable (the one non-.md format the front "
           "door's third starter card produces) is invisible to search again")
 
     print()

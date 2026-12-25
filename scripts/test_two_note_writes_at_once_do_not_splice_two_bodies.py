@@ -59,6 +59,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -145,7 +146,7 @@ ROUNDS = 5      # real-clock timing, not deterministic — several rounds
 
 def structure_checks():
     print('=== PUT /vault/note (mode=write, fs) claims the write, not just runs it ===')
-    src = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    src = server_source()
     fn_body = src[src.find('def _vault_write_local('):]
     fn_body = fn_body[:fn_body.find('\ndef _vault_rewrite_wikilinks')]
     check('the note is written through a tmp file, not truncated in place',

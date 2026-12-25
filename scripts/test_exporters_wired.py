@@ -32,6 +32,7 @@ Run: python3 scripts/test_exporters_wired.py
 import ast
 import re
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 EXPORTERS = ROOT / 'exporters.py'
@@ -65,7 +66,7 @@ def main():
         return 1
 
     exp_src = EXPORTERS.read_text(encoding='utf-8')
-    serve_src = SERVE.read_text(encoding='utf-8')
+    serve_src = server_source()
 
     tree = ast.parse(exp_src, filename=str(EXPORTERS))
     top_level_funcs = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}

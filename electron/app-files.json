@@ -6,6 +6,8 @@
     "first_run.py",
     "exporters.py",
     "fs_routes.py",
+    "library.py",
+    "web_tools.py",
     "os_tools.py",
     "os_sandbox.py",
     "os_sandbox_win.py",

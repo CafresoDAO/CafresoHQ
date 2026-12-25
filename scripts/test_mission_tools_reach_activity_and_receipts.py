@@ -82,7 +82,7 @@ def main():
 
     # ── 4. toolActivity is actually imported, not a dangling reference ──
     check("toolActivity is imported from app/floor.jsx",
-          "import { snagCause, snagSentence, toolActivity } from './app/floor.jsx';" in MISS,
+          re.search(r"import \{[^}]*\btoolActivity\b[^}]*\} from './app/floor\.jsx';", MISS) is not None,
           'a call to an unimported toolActivity would throw at runtime the '
           'first time a mission tool call finished')
 

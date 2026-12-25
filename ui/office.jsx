@@ -1,10 +1,10 @@
 import { CafresoHQChain, CafresoHQClient } from '../claude-client.jsx';
-import { SPRITES, Sprite } from '../sprites.jsx';
+import { Sprite } from '../sprites.jsx';
 import { Ico, MORE_VIEWS, NAV_ITEMS, useVocab } from './primitives.jsx';
 import { deskKit, floorOn, PROP_PLACARD, toolProp } from '../app/floor.jsx';
 import { xpLastAttempt, xpLastAttemptText } from '../app/experience.jsx';
 import { OFFICE_EFFORT_TIP } from '../app/cast.jsx';
-const { useState, useEffect, useLayoutEffect, useRef, useMemo, createContext, useContext } = React;
+const { useState, useEffect } = React;
 function Tab({
   value, label, badge, icon, disabled,
   _active = false, _onSelect,
@@ -78,17 +78,10 @@ function Rail({ onOpenSettings, onShowCEO, active, setActive, collapsed = false,
         </div>
       </div>
       <nav>
-        {/* Chat sits just under Home, not in NAV_ITEMS, for two reasons.
-            NAV_ITEMS drives the 1-8 keyboard shortcuts and the mobile tab
-            bar, so inserting into it renumbers every shortcut a boss has
-            learned. And more importantly this is the line to the chief of
-            staff — it belongs next to their nameplate.
-
-            It exists at all because closing the chat window in desktop mode
-            was a ONE-WAY DOOR: measured live, with the window shut there
-            were zero visible ways back anywhere in the UI, and `chatWinOpen`
-            is persisted, so a single ✕ lost the boss their chief of staff
-            across reloads too. */}
+        {/* Chat sits just under Home, not in NAV_ITEMS, for two reasons. NAV_ITEMS drives
+           the 1-8 keyboard shortcuts and the mobile tab bar, so inserting into it
+           renumbers every shortcut a boss has learned. And more importantly this is the
+           line to the chief of staff — it belongs next to their nameplate. */}
         {NAV_ITEMS.map(([k, label], i) => {
           if (inMore(k) && !showMore) return null;
           // In desktop (window) mode the rail is a launcher: clicking opens
@@ -99,9 +92,8 @@ function Rail({ onOpenSettings, onShowCEO, active, setActive, collapsed = false,
             <a
               className={(onLaunch ? (running ? 'running' : '') : (active===k?'active':''))}
               onClick={()=> onLaunch ? onLaunch(k) : setActive(k)}
-              /* Collapsed, this is the only label the icon has, so it must
-                 carry the name AND the key without looking like a count —
-                 see the bottom-nav note in app.jsx. */
+              /* Collapsed, this is the only label the icon has. The key is
+                 spelled out: "Vault (5)" reads as a count of five. */
               /* Past the 9th there is no single-key shortcut, so the label
                  stops offering one — see the note on the keydown handler. */
               title={i >= 9 ? label : collapsed ? `${label} — press ${i + 1}` : `Shortcut: ${i + 1}`}
@@ -310,10 +302,9 @@ const PX_SIZES = {
 };
 
 /* Where in the sky a body is at this hour: `start`→`end` is its day (the sun
-   6→20, the moon 19→31 i.e. 7 the next morning), traced as a low arc from
-   the left horizon to the right. Outside its hours it is parked at the
-   horizon it set on, behind the canopy. Inline `left`/`top` only — the
-   sprite's size and layer stay the stylesheet's (#432). */
+   6→20, the moon 19→31 i.e. 7 the next morning), traced as a low arc from the
+   left horizon to the right. Outside its hours it is parked at the horizon it
+   set on, behind the canopy. */
 function skyArc(hour, start, end) {
   const f = Math.min(1, Math.max(0, (hour - start) / (end - start)));
   return { left: `${(8 + f * 84).toFixed(1)}%`, right: 'auto', top: `${Math.round(112 - Math.sin(f * Math.PI) * 92)}px` };
@@ -495,17 +486,11 @@ function OfficeView({ agents, officeEffort = null, backendDown = false, onHire, 
   const [dropTarget, setDropTarget] = React.useState(null);
   const vocab = useVocab();
   const isMobileOffice = typeof window !== 'undefined' && window.innerWidth <= 768;
-  // Inbox tasks = anything sitting in the queue waiting to be delegated.
-  // We treat status === 'inbox' OR a task with no assignee as eligible to
-  // show in the rail. The drop handler on agent desks moves the task to
-  // status:'doing' and sets assignedTo, so it disappears from the rail
-  // automatically once delegated.
-  // ...but FINISHED work is not waiting for anyone. `!t.assignedTo` catches
-  // any unassigned task regardless of status, and the archived end-of-day
-  // stand-up is exactly that: `status: 'done'`, `assignedTo: null`. Measured
-  // on a populated floor — the strip read "1" waiting and offered to
-  // delegate a completed report to Llama or Mika, which would have re-run a
-  // finished document as fresh work. A terminal task is never in the queue.
+  // Inbox tasks = anything sitting in the queue waiting to be delegated. We treat
+  // status === 'inbox' OR a task with no assignee as eligible to show in the rail.
+  // The drop handler on agent desks moves the task to status:'doing' and sets
+  // assignedTo, so it disappears from the rail automatically once delegated.
+  // ...but FINISHED work is not waiting for anyone.
   const inboxTasks = (tasks || []).filter(t =>
     t && t.status !== 'done' && (t.status === 'inbox' || !t.assignedTo));
 
@@ -536,13 +521,9 @@ function OfficeView({ agents, officeEffort = null, backendDown = false, onHire, 
     return () => clearTimeout(t);
   }, [meetingActive, ambientOk]);
 
-  /* §4 "done" beat: the stretch is a TRANSITION, not a status — mood stays
-     'done' upstream until the agent's next run starts, which used to leave
-     the sprite frozen arms-up indefinitely (the `.pop` keyframe is a 0.7s
-     one-shot; nothing ever moved the pose off 'stretch'). Play it once on
-     the rising edge of mood==='done', same edge-timer shape as trayDrop/
-     tipRain below. Clearing on ANY mood change (not just after the timer)
-     keeps it interruptible per §4. */
+  /* Play it once on the rising edge of mood==='done', same edge-timer shape as
+     trayDrop/ tipRain below. Clearing on ANY mood change (not just after the
+     timer) keeps it interruptible per §4. */
   const [stretching, setStretching] = React.useState({});
   const prevMoodRef = React.useRef({});
   const moodSig = agents.map(a => a.id + ':' + a.mood).join(',');
@@ -641,11 +622,6 @@ function OfficeView({ agents, officeEffort = null, backendDown = false, onHire, 
     return () => { off(); timers.forEach(t => clearTimeout(t)); };
   }, []);
 
-  /* Coffee beat — the mug clears context and kills any in-flight run, and
-     until now the only sign at the desk was the glow going out (and none
-     at all if they were idle). One-shot steam, ~1.3s. Same class as
-     trayDrop: it reports a real state change the boss just caused, so it
-     is NOT ambientOk-gated — reduced-motion gets the CSS-shortened cue. */
   const [coffeeSteam, setCoffeeSteam] = React.useState({});
   React.useEffect(() => {
     const timers = new Map();
@@ -770,12 +746,8 @@ function OfficeView({ agents, officeEffort = null, backendDown = false, onHire, 
       const d = e.detail || {};
       if (!d.agentId) return;
       const terminal = d.phase === 'done' || d.phase === 'error';
-      /* A caller closing its monitor has nothing left to show, and the old
-         `!d.tail` guard dropped that event on the floor — so the desk kept
-         a stale monitor lit until the 60s backstop swept it. A terminal
-         event with no tail closes the monitor now. (Found when the meeting
-         room started emitting screen events: its turn-end close was a
-         silent no-op.) */
+      /* A terminal event with no tail closes the monitor now. (Found when the meeting
+         room started emitting screen events: its turn-end close was a silent no-op.) */
       if (!d.tail) {
         if (!terminal) return;
         const t0 = timers.get(d.agentId); if (t0) clearTimeout(t0);
@@ -803,15 +775,10 @@ function OfficeView({ agents, officeEffort = null, backendDown = false, onHire, 
      streaming a reply lit their desk while the roof stayed dark — two
      lights, two definitions. A finished/failed screen lingers on purpose
      (§4 lets 'done' read for 8s) and must NOT keep the roof lit. */
-  /* One definition of "live", third pass. This counted only tool calls and
-     open streams — both EVENT-driven — so a coworker who was genuinely
-     running lit their own desk while the rooftop stayed dark for the whole
-     stretch between dispatch and first token. Caught by watching a real
-     run: the room read status-busy and the lamp read nothing.
-     `agent.status` is the authoritative answer to "is anyone working", so
-     it belongs here alongside the events. A finished screen still doesn't
-     count — a lingering result must never keep the building claiming work
-     is in progress. */
+  /* Caught by watching a real run: the room read status-busy and the lamp read
+     nothing. `agent.status` is the authoritative answer to "is anyone working", so
+     it belongs here alongside the events. A finished screen still doesn't count —
+     a lingering result must never keep the building claiming work is in progress. */
   const anyLive = Object.keys(liveTools).length > 0 ||
     agents.some(a => a && (a.status === 'busy' || a.status === 'active')) ||
     Object.keys(screens).some(id => {
@@ -915,33 +882,11 @@ function OfficeView({ agents, officeEffort = null, backendDown = false, onHire, 
     } catch (_e) { return '0'; }
   };
 
-  /* ── Situation Wall — real ops telemetry as wall furniture ────────────
-     Everything here reads data that already exists behind Settings:
-       · backendHealth() → container lamp (poll 30s, cheap /health)
-       · braveProbe()    → Search Network bars. Runs a REAL Brave search, so
-                           it fires ONCE on mount + manual click only.
-       · agents (props)  → crew row. Reads the roster, NOT agentsStatus():
-                           what the machine could run is a hiring question,
-                           and the front desk already asks it.
-       · officeEffort    → office fuel bar. Handed in from app.jsx so it IS
-                           the HUD's number rather than a second sum of the
-                           same name. This line used to claim "same math as
-                           TokenHUD" while summing agents only and omitting
-                           the CEO — a comment asserting the very equality
-                           that was broken.
-       · Σ sGLDT wallets → treasury tile (exposed as goldTreasury for the
-                           Vault Room to reuse — fetch once, cache 60s) */
-  /* The floor scrolls, and nothing said so. `.px-building` is bottom-aligned
-     in a `overflow-y:auto` scene, so when the building outgrows the viewport
-     it is the LOBBY that falls below the fold — the meeting door, the water
-     cooler, the arcade. At 1440×900, a very ordinary laptop, that is 142px of
-     office the boss has no reason to know exists, while the banner overhead
-     advertises the meeting door beside two controls that are always visible.
-     Measured, not assumed: scroll the scene and elementFromPoint returns the
-     door, so it was always reachable — just unadvertised.
-
-     The cue only appears when there IS more, and disappears at the bottom, so
-     it never claims depth the floor does not have. */
+  /* Situation Wall — real ops telemetry as wall furniture. */
+  /* The floor scrolls, and nothing said so. `.px-building` is bottom-aligned in a
+     `overflow-y:auto` scene, so when the building outgrows the viewport it is the
+     LOBBY that falls below the fold — the meeting door, the water cooler, the
+     arcade. */
   const sceneRef = React.useRef(null);
   const [moreBelow, setMoreBelow] = React.useState(false);
   /* The sun and the moon keep the local hour (#432): a tick a minute, which is
@@ -984,20 +929,10 @@ function OfficeView({ agents, officeEffort = null, backendDown = false, onHire, 
     window.addEventListener('cafresohq:replay', on);
     return () => window.removeEventListener('cafresohq:replay', on);
   }, []);
-  /* Runs on phones too. The wall was un-gated from `!isMobileOffice` so a
-     phone could tell a healthy office from a dead one — but THIS, the fetch
-     that answers the question, kept its gate. Half a change: the wall
-     arrived on mobile and its lamp never resolved.
-
-     Measured at 375px on the office view: HQ sat amber on "Checking
-     container…" indefinitely, and the SEARCH and crew rows were absent
-     because their state stayed null. A lamp stuck on "checking" is a claim
-     that something is in progress when nothing is running at all — worse
-     than the red it would have shown for a genuinely dead container.
-
-     The 30s poll already skips while `document.hidden`, so a backgrounded
-     phone still costs nothing; that guard is what makes the original
-     battery gate unnecessary rather than merely inconvenient. */
+  /* The wall was un-gated from `!isMobileOffice` so a phone could tell a healthy
+     office from a dead one — but THIS, the fetch that answers the question, kept
+     its gate. Half a change: the wall arrived on mobile and its lamp never
+     resolved. */
   React.useEffect(() => {
     const client = CafresoHQClient;
     if (!client) return;
@@ -1100,14 +1035,8 @@ function OfficeView({ agents, officeEffort = null, backendDown = false, onHire, 
               told the boss to perform a gesture that does nothing. Gone —
               the hint below already names the real next action. */}
           <span className="otr-hint">
-            {/* Names the button that is ALREADY sitting beside this line,
-                and borrows the board's own words. It used to read "add one
-                in the Tasks tab", which is a redirect to a redirect: the
-                board's empty inbox says "hit + NEW to add one", so a boss
-                who followed the floor's instruction arrived and had to read
-                a second, differently-worded one to find the actual action.
-                Two empty states for the same collection should not disagree
-                about what to do next. */}
+            {/* Names the button that is ALREADY sitting beside this line, and borrows the
+               board's own words. */}
             {inboxTasks.length === 0
               ? 'Nothing waiting — open the Board and hit + NEW.'
               : (isMobileOffice
@@ -1203,12 +1132,7 @@ function OfficeView({ agents, officeEffort = null, backendDown = false, onHire, 
           </div>
         </div>
       )}
-      {/* ════════ PIXEL HQ — the CafresoHQ building, GBA-era cutaway ════════
-          Sky → skyline → building (rooftop sign / CEO penthouse / agent
-          floors / vacancies / vault / lobby) → street. Every live surface
-          from the old floor survives with identical wiring; only the paint
-          changed. Day/night pairs (sun+moon, window day+night) both render
-          and body.night picks one in CSS. */}
+      {/* PIXEL HQ — the CafresoHQ building, GBA-era cutaway. */}
       <div className={`pxhq${moreBelow ? ' has-more' : ''}`}>
         <div className="px-sky" aria-hidden="true" />
         <div className="px-stars" aria-hidden="true" />
@@ -1288,63 +1212,20 @@ function OfficeView({ agents, officeEffort = null, backendDown = false, onHire, 
                 <span className={`sw-bars ${wallSearch.ok ? 'up' : 'down'}`} aria-hidden="true"><i/><i/><i/></span> SEARCH
               </div>
             )}
-            {/* This row used to read `⚒ {installed}/{total}` off `wallCrew`,
-                which is the DETECTION result — how many agent runtimes are
-                installed on this machine, out of all the ones the office
-                knows how to look for. Measured on the floor: the wall said
-                `⚒ 3/4` while the office had exactly one coworker.
-
-                It is the only row on the wall that looks like staffing, it
-                sits between the health lamps and the treasury, and it had
-                `· N busy` appended — where busy counts hired coworkers. One
-                row, one separator, two unrelated populations.
-
-                The wall is the office's telemetry, so it now counts the
-                office: coworkers hired, and how many are working. What the
-                machine could run is a hiring question, and the front desk
-                already answers it. `wallCrew` still feeds nothing else, so
-                its fetch is gone with it. */}
             {agents.length > 0 && (
               <div className="sw-row" title={`${agents.length} coworker${agents.length === 1 ? '' : 's'} on the payroll · ${busyCount} working right now`}>
                 ⚒ {agents.length}{busyCount > 0 ? ` · ${busyCount} working` : ''}
               </div>
             )}
-            {/* What the office has actually SHIPPED. The wall reported
-                infrastructure — search reachable, runtimes installed, work
-                done — and nothing about the business. A boss glancing at
-                their own control room could not see whether anything had
-                come out the other end.
-
-                Counted from `task.artifactPath`, which is set only when a
-                file really landed in the cabinet (fileDelivery returns the
-                path or null), so this cannot claim a delivery that isn't
-                on disk. Hidden at zero rather than showing `📦 0`: a fresh
-                office has shipped nothing, and saying so on the wall is
-                noise, not news. */}
-            {/* It counts TASKS carrying an artifactPath — the office's
-                record of what its team produced, NOT an inventory of the
-                cabinet. Those diverge: deleting a task orphans its file,
-                which stays on disk. Measured on a lived-in floor — six
-                notes in `Deliveries/`, three surviving task records, and
-                this row (written in an earlier pass) claimed "3
-                deliverables filed to the cabinet". Under-claiming, but
-                still a claim about the wrong thing. The Vault view is the
-                inventory; this row is the scoreboard. */}
+            {/* What the office has actually SHIPPED. The wall reported infrastructure —
+               search reachable, runtimes installed, work done — and nothing about the
+               business. A boss glancing at their own control room could not see whether
+               anything had come out the other end. */}
+            {/* Under-claiming, but still a claim about the wrong thing. The Vault view is the
+               inventory; this row is the scoreboard. */}
             {filedCount > 0 && (
-              /* Counts TASKS that produced a filing, so deleting a finished
-                 card takes one off — while the file itself stays in the
-                 cabinet. The old wording ("N deliveries your team filed")
-                 claimed a history this number does not keep, and pointed
-                 straight at the Vault, where the boss would have counted
-                 more. Say what it measures.
-
-                 "finished" was the last word still claiming more than the
-                 filter checks: it is `t.artifactPath`, with no test on
-                 status. Cards are draggable, so pulling a delivered task
-                 back to redo it leaves the path set — rightly, the file is
-                 genuinely in the cabinet — and the wall would have gone on
-                 calling it finished while the board showed it in progress.
-                 The count is correct either way; only the word was wrong. */
+              /* Counts TASKS that produced a filing, so deleting a finished card takes one off
+                 — while the file itself stays in the cabinet. */
               <div className="sw-row" title={`${filedCount} task card${filedCount === 1 ? '' : 's'} produced a delivery · the Library holds the files themselves`}>
                 📦 {filedCount}
               </div>
@@ -1541,12 +1422,8 @@ function OfficeView({ agents, officeEffort = null, backendDown = false, onHire, 
                            if (taskId && onTaskDropOnAgent) onTaskDropOnAgent(taskId, a);
                          }}>
                       <div className="px-plate">
-                        {/* The plate used to print only the role's LAST word,
-                            which turned "Coding Agent" into "AGENT" and (before
-                            the front desk stopped saying it) "Local Model · your
-                            hardware" into "HARDWARE". Show the real role and let
-                            the existing ellipsis handle a long one — truncation
-                            is honest, word-picking guesses. */}
+                        {/* Show the real role and let the existing ellipsis handle a long one —
+                           truncation is honest, word-picking guesses. */}
                         <span title={`${a.name} · ${a.role} — open their file`}
                               {...pressable(()=>onInspect(a), `${a.name}, ${a.role} — open their file`)}>{a.elevated ? '🛡 ' : ''}{a.name.toUpperCase()} · {String(a.role || '').toUpperCase()}</span>
                         {/* The word carries the beat where the animation
@@ -1628,21 +1505,11 @@ function OfficeView({ agents, officeEffort = null, backendDown = false, onHire, 
                               (capped at 5 sheets so a busy desk stays legible)
                               — this counter was already computed and thrown
                               away, rendering one sheet for 1 report or 30. */}
-                          {/* "filed reports" was an over-claim, and the desk
-                              contradicted itself out loud: this pile read
-                              "5 filed reports" while the out-tray beside it
-                              read "2 deliveries filed". Measured — Llama's
-                              journal held 5 entries, of which 2 were tasks
-                              and 3 were chat replies.
-
-                              §5 already settled this for jobs: "a chat reply
-                              or a DM is not a job, same as it is not an
-                              artifact", which is why `agent.tasksDone` left
-                              the cards. The journal is a legitimate work LOG
-                              and chat belongs in it — the count was never
-                              wrong, the WORD was. Only the out-tray may say
-                              "filed", because only it counts files that
-                              exist. */}
+                          {/* §5 already settled this for jobs: "a chat reply or a DM is not a job, same as
+                             it is not an artifact", which is why `agent.tasksDone` left the cards. The
+                             journal is a legitimate work LOG and chat belongs in it — the count was never
+                             wrong, the WORD was. Only the out-tray may say "filed", because only it counts
+                             files that exist. */}
                           {paperCount > 0 && (
                             <div className="px-paperstack clickable"
                                  title={`${(a.journal || []).length} note${(a.journal || []).length === 1 ? '' : 's'} in ${a.name}'s work log — click to read`}
@@ -1763,14 +1630,7 @@ function OfficeView({ agents, officeEffort = null, backendDown = false, onHire, 
               <div className="px-awning" aria-hidden="true" />
               <Px n="cooler" className="px-lobbycooler" title="Water cooler" style={{ left: 18, bottom: 10 }} />
               <Px n="doors" className="px-doors" />
-              {/* The label below was '…— start a stand-up'. The office
-                  banner was corrected for exactly this (the door seats the
-                  team in the MEETING ROOM; the stand-up is a separate modal
-                  behind 🌅 STAND-UP / `u`) — but the fix landed on the
-                  banner and never on this control's own label, so the wrong
-                  sentence kept shipping to screen readers, the one audience
-                  that cannot see the banner that replaced it. Same shape as
-                  fixing a toast and leaving the state it described. */}
+              {/* The label below was '…— start a stand-up'. */}
               <Px n="meetdoor" className="px-meetdoor clickable" title="Open meeting room"
                   onClick={(e)=>{e.stopPropagation(); onOpenMeeting();}}
                   {...pressable(()=>onOpenMeeting(), 'Open the meeting room — seats the team')}
@@ -1881,24 +1741,8 @@ function fmtQuote(q) {
 function Ticker({ items, offline }) {
   const vocab = useVocab();
   const quotes = useMarketQuotes(!!vocab.marketTicker);
-  /* The scroll keyframes translate -50%, so the line must be two identical
-     halves: segment = quotes + activity, rendered twice.
-
-     The second half is scenery. It exists so the scroll has somewhere to go
-     and carries no information the first half does not — but nothing said
-     so, and a screen reader has no way to see that the two are the same
-     pixels twice. Measured while auditing the floor: every event on the
-     ticker is announced twice, in order, so "Llama picked up …" is
-     immediately followed by "Llama picked up …". A sighted boss reads a
-     loop; a listening one is told the office did everything twice.
-
-     `aria-hidden` on the duplicate is the whole fix: it stays in the layout
-     and leaves the accessibility tree, which is exactly what a decorative
-     copy is. It goes on each of half B's items rather than a wrapper around
-     them — `.line` is a flex row with a 22px gap and every item is a direct
-     child, so a wrapper would collapse half B into a single flex item at
-     the wrong width, and the `-50%` scroll only reads as a loop while the
-     two halves measure the same. */
+  /* The scroll keyframes translate -50%, so the line must be two identical halves:
+     segment = quotes + activity, rendered twice. */
   const segment = (half, mute) => (
     <React.Fragment key={half}>
       {quotes.map((q) => {

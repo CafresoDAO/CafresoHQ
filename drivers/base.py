@@ -14,15 +14,7 @@ import threading
 import uuid
 
 
-# ── What a command-line brain's failure means, in a sentence ────────────────
-# A CLI that will not run says so on stderr in its own words: a Node stack
-# trace, terminal colour codes, start-up chatter. All of that used to be cut
-# at 300 characters and printed into the chat. Measured on a real machine:
-# Codex answered with "Error: spawn …/codex ENOENT" plus three "\x1b[90m at
-# …" frames, and Gemini with "YOLO mode is enabled…" in front of the one line
-# that mattered. The failures below are the ones we can name with confidence;
-# each says what is wrong and what to do. Anything else keeps the old
-# "exited N: …" shape, minus the colour codes, stack frames and chatter.
+# What a command-line brain's failure means, in a sentence.
 _ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
 _CHATTER = ('YOLO mode is enabled', 'Approval mode overridden',
             'Loaded cached credentials', 'Reading prompt from stdin',
@@ -77,32 +69,7 @@ def explain_failure(name, stderr_text, rc=None):
 
 
 def probe_cli(bin_, timeout=6):
-    """(version, problem, detail) from `<bin> --version`.
-
-    Shared by every kind='cli' driver's detect(probe_version=True).
-
-    This used to return `stdout or stderr` without ever looking at the
-    return code, so a CLI that ran and CRASHED reported its crash as its
-    version. Measured on a real machine: the Codex shim was on PATH but its
-    vendored binary was gone, `codex --version` exited 1 printing
-
-        Error: spawn .../vendor/aarch64-apple-darwin/codex/codex ENOENT
-
-    and detect() handed that back as the version. Every surface downstream
-    reads detect() as proof the thing is fine, so the front desk offered
-    Codex as found-and-ready and told the boss it merely needed a sign-in.
-    A failed probe became a wrong diagnosis.
-
-    `problem` is a bare PREDICATE — "will not start", not "it is installed
-    but will not start" — because two different surfaces build a sentence
-    around it and each already supplies its own subject and contrast. The
-    first draft embedded both here and rendered "Codex is on this machine,
-    but it is installed but will not start", which is what happens when a
-    string tries to be a sentence in a place it cannot see. `detail` is the
-    first line the command actually printed, kept for a tooltip so the
-    person who can fix it has something to search for; §6 keeps that wire
-    text out of the sentence and in the tooltip.
-    """
+    """Shared by every kind='cli' driver's detect(probe_version=True)."""
     if not bin_:
         return '', '', ''
     try:

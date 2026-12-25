@@ -31,6 +31,7 @@ import pathlib
 import stat
 import sys
 import tempfile
+from server_source import server_source
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -128,7 +129,7 @@ def main() -> int:
               any(e.get('event') == 'done' for e in evs))
 
     print('serve.py delegation')
-    serve_src = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    serve_src = server_source()
     check('serve.py resolves gemini through the driver',
           "_drivers.get('gemini').resolve()" in serve_src)
     check('serve.py auth-detects gemini through the driver',

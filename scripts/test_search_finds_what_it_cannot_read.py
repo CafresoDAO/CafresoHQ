@@ -22,6 +22,7 @@ import pathlib
 import re
 import sys
 import unicodedata
+from server_source import server_source
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FAILS = []
@@ -44,7 +45,7 @@ def lift(src, name):
 
 def main():
     print('search finds what it cannot read')
-    serve = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    serve = server_source()
     ns = {'pathlib': pathlib, 'unicodedata': unicodedata, 're': re, 'bisect': bisect}
     exec(lift(serve, '_fold_accents'), ns)
     exec(lift(serve, '_vault_search_hit'), ns)

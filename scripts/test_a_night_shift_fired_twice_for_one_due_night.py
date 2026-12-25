@@ -77,6 +77,8 @@ import sys
 import tempfile
 import time
 
+from server_source import server_source
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
@@ -261,7 +263,7 @@ def round_three_real_concurrent_processes() -> None:
 
 def round_four_source_shape() -> None:
     print('=== round 4: the source still has the fix in the right shape ===')
-    src = strip_py_comments((ROOT / 'serve.py').read_text(encoding='utf-8'))
+    src = strip_py_comments(server_source())
     m = re.search(r'def _night_scan\(\):.*?(?=\ndef _night_loop\(\))', src, re.S)
     check('_night_scan is still findable', m is not None)
     body = m.group(0) if m else ''

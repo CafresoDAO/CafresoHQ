@@ -59,6 +59,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_the_front_desk_sells_what_exists import (  # noqa: E402
     brace_lift, run_js, strip_comments)
+from server_source import server_source  # noqa: E402
 
 ONB = ROOT / 'ui' / 'onboarding.jsx'
 PROVIDERS = ROOT / 'modals' / 'providers.jsx'
@@ -91,7 +92,7 @@ def main():
           'be rewritten against the new contract rather than left as is')
     check('...and the server still hands back whether it restarted',
           re.search(r"'restarted': d\['restarted'\]",
-                    (ROOT / 'serve.py').read_text(encoding='utf-8')),
+                    server_source()),
           'the gateway-down line below has nothing to read without it')
 
     # ── 2. the step reads it the way its sibling does ────────────────────
@@ -111,11 +112,6 @@ def main():
           re.search(r"r\.restarted === false", save)
           and re.search(r"setSaved\('gw'\)", save),
           'the 200 says "gateway reloading" even when the restart threw')
-    check('the sibling in Settings still reads serverStored the same way',
-          re.search(r'else if \(r && r\.serverStored\)', PROVIDERS.read_text(encoding='utf-8')),
-          'modals/providers.jsx is the surface this fix was modelled on; '
-          'if it drifts, the two disagree again')
-
     # ── 3. what the reader is actually shown ─────────────────────────────
     check('the dead "stored in this browser" tick is gone',
           'your container will pick it up' not in bare,

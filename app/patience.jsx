@@ -1,19 +1,8 @@
-/* ── How long the office waits for a brain ────────────────────────────────
-   Every stream has a HEAD timeout: how long we wait for the first byte
-   before deciding the backend is not coming. One number served every
-   provider — 20s — and that number is right for a hosted API and wrong for
-   a local one.
+/* How long the office waits for a brain.
 
-   Measured, repeatedly, on a real floor: a task dropped on a local
-   llama3.1 came back "that brain didn't answer in time" three times in a
-   row while Ollama was healthy and answering a one-word prompt in 0.8s.
-   The difference is cold weights. The first call after the model is
-   evicted loads ~5GB from disk before it can emit a token, which is not a
-   hang — it is the coworker walking to the archive. Failing them at 20s
-   makes the zero-config first hire, the one most users will make, look
-   broken on its first job.
-
-   Kept import-free so scripts/test_patience.py runs this file verbatim. */
+   Every stream has a HEAD timeout: how long we wait for the first byte before
+   deciding the backend is not coming. One number served every provider — 20s —
+   and that number is right for a hosted API and wrong for a local one. */
 
 /* Loopback, IPv6 loopback, the RFC1918 LAN ranges, and .local — someone
    running Ollama on the box under the desk is as local as localhost, and

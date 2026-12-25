@@ -24,10 +24,10 @@ Run: python3 scripts/test_terminal_close_kills_pty_session.py
 import re
 import sys
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 PTY_SERVER = ROOT / 'pty_server.py'
-SERVE = ROOT / 'serve.py'
 TERMINAL_JSX = ROOT / 'views' / 'terminal.jsx'
 FAILS = []
 
@@ -43,7 +43,7 @@ def main():
     print("Terminal tab close kills its PTY session instead of waiting on the reaper")
 
     pty_src = PTY_SERVER.read_text(encoding='utf-8')
-    serve_src = SERVE.read_text(encoding='utf-8')
+    serve_src = server_source()
     term_src = TERMINAL_JSX.read_text(encoding='utf-8')
 
     m = re.search(r"def _terminal_kill\(self\):(.*?)\n(?=def |\Z)", pty_src, re.S)

@@ -53,10 +53,10 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 LAUNCHER = ROOT / 'Start-CafresoHQ.sh'
-SERVE = ROOT / 'serve.py'
 FAILS = []
 
 
@@ -129,7 +129,7 @@ def main():
 
     # ── 3. nothing in the repo promises a self-signed fallback serve.py
     #      will not produce ────────────────────────────────────────────────
-    serve = SERVE.read_text(encoding='utf-8')
+    serve = server_source()
     gated = re.search(r'allow_selfsigned\s*=\s*_tls_forced', serve)
     if not gated:
         print('  skip  self-signed copy (serve.py no longer gates it on the '

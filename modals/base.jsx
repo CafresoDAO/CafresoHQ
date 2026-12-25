@@ -43,7 +43,6 @@ function ModelPicker({ value, onChange, refreshKey }) {
         if (!live) return;
         /* Last-resort fallback — all static model lists so the picker
            is never blank. Static lists only. */
-        const s = CafresoHQClient.getSettings();
         /* Same ordering rule as the live list (§3.3: "the default backend
            is whatever the user ALREADY HAS"): anything that might already
            be on their machine first, the buy-a-key services after. This
@@ -126,34 +125,7 @@ function saveTemplates(ts) {
   }
 }
 
-/* ─────────────────────────────────────────────────────────────────────
-   <Modal>
-   Reusable shell for every dialog in the app. Provides:
-     · Backdrop with click-to-close
-     · Esc to close (skips when typing in inputs/textareas)
-     · Focus trap — first focusable element auto-focused; Tab/Shift-Tab
-       cycle within the modal; focus returns to the trigger on close
-     · Scroll lock on <body>
-     · Animated entry/exit using motion tokens
-     · Header with title/subtitle + optional `headerActions` slot
-     · Body and optional `footer` slots
-     · `size` controls width: sm/md/lg/xl/fullscreen
-
-   Migration note: existing modals can keep their .modal-head and .modal-body
-   CSS classes — we render with `data-modal-shell` so old per-modal styles still
-   apply, but the new shell handles a11y and motion uniformly.
-
-   Props:
-     open         (bool)              — render or null
-     onClose      (fn)                 — invoked by ✕ / Esc / backdrop
-     title        (node)               — main heading
-     subtitle     (node, optional)     — kicker line below title
-     headerActions (node, optional)    — extra buttons in the header right side
-     footer       (node, optional)     — sticky footer area below body
-     size         (str, default 'md')  — 'sm' | 'md' | 'lg' | 'xl' | 'fullscreen'
-     dismissable  (bool, default true) — set false to prevent backdrop/Esc close
-     children     (node)               — body content
-   ───────────────────────────────────────────────────────────────────── */
+/* <Modal> Reusable shell for every dialog in the app. */
 const MODAL_SIZE_MAX_WIDTH = { sm: 420, md: 560, lg: 760, xl: 980, fullscreen: '100vw' };
 
 function Modal({ open, onClose, title, subtitle, headerActions, footer, size = 'md', dismissable = true, children }) {
@@ -193,13 +165,10 @@ function Modal({ open, onClose, title, subtitle, headerActions, footer, size = '
     from.focus();
   }, []);
 
-  /* Leaving. Every caller stops rendering its dialog the moment it closes,
-     so there is nothing left to animate out and dialogs used to vanish in
-     one frame. On the way out we leave a lifeless copy of the dialog on the
-     page for 150ms and fade that: no caller has to change, and the copy
-     takes no clicks or focus. Skipped for very large dialogs (copying
-     them would cost more than the effect is worth) and for anyone who asked
-     their device for less motion. */
+  /* On the way out we leave a lifeless copy of the dialog on the page for 150ms
+     and fade that: no caller has to change, and the copy takes no clicks or focus.
+     Skipped for very large dialogs (copying them would cost more than the effect
+     is worth) and for anyone who asked their device for less motion. */
   const shellRef = useRefM(null);
   React.useLayoutEffect(() => {
     if (!open) return;

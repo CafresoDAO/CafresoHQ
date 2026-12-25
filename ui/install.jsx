@@ -1,18 +1,5 @@
 import { CafresoHQClient } from '../claude-client.jsx';
-/* ==========================================================================
-   Install the CLI from where the office says it is missing (#436).
-
-   Settings → Connections → ON THIS MACHINE read "not found on this machine"
-   (or "installed, but it will not start") and offered nothing — while
-   serve.py has had an allow-listed installer (`POST /agents/install`, npm
-   for the three Node CLIs) since the fleet work, reachable from no button.
-   The office's own Terminal tab spawns a CLI, not a shell, so "open the
-   command in the terminal" is not a door it has; this is: one button that
-   has the office run the install itself, the exact command it will run
-   said out loud, and a copy for anyone who would rather run it in their
-   own terminal. When the install lands the caller re-probes and the row's
-   own sentence flips — for Claude and Codex, to the sign-in control.
-   ========================================================================== */
+/* Install the CLI from where the office says it is missing (#436). */
 
 const { useState, useEffect, useRef } = React;
 

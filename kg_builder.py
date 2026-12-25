@@ -12,7 +12,6 @@ import sys
 import os
 import pathlib
 import threading
-import time
 import urllib.parse
 
 _cfg = {}
@@ -615,14 +614,10 @@ def _oci_graph_prefix() -> str:
 
 
 def _build_graph_oci() -> dict:
-    """The OCI-backend twin of _build_graph_fs — list the bucket's markdown
-    objects, fetch each one's content, and hand the same (rel, title, text,
-    mtime, size) shape to _build_graph_from_raw. Measured need: /vault/graph
-    dispatched on `_vault_backend == 'rest'` else fs, which meant an OCI
-    office — /vault/list, /vault/file and DELETE all correctly branch three
-    ways — got the FS builder pointed at whatever _vault_root happens to be
-    (usually unrelated to the bucket, often nothing), silently returning an
-    empty or wrong graph instead of the bucket's actual notes."""
+    """The OCI-backend twin of _build_graph_fs — list the bucket's markdown objects,
+    fetch each one's content, and hand the same (rel, title, text, mtime, size)
+    shape to _build_graph_from_raw.
+    """
     if not (_cfg['oci_namespace']() and _cfg['oci_bucket']()):
         raise ValueError('OCI vault not configured')
     cli = _cfg['oci_client']()
