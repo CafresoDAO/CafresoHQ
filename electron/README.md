@@ -46,11 +46,14 @@ only after it has answered a question.
    - Windows: Hermes is unix-only, so it is not included.
    - Hermes stops: it is restarted up to three times, then reported as
      stopped, with **Restart Hermes** in the tray menu.
-   - A gateway someone already started is used as it is.
+   - Another Hermes on its usual port, 8642, is left alone: the office's
+     takes the next free port.
 4. The office's records go in the app's own data folder
    (`~/Library/Application Support/CafresoHQ`, `%APPDATA%\CafresoHQ`,
-   `~/.config/CafresoHQ`). Hermes keeps using `~/.hermes`, the same place the
-   start script uses. Logs are in the `logs` folder there; the tray menu
+   `~/.config/CafresoHQ`). The app's Hermes
+   keeps its own folder there too (`hermes`), never `~/.hermes`, which belongs
+   to a Hermes the member installed. An office that used `~/.hermes` has its
+   saved connections copied over once. Logs are in the `logs` folder there; the tray menu
    opens it.
 
 ## Updates

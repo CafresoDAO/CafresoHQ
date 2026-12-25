@@ -124,13 +124,16 @@ const _uuid = () => 'uuid-' + (++_n);
 {get_label}
 
 const labels = () => sessions.map(getLabel);
+// The first tab is seeded with no CLI and takes one once the machine has said
+// what it has. Here it said Hermes.
+const settle = (s) => (s.cli ? s : {{ ...s, cli: 'hermes' }});
 
 // 0 tabs — nothing to name, and nothing to crash on.
 sessions = [];
 const zero = labels();
 
 // 1 tab — the office's own seed record, verbatim from the initialiser.
-sessions = [{seed_literal}];
+sessions = [{seed_literal}].map(settle);
 const one = labels();
 
 // 2 tabs — the boss opens a second Hermes from the + menu.
@@ -154,7 +157,7 @@ const legacy = labels();
 
 // Closing a middle tab must not renumber the survivors.
 sessions = [];
-sessions = [{seed_literal}];
+sessions = [{seed_literal}].map(settle);
 addSession('hermes');
 addSession('hermes');
 const beforeClose = labels();
@@ -219,7 +222,7 @@ check('the new-tab ordinal is seeded from the seats already taken, not 0',
       is not None,
       'addSession still seeds its reduce with 0')
 check('the seed session carries an ordinal of its own',
-      re.search(r"id: 's1', cli: 'hermes', sessionId: _uuid\(\), n: 1", bare)
+      re.search(r"id: 's1', cli: '', sessionId: _uuid\(\), n: 1", bare)
       is not None,
       "the { id: 's1' … } seed record dropped its n")
 

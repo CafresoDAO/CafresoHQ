@@ -80,12 +80,27 @@ def test_night_retry() -> None:
     Same four guarantees as the old _llm_post_with_retry tests."""
     os.environ.setdefault('CAFRESOHQ_HQ_STATE_DIR', tempfile.mkdtemp(prefix='dur-'))
     import night_runner as nr
+    from drivers import brains
     from drivers.base import DriverError
 
     slept: list[float] = []
     nr.time.sleep = lambda s: slept.append(s)          # keep the suite fast
     ctx = _night_ctx(nr)
     msgs = [{'role': 'user', 'content': 'hi'}]
+
+    def upstream(answer):
+        """Put `answer` behind OpenRouter, with nothing else on this machine
+        to hand over to, and forget what the last case left behind. llm_call
+        also asks the office for its choice and looks for a backup brain;
+        those are not attempts at this brain, so they do not count as any."""
+        def urlopen(req, timeout=180):
+            url = getattr(req, 'full_url', req)
+            if 'openrouter.ai' not in url:
+                raise urllib.error.URLError('nothing is listening')
+            return answer(req, timeout)
+        nr.urllib.request.urlopen = urlopen
+        brains.recovered('hermes:hermes-agent')
+        brains.forget()
 
     print('=== the night shift survives a transient 429 ===')
     calls = {'n': 0}
@@ -96,7 +111,7 @@ def test_night_retry() -> None:
             raise _http_error(429)
         return _sse_response('recovered')
 
-    nr.urllib.request.urlopen = flaky
+    upstream(flaky)
     slept.clear()
     text, used = nr.llm_call(ctx, msgs)
     check('retries until it succeeds', text == 'recovered', repr(text))
@@ -112,7 +127,7 @@ def test_night_retry() -> None:
         calls['n'] += 1
         raise _http_error(401)
 
-    nr.urllib.request.urlopen = unauthorized
+    upstream(unauthorized)
     raised = False
     try:
         nr.llm_call(ctx, msgs)
@@ -131,7 +146,7 @@ def test_night_retry() -> None:
             raise _http_error(429, retry_after='7')
         return _sse_response()
 
-    nr.urllib.request.urlopen = rate_limited
+    upstream(rate_limited)
     nr.llm_call(ctx, msgs)
     check('waited the advertised 7s', slept == [7.0], repr(slept))
 
@@ -142,7 +157,7 @@ def test_night_retry() -> None:
         calls['n'] += 1
         raise _http_error(503)
 
-    nr.urllib.request.urlopen = always_503
+    upstream(always_503)
     gave_up = False
     try:
         nr.llm_call(ctx, msgs)

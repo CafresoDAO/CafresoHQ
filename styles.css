@@ -3461,6 +3461,17 @@ body.night .subord-name { color: var(--accent-teal, #00d4b5); }
 .sn-dot.ok   { background: var(--accent-leaf, #6c5); }
 .sn-dot.warn { background: var(--accent-sun, #fc3); }
 .sn-dot.err  { background: var(--accent-rose, #c45); }
+/* Settings → Brain: one line per AI (modals/brains.jsx). */
+/* A long model name in the backup list must not push the board past the window. */
+[data-brain-shelf], [data-brain-shelf] .row-knob > * { min-width: 0; }
+[data-brain-shelf] select { width: 100%; max-width: 100%; min-width: 0; }
+[data-brain-shelf] .brain-btn { flex-shrink: 0; }
+.brain-row .sn-dot { position: static; display: inline-block; margin-right: 8px; vertical-align: middle; }
+.brain-row .sn-dot.idle { background: var(--ink-3); opacity: 0.45; }
+.brain-say { font-family: 'Inter'; font-size: 12px; line-height: 1.45; color: var(--ink-3); margin-top: 2px; overflow-wrap: anywhere; }
+.brain-say b { color: var(--ink-2, var(--ink)); font-weight: 600; }
+.brain-tag { margin-left: 8px; padding: 1px 6px; border: 1px solid var(--rule); border-radius: 4px; font-family: 'Inter'; font-size: 10px; font-weight: 500; color: var(--ink-3); }
+.brain-btn { font-size: 9px; padding: 8px 10px; }
 .sn-badge {
   margin-left: auto;
   font-family: 'VT323', monospace;

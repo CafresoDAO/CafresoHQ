@@ -32,6 +32,7 @@ from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error,
 # prompt" sends the person to the wrong fix: theirs was already one line.
 _NO_ROOM = re.compile(r'context (length|size|window)|n_keep|n_ctx|tokens to keep|context[^\n]{0,20}overflow'
                       r'|prompt is too long', re.I)
+ONLY_THOUGHT = 'that model spent its whole answer thinking — ask again, or allow longer answers'
 CUT_OFF = 'the reply stopped part-way — ask again'
 NO_ROOM = 'that model ran out of room — load it again with a larger context length'
 
@@ -154,9 +155,14 @@ class OpenAICompatDriver(Driver):
                 reachable = False
             if models:
                 models = self._best_first(models)
+        in_memory = self.in_memory() if reachable and models else {}
         return {'installed': bool(base), 'authenticated': bool(key) if needs_key else True,
                 'auth': 'api-key' if key else ('' if needs_key else 'local-daemon'),
                 'version': 'reachable' if reachable else '', 'detail': base,
+                # loaded: ready to answer with no wait. room: how many tokens
+                # each was loaded with, where the app says.
+                'loaded': [m for m in (models or []) if m in in_memory],
+                'room': {m: n for m, n in in_memory.items() if n},
                 'models': models}
 
     @staticmethod
@@ -169,6 +175,23 @@ class OpenAICompatDriver(Driver):
             return [i for i in ids if 'embed' not in i.lower()][:50]
         except Exception:
             return None
+
+    def in_memory(self):
+        """{model: context length or 0} for what a local app has loaded."""
+        return {}
+
+    def _native(self, path):
+        """A local app's own list, which says more than /v1/models. [] when it
+        has none: an older version, or something else on that port."""
+        url = re.sub(r'/v\d+$', '', self.base_url()) + path
+        try:
+            req = urllib.request.Request(url, headers=self._headers(json_body=False))
+            with urllib.request.urlopen(req, timeout=2) as r:
+                doc = json.loads(r.read(1 << 20).decode('utf-8', 'replace'))
+            rows = doc.get('data') or doc.get('models')
+            return [m for m in (rows or []) if isinstance(m, dict)]
+        except Exception:
+            return []
 
     def _best_first(self, ids):
         """The order to offer models in. The first is the one a new office
@@ -276,7 +299,7 @@ class OpenAICompatDriver(Driver):
         resp = handle.private['resp']
         yield ev_status('starting')
         in_tok = out_tok = 0
-        emitted = False
+        emitted = thought = False
         # Every OpenAI-compatible backend opens with a 200 and then fails
         # LATER, in-band — that is what SSE is for. This loop only ever asked
         # for `choices` and `usage`, so an error frame matched nothing and was
@@ -313,7 +336,11 @@ class OpenAICompatDriver(Driver):
                         break
                 for choice in (chunk.get('choices') or []):
                     ended = ended or bool(choice.get('finish_reason'))
-                    text = (choice.get('delta') or {}).get('content') or ''
+                    delta = choice.get('delta') or {}
+                    # LM Studio says reasoning_content; Ollama and OpenRouter
+                    # say reasoning. Neither is part of the answer.
+                    thought = thought or bool(delta.get('reasoning_content') or delta.get('reasoning'))
+                    text = delta.get('content') or ''
                     if text:
                         emitted = True
                         yield ev_token(text)
@@ -351,7 +378,7 @@ class OpenAICompatDriver(Driver):
         elif emitted:
             yield ev_done()
         else:
-            yield ev_error('provider returned no content')
+            yield ev_error(ONLY_THOUGHT if thought else 'provider returned no content')
 
     def cancel(self, handle):
         handle.cancelled.set()
@@ -610,16 +637,13 @@ class LMStudioDriver(OpenAICompatDriver):
         (LMSTUDIO_MODEL, as on Cafreso Linux): what happens to be in memory
         changes, and Home would start a job on whichever came first."""
         chosen = os.environ.get('LMSTUDIO_MODEL', '').strip()
-        url = re.sub(r'/v\d+$', '', self.base_url()) + '/api/v0/models'
-        try:
-            req = urllib.request.Request(url, headers=self._headers(json_body=False))
-            with urllib.request.urlopen(req, timeout=2) as r:
-                rows = json.loads(r.read(1 << 20).decode('utf-8', 'replace')).get('data')
-            info = {m['id']: m for m in (rows or []) if isinstance(m, dict) and m.get('id')}
-        except Exception:
-            info = {}       # an older LM Studio, or something else on that port
+        info = {m['id']: m for m in self._native('/api/v0/models') if m.get('id')}
         ids = [i for i in ids if (info.get(i) or {}).get('type') not in ('embeddings', 'embedding')]
         return sorted(ids, key=lambda i: (i != chosen, (info.get(i) or {}).get('state') != 'loaded'))
+
+    def in_memory(self):
+        return {m['id']: int(m.get('loaded_context_length') or 0) for m in self._native('/api/v0/models')
+                if m.get('id') and m.get('state') == 'loaded'}
 
 
 class OllamaDriver(OpenAICompatDriver):
@@ -642,6 +666,16 @@ class OllamaDriver(OpenAICompatDriver):
                 or os.environ.get('CAFRESOHQ_OLLAMA_URL', '').strip()
                 or 'http://localhost:11434/v1')
         return base.rstrip('/')
+
+    def in_memory(self):
+        return {m['name']: int(m.get('context_length') or 0) for m in self._native('/api/ps') if m.get('name')}
+
+    def _best_first(self, ids):
+        """What is in memory answers at once, so it leads. Models that run on
+        Ollama's own servers go last: they need an account there, and the
+        person who installed Ollama to stay local did not ask for them."""
+        ready = self.in_memory()
+        return sorted(ids, key=lambda i: (i.endswith(('-cloud', ':cloud')), i not in ready))
 
 
 class OpenRouterDriver(OpenAICompatDriver):

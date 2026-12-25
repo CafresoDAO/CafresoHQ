@@ -70,7 +70,15 @@ def load_serve_with_home(home):
 with tempfile.TemporaryDirectory() as tmp_home:
     os.environ.pop('CAFRESOHQ_TERMINAL_CWD', None)
     serve = load_serve_with_home(tmp_home)
+    # A bare Linux home has no Documents: a shell sent there is refused.
+    check(
+        serve._cafresohq_terminal_cwd == tmp_home,
+        "with no ~/Documents the Terminal should start in the home folder, "
+        f"got '{serve._cafresohq_terminal_cwd}'.",
+    )
     expected = os.path.join(tmp_home, 'Documents')
+    os.mkdir(expected)
+    serve = load_serve_with_home(tmp_home)
     check(
         serve._cafresohq_terminal_cwd == expected,
         f"serve._cafresohq_terminal_cwd should default to '{expected}' "
