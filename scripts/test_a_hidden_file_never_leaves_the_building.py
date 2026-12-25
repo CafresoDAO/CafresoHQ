@@ -71,7 +71,7 @@ def main():
     print('static fallthrough — hidden files stay hidden')
     port = free_port()
     base = 'http://127.0.0.1:%d' % port
-    with tempfile.TemporaryDirectory() as state:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as state:
         env = dict(os.environ, PORT=str(port), CAFRESOHQ_HQ_STATE_DIR=state)
         proc = subprocess.Popen([sys.executable, 'serve.py'], cwd=ROOT, env=env,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

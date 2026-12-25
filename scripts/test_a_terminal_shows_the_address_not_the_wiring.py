@@ -30,7 +30,7 @@ def run(terminal, **extra):
     with socket.socket() as s:
         s.bind(('127.0.0.1', 0))
         port = s.getsockname()[1]
-    with tempfile.TemporaryDirectory() as home:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
         env = {k: v for k, v in os.environ.items() if not k.startswith('CAFRESOHQ_')}
         env.update(HOME=home, PORT=str(port), PYTHONUNBUFFERED='1',
                    CAFRESOHQ_HQ_STATE_DIR=os.path.join(home, 'state'), CAFRESOHQ_TLS_AUTO='0', **extra)

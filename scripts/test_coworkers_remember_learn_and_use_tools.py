@@ -202,7 +202,7 @@ def in_chat():
   kitCall: async (tool, args, ctx) => { globalThis.__done.push({ tool, args, agent: ctx.agent }); return 'RESULT-42'; }""")
     page = page.replace('[COMPUTER: run_command]', '[TOOLBOX: run_command]').replace('[/COMPUTER]', '[/TOOLBOX]')
     page = page.replace('computerTools: async () => globalThis.__tools', 'computerTools: async () => []')
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         script = pathlib.Path(tmp, 'h.mjs')
         script.write_text(page, 'utf-8')
         p = subprocess.run(['node', str(script), str(ROOT), tmp], capture_output=True, text=True, timeout=60)

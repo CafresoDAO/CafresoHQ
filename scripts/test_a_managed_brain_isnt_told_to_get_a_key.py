@@ -189,7 +189,7 @@ def main():
         return 1 if FAILS else 0
 
     # ── 2. the real office, provisioned the managed-fleet way ────────────
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         home = Path(td)
         (home / 'work').mkdir()
         (home / 'vault').mkdir()
