@@ -41,9 +41,9 @@ misc_src = (ROOT / 'views' / 'misc.jsx').read_text()
 
 # Pull the addSession menu's literal array of [id, icon, label, isDefault]
 # tuples straight out of terminal.jsx — e.g.
-#   [['shell', '$', 'Shell — dfx, git, npm', false], ['hermes', '☼', 'Hermes', true], ...]
+#   [['shell', '$', 'Shell — dfx, git, npm'], ['hermes', '☼', 'Hermes'], ...]
 m = re.search(
-    r"\[\['shell',.*?\]\]\.map\(\(\[c, ico, label, isDefault\]\)",
+    r"\[\['shell',.*?\]\]\.map\(\(\[c, ico, label\]\)",
     term_src, re.S,
 )
 check(m is not None, "couldn't locate the addSession menu's CLI list in views/terminal.jsx "
@@ -51,8 +51,8 @@ check(m is not None, "couldn't locate the addSession menu's CLI list in views/te
 
 entries = []
 if m:
-    # Extract each ['id', 'icon', 'Label', bool] tuple's id + label.
-    entries = re.findall(r"\['(\w+)',\s*'[^']*',\s*'([^']*)',\s*(?:true|false)\]", m.group(0))
+    # Extract each ['id', 'icon', 'Label'] tuple's id + label.
+    entries = re.findall(r"\['(\w+)',\s*'[^']*',\s*'([^']*)'\]", m.group(0))
     check(len(entries) >= 5,
           f"expected at least 5 CLI entries in the addSession menu, found {len(entries)}: {entries}")
 

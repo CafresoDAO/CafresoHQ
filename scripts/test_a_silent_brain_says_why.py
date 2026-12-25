@@ -156,7 +156,7 @@ check('the log beats the probe',
 
 print('5. a real serve.py answers /hermes/why-silent')
 port = 19000 + os.getpid() % 1000
-with tempfile.TemporaryDirectory() as tmp:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     hh = os.path.join(tmp, 'hermes')
     os.makedirs(os.path.join(hh, 'logs'))
     stamp = dt.datetime.now().strftime('%Y-%m-%d %H:%M:%S')

@@ -33,6 +33,7 @@ from .local_http import (AnthropicDriver, CustomDriver, GeminiDriver,
                          GroqDriver, LMStudioDriver, OllamaDriver,
                          OpenAIDriver, OpenRouterDriver)
 from .hermes import HermesDriver
+from . import brains   # noqa: F401 — used by serve.py and night_runner
 
 DRIVERS = {}
 for _drv in (ClaudeCodeDriver(), CodexDriver(), GeminiCliDriver(),

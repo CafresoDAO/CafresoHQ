@@ -48,7 +48,7 @@ def search(port, q, **more):
 
 
 def the_office():
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         home = pathlib.Path(tmp) / 'home'
         vault = pathlib.Path(tmp) / 'state' / 'vault'
         for d in (home, vault / 'Log', vault / 'Agents' / 'Mia', vault / '.git'):

@@ -1713,9 +1713,10 @@ body.theme-coffeeshop .desk::after {
 .hr { height: 2px; background: var(--ink); opacity: 0.15; border: 0; }
 
 /* Scrollbars */
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-track { background: var(--bg-2); }
-::-webkit-scrollbar-thumb { background: var(--rule-2); border: 2px solid var(--bg-2); }
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--ink) 24%, transparent) padding-box; border: 3px solid transparent; border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--ink) 42%, transparent); }
 
 /* =======================   App shell
    ============================== */
@@ -3461,6 +3462,17 @@ body.night .subord-name { color: var(--accent-teal, #00d4b5); }
 .sn-dot.ok   { background: var(--accent-leaf, #6c5); }
 .sn-dot.warn { background: var(--accent-sun, #fc3); }
 .sn-dot.err  { background: var(--accent-rose, #c45); }
+/* Settings → Brain: one line per AI (modals/brains.jsx). */
+/* A long model name in the backup list must not push the board past the window. */
+[data-brain-shelf], [data-brain-shelf] .row-knob > * { min-width: 0; }
+[data-brain-shelf] select { width: 100%; max-width: 100%; min-width: 0; }
+[data-brain-shelf] .brain-btn { flex-shrink: 0; }
+.brain-row .sn-dot { position: static; display: inline-block; margin-right: 8px; vertical-align: middle; }
+.brain-row .sn-dot.idle { background: var(--ink-3); opacity: 0.45; }
+.brain-say { font-family: 'Inter'; font-size: 12px; line-height: 1.45; color: var(--ink-3); margin-top: 2px; overflow-wrap: anywhere; }
+.brain-say b { color: var(--ink-2, var(--ink)); font-weight: 600; }
+.brain-tag { margin-left: 8px; padding: 1px 6px; border: 1px solid var(--rule); border-radius: 4px; font-family: 'Inter'; font-size: 10px; font-weight: 500; color: var(--ink-3); }
+.brain-btn { font-size: 9px; padding: 8px 10px; }
 .sn-badge {
   margin-left: auto;
   font-family: 'VT323', monospace;
@@ -4719,7 +4731,7 @@ body.night .focus-overlay { background: linear-gradient(180deg, #2a2340 0%, #1e1
   box-shadow: 4px 4px 0 0 var(--ink);
 }
 .focus-composer textarea {
-  flex: 1; height: 50px; resize: none;
+  flex: 1; min-width: 0; height: 50px; resize: none;
   border: 2px solid var(--ink); padding: 10px;
   font-family: 'VT323'; font-size: 20px;
 }
@@ -4944,7 +4956,7 @@ body.night .tree-row:hover { background: rgba(240,198,116,0.20); }
 /* Memory + ticker + other readables */
 body.night .memrow { background: #3a3050; color: #f3e8ff; }
 body.night .ticker { background: #3a3050; color: #f3e8ff; }
-body.night .ticker .badge { background: var(--error); color: #fff8ee; }
+body.night .ticker .badge { background: var(--error); color: #1d0d0d; }
 /* This hardcode wins over EVERY theme's own --office-ticker-bg variable —
    `body.night .ticker` (2 classes + 1 type) beats the plain `.ticker {
    background: var(--office-ticker-bg) }` base rule (1 class) regardless of
@@ -7175,7 +7187,6 @@ body.night .px-btn:hover { background: rgba(0,212,181,0.1); border-color: var(--
    ───────────────────────────────────────────────────────────────────────── */
 .mobile-tabbar { display: none; }
 .mobile-swipe-indicator { display: none; }
-.mobile-approvals-fab { display: none; }
 
 @media (max-width: 768px) {
   /* Reveal the bottom tab bar */
@@ -7631,11 +7642,15 @@ body.night .px-btn:hover { background: rgba(0,212,181,0.1); border-color: var(--
     transform: none !important;
     bottom: calc(138px + env(safe-area-inset-bottom, 0px)) !important;
     border-radius: 14px !important;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    padding: 12px !important;
+    padding: 6px 6px 6px 14px !important;
   }
-  .coach-mark > span { flex: 1 1 100%; }
+  /* Text beside its button, not above it: half the height over the page. */
+  .coach-mark > span { flex: 1 1 0; min-width: 0; }
+  .coach-mark > button { flex: none; }
+  /* Memory's own box sits right here at the bottom of the page. */
+  /* In Chat it sat on the name of whoever you were writing to. */
+  .app:has(.view-memory) .gs-coach-mini,
+  .app:has(.mobile-chat-view) .gs-coach-mini { display: none; }
 
   /* Topbar: hide token HUD and crumb on mobile — tab bar already shows view name */
   .token-hud { display: none; }
@@ -8482,37 +8497,6 @@ body:not(.night) .ide-minimap-thumb {
     max-height: 40vh;
     overflow-y: auto;
   }
-  .mobile-approvals-fab {
-    position: fixed;
-    bottom: calc(80px + env(safe-area-inset-bottom));
-    right: 12px;
-    z-index: 160;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    background: var(--error, #c96060);
-    color: #fff;
-    border: 2px solid var(--ink);
-    border-radius: 24px;
-    padding: 8px 14px;
-    font-family: 'Press Start 2P', monospace;
-    font-size: 9px;
-    cursor: pointer;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-    animation: pulse-approval 1.5s ease infinite;
-  }
-  .maf-count {
-    background: #fff;
-    color: var(--error, #c96060);
-    border-radius: 50%;
-    width: 20px; height: 20px;
-    display: grid; place-items: center;
-    font-size: 10px; font-weight: bold;
-  }
-  @keyframes pulse-approval {
-    0%, 100% { transform: scale(1); }
-    50% { transform: scale(1.05); }
-  }
 }
 
 /* Kanban board: horizontal scroll strip with snap on all mobile widths */
@@ -8538,7 +8522,9 @@ body:not(.night) .ide-minimap-thumb {
 /* 2-column grids → single column on phones */
 @media (max-width: 640px) {
   .form-grid,
-  .control-board { grid-template-columns: 1fr !important; }
+  /* minmax(0,…): a plain 1fr is as wide as its longest line, which pushed
+     Settings past the right edge of the sheet. */
+  .control-board { grid-template-columns: minmax(0, 1fr) !important; }
 
   /* Tool permission grid: single column, bigger tap area */
   .tool-grid { grid-template-columns: 1fr !important; }
@@ -11094,6 +11080,8 @@ body.theme-pro .hq-dock {
   color: var(--ink-2); font-weight: 600; letter-spacing: 0.05em;
   padding: 4px 11px;
 }
+.topbar .chip-warn { color: #9b2c1c; background: rgb(201 80 60 / 0.12); border-color: rgb(201 80 60 / 0.5); }
+body.night .topbar .chip-warn { color: #f3b7ae; background: rgb(232 169 169 / 0.16); }
 .topbar .token-hud {
   font-family: 'Inter', system-ui, sans-serif;
   font-size: 11px; font-weight: 700; letter-spacing: 0.02em;
@@ -11323,7 +11311,7 @@ body.night .modal-head, body.night .modal-foot { background: #2e2840; }
 .lib-crumb { cursor: pointer; }
 .lib-crumb:hover { color: #7f6df2; }
 .lib-crumb-sep { margin: 0 6px; opacity: 0.4; font-weight: 400; }
-.lib-files-count { font-size: 11px; opacity: 0.55; white-space: nowrap; }
+.lib-files-count { font-size: 11px; opacity: 0.8; white-space: nowrap; }
 .lib-files-list { overflow-y: auto; flex: 1; padding: 6px 8px 16px; }
 .lib-file {
   display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 6px;
@@ -11337,7 +11325,7 @@ body.night .modal-head, body.night .modal-foot { background: #2e2840; }
 .lib-file-meta { font-size: 11px; opacity: 0.5; white-space: nowrap; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
 .lib-fresh { font-size: 8px; color: #7f6df2; }
 .lib-more { display: block; margin: 8px auto; font-size: 11px; }
-.lib-files-empty { padding: 28px 16px; font-size: 13px; opacity: 0.55; text-align: center; }
+.lib-files-empty { padding: 28px 16px; font-size: 13px; opacity: 0.8; text-align: center; }
 .lib-show-graph { position: absolute; top: 9px; right: 12px; font-size: 11px; }
 .lib-back { font-size: 11px; white-space: nowrap; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
 body.night .lib-folders, body.night .lib-file { color: #e6e1f0; }
@@ -11351,7 +11339,7 @@ body.night .lib-files-head { border-bottom-color: rgba(255,255,255,0.08); }
   display: flex; align-items: center; gap: 6px;
 }
 .obs-graph-search {
-  width: 200px; min-width: 90px; max-width: 50%; padding: 6px 10px; border-radius: 6px;
+  width: 200px; min-width: 90px; max-width: 50%; flex: 0 1 auto; padding: 6px 10px; border-radius: 6px;
   font: 12px Inter, system-ui, sans-serif; color: #2b2115;
   background: #fffdf7; border: 1px solid rgba(58,42,24,0.22);
 }
@@ -11363,7 +11351,7 @@ body.night .lib-files-head { border-bottom-color: rgba(255,255,255,0.08); }
   color: #5d4b36; background: #fffdf7; border: 1px solid rgba(58,42,24,0.22);
   transition: background 120ms ease, color 120ms ease;
 }
-.obs-graph-btn:hover, .obs-graph-btn.on { color: #b06d08; background: #fff3d6; }
+.obs-graph-btn:hover, .obs-graph-btn.on { color: #8f5605; background: #fff3d6; }
 .obs-graph-btn:focus-visible { outline: 2px solid #b06d08; outline-offset: 1px; }
 .obs-graph-settings {
   position: absolute; top: 46px; right: 10px; z-index: 3; width: 236px;
@@ -11470,7 +11458,7 @@ body.night .vault-backlinks-pane a, body.night .vault-backlinks-list > * > :firs
      matters for the rooms the tab bar does not list. */
 @media (max-width: 768px) {
   .view-terminal, .ws-root, .view-canisters { box-sizing: border-box; }
-  .view-tasks, .view-market { padding-left: 12px !important; padding-right: 12px !important; box-sizing: border-box; }
+  .view-tasks, .view-market, .view-memory, .view-team { padding-left: 12px !important; padding-right: 12px !important; box-sizing: border-box; }
   .view-canisters { padding: 16px 12px; }
   .view-market .section-title, .view-tasks .section-title { flex-wrap: wrap; row-gap: 4px; }
   .view-tasks .view-toolbar, .view-tasks .tasks-toolbar { flex-wrap: wrap; row-gap: 8px; }
@@ -11568,6 +11556,23 @@ body.night .rail nav a.active svg { filter: none; }
 .rail nav a.active { background: var(--accent-sun); color: #241c10; border: 0; box-shadow: none; font-weight: 600; }
 .rail nav a.rail-more { color: var(--ink-2); }
 .rail .rail-ico { width: 20px; text-align: center; flex: none; }
+.rail nav a, .rail nav a.rail-chat, .rail .door-btn { gap: 10px; }
+.rail nav a svg, .rail .door-btn svg { flex: none; }
+.rail nav a:not(.active):hover, .rail .door-btn:hover { background: var(--paper-2); }
+/* Settings sits by the person it belongs to, as one more row of the rail. */
+.rail nav { flex: 1 1 auto; }
+.rail .door-btn { justify-content: flex-start; padding: 8px 10px; background: transparent; color: var(--ink); }
+.rail.collapsed .door-btn { justify-content: center; }
+.rail .me, body.night .rail .me { border-top: 1px solid var(--rule); background: transparent; }
+.rail .me-name { font-size: var(--text-13); font-weight: 600; line-height: 1.3; }
+.rail .me .tiny { font-size: var(--text-12); letter-spacing: 0; text-transform: none; }
+.rail .brand.brand-cf-clean, body.night .rail .brand.brand-cf-clean { border: 0; box-shadow: none; background: transparent; padding: 6px 8px 10px; }
+.rail .brand.brand-cf-clean:hover, body.night .rail .brand.brand-cf-clean:hover { background: var(--paper-2); transform: none; box-shadow: none; }
+/* At night the one button that moves things forward looked like the rest. */
+body.night .px-btn.primary { background: var(--accent-sun); border-color: transparent; color: #241c10; }
+body.night .px-btn.primary:hover { background: color-mix(in srgb, var(--accent-sun) 88%, white); }
+body.night .quest-stat.is-win span, body.night .clipboard-head .title { color: #241c10; }
+body.night .sn-item.active .sn-desc { color: var(--ink-2); }
 
 .hm { display: grid; grid-template-columns: 248px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1 1 auto; min-height: 0; height: calc(100dvh - 76px);
   font: 15px/1.5 'Inter', system-ui, sans-serif; color: var(--ink); background: var(--paper); }
@@ -11579,7 +11584,7 @@ body.night .rail nav a.active svg { filter: none; }
 .hm :focus-visible { outline: 2px solid var(--accent-sun); outline-offset: 2px; }
 .hm p { margin: 0; }
 .hm-dim { color: var(--ink-2); font-size: var(--text-13); }
-.hm-err { color: var(--error); font-size: var(--text-13); }
+.hm-err { color: color-mix(in srgb, var(--error) 75%, var(--ink)); font-size: var(--text-13); }
 .hm-one { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hm-grow { flex: 1; }
 .hm-row { display: flex; align-items: center; gap: var(--sp-4); flex-wrap: wrap; }
@@ -11704,10 +11709,10 @@ body.night .rail nav a.active svg { filter: none; }
 .hm-head { display: flex; align-items: center; gap: var(--sp-5); padding: 12px 24px; border-bottom: 1px solid var(--rule); }
 .hm-back { display: none; }
 .hm-title { flex: 1; min-width: 0; }
-.hm-title h2 { font: 600 16px/1.35 'Inter', system-ui, sans-serif; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-title h1 { font: 600 16px/1.35 'Inter', system-ui, sans-serif; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hm-pill { font-size: var(--text-12); font-weight: 600; padding: 3px 10px; border-radius: var(--radius-pill); background: var(--paper-2); white-space: nowrap; }
 .hm-pill.wait { background: var(--accent-sun); color: #241c10; }
-.hm-pill.bad { color: var(--error); }
+.hm-pill.bad { color: color-mix(in srgb, var(--error) 75%, var(--ink)); }
 .hm-log { flex: 1; min-height: 0; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: var(--sp-5); }
 .hm-log > * { width: 100%; max-width: 780px; margin-inline: auto !important; box-sizing: border-box; flex: none; }
 .hm-job > .hm-box { margin: 0 auto 16px; width: calc(100% - 48px); max-width: 780px; box-sizing: border-box; }
@@ -11743,8 +11748,58 @@ body.night .rail nav a.active svg { filter: none; }
 .hm-file { display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: 36px; border: 0; border-top: 1px solid var(--rule); background: none; text-align: left; font-size: var(--text-13) !important; }
 .hm-file .hm-one { flex: 1; }
 .hm-file .add { color: color-mix(in srgb, var(--live) 60%, var(--ink)); font-variant-numeric: tabular-nums; }
-.hm-file .del { color: var(--error); font-variant-numeric: tabular-nums; }
+.hm-file .del { color: color-mix(in srgb, var(--error) 75%, var(--ink)); font-variant-numeric: tabular-nums; }
 .hm-tag { font-size: var(--text-12); color: var(--ink-2); width: 52px; flex: none; }
+
+/* Skills and tools (views/kit.jsx), in Home's clothes. */
+.hm.kt { display: block; overflow-y: auto; padding: 24px; box-sizing: border-box; }
+.kt-page { max-width: 760px; margin: 0 auto; }
+.kt h1 { font: 600 24px/1.25 'Inter', system-ui, sans-serif; letter-spacing: -0.02em; margin: 0 0 4px; }
+.kt h2 { font: 600 17px/1.35 'Inter', system-ui, sans-serif; margin: 0; }
+.kt section { display: grid; gap: var(--sp-4); margin-top: 28px; }
+.kt section > * { min-width: 0; }
+.kt-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-5); }
+.kt-who { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
+.kt-who button { min-height: 36px; padding: 6px 14px; border: 1px solid var(--rule); border-radius: var(--radius-pill); background: none; }
+.kt-who button:hover { background: var(--paper-2); }
+.kt-who button[aria-pressed=true] { background: var(--accent-sun); border-color: transparent; color: #241c10; font-weight: 600; }
+.kt :is(textarea, input:not([type=checkbox]), select) { box-sizing: border-box; border: 1px solid var(--rule); border-radius: var(--radius-3); background: var(--paper); color: inherit; padding: 8px 10px; }
+.kt :is(textarea, input:not([type=checkbox])) { width: 100%; }
+.kt textarea { resize: vertical; }
+.kt-list, .kt-tools { list-style: none; margin: 0; padding: 0; }
+.kt-list { border: 1px solid var(--rule); border-radius: 10px; }
+.kt-item + .kt-item { border-top: 1px solid var(--rule); }
+.kt-line { display: flex; align-items: center; gap: var(--sp-5); padding-right: 14px; }
+.kt-name { flex: 1; min-width: 0; display: flex; gap: var(--sp-4); padding: 12px 0 12px 14px; border: 0; background: none; text-align: left; }
+.kt-name > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.kt-name b { display: inline-block; }
+.kt-name b::first-letter, .kt-tools b::first-letter { text-transform: uppercase; }
+.kt-name .hm-dim, .kt-tools .hm-dim { display: block; }
+.kt-note { margin-left: 8px; font-size: var(--text-12); font-weight: 600; padding: 2px 8px; border-radius: var(--radius-pill); background: var(--paper-2); }
+.kt-switch { display: flex; align-items: center; gap: 6px; min-height: 36px; font-size: var(--text-13); cursor: pointer; }
+.kt-switch span { width: 22px; }
+.kt input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent-sun); }
+.kt-more { display: grid; gap: var(--sp-5); padding: 0 14px 14px 34px; }
+.kt-more > * { min-width: 0; }
+.kt-more code { overflow-wrap: anywhere; }
+.kt-steps { margin: 0; max-height: 360px; overflow: auto; padding: 12px 14px; border-radius: var(--radius-3); background: var(--paper-2); }
+pre.kt-steps { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-13); }
+.kt-tools { max-height: 360px; overflow-y: auto; }
+.kt-tools li { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-5); padding: 8px 0; border-top: 1px solid var(--rule); }
+.kt-tools li > span { min-width: 0; overflow-wrap: anywhere; }
+.kt-form { display: grid; gap: var(--sp-5); padding: 14px; border-radius: 10px; background: var(--paper-2); }
+.kt-form label { display: grid; gap: 6px; font-size: var(--text-13); font-weight: 500; }
+.kt-form .kt-check { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+.kt-starters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); }
+.kt-starters button { display: grid; gap: 2px; align-content: start; text-align: left; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--radius-3); background: var(--paper); }
+.kt-starters button[aria-pressed=true] { outline: 2px solid var(--accent-sun); }
+.kt-none { padding: 14px; border: 1px dashed var(--rule); border-radius: 10px; color: var(--ink-2); }
+@media (max-width: 768px) {
+  .hm.kt { padding: 20px 16px calc(96px + env(safe-area-inset-bottom)); }
+  .kt-starters { grid-template-columns: 1fr; }
+  .kt-who button, .kt-switch, .kt select { min-height: 44px; }
+  .kt :is(textarea, select) { font-size: 16px; }
+}
 
 @media (max-width: 900px) {
   .hm { grid-template-columns: minmax(0, 1fr); grid-template-rows: max-content max-content; align-content: start; overflow-y: auto; }
@@ -11780,6 +11835,167 @@ body.night .rail nav a.active svg { filter: none; }
 /* The Tasks, Memory and Office headings ran flush into the left edge on a
    computer; every other page already has this margin. */
 @media (min-width: 769px) {
-  .view-tasks, .view-memory { padding: 16px 18px; box-sizing: border-box; }
+  .view-tasks, .view-memory, .view-market, .view-team { padding: 16px 18px; box-sizing: border-box; }
   .office-wrap > .section-title { padding: 10px 14px 0; }
 }
+/* ═════════════════════════════════════════════════════════════════════════
+   PHONE POLISH (≤768px) — a native-app look for the phone shell.
+   Groundwork for the App Store app: the same rules apply inside a WKWebView
+   wrapper, so what looks right in mobile Safari here looks right there.
+   Kept in one block at the end so it reads as a skin over the measured
+   phone layout above: it changes colour, type, radius and chrome, and moves
+   nothing those geometry suites pin, except where a note below says so.
+   ═════════════════════════════════════════════════════════════════════════ */
+@media (max-width: 768px) {
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  /* No rubber-band of the whole shell: the tab bar and top bar stay put and
+     only the view underneath scrolls, like a native app. */
+  html, body { overscroll-behavior-y: none; }
+  body { -webkit-tap-highlight-color: transparent; }
+  /* Chrome is not text. A long press on a tab used to select its label and
+     raise the iOS copy menu. */
+  .mobile-tabbar, .topbar, .mobile-drawer, .thread-tabs, .composer .actions {
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  }
+
+  /* Every text field 16px or more, or iOS zooms the page on focus. The
+     shell rule above already says 16px, but more specific rules (Library
+     search, Settings fields) brought several back to 12px. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  textarea, select { font-size: max(16px, 1em) !important; }
+
+  /* ── Tab bar: frosted, hairline edge, tinted active tab ─────────────── */
+  .mobile-tabbar {
+    background: color-mix(in srgb, var(--paper) 84%, transparent);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    backdrop-filter: saturate(180%) blur(20px);
+    border-top: 0.5px solid color-mix(in srgb, var(--ink) 22%, transparent);
+    box-shadow: none;
+  }
+  /* The page dots sat 8px ABOVE the bar, over the last line of every view,
+     and told nobody anything the highlighted tab did not. Swipe still works. */
+  .mobile-swipe-indicator { display: none; }
+  .mtab {
+    color: var(--ink-3);
+    border-radius: 14px;
+    transition: color .15s ease, transform .12s ease;
+  }
+  .mtab:active { background: transparent; transform: scale(0.94); }
+  .mtab-ico {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 52px; height: 30px; border-radius: 999px;
+    font-size: 21px;
+    filter: grayscale(0.9) opacity(0.62);
+    transition: filter .15s ease, background-color .15s ease;
+  }
+  .mtab.active { color: var(--ink); }
+  .mtab.active .mtab-ico {
+    transform: none;
+    filter: none;
+    background: color-mix(in srgb, var(--accent-sun, #F5D25D) 28%, transparent);
+  }
+  .mtab-label {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-size: 10.5px; font-weight: 600;
+    letter-spacing: 0; text-transform: none;
+  }
+
+  /* ── Top bar: one line, title + status + bell ───────────────────────── */
+  .topbar .crumbs {
+    font-size: 15px; font-weight: 700; letter-spacing: -0.01em;
+    text-transform: none;
+  }
+  .topbar .status-pinned .chip {
+    border-radius: 999px;
+    padding: 5px 10px;
+    font-size: 10px;
+    letter-spacing: 0.04em;
+    min-height: 30px;
+  }
+  /* The bell is fixed at right:118px to leave room for the receipts pill,
+     and the pinned row reserves 152px for both. A new office has no
+     receipts, so the bell floated mid-bar and the reserve pushed the
+     ⚠ NOBODY HIRED chip onto a second line on four of the five tabs. With
+     no pill on the page the bell takes the corner and the reserve shrinks
+     to the bell alone; the moment a pill is drawn the old rules return. */
+  .app:not(:has(.receipt-tray)) .topbar-activity { right: 10px; }
+  .app:not(:has(.receipt-tray)) .topbar .status-pinned { padding-right: 52px; }
+  .topbar-activity > .oc-notif-bell { transform: none; }
+  .oc-notif-bell {
+    width: 36px; height: 36px; min-width: 36px; min-height: 36px;
+    padding: 0; justify-content: center;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
+    background: color-mix(in srgb, var(--paper) 70%, transparent);
+    font-size: 17px;
+  }
+  .oc-notif-bell:hover { transform: none; }
+  .oc-notif-bell:active { transform: scale(0.92); }
+  .oc-notif-bell .oc-notif-badge {
+    top: -3px; right: -3px;
+    font-family: 'Inter', system-ui, sans-serif; font-weight: 700;
+    font-size: 10px; padding: 2px 5px; border-width: 1px;
+  }
+
+  /* ── Chat: Direct / Team / Research as a segmented control ──────────── */
+  .mobile-chat-view .thread-tabs {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    padding: 6px 10px 8px;
+    gap: 4px;
+  }
+  .mobile-chat-view .thread-tab {
+    flex: 1 0 auto;
+    max-width: none;
+    min-height: 36px;
+    border: 0;
+    border-radius: 10px;
+    font-size: 12px;
+    letter-spacing: 0;
+    /* The strip sits on the monitor's cream foot in both themes, so the
+       ink is the brand coffee, not the theme's --ink (pale at night). */
+    color: var(--brand-coffee-2);
+    background: color-mix(in srgb, var(--brand-coffee) 8%, transparent);
+    margin: 0;
+  }
+  .mobile-chat-view .thread-tab.active {
+    background: var(--accent-sun, #F5D25D);
+    color: #262313;
+    border: 0;
+    margin: 0;
+  }
+
+  /* ── Tools drawer: a real iOS sheet ─────────────────────────────────── */
+  .mobile-drawer {
+    border-top: 0;
+    border-radius: 20px 20px 0 0;
+    box-shadow: 0 -10px 40px rgba(0,0,0,0.35);
+  }
+  .mobile-drawer-item {
+    border-radius: 16px;
+  }
+
+  /* ── Command palette button: a sideways phone only ──────────────────── */
+  /* Portrait phones reach the palette from Tools → Search. The floating
+     button wore the Tools tab's own 🛠️ and sat on the chat composer's
+     avatar and the floor's first desk label. On a sideways phone it is
+     inside the tab bar's left end (see the max-height:460px rule) and
+     stays. */
+}
+@media (max-width: 768px) {
+  /* ── Approvals ──────────────────────────────────────────────────────── */
+  /* width:100% from the desktop tray, plus 8px either side, cut the right
+     edge off the screen. What is asked goes above, the two answers below. */
+  .approval-tray { width: auto; margin: 0; }
+  .ap-row { flex-wrap: wrap; }
+  .ap-row > :first-child { flex: 1 1 100%; min-width: 0; }
+  .ap-title, .ap-sub { overflow-wrap: anywhere; }
+  /* In Chat it hangs from the top, or it hides the message box. */
+  .app:has(.mobile-chat-view) .approval-tray { top: 62px; bottom: auto; }
+}
+@media (max-width: 768px) and (min-height: 461px) {
+  .palette-fab { display: none; }
+  /* …so the chat and Terminal boxes no longer start 54-62px in to clear it. */
+  .mobile-chat-view .composer textarea { padding-left: 12px; }
+  .term-composer { padding-left: 12px !important; }

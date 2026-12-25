@@ -16,6 +16,10 @@ rest runs against a real serve.py and a stand-in model that takes its time:
     at once, and pauses after three failures;
   · a night shift asks for the next piece until nothing is left;
   · a command agreed beforehand runs, any other still asks;
+  · a night shift ends with its last hour, with the repeating job it belongs to,
+    and at the day's spending limit, also after running out of steps;
+  · a long queue is quick to look at, and a file Windows holds for a moment is
+    tried again;
   · costs: known, free, and "not known" never shown as nothing; the day's limit
     holds what starts by itself;
   · a job waiting for a yes leaves its place free, and a repeating job outlives
@@ -223,13 +227,94 @@ class Shut(object):
         c = crew.Crew(self.dir, b, None, list)
         with c.book.edit() as doc:
             doc['queue'].append(c._item({'prompt': 'x', 'cwd': cwd, 'access': 'look'}, {}))
-        c._start(c.book.read()['queue'][0]['id'], crew._ms())
+        c._start(c.book.read()['queue'][0]['id'], crew._ms(), 0)
         left = c.book.read()['queue'][0]
         return [b.seen, left['held'], left.get('starting')]
 
 
+def rules():
+    """What the night shift and the queue decide, with no office round them."""
+    print('Where a night shift ends')
+    now = crew._ms()
+
+    class Store(object):
+        looks, status = 0, 'done'
+
+        def ids(self):
+            self.looks += 1
+            return []
+
+        def events(self, _rid):
+            return [{}]
+
+        def summary(self, _rid):
+            return {'status': self.status}
+
+    class Bench(object):
+        store, max_live, begun = Store(), 4, ()
+
+        def running(self):
+            return []
+
+        def full(self):
+            return False
+
+        def busy(self, _cwd):
+            return False
+
+        def start(self, req, _extra):
+            self.begun += (req['prompt'],)
+            return 202, {'id': 'run_1', 'cwd': req['cwd']}
+    b, told = Bench(), []
+    c = crew.Crew(tempfile.mkdtemp(prefix='crew-'), b, None, list, alert=lambda *a: told.append(a))
+
+    def ended(status, **via):
+        b.store.status = status
+        c.on_finish({'id': 'run_0', 'via': dict({'kind': 'shift', 'until': now + 3600000}, **via), 'status': status, 'summary': '',
+                     'changes': [1], 'driver': 'x', 'model': '', 'access': 'auto', 'cwd': '/w', 'agentName': 'X', 'error': ''})
+        return c.book.read()['queue']
+    check('out of steps, it goes on', len(ended('out_of_turns')) == 1)
+    spent, c.spent = c.spent, lambda *_a: {'cost': 9}
+    c.settings({'dayLimit': 5})
+    c.tick(now)
+    check('but not past the day\'s spending limit', not b.begun and len(c.book.read()['queue']) == 1, b.begun)
+    c.spent = spent
+    c.settings({'dayLimit': 0})
+    c.tick(now + 3600001)
+    check('a round still waiting when the shift ends is dropped, and the person is told',
+          not b.begun and not c.book.read()['queue'] and told == [('done', 'X', 'run_0')], (b.begun, told))
+    ended('out_of_turns')
+    c.tick(now)
+    check('one in time starts', len(b.begun) == 1 and not c.book.read()['queue'], b.begun)
+    check('a removed repeating job has no next round', not ended('done', kind='schedule', id='s_gone'))
+
+    print('A long queue')
+    c.settings({'dayLimit': 5})
+    with c.book.edit() as doc:
+        doc['queue'] = [c._item({'prompt': 'x', 'cwd': '/w', 'access': 'look'}, {}, notBefore=now + 3600000) for _n in range(50)]
+    b.store.looks = 0
+    c.view()
+    c.tick(now)
+    check('the jobs of the day are read once for all of it', b.store.looks == 2, b.store.looks)
+
+    replace, busy = os.replace, [3]
+
+    def held(*a):
+        if busy[0]:
+            busy[0] -= 1
+            raise PermissionError(13, 'in use')
+        return replace(*a)
+    os.replace = held
+    try:
+        c.settings({'limit': 7})
+    finally:
+        os.replace = replace
+    check('a change waits for a reader on Windows', c.book.read()['limit'] == 7 and not busy[0])
+
+
 def main():
     clock()
+    rules()
     tmp = pathlib.Path(tempfile.mkdtemp(prefix='crew-')).resolve()
     for d in ('home', 'state', 'Work/a', 'Work/b', 'Work/c'):
         (tmp / d).mkdir(parents=True)

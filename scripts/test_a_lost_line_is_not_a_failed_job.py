@@ -42,7 +42,8 @@ const go = async (steps, signal) => {
 const ask = { ok: true, pending: 'x' }, done = { ok: true, result: 'Saved.' }, lost = new TypeError('Failed to fetch');
 const stop = Object.assign(new Error('stopped'), { name: 'AbortError' });
 (async () => console.log(JSON.stringify([await go([ask, lost, ask, lost, done]), await go([ask, lost]),
-  await go([ask, lost, { ok: false, bad: true, error: 'nothing is waiting under that id' }]), await go([ask, stop]), await go([lost])])))();
+  await go([ask, lost, { ok: false, bad: true, error: 'nothing is waiting under that id' }]), await go([ask, stop]), await go([lost]),
+  await go([ask, lost, { ok: false, error: 'nothing is waiting under that id' }])])))();
 '''
 
 
@@ -50,15 +51,16 @@ def page():
     if not shutil.which('node'):
         return print('  skip  needs node')
     client = (ROOT / 'claude-client.jsx').read_text('utf-8')
-    a = client.index('async function computerCall(')
-    source = client[a:client.index('\n/* The Computer page', a)]
+    a = client.index('const computerCall = ')
+    source = client[a:client.index('\n/* Memory, skills and connectors', a)]
     p = subprocess.run(['node', '-e', NODE.replace('SRC', json.dumps(source))], capture_output=True, text=True, timeout=60)
     if p.returncode:
         return check('the page runs', False, p.stderr[-600:])
-    back, gone, unknown, stopped, never = json.loads(p.stdout)
+    back, gone, unknown, stopped, never, forgot = json.loads(p.stdout)
     check('a dropped line is picked up again', back.get('got') == 'Saved.', back)
     check('one that stays down says it does not know', 'may or may not' in gone.get('error', ''), gone)
     check('so does an office that forgot', 'may or may not' in unknown.get('error', ''), unknown)
+    check('and one that says so with a 200, as ours does', 'may or may not' in forgot.get('error', ''), forgot)
     check('Stop still stops at once', stopped.get('name') == 'AbortError' and not stopped['sleeps'], stopped)
     check('a call that never arrived is not sent twice', never['n'] == 1 and 'error' in never, never)
 

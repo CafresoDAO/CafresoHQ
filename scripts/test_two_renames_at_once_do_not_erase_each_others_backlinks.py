@@ -260,7 +260,7 @@ def sanity_checks(base, vault):
 def main():
     print('two renames at once do not erase each other\'s backlinks')
     structure_checks()
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         vault, state = Path(td) / 'vault', Path(td) / 'state'
         vault.mkdir(parents=True)
         base, kill = boot(vault, state)

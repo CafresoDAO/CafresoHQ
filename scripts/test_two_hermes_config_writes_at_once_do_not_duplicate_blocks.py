@@ -266,7 +266,7 @@ def sanity_checks(base, hermes_home):
 def main():
     print('two hermes config writes at once do not duplicate blocks')
     structure_checks()
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         hermes_home = Path(td) / 'hermes_home'
         base, kill = boot(hermes_home)
         if not base:

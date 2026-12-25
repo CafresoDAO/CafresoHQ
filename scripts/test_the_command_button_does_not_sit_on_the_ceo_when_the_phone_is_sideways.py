@@ -332,18 +332,19 @@ def assert_portrait(m, width, height):
     check(f'[{tag}] the phone viewport is the one we asked for',
           m['innerWidth'] == width and m['innerHeight'] == height,
           f"{m['innerWidth']}x{m['innerHeight']}")
-    fab, strip, topbar = m['fab'], m['strip'], m['topbar']
-    check(f'[{tag}] the palette button is on screen', fab is not None)
-    if not (fab and strip):
-        return
-    check(f'[{tag}] portrait is untouched: the button is still below the strip, '
-          'at the lobby end where #356 put it',
-          fab['top'] > strip['bottom'] and fab['left'] < 20,
-          f"fab top {fab['top']:.1f} vs strip bottom {strip['bottom']:.1f}, left {fab['left']:.1f}")
-    check(f'[{tag}] portrait is untouched: the button is not in the top bar',
-          topbar is None or not touches(fab, topbar),
-          f"fab {fab['top']:.1f}->{fab['bottom']:.1f}, topbar {topbar}")
-
+    # Portrait phones reach the palette from Tools -> Search (ui/office.jsx),
+    # so the floating button is not drawn there at all: it wore the Tools
+    # tab's own icon and sat on the chat avatar and the first desk label.
+    # Sideways phones keep it, inside the tab bar (asserted above).
+    fab = m['fab']
+    drawn = bool(fab) and (fab['right'] - fab['left']) > 0 and (fab['bottom'] - fab['top']) > 0
+    check(f'[{tag}] portrait: the floating palette button is not drawn',
+          not drawn,
+          f"fab {fab}")
+    office = (ROOT / 'ui' / 'office.jsx').read_text(encoding='utf-8')
+    check(f'[{tag}] portrait: Tools -> Search still opens the palette',
+          bool(re.search(r"label:\s*'Search'[^}]*cafresohqPalette\.open", office)),
+          'ui/office.jsx: the Tools drawer lost its Search item')
 
 def main():
     print('The palette button, on a phone turned sideways, must not sit on the CEO')

@@ -109,6 +109,13 @@ def full_door_checks(exporters) -> None:
     fake_docx.Document = _FakeDoc
     sys.modules['docx'] = fake_docx
 
+    def plain_document(content):
+        doc = _FakeDoc()
+        for line in content.splitlines():
+            doc.add_paragraph(line.lstrip('# '))
+        return doc
+    exporters._docx_of = plain_document       # where the file goes is the matter here, not what is in it
+
     class Handler:
         _vault_binary_path = exporters._vault_binary_path
 

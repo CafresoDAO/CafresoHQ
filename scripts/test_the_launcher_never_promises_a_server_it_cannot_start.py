@@ -86,7 +86,7 @@ def main():
           'the tester the office is serving' % (', '.join(unguarded) or '-'))
 
     # ── 2. drive it: no python3 on PATH ─────────────────────────────────────
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         binz = Path(td)
         # Everything the script needs to get as far as its own checks, minus
         # the one thing under test. dirname is deliberately included so the
@@ -123,7 +123,7 @@ def main():
           'a first-run failure a tester cannot act on is the bug: %r'
           % (out[-400:],))
     check('it never claims to be serving',
-          'serving CafresoHQ on' not in out,
+          'opening your office' not in out,
           'the script announced a running office and then failed to start '
           'one — measured verbatim before this entry: %r' % (out[-400:],))
 

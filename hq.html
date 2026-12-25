@@ -15,11 +15,7 @@
 <link rel="apple-touch-icon" sizes="152x152" href="assets/apple-touch-icon-152.png"/>
 <link rel="apple-touch-icon-precomposed" href="assets/apple-touch-icon.png"/>
 <title>Cafreso HQ · Command Center</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<!-- Arrives when it arrives (media flips on load). As a plain stylesheet it held
-     back the whole page, scripts included, for as long as Google took to answer. -->
-<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="assets/fonts/fonts.css"/>
 <link rel="stylesheet" href="styles.css?v=23"/>
 <style id="cafreso-boot-style">
   /* Boot / provisioning overlay — painted before styles.css + React so the
@@ -111,7 +107,10 @@
      would only spend a phone's CPU on something nobody sees. */
   var embedded = false;
   try { embedded = window.self !== window.top; } catch (_) { embedded = true; }
-  if (embedded) boot.style.visibility = 'hidden';
+  /* In the desktop app its own splash window is up until we say ready, so
+     this one would only be a second loading screen after the first. */
+  var hosted = embedded || !!window.cafresoDesktop;
+  if (hosted) boot.style.visibility = 'hidden';
 
   // ── Graph animation: nodes drift + edges fade in (echo of GraphView) ──
   var ctx = canvas.getContext('2d'), nodes = [], edges = [], raf = 0;
@@ -156,7 +155,7 @@
     }
     raf = requestAnimationFrame(frame);
   }
-  if (!embedded) {
+  if (!hosted) {
     try { size(); seed(); frame(); window.addEventListener('resize', function () { size(); seed(); }); } catch (_) {}
   }
 
@@ -211,7 +210,7 @@
     // (?api=…), so a same-origin /health never resolves. Blocking on it trapped
     // the whole app behind the splash. The app shows its own in-app loading
     // states for data while the container wakes.
-    if (appReady && (embedded || (Date.now() - started) > 700)) hide();
+    if (appReady && (hosted || (Date.now() - started) > 700)) hide();
   }
   window.addEventListener('cafresohq:ready', function () {
     appReady = true; maybeHide();

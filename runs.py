@@ -11,6 +11,7 @@ what happened from any point, stop it, or continue it with a follow-up.
 Event types, each with `n` (0, 1, 2 ...) and `at` (ms):
 
     started       agentId, agentName, prompt, maxTurns, maxTokens, continues
+    note          turn, text: something about the run, such as a backup brain
     reply         turn, text, tokens
     tool          turn, name, arg
     tool_result   turn, name, text, ok
@@ -79,7 +80,7 @@ class Store(object):
         self.root = str(root)
         self._lock = threading.Lock()
         self._count = {}          # id -> events written so far
-        self._told = {}           # id -> (events counted, summary) of runs that ended
+        self._told = {}           # id -> (events counted, summary)
 
     def _path(self, rid):
         if not _ID_RE.match(rid or ''):
@@ -168,15 +169,16 @@ class Store(object):
         return [n[:-6] for n in names if n.endswith('.jsonl') and _ID_RE.match(n[:-6])]
 
     def summary(self, rid):
-        """An ended run reads the same until something is added to it, so an
-        office with thousands of them does not read every file on every look."""
+        """A run reads the same until something is added to it, so an office with
+        thousands of them does not read every file on every look."""
         with self._lock:
             n, (at, told) = self._count.get(rid), self._told.get(rid, (None, None))
         if told is not None and n == at:
             return dict(told)
         evs = self.events(rid)
         out = summarize(rid, evs)
-        if out['finishedAt'] is not None:
+        # Not counted here (n is None) means another office may still be adding to it.
+        if n is not None or out['finishedAt'] is not None:
             with self._lock:
                 self._told[rid] = (n, dict(out))
         return out
@@ -253,7 +255,7 @@ class Engine(object):
     """Starts runs and owns their threads.
 
     system_for(agent_id, agent_name) -> the system prompt for this coworker
-    ask(agent_id, messages, max_tokens) -> (text, tokens), raising on a brain failure
+    ask(agent_id, messages, max_tokens) -> (text, tokens[, note]), raising on a brain failure
     find_tool(text) -> (name, arg, body) or None
     run_tool(agent_id, name, arg, body) -> (result text, ok, wrote path or None)
     check(replies, writes) -> a warning sentence or '' (claims the log does not back)
@@ -439,7 +441,7 @@ class Engine(object):
         return True
 
     def _run(self, rid, stop, agent_id, agent_name, prompt, prior, max_turns, max_tokens):
-        turns, tokens, writes, replies = 0, 0, [], []
+        turns, tokens, writes, replies, noted = 0, 0, [], [], ''
         status, error, summary = 'out_of_turns', '', ''
         try:
             messages = [{'role': 'system', 'content': self.system_for(agent_id, agent_name)}]
@@ -450,10 +452,11 @@ class Engine(object):
                     status = 'cancelled'
                     break
                 if self.ask_live:
-                    text, used = self.ask_live(agent_id, messages, max_tokens,
-                                               lambda piece, turn=turns + 1: self._typing(rid, turn, piece))
+                    answer = self.ask_live(agent_id, messages, max_tokens,
+                                           lambda piece, turn=turns + 1: self._typing(rid, turn, piece))
                 else:
-                    text, used = self.ask(agent_id, messages, max_tokens)
+                    answer = self.ask(agent_id, messages, max_tokens)
+                text, used = answer[:2]
                 if stop.is_set():
                     # Stopped while the brain was answering: the run is already
                     # closed, and this answer is not part of it.
@@ -461,6 +464,10 @@ class Engine(object):
                     break
                 turns += 1
                 tokens += int(used or 0)
+                note = answer[2] if len(answer) > 2 else ''
+                if note and note != noted:
+                    noted = note
+                    self._log(rid, 'note', turn=turns, text=note)
                 replies.append(text or '')
                 self._log(rid, 'reply', turn=turns, text=text or '', tokens=int(used or 0))
                 hit = self.find_tool(text or '')

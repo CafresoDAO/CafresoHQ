@@ -297,6 +297,9 @@ const DEFAULTS = {
        'claudecode:opus'): the chief of staff runs on that brain, whatever
        the default is. This is how Claude runs the office. */
   ceoModel: 'inherit',
+  /* Who answers when a brain does not: 'auto', 'off' or a model id. What
+     'auto' may pick is decided in drivers/brains.py. */
+  backupBrain: 'auto',
 };
 
 function loadSettings() {
@@ -764,10 +767,12 @@ async function streamOpenAICompat({ base, label, system, messages, model, temper
       if (j.choices && j.choices[0] && j.choices[0].finish_reason === 'length') truncated = true;
       const delta = j.choices && j.choices[0] && j.choices[0].delta;
       if (delta) {
-        if (delta.reasoning_content) sawReasoning = true;
-        if (delta.reasoning_content && onReasoning) {
+        /* Ollama and OpenRouter call the same field `reasoning`. */
+        const thinking = delta.reasoning_content || delta.reasoning;
+        if (thinking) sawReasoning = true;
+        if (thinking && onReasoning) {
           inReasoning = true;
-          try { onReasoning(delta.reasoning_content); } catch (_e) {}
+          try { onReasoning(thinking); } catch (_e) {}
         }
         if (delta.content) {
           // The thinking is over the moment real content starts; tell the
@@ -1384,8 +1389,11 @@ function parseModelId(id) {
    When the shared Cafreso GPU is available, the run goes there instead, and `note` says so
    out loud (callers show it out of band). With a key connected, or no shared brain, nothing
    changes. Callers must use the returned model for EVERYTHING, including the tool-call
-   format, because the shared brain is not the pinned one. */
-function effectiveModel(id) {
+   format, because the shared brain is not the pinned one. A brain that just failed is
+   swapped for its backup here too, so the next message does not wait on it again. */
+function effectiveModel(id, { elevated = false } = {}) {
+  const down = elevated ? null : _restingFor(fullModelId(id));
+  if (down) return { model: down.backup, note: `_(${down.note})_` };
   const { provider: pinned } = parseModelId(id);
   const provider = pinned || _settings.provider;
   const keyField = { anthropic: 'anthropicKey', google: 'googleKey' }[provider];
@@ -1426,6 +1434,101 @@ async function stream(opts) {
   if (provider === 'custom')     return streamAgentContract('custom', 'Your AI', next);
   if (provider === 'gemini')     return streamAgentContract('gemini', 'Gemini', next);
   return streamLMStudio(next);
+}
+
+/* ── When a brain does not answer ─────────────────────────────────────────
+   A local app gets closed, a server restarts, a plan runs out. Each used to
+   end the message there. Now the office asks its backup brain and says so.
+
+   Only before the first word: once part of an answer is on screen, a second
+   brain starting over would be two half answers. And never for a coworker
+   with file and shell access, who may already have changed something, and
+   whose hands a plain chat model does not have. */
+const _BRAIN_NAMES = { hermes: 'Hermes', anthropic: 'Claude', 'anthropic-api': 'Claude', claudecode: 'Claude Code',
+  cafresohq: 'Claude Code', codex: 'Codex', gemini: 'Gemini', 'gemini-api': 'Gemini', google: 'Gemini',
+  openai: 'OpenAI', openrouter: 'OpenRouter', groq: 'Groq', lmstudio: 'LM Studio', ollama: 'Ollama', custom: 'Your AI' };
+function brainName(id) { return _BRAIN_NAMES[parseModelId(id).provider] || 'That brain'; }
+
+/* A model id with its provider and name filled in from Settings. */
+function fullModelId(id) {
+  const { provider: pinned, model } = parseModelId(id);
+  const p = pinned || _settings.provider || 'hermes';
+  const own = { lmstudio: _settings.lmstudioModel, ollama: _settings.ollamaModel, claudecode: _settings.claudecodeModel,
+    codex: _settings.codexModel, anthropic: _settings.anthropicModel, google: _settings.googleModel,
+    hermes: _settings.hermesModel || 'hermes-agent' }[p];
+  return `${p}:${model || own || ''}`;
+}
+
+const _REST_MS = [60000, 120000, 300000];
+const _resting = new Map();      // model id → {until, times, backup, note}
+function _restingFor(id) {
+  const r = _resting.get(id);
+  return r && r.backup && r.until > Date.now() && _settings.backupBrain !== 'off' ? r : null;
+}
+onSettingsChange(() => _resting.clear());
+
+async function backupFor(id) {
+  const choice = _settings.backupBrain || 'auto';
+  if (choice === 'off') return '';
+  try {
+    const r = await fetch(`${_API_BASE}/agent/backup?for=${encodeURIComponent(id)}&choice=${encodeURIComponent(choice)}`,
+      { cache: 'no-store', credentials: 'include' });
+    return r.ok ? String((await r.json()).model || '') : '';
+  } catch (_e) { return ''; }
+}
+
+/* stream(), holding back the first words until they are plainly an answer.
+   → {result, error, said}: `said` false means nothing reached the caller. */
+async function _streamHeld(opts) {
+  let held = '', said = false, result, error = null;
+  const onToken = (t) => {
+    if (said) return opts.onToken(t);
+    held += t;
+    if (!held.trim() || /^\s*⚠/.test(held)) return undefined;
+    said = true;
+    return opts.onToken(held);
+  };
+  try { result = await stream({ ...opts, onToken }); } catch (e) { error = e; }
+  return { result, error, said, held };
+}
+
+/* What every caller gets as CafresoHQClient.stream. `onSwitch(note)` hears it
+   when a backup answered; without one the office shows a toast. `noBackup`
+   is for asking one particular brain, as a test does. */
+async function streamWithBackup(opts) {
+  if (!opts.onToken) throw new Error('stream() requires onToken');
+  const id = fullModelId(opts.model);
+  const stopped = () => !!(opts.signal && opts.signal.aborted);
+  if (opts.noBackup || opts.elevated || id.startsWith('cafresohq:')) {
+    const result = await stream(opts);
+    return result;
+  }
+  const began = Date.now();
+  const first = await _streamHeld(opts);
+  if (first.said || stopped() || (first.error && first.error.name === 'AbortError')) {
+    if (first.said && !first.error) _resting.delete(id);
+    if (first.error) throw first.error;
+    return first.result;
+  }
+  /* The first brain's own ending, for when nobody can stand in. */
+  const asItWas = () => {
+    if (first.error) throw first.error;
+    if (first.held) opts.onToken(first.held);
+    return first.result;
+  };
+  const backup = await backupFor(id);
+  if (!backup || stopped()) return asItWas();
+  const why = first.error || first.held.trim() ? '' : await hermesWhySilent(opts.model, (Date.now() - began) / 1000);
+  const second = await _streamHeld({ ...opts, model: backup });
+  if (stopped() || (second.error && second.error.name === 'AbortError')) { if (second.error) throw second.error; return second.result; }
+  if (!second.said) return asItWas();
+  const note = `${brainName(id)} did not answer, so this ran on ${brainName(backup)}.${why ? ' ' + why : ''}`;
+  const times = ((_resting.get(id) || {}).times || 0) + 1;
+  _resting.set(id, { until: Date.now() + _REST_MS[Math.min(times, _REST_MS.length) - 1], times, backup, note });
+  if (opts.onSwitch) opts.onSwitch(note);
+  else if (typeof window !== 'undefined' && window.cafresohqToast) window.cafresohqToast.warn(note);
+  if (second.error) throw second.error;
+  return second.result;
 }
 
 async function streamGoogle({ system, messages, model, temperature, maxTokens, onToken, onUsage, signal }) {
@@ -1696,6 +1799,20 @@ async function probe() {
   return { ok: false, detail: 'no models or unreachable' };
 }
 
+/* The models a connected service has, remembered for five minutes: the pickers
+   ask often and the lists are long. [] when it will not say. */
+const _cloudModels = new Map();
+async function cloudModels(id) {
+  const hit = _cloudModels.get(id);
+  if (hit && Date.now() - hit.at < 300000) return hit.models;
+  try {
+    const r = await fetch(_API_BASE + '/agent/models?driver=' + id);
+    const models = r.ok ? ((await r.json()).models || []) : [];
+    if (models.length) _cloudModels.set(id, { at: Date.now(), models });
+    return models;
+  } catch (_e) { return []; }
+}
+
 /* Build a grouped, prefixed list for model-picker UIs.
    Returns: [{ label, provider, options: [{ id, label }] }, ...] */
 async function localModelOptions() {
@@ -1780,17 +1897,20 @@ async function localModelOptions() {
       groq:         { label: 'Groq',          model: 'openai/gpt-oss-120b' },
       'gemini-api': { label: 'Google Gemini', model: 'gemini-3.8-flash' },
     };
-    for (const id of ['openrouter', 'groq', 'gemini-api']) {
-      const det = cloudDriver(id);
-      if (det && det.authenticated) {
-        const { label, model } = CLOUD_DRIVER_DEFAULTS[id];
-        groups.push({
-          label: `${label} (server key)`,
-          provider: id,
-          options: [{ id: `${id}:${model}`, label: tagTier(model, model) }],
-        });
-      }
-    }
+    const keyed3 = ['openrouter', 'groq', 'gemini-api'].filter(id => (cloudDriver(id) || {}).authenticated);
+    const lists = await Promise.all(keyed3.map(cloudModels));
+    keyed3.forEach((id, i) => {
+      const { label, model } = CLOUD_DRIVER_DEFAULTS[id];
+      const option = (m) => ({ id: `${id}:${m}`, label: tagTier(m, m) });
+      const rest = lists[i].filter(m => m !== model);
+      /* OpenRouter marks what costs nothing. The rest spend the account's
+         credit, so they are a list of their own that says so. */
+      const free = id === 'openrouter' ? rest.filter(m => /:free$/.test(m)) : rest;
+      groups.push({ label: id === 'openrouter' ? 'OpenRouter · free' : `${label} (server key)`, provider: id,
+        options: [model, ...free].map(option) });
+      const paid = id === 'openrouter' ? rest.filter(m => !/:free$/.test(m)) : [];
+      if (paid.length) groups.push({ label: 'OpenRouter · uses your credit', provider: 'openrouter-paid', options: paid.map(option) });
+    });
     /* Connected on Home. No model of theirs is named here: each is asked what
        it has, because a name typed into this file goes stale. */
     const NEWER = { openai: 'OpenAI', 'anthropic-api': 'Claude (API key)', custom: 'Another AI' };
@@ -2884,13 +3004,14 @@ async function computerAbout(agent) {
 /* One computer tool, start to finish. When the person has to say yes, the
    office answers `pending` and this waits. If this stops asking, the office
    withdraws the request, so nothing runs for a coworker who has gone. */
-async function computerCall(tool, args, { agent, cwd, signal, meta } = {}) {
+const computerCall = (tool, args, opts) => _officeCall('/os', tool, args, opts);
+async function _officeCall(door, tool, args, { agent, cwd, signal, meta } = {}) {
   const read = async (r) => {
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) throw new Error(j.error || 'the office did not answer');
     return j;
   };
-  let j = await read(await fetch(_API_BASE + '/os/call', {
+  let j = await read(await fetch(_API_BASE + door + '/call', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ tool, args, agent, cwd }),
@@ -2902,19 +3023,48 @@ async function computerCall(tool, args, { agent, cwd, signal, meta } = {}) {
     const id = j.pending;
     let r;
     try {
-      r = await fetch(_API_BASE + '/os/result?id=' + encodeURIComponent(id), { cache: 'no-store', signal });
+      r = await fetch(_API_BASE + door + '/result?id=' + encodeURIComponent(id), { cache: 'no-store', signal });
     } catch (e) {
       if ((signal && signal.aborted) || (e && e.name === 'AbortError')) throw e;
       if (++drops > 5) throw new Error('the office stopped answering while this waited. It may or may not have been done, so look before doing it again');
       await new Promise(done => setTimeout(done, 1000));
       continue;
     }
-    if (drops && !r.ok) throw new Error('the line to the office dropped while this waited. It may or may not have been done, so look before doing it again');
-    j = await read(r);
+    try { j = await read(r); } catch (e) {      // forgotten by now: the answer may have gone out on the lost line
+      throw drops ? new Error('the line to the office dropped while this waited. It may or may not have been done, so look before doing it again') : e;
+    }
     drops = 0;
   }
   if (meta) { meta.failed = !!j.failed; meta.view = j.view || ''; }
   return j.result;
+}
+
+/* Memory, skills and connectors (coworker_kit.py), kept by the office for every
+   coworker and the same on any AI. The coworker goes by id. */
+const kitCall = (tool, args, opts) => _officeCall('/kit', tool, args, opts);
+async function _kitGet(path) {
+  const r = await fetch(_API_BASE + '/kit' + path, { cache: 'no-store' });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'The office did not answer.');
+  return j;
+}
+async function kitTools(agentId) {
+  try { return (await _kitGet('/tools?chat=1&agent=' + encodeURIComponent(agentId))).tools || []; }
+  catch (_e) { return []; }                 // an older office, or none answering
+}
+async function kitBrief(agentId, about) {
+  try { return (await _kitGet('/brief?chat=1&agent=' + encodeURIComponent(agentId) + '&about=' + encodeURIComponent(String(about || '').slice(0, 1500)))).text || ''; }
+  catch (_e) { return ''; }
+}
+const kitOverview = () => _kitGet('');
+/* The person's own changes. what: 'memory' | 'skill' | 'connector'. */
+async function kitChange(what, body) {
+  const r = await fetch(_API_BASE + '/kit/' + what, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.ok) throw new Error(j.error || 'The office did not answer.');
+  return j;
 }
 
 /* The Computer page (views/computer.jsx): what coworkers did on the machine,
@@ -3214,7 +3364,7 @@ function backendBase() { return _API_BASE || ''; }
 const CafresoHQClient = {
   getSettings, setSettings, onSettingsChange, hasUsableKey, backendHealth, backendBase,
   probeManagedBrain, managedBrain, sharedBrainDirect,
-  stream, listLMStudioModels, probe,
+  stream: streamWithBackup, backupFor, brainName, listLMStudioModels, probe,
   listOllamaModels, lmStudioModelDetails, localRegistry, formatRegistry,
   localModelOptions, parseModelId, effectiveModel,
   braveSearch, braveProbe,
@@ -3232,7 +3382,7 @@ const CafresoHQClient = {
   hermesExportConfig, hermesImportConfig,
   connectStatus, connectStart, agentsStatus, agentsInstall, agentDrivers, streamAgentContract,
   agentLogin, agentLoginStatus, agentLoginInput, agentLoginCancel, agentLogout,
-  cafresohqStatus, codexStatus, toolExec, computerTools, computerAbout, computerCall, computerDesk, computerView, computerTakeBack, computerStop, computerPicture, cloneRepo, fsUpload, fsMkdir, fsRename, fsDelete, fsReadText, fsStat, fsCollect, publishSite, publishFile, fileSharePage, sharePage,
+  cafresohqStatus, codexStatus, toolExec, computerTools, computerAbout, computerCall, kitTools, kitBrief, kitCall, kitOverview, kitChange, computerDesk, computerView, computerTakeBack, computerStop, computerPicture, cloneRepo, fsUpload, fsMkdir, fsRename, fsDelete, fsReadText, fsStat, fsCollect, publishSite, publishFile, fileSharePage, sharePage,
   ANTHROPIC_MODELS, CLAUDECODE_MODELS, CAFRESOHQ_MODELS, CODEX_MODELS, codexModels, GEMINI_MODELS, HERMES_MODELS,
 };
 

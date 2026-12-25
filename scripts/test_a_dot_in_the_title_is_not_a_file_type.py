@@ -189,7 +189,7 @@ def server_checks(base, vault):
 
 
 def main():
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         vault = Path(td) / 'vault'
         vault.mkdir(parents=True)
         state = Path(td) / 'state'

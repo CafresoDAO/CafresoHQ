@@ -85,17 +85,13 @@ export function notesFor(row, hasMemory = false) {
   return out;
 }
 
+/* Not a word about skills: the office offers a coworker the ones the person has
+   read and switched on (coworker_kit.py), and these are not yet. */
 export function briefFor(row, name, notes) {
   const memory = notes.find(n => /(^|\/)(MEMORY|hermes-memory)\.md$/.test(n[0]));
-  const skills = notes.filter(n => n[2]);
   const parts = [row.soul || `You are ${name}.${row.description ? ' ' + row.description : ''} Be concise and warm.`];
   if (row.aboutYou.length) parts.push('What you know about the boss:\n' + row.aboutYou.map(x => '- ' + x).join('\n').slice(0, 1500));
   if (memory) parts.push(`Your memory holds ${memory[0]}, what you learned before you joined this office. Read it before work it could help with.`);
-  if (skills.length) {
-    parts.push('Your memory also holds skills: instructions for a kind of job. When one fits, read it first and follow it.\n'
-      + skills.slice(0, 40).map(([p, , s]) => `- ${p}${s.description ? ': ' + s.description.slice(0, 140) : ''}`).join('\n')
-      + (skills.length > 40 ? `\n- and ${skills.length - 40} more in skills/` : ''));
-  }
   return parts.join('\n\n');
 }
 
@@ -104,20 +100,21 @@ export function briefFor(row, name, notes) {
 async function bringIn(rows, agents, model, onHire) {
   const have = new Set((await CafresoHQClient.vaultList()).map(f => String((f && f.path) || f).toLowerCase()));
   const team = [...(agents || [])], came = [];
-  let kept = 0;
+  let kept = 0, skills = 0;
   for (const row of rows) {
     const name = freeName(row.name, team);
     const root = memoryRoot({ name });
     const notes = notesFor(row, have.has(`${root}/MEMORY.md`.toLowerCase()));
     try {
-      for (const [path, text] of notes) {
+      for (const [path, text, skill] of notes) {
         const at = `${root}/${path}`;
         if (have.has(at.toLowerCase())) { kept++; continue; }
         await CafresoHQClient.vaultWrite(at, text);
         have.add(at.toLowerCase());
+        if (skill) skills++;
       }
     } catch (e) {
-      return { came, kept, failed: name, why: (e && e.message) || '' };
+      return { came, kept, skills, failed: name, why: (e && e.message) || '' };
     }
     const agent = {
       id: HQ.uid('a'), name, role: 'Assistant',
@@ -131,7 +128,7 @@ async function bringIn(rows, agents, model, onHire) {
     team.push(agent);
     came.push(name);
   }
-  return { came, kept, failed: '' };
+  return { came, kept, skills, failed: '' };
 }
 
 /* What stays behind, said before the button is pressed. */
@@ -234,6 +231,7 @@ export function HermesImport({ agents, onHire }) {
         {done ? (
           <div role="status">
             {done.came.length > 0 && <p><b>{done.came.join(', ')}</b> {done.came.length === 1 ? 'is' : 'are'} on your team. Their memory and skills are in the Library, in the folder Agents/.</p>}
+            {done.skills > 0 && <p>{many(done.skills, 'skill')} {done.skills === 1 ? 'waits' : 'wait'} for you on the Skills and tools page. Read {done.skills === 1 ? 'it and switch it' : 'them and switch them'} on, and your coworkers can use {done.skills === 1 ? 'it' : 'them'}.</p>}
             {done.kept > 0 && <p>{many(done.kept, 'note')} with the same name {done.kept === 1 ? 'was' : 'were'} already in your Library, so yours {done.kept === 1 ? 'was' : 'were'} kept.</p>}
             {done.failed && <p className="hermes-bad">Could not finish bringing in {done.failed}. {done.why || 'The Library did not answer.'} Nothing changed in Hermes, so you can try again.</p>}
           </div>
