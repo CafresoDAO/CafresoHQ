@@ -190,12 +190,15 @@ function EmbeddedTerminal({ project, cli, sessionId, visible, authMethod }) {
       const ws = new WebSocket(`${_wsProto}//${_wsHost}${_wsPath}/terminal/pty?${_wsParams}`);
       ws.binaryType = 'arraybuffer';
       wsRef.current = ws;
+      const words = new TextDecoder();     // one for the whole stream: a letter can be split over two pieces
+      let opened = false;
       connecting = false;   // wsRef is CONNECTING now — the readyState guard takes over
 
       // Always send init frame immediately on open — even with no BYOK keys.
       // The server waits up to 2 s for this frame before spawning the PTY;
       // sending it right away eliminates the 2-second blank-screen delay.
       ws.onopen = async () => {
+        opened = true;
         attempt = 0;                       // connected — start the ladder over
         const oc = CafresoHQClient;
         // Same default as TerminalSession's selector: claude/gemini log in,
@@ -229,7 +232,7 @@ function EmbeddedTerminal({ project, cli, sessionId, visible, authMethod }) {
 
       ws.onmessage = e => {
         const data = e.data instanceof ArrayBuffer
-          ? new TextDecoder().decode(e.data) : e.data;
+          ? words.decode(e.data, { stream: true }) : e.data;
         term.write(data);
         // Capture the most recent URL from the raw PTY stream (login flows
         // print OAuth URLs the user must open in a browser). Keep a rolling
@@ -259,8 +262,22 @@ function EmbeddedTerminal({ project, cli, sessionId, visible, authMethod }) {
         term.writeln('\r\n\x1b[31m[couldn\'t reach the terminal service — retrying]\x1b[0m');
       };
 
-      ws.onclose = () => {
+      ws.onclose = async () => {
         if (cancelled) return;
+        /* Refused at the door because the program is not here: trying again
+           cannot help, so say what would. */
+        if (!opened && cli !== 'shell' && attempt === 0) {
+          try {
+            const r = await fetch((window._API_BASE || '') + '/terminal/status');
+            const has = r.ok ? await r.json() : {};
+            if (cancelled) return;
+            if (has[cli] === false) {
+              const name = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', hermes: 'Hermes' }[cli] || cli;
+              term.writeln(`\r\n\x1b[33m${name} is not installed on this computer. Install it, then open this terminal again.\x1b[0m`);
+              return;
+            }
+          } catch (_e) { /* the office is away: keep trying below */ }
+        }
         if (document.visibilityState === 'visible') {
           const wait = nextDelay();
           /* Announce the first retry, and the moment it settles at the
@@ -332,7 +349,7 @@ function EmbeddedTerminal({ project, cli, sessionId, visible, authMethod }) {
         try { termRef.current && termRef.current.focus(); } catch (_) {}
       }));
     }
-  }, [visible]);
+  }, [visible, xtermReady]);
 
   const tbBtn = {
     fontSize: 9, fontFamily: "'JetBrains Mono', monospace", letterSpacing: '0.04em',

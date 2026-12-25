@@ -168,6 +168,9 @@ function useFileStored(lsKey, fileScope, fileName, initial, transform, { sensiti
      with no edit in that window dirtyRef stays false, the fetch adopts the
      real roster, and the office comes back whole. */
   const hydratedRef = useRefA(false);
+  /* The file as this page last read or wrote it, as text. What another device
+     changed since is the difference from this. */
+  const fileRef = useRefA(null);
 
   /* Does this BROWSER still owe disk a write it never managed to pay?
      `pendingRef` is the debt within one page; this is the debt across a
@@ -250,6 +253,7 @@ function useFileStored(lsKey, fileScope, fileName, initial, transform, { sensiti
         /* Paid. The note comes off, so the next boot adopts the file
            normally instead of paying a redundant PUT forever. */
         try { localStorage.removeItem(lsKey + '::unpaid'); } catch (_e) {}
+        try { fileRef.current = JSON.stringify(out); } catch (_e) {}
       }).catch(err => {
         /* The bytes did not land, and localStorage is now the ONLY copy of
            this edit. Write the note before the toast — the toast dies with
@@ -331,6 +335,7 @@ function useFileStored(lsKey, fileScope, fileName, initial, transform, { sensiti
       .then(data => {
         hydratedRef.current = true;     // settled: file writes may proceed
         if (data == null) return;
+        try { fileRef.current = JSON.stringify(data); } catch (_e) {}
         /* Local edits win — but only REAL ones. If what this session holds
            is still byte-identical to the seed it started with, nobody has
            edited anything; a boot effect just wrote the initial value back.
@@ -485,13 +490,48 @@ function useFileStored(lsKey, fileScope, fileName, initial, transform, { sensiti
       try {
         const theirs = JSON.parse(e.newValue);
         if (!_shapeMatches(theirs, valRef.current)) return;
-        const merged = absorbRef.current(theirs, valRef.current);
+        let was = null;
+        try { was = JSON.parse(e.oldValue); } catch (_e) {}
+        const merged = absorbRef.current(theirs, valRef.current, was);
         valRef.current = merged;
         setVal(merged);
       } catch (_e) {}
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
+  }, [lsKey, !!absorb]);
+
+  /* The other device. Nothing tells this page that a phone or a second
+     computer changed the file, so it looks when you come back to it, and takes
+     in what changed before your next click can write over it. Not while a save
+     of ours is waiting or was refused: then ours goes first. */
+  useEffectA(() => {
+    if (sensitive || !absorb || typeof document === 'undefined' || !document.addEventListener) return;
+    let looking = false;
+    const look = () => {
+      if (looking || document.visibilityState !== 'visible' || fileRef.current === null || pendingRef.current) return;
+      try { if (localStorage.getItem(unpaidKey) != null) return; } catch (_e) { return; }
+      looking = true;
+      fetch(`${window._API_BASE || ''}/hq/${fileScope}/${fileName}`, { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if (data == null || pendingRef.current || !_shapeMatches(data, valRef.current)) return;
+          const now = JSON.stringify(data);
+          if (now === fileRef.current) return;
+          const was = JSON.parse(fileRef.current);
+          fileRef.current = now;
+          const merged = absorbRef.current(data, valRef.current, was);
+          if (merged === valRef.current) return;
+          valRef.current = merged;
+          setVal(merged);
+          localStorage.setItem(lsKey, JSON.stringify(persistTransform ? persistTransform(merged) : merged));
+        })
+        .catch(() => { /* the office is away; the next look tries again */ })
+        .then(() => { looking = false; });
+    };
+    document.addEventListener('visibilitychange', look);
+    window.addEventListener('focus', look);
+    return () => { document.removeEventListener('visibilitychange', look); window.removeEventListener('focus', look); };
   }, [lsKey, !!absorb]);
 
   const setter = React.useCallback((updater) => {
@@ -706,7 +746,34 @@ const chatOnLoad = (xs) => (Array.isArray(xs) ? xs : []).map(m => {
    in-memory ceiling at app.jsx:1738 rather than persistableChat's 80 — the
    union is what state holds, and the write filter caps it again on the way
    to disk. */
-const mergeChat = (inMem, fetched) => {
+/* Local messages the file does not have are one of two things. Said since the
+   page opened, or in an edit whose save failed: new, so they go at the end.
+   Or left in this browser from a while ago, on a device that has not been
+   opened since the file moved on: old, so they never go at the end, where
+   they pushed the newest turns out of the cap and off the disk.
+   `stale` holds the ids this browser had stored when the page opened. */
+const _chatSplit = (live, shared, stale) => {
+  let lastShared = -1;
+  live.forEach((m, i) => { if (m && m.id && shared.has(m.id)) lastShared = i; });
+  const older = [], newer = [];
+  live.forEach((m, i) => {
+    if (!m || (m.id && shared.has(m.id))) return;
+    (i < lastShared || (stale && m.id && stale.has(m.id)) ? older : newer).push(m);
+  });
+  return { older, newer };
+};
+/* The ids stored here at the start, or null when this browser still owes the
+   file a save: then what it holds may be newer than the file. */
+const chatIdsAtBoot = (lsKey) => {
+  try {
+    const owed = lsKey + '::unpaid';
+    if (localStorage.getItem(owed) != null) return null;
+    return new Set((JSON.parse(localStorage.getItem(lsKey) || '[]') || []).map(m => m && m.id).filter(Boolean));
+  } catch (_e) { return null; }
+};
+/* A full or already trimmed file dropped those older turns itself. */
+const _chatTrimmed = (xs) => xs.length >= 80 || xs.some(m => m && m.droppedBefore);
+const mergeChat = (inMem, fetched, stale = null) => {
   const live = Array.isArray(inMem) ? inMem : [];
   const seen = new Map();
   for (const m of live) if (m && m.id) seen.set(m.id, m);
@@ -718,8 +785,8 @@ const mergeChat = (inMem, fetched) => {
     out.push(mine || m);
     if (m.id) placed.add(m.id);
   }
-  for (const m of live) if (m && (!m.id || !placed.has(m.id))) out.push(m);
-  return capChatFair(out, 100);
+  const { older, newer } = _chatSplit(live, placed, stale);
+  return capChatFair([...(_chatTrimmed(out) ? [] : older), ...out, ...newer], 100);
 };
 
 /* #418 — the cross-tab half of mergeChat, for useFileStored's `absorb`.
@@ -753,8 +820,47 @@ const absorbChat = (inMem, theirs) => {
     out.push(ours && ours.streaming ? ours : m);
     if (m.id) placed.add(m.id);
   }
-  for (const m of live) if (m && (!m.id || !placed.has(m.id))) out.push(m);
-  return capChatFair(out, 100);
+  const { older, newer } = _chatSplit(live, placed, null);
+  return capChatFair([...(_chatTrimmed(out) ? [] : older), ...out, ...newer], 100);
+};
+
+/* The cross-tab merge for lists of records with an id: tasks, coworkers,
+   projects, meetings, workflows, pins. Two tabs of one office used to write
+   whole lists over each other, so a task added in one tab was deleted by the
+   next click in the other.
+
+   `was` is the list as it stood before the other tab wrote. With it, a record
+   missing on one side is either new here or deleted there, and an edited field
+   is told from an untouched one. Where both changed the same field, theirs is
+   the later write and wins. `keep(mine, theirs)` holds on to a record only
+   this tab can speak for. */
+const mergeLists = (theirs, mine, was, keep = null) => {
+  if (!Array.isArray(theirs) || !Array.isArray(mine)) return mine;
+  const base = new Map((Array.isArray(was) ? was : []).filter(x => x && x.id).map(x => [x.id, x]));
+  const ours = new Map(mine.filter(x => x && x.id).map(x => [x.id, x]));
+  const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+  const seen = new Set();
+  const out = [];
+  for (const t of theirs) {
+    if (!t || !t.id) { out.push(t); continue; }
+    seen.add(t.id);
+    const m = ours.get(t.id), b = base.get(t.id);
+    if (!m) { if (!b || !same(b, t)) out.push(t); continue; }   // deleted here, unless they changed it since
+    if (keep && keep(m, t)) { out.push(m); continue; }
+    if (!b) { out.push({ ...m, ...t }); continue; }
+    const next = { ...m };
+    for (const f of new Set([...Object.keys(t), ...Object.keys(b)])) {
+      if (same(t[f], b[f])) continue;
+      if (f in t) next[f] = t[f]; else delete next[f];
+    }
+    out.push(same(next, m) ? m : next);
+  }
+  /* Ours that they do not have: keep it unless they deleted it. */
+  mine.forEach((m, i) => {
+    if (!m || !m.id || seen.has(m.id) || base.has(m.id)) return;
+    out.splice(Math.min(i, out.length), 0, m);
+  });
+  return out.length === mine.length && out.every((x, i) => x === mine[i]) ? mine : out;
 };
 
 /* Desk-screen feed: streams an agent's live output tail onto its office
@@ -964,4 +1070,4 @@ const mergeMessages = (inMem, fetched) => {
 // the cap two functions up had been quietly disproving. `terminal` states
 // can't be transitioned out of (except via explicit reopen).
 
-export { absorbChat, capChatFair, chatErrorText, chatOnLoad, k, ks, makeScreenEmitter, mergeByIdCap, mergeChat, mergeMessages, persistableAgents, persistableChat, persistableMessages, useFileStored, useStored };
+export { absorbChat, capChatFair, chatErrorText, chatOnLoad, k, ks, makeScreenEmitter, mergeByIdCap, mergeChat, chatIdsAtBoot, mergeLists, mergeMessages, persistableAgents, persistableChat, persistableMessages, useFileStored, useStored };
