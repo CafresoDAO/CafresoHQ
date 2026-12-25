@@ -725,7 +725,7 @@ def main():
     # banana? [/DM_TO]". The raw fallback is for markers we did NOT
     # understand; a recognised block is the opposite case.
     check('a pure hand-off reads as an office sentence',
-          out['pureDM'] == 'Sent this to Nano — their reply lands in the team room.',
+          out['pureDM'] == 'Sent this to Nano — their reply will show up here in the chat.',
           repr(out['pureDM']))
     # The same branch renders for a DM sent BACK, so it must not claim the
     # sender did the asking, and must not promise a follow-up this office
@@ -853,7 +853,7 @@ def main():
           out['dmUnclosedExtract'] == [{'to': 'Nano', 'body': 'What is 4+4?'}],
           repr(out['dmUnclosedExtract']))
     check('visibleReply renders the recovered hand-off as the walk, not a non-sequitur',
-          out['dmUnclosedReply'] == 'Sent this to Nano — their reply lands in the team room.',
+          out['dmUnclosedReply'] == 'Sent this to Nano — their reply will show up here in the chat.',
           repr(out['dmUnclosedReply']))
     check('a closed block earlier is untouched, and the trailing unclosed one is added',
           out['dmMixedExtract'] == [{'to': 'Llama', 'body': 'Q1'}, {'to': 'Nano', 'body': 'Q2'}],

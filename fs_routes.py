@@ -224,6 +224,14 @@ def _fs_collect(self):
             full = pathlib.Path(dirpath) / name
             try:
                 rel = full.relative_to(root).as_posix()
+                # What is collected can be published. A link may lead to a file
+                # outside the folders this office may use, and reading a pipe
+                # never ends.
+                if not _within_allowed_dirs(full.resolve()):
+                    skipped.append({'path': rel, 'reason': 'a link to a file outside the allowed folders'})
+                    continue
+                if not full.is_file():
+                    continue
                 size = full.stat().st_size
             except Exception:
                 continue
@@ -249,6 +257,16 @@ def _fs_collect(self):
                 'b64': base64.b64encode(data).decode('ascii'),
             })
     return self._send_json(200, {'root': str(root), 'files': files, 'skipped': skipped})
+
+def disposition(how, name):
+    """A Content-Disposition for any file name. A header can only carry Latin
+    letters, so the real name goes along percent-encoded (RFC 6266)."""
+    plain = ''.join(c if ' ' <= c <= '~' and c not in '"\\' else '_' for c in name)
+    out = '%s; filename="%s"' % (how, plain)
+    if plain != name:
+        out += "; filename*=UTF-8''" + urllib.parse.quote(name, safe='', errors='replace')
+    return out
+
 
 def _fs_file(self):
     """GET /fs/file?path=<file>
@@ -317,7 +335,7 @@ def _fs_file(self):
     self.send_response(200)
     self.send_header('Content-Type', ctype)
     self.send_header('Content-Length', str(len(data)))
-    self.send_header('Content-Disposition', 'inline; filename="%s"' % p.name.replace('"', ''))
+    self.send_header('Content-Disposition', disposition('inline', p.name))
     # Conflict-safety: the editor captures these on read and re-checks before
     # saving / on an agent write, so co-editing never silently clobbers.
     self.send_header('X-File-Mtime', str(fmtime))

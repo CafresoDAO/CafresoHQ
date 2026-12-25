@@ -755,6 +755,12 @@ function FilePreview({ file, nonce }) {
   const fileUrl = apiBase + '/fs/file?path=' + encodeURIComponent(file.path) + bust;
   const frame = { flex:1, width:'100%', height:'100%', minHeight:0, border:0, background:'#fff' };
   const pad = { flex:1, overflow:'auto', display:'flex', alignItems:'center', justifyContent:'center', padding:16, background:'#fff' };
+  if (file.unreadable)
+    return (
+      <div style={pad}>
+        <div style={{textAlign:'center', color:'#333', fontSize:13, lineHeight:1.6}}>This file is not plain text, or uses an older text encoding.<br/>It can't be edited here, and nothing about it was changed.<br/><a href={fileUrl} target="_blank" rel="noopener noreferrer">Open it</a></div>
+      </div>
+    );
   if (kind === 'html') {
     // Multi-file site → serve from its directory so relative assets resolve;
     // self-contained page → render inline (works without the /fs/site endpoint).
