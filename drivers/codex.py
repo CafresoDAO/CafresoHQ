@@ -99,20 +99,6 @@ def sandbox_args(bin_, cwd, add_dirs=(), read_only=False):
     return args if ok else list(NO_HANDS)
 
 
-# Names this office used to offer. OpenAI has dropped them from Codex, and the
-# first was the office's own choice for every Codex it hired, so a coworker still
-# on one gets what Codex picks instead of a refusal.
-_OLD_MODELS = ('gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini', 'o3', 'o4-mini')
-
-
-def model_args(model):
-    """`--model` only for a model somebody chose. Which ones a person may use
-    depends on their plan and changes every few weeks; Codex knows, and uses the
-    one in their own settings if they set one."""
-    model = (model or '').strip()
-    return [] if model in ('', 'default', *_OLD_MODELS) else ['--model', model]
-
-
 def computer_args(computer):
     """The office's computer tools (os_mcp.py) in place of Codex's own hands:
     the same machine, in the office's sandbox and behind the office's questions."""
@@ -198,6 +184,20 @@ def _profile(bin_, cwd, add_dirs, read_only):
             # which is shut, and then the command ends before it begins.
             '-c', 'features.shell_snapshot=false',
             '-c', 'shell_environment_policy.exclude = [%s]' % ', '.join(map(q, secret_names()))]
+
+
+# Names this office used to offer. OpenAI has dropped them from Codex, and the
+# first was the office's own choice for every Codex it hired, so a coworker still
+# on one gets what Codex picks instead of a refusal.
+_OLD_MODELS = ('gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini', 'o3', 'o4-mini')
+
+
+def model_args(model):
+    """`--model` only for a model somebody chose. Which ones a person may use
+    depends on their plan and changes every few weeks; Codex knows, and uses the
+    one in their own settings if they set one."""
+    model = (model or '').strip()
+    return [] if model in ('', 'default', *_OLD_MODELS) else ['--model', model]
 
 
 # Codex saying it is trying again. If that fails too, a real error follows.
