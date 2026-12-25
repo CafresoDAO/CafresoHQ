@@ -399,7 +399,8 @@ class IcpApps(object):
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
             try:
                 p = subprocess.Popen([exe, *args], cwd=str(cwd or self._empty()), env=env,
-                                     stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+                                     stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             except OSError as e:
                 raise Refused('The icp tool could not start: %s.' % (e.strerror or e))
             end = time.time() + timeout
