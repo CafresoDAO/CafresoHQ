@@ -1,0 +1,21 @@
+name: cycles
+# Warns before a canister that members depend on runs out of cycles, and when
+# sign-in stops answering. A failing run sends GitHub's workflow-failure email
+# to the repo owner, so twice a day is often enough to notice and not nag.
+# Needs no secrets. See scripts/check_public_cycles.py.
+on:
+  schedule:
+    - cron: '17 1,13 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  balances:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: enough cycles, and sign-in answers
+        run: python3 scripts/check_public_cycles.py

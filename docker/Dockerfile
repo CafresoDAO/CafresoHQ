@@ -38,6 +38,7 @@ COPY app/ ./app/
 COPY ui/ ./ui/
 COPY views/ ./views/
 COPY modals/ ./modals/
+COPY cos_ui/ ./cos_ui/
 COPY graph-engine.js graph-canvas.js graph-brain.js analytics.worker.js graph-viewer.js ./
 RUN npm run build          # -> /ui/dist-ui (manifest.json + bundle/*)
 
@@ -101,6 +102,7 @@ COPY serve.py                 ./serve.py
 COPY connect_routes.py first_run.py exporters.py fs_routes.py library.py web_tools.py pty_server.py kg_builder.py ./
 COPY os_tools.py os_sandbox.py os_sandbox_win.py os_mcp.py os_root.py os_chain.py os_views.py ./
 COPY drivers/                 ./drivers/
+COPY cos/                     ./cos/
 COPY night_runner.py          ./night_runner.py
 COPY runs.py                  ./runs.py
 COPY phone.py                 ./phone.py
@@ -116,6 +118,7 @@ COPY ic_agent.py market_worker.py ./
 # The door an Obsidian.Computer desktop knocks on; serve.py imports it at load.
 COPY desk.py ./
 COPY hq.html ./hq.html
+COPY cos.html ./cos.html
 COPY graph-viewer.html        ./graph-viewer.html
 COPY styles.css               ./styles.css
 COPY app.jsx                  ./app.jsx

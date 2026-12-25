@@ -49,6 +49,9 @@ jobs:
       - name: Verify the manifest lists every expected chunk
         run: python3 scripts/check_bundle.py
 
+      - name: Byte-compile the new desktop's Python
+        run: python3 -m compileall -q cos
+
       - name: Byte-compile the Python entrypoints
         run: python3 -m compileall -q serve.py first_run.py night_runner.py runs.py job_state.py on_windows.py workbench.py crew.py prices.py coworker_kit.py mcp_client.py icp_apps.py desk.py wrist.py claude_approval_hook.py
 
