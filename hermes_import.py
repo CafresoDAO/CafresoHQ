@@ -49,14 +49,15 @@ LEFT_OUT = '[key left out]'
 
 
 def candidates(environ=None, user_home=None):
-    """The folders Hermes may live in, its usual place first."""
+    """The folders Hermes may live in, its usual place first. The desktop app
+    points HERMES_HOME at a folder of its own and says so."""
     env = os.environ if environ is None else environ
     home = pathlib.Path(user_home or os.path.expanduser('~'))
     found = []
     if env.get('LOCALAPPDATA', '').strip():
         found.append(pathlib.Path(env['LOCALAPPDATA'].strip()) / 'hermes')
     found.append(home / '.hermes')
-    if env.get('HERMES_HOME', '').strip():
+    if env.get('HERMES_HOME', '').strip() and not env.get('CAFRESOHQ_OWN_HERMES', '').strip():
         found.append(pathlib.Path(os.path.expanduser(env['HERMES_HOME'].strip())))
     out = []
     for p in found:
