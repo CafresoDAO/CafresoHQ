@@ -90,6 +90,16 @@ def tidy_stderr(text, limit=300):
     return '\n'.join(out)[:limit].rstrip()
 
 
+def said_on_stderr(handle):
+    """What a command-line AI printed as it ended. A thread reads it, and the
+    program can be gone a moment before that thread has read the last lines,
+    which are the ones that say why."""
+    reader = handle.private.get('stderrReader')
+    if reader is not None:
+        reader.join(timeout=2)
+    return ''.join(handle.private.get('stderr') or []).strip()
+
+
 def explain_failure(name, stderr_text, rc=None):
     """One sentence for a CLI run that failed. See _KNOWN_FAILURES."""
     raw = _ANSI_RE.sub('', stderr_text or '')
