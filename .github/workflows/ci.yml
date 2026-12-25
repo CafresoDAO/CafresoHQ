@@ -50,7 +50,7 @@ jobs:
         run: python3 scripts/check_bundle.py
 
       - name: Byte-compile the Python entrypoints
-        run: python3 -m compileall -q serve.py night_runner.py runs.py job_state.py workbench.py crew.py prices.py wrist.py claude_approval_hook.py
+        run: python3 -m compileall -q serve.py night_runner.py runs.py job_state.py on_windows.py workbench.py crew.py prices.py wrist.py claude_approval_hook.py
 
   tests:
     runs-on: ubuntu-latest
@@ -128,3 +128,8 @@ jobs:
         env:
           PYTHONUTF8: "1"
         run: python scripts/test_windows_commands_run_as_a_limited_account.py
+
+      - name: Saves, renames, local calls and commands
+        env:
+          PYTHONUTF8: "1"
+        run: python scripts/test_windows_saves_moves_and_local_calls.py
