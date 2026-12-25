@@ -84,6 +84,8 @@ WALK_A = KIT + r'''
     await box.fill('my own long idea');
     out.accessBefore = await access();
     await p.click('.hm-ideas button:nth-child(1)');
+    // The page redraws a moment after the click.
+    for (let i = 0; i < 40 && await box.inputValue() === 'my own long idea'; i++) await p.waitForTimeout(50);
     out.idea = await box.inputValue();
     out.ideaAccess = await access();
     await rail(p, 'Library'); await rail(p, 'Home');

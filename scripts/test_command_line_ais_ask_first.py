@@ -405,6 +405,16 @@ def one(who, base, real=''):
         late = http_('/runs/%s/tool' % rid, {'tool': 'write_file', 'args': {'path': 'late.txt', 'content': 'x'}})
         note('and the job\'s tools are shut', not late.get('ok') and not (job / 'late.txt').exists() and not (job / 'made.txt').exists(), late)
 
+        # The person works in the folder too while it waits.
+        rid = http_('/runs', new)['id']
+        q = question(rid, 1)[0]
+        (job / 'theirs.txt').write_text('the person, meanwhile\n')
+        say(q, 'allow')
+        question(rid, 2)
+        http_('/runs/%s/cancel' % rid, {})
+        r = until(rid, lambda r: r['run']['status'] != 'running', 10)
+        note('what the person made meanwhile is not counted as its work', [c['path'] for c in r['run']['changes']] == ['made.txt'], r['run'])
+
         # What the person let through beforehand is not asked about again.
         (job / 'made.txt').unlink(missing_ok=True)
         http_('/runs', dict(new, queue=True, commands=[STEPS[4][1]['command']]))

@@ -1606,8 +1606,8 @@ class Bench(object):
                                'access': ACCESS_TEXT[job['access']]}
             messages = self._recap(earlier) + [{'role': 'user', 'content': prompt}]
             work = self._own_loop if hasattr(drv, 'converse') else self._their_loop
-            if checkpoint and so_far is None and hasattr(drv, 'converse'):
-                checkpoint.tell_apart()          # the other kind change files on their own
+            if checkpoint and so_far is None and (hasattr(drv, 'converse') or job['access'] == 'ask'):
+                checkpoint.tell_apart()          # the rest change files on their own
             work(rid, job, drv, model, system, messages, folder, checkpoint, end, so_far)
         except _Closing:
             pass
