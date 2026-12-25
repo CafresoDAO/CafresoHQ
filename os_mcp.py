@@ -15,6 +15,7 @@ office checks every call, asks the person when it should, and runs it.
               CAFRESOHQ_TOOLS     'kit' for the coworker's memory, skills and
                                   connectors (coworker_kit.py) instead, or the
                                   path of a room's tools (cos/runtime_hands.py)
+              CAFRESOHQ_HOME_JOB  set for a job the person started on Home
               CAFRESOHQ_LOOK      set when the job may only look
 
 Standard library only.
@@ -78,7 +79,8 @@ def call(mid, params):
     token = (params.get('_meta') or {}).get('progressToken')
     asked = {'tool': params.get('name'), 'args': params.get('arguments') or {}}
     if not JOB:
-        asked.update(agent=AGENT, look=LOOK, cwd=os.environ.get('CAFRESOHQ_CWD', ''))
+        asked.update(agent=AGENT, look=LOOK, cwd=os.environ.get('CAFRESOHQ_CWD', ''),
+                     job=bool(os.environ.get('CAFRESOHQ_HOME_JOB')))
     out = office(CALL, asked)
     n = 0
     while out.get('pending'):

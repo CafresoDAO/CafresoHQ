@@ -673,10 +673,10 @@ function previewKind(path) {
    refs resolve — a `srcDoc` blob has no base URL and would 404 every asset. */
 function htmlNeedsSiteServe(content) {
   if (!content) return false;
-  const re = /(?:src|srcset|href)\s*=\s*["']([^"']*)["']/gi;
+  const re = /(?:src|srcset|href)\s*=\s*(?:["']([^"']*)["']|([^\s"'>]+))/gi;
   let m;
   while ((m = re.exec(content))) {
-    const u = (m[1] || '').trim();
+    const u = (m[1] || m[2] || '').trim();
     if (!u) continue;
     if (/^(?:https?:|\/\/|data:|blob:|#|mailto:|tel:|javascript:)/i.test(u)) continue;
     return true; // a relative / root-relative ref → needs real serving
@@ -739,7 +739,7 @@ function FilePreview({ file, nonce }) {
     // past the 8000-char cap, and the iframe loads the FULL file from disk, so a
     // long page renders complete instead of cut off.
     const truncated = /\(truncated to \d+ chars\)\s*$/.test(file.content || '');
-    if (file.path && (htmlNeedsSiteServe(file.content) || truncated)) {
+    if (file.path && (file.partial || htmlNeedsSiteServe(file.content) || truncated)) {
       const { dir, base } = splitOsPath(file.path);
       const siteUrl = apiBase + '/fs/site/' + b64urlUtf8(dir) + '/' + encodeURIComponent(base) + (nonce ? ('?_n=' + nonce) : '');
       return <iframe title="Site preview" style={frame} sandbox="allow-scripts allow-popups allow-forms allow-modals" src={siteUrl} />;

@@ -120,6 +120,9 @@ def reading(tmp):
     check('Windows and a moved home are looked at too',
           [str(p) for p in hermes_import.candidates({'LOCALAPPDATA': '/l', 'HERMES_HOME': '/m'}, '/h')]
           == ['/l/hermes', '/h/.hermes', '/m'])
+    check('the folder the desktop app keeps for its own Hermes is not offered',
+          [str(p) for p in hermes_import.candidates({'HERMES_HOME': '/m', 'CAFRESOHQ_OWN_HERMES': '1'}, '/h')]
+          == ['/h/.hermes'])
 
 
 WALK = r'''

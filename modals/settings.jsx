@@ -1254,6 +1254,9 @@ function SettingsModal({ open, onClose, agents, onDismiss, onUpdateAgent, scanli
                             `Continue?`, { danger: true, okLabel: 'Grant access' }
                           ))) return;
                         }
+                        /* Off also ends full control and stops what they left running.
+                           The office refuses them from here on by reading the roster. */
+                        else CafresoHQClient.computerTakeBack(sel.name).catch(() => { /* no computer tools here */ });
                         update({ elevated: !sel.elevated });
                       }}><div className="nub"/></div>
                     </div>
@@ -1410,7 +1413,7 @@ function BrainTab({ onGo, managed }) {
         model: own || undefined,
         system: 'Reply with one short sentence.',
         messages: [{ role: 'user', content: 'Say hello.' }],
-          maxTokens: 1000, noBackup: true,   // as when it is picked: many think first
+        maxTokens: 1000, noBackup: true,   // as when it is picked: many think first
         onToken: (t) => { said += t; },
       });
       if (end && end.driverError) throw new Error(end.driverError.replace(/^⚠\s*/, ''));

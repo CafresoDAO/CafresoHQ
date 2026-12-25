@@ -279,6 +279,27 @@ P'''
     log = (state / 'os-audit.jsonl').read_text()
     check('everything is written down', all(w in log for w in ('"automatic"', '"approved"', '"declined"', '"refused"', '"Mika"')))
 
+    print('a coworker whose access is off')
+    staff = [{'name': 'Mika', 'elevated': True}, {'name': 'Vera', 'elevated': False}]
+    T._roster = lambda: staff
+    real_off = T.access_off
+    T.access_off = lambda agent, patience=0: real_off(agent, patience)
+    r = T.call('system_info', {}, 'Vera')
+    check('is refused by the office, not only by the page', r['failed'] and 'switched off computer access' in r['result'], r)
+    check('while others carry on', not T.call('system_info', {}, 'Mika')['failed'])
+    check('and a name that is not on the roster', not T.call('system_info', {}, 'Claude')['failed'])
+    check('and a job the person started on Home', not T.call('system_info', {}, 'Vera', job=True)['failed'])
+    T._trust('Mika', True)
+    waiting = sh('rm -rf new')['asked']
+    staff[0]['elevated'] = False
+    waiting['decision'] = 'allow'
+    waiting['event'].set()
+    r = T.wait(waiting['id'])
+    check('a yes that comes after the switch does nothing', r['failed'] and (ws / 'new').exists(), r)
+    check('and full control is gone with it', 'Mika' not in T._trusted(), T._trusted())
+    threading.Timer(0.4, lambda: staff[0].update(elevated=True)).start()
+    check('switching it back on is noticed a moment later', not real_off('Mika', 3))
+
     print('a real office, over HTTP and MCP')
     offered = len(os_tools.TOOLS) - len(os_tools._NEEDS_DESKTOP) - 1     # no desktop helper here, and no screen
     with socket.create_server(('127.0.0.1', 0)) as s:
@@ -314,6 +335,19 @@ P'''
         check('the older file tool respects the same line', r[0] == 403 and 'KEY' not in str(r), r)
         r = http_('/tools/exec', {'tool': 'BASH', 'arg': 'id'})
         check('the older shell is closed', r[0] == 403, r)
+
+        put = urllib.request.Request(url + '/hq/memory/agents', method='PUT', headers={'content-type': 'application/json'},
+                                     data=json.dumps([{'id': 'v', 'name': 'Vera', 'elevated': False}]).encode())
+        urllib.request.urlopen(put, timeout=10).read()
+        r = http_('/os/call', {'tool': 'system_info', 'args': {}, 'agent': 'Vera'})[1]
+        check('the saved roster decides', r['failed'] and 'switched off' in r['result'], r)
+        note = str(home / 'Workspace/late.txt')
+        r = http_('/tools/exec', {'tool': 'FILE_WRITE', 'arg': note, 'body': 'x', 'agent': 'Vera'})
+        check('for the older tools too', r[0] == 403 and 'switched off' in r[1]['error'] and not os.path.exists(note), r)
+        for way in ('/cafresohq/stream', '/codex/stream'):
+            r = http_(way, {'agentName': 'Vera', 'messages': []})
+            check(f'and for a brain with its own hands, {way}', r[0] in (403, 503) and
+                  ('switched off' in r[1]['error'] or r[0] == 503), r)
 
         mcp = subprocess.Popen([sys.executable, '-B', str(ROOT / 'os_mcp.py')], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                text=True, env={**os.environ, 'CAFRESOHQ_HQ_URL': url, 'CAFRESOHQ_AGENT': 'Claude',
