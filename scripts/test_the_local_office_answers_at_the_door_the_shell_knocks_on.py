@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / 'scripts' / 'local_hq.sh'
@@ -148,7 +149,7 @@ def main():
               r.returncode == 0 and not (agents / 'com.cafreso.hq.plist').exists() and 'untouched' in r.stdout
               and 'bootout' in (Path(d) / 'l.log').read_text(), r.stdout + r.stderr)
 
-    serve = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    serve = server_source()
     check("serve.py's default port is the shell's first probe port (8787)", "os.environ.get('PORT', '8787')" in serve)
     check("serve.py's CORS allowlist names the shell's origin", "'https://ai.cafreso.com'" in serve)
     doc = (ROOT / 'docs' / 'LOCAL_HQ.md').read_text(encoding='utf-8')

@@ -87,26 +87,12 @@ function SwipeMessage({ children, onReply, onDM, agentName }) {
    thread is read-only, so that door was the only way to start a mission
    and the office was naming it wrong. */
 function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMeetings, onDelegate, onCeoUsage, onApprovalRequest, onDispatchToAgent, onPinAsTask, onInferTaskAssignment, backendDown = false, onStopTurn = null, onBossTurn = null, onHire = null, onOpenResearch = null, turnEpochRef = null, onBossAsk = null, onBossAskSettled = null }) {
-  /* #413 — the half-typed message. This was a bare `useState('')`, and it is
-     the ONLY row on the durability map that a plain reload eats: not a
-     restart, not a fresh browser, just F5 or a crashed tab. Every other loss
-     measured this session needed an unusual event to reach it; this one
-     needs the commonest event there is.
-
-     Deliberately localStorage-only, and that is a decision rather than
-     laziness: a sentence still being typed is a fact about THIS keyboard,
-     not a record of anything. File-backing it would sync a fragment to disk
-     for hq-agents.md to render and for a second device to restore
-     mid-word — a draft surfacing on the boss's phone in the middle of a
-     word is a worse office than one that forgot it.
-
-     One draft, not one per thread, because that is what the composer
-     already is: nothing clears `input` on a thread switch today, so the
-     text carries across rooms, and keying by thread would be a behaviour
-     change wearing a persistence fix. Same raw-key shape as
-     `_ACTIVE_THREAD_KEY` and `_HANDOFF_KEY` a few lines down, for the same
-     reason they use it — this is panel-local, not office state. Cleared, not
-     stored empty, so a sent message leaves nothing behind. */
+  /* Deliberately localStorage-only, and that is a decision rather than laziness: a
+     sentence still being typed is a fact about THIS keyboard, not a record of
+     anything. File-backing it would sync a fragment to disk for hq-agents.md to
+     render and for a second device to restore mid-word — a draft surfacing on the
+     boss's phone in the middle of a word is a worse office than one that forgot
+     it. */
   const _DRAFT_KEY = 'cafresohq_chat_draft_v1';
   const [input, setInput] = useState(() => {
     try { return String(localStorage.getItem(_DRAFT_KEY) || ''); } catch (_e) { return ''; }
@@ -187,18 +173,7 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
   const screenRef = useRef(null);
   const bottomRef = useRef(null);
   const abortRef = useRef(null);
-  /* The current chat, readable from an async continuation.
-
-     The `chat` prop is captured per render, so a handler that has awaited
-     a dispatch is holding a snapshot from before the coworkers answered.
-     The send path works around that with `setChat(prev => { captured =
-     prev; return … })` — and that only reads back because React happens
-     to run the FIRST updater of a fresh event eagerly. The synthesis pass
-     used the same line after a stream's worth of queued updates, where it
-     does not: measured on 2026-08-15, `immediate=0, afterTick=20`. The
-     capture was read one tick before it was written, every time.
-
-     A ref written on every render has no such window. */
+  /* The current chat, readable from an async continuation. */
   const chatRef = useRef(chat);
   chatRef.current = chat;
 
@@ -384,26 +359,12 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
     return () => { mo.disconnect(); if (raf) cancelAnimationFrame(raf); };
   }, []);
 
-  /* The composer's one-live-turn lock. `streaming` (React state) is what
-     the turn below checks and what swaps Send ↵ for ■ Stop, but a state
-     value only tells the truth about the turn on the NEXT render — `send`
-     closes over THIS render's `streaming`, `input` and `activeThread`, the
-     Send button carries only `disabled={backendDown}`, and the composer's
-     Enter key calls `send()` with no guard of its own. So the two most
-     ordinary ways to send a message — Enter and then the button, or a fast
-     double-click, or a duplicate synthetic click off a double-tap — both
-     read the same stale `streaming: false` and run the WHOLE turn again.
-     This is the same shape as `## 388`'s approval stamps, `## 389`'s
-     ↻ RE-SEND, `## 390`'s ▶ START and `## 391`'s stand-up, on the single
-     most-used surface in the product, and it is the most expensive of them:
-     a doubled boss message is a doubled `HQ.ceoStream` PLUS a doubled
-     `onDispatchToAgent` for every @mentioned coworker and every seat in the
-     room — on a message naming three people that is eight real model calls
-     for four asked for. It also clobbers `abortRef.current`, so ■ Stop
-     reaches only the second turn while the first keeps streaming and keeps
-     delegating, and it files two `onBossAsk` records for one question. A
-     ref is the only thing in this panel true the instant the turn begins,
-     so the claim lives here. */
+  /* The composer's one-live-turn lock. `streaming` (React state) is what the turn
+     below checks and what swaps Send ↵ for ■ Stop, but a state value only tells
+     the truth about the turn on the NEXT render — `send` closes over THIS render's
+     `streaming`, `input` and `activeThread`, the Send button carries only
+     `disabled={backendDown}`, and the composer's Enter key calls `send()` with no
+     guard of its own. */
   const sendRunningRef = useRef(false);
 
   const send = async () => {
@@ -428,28 +389,9 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
       return;
     }
 
-    /* Decided ONCE per boss turn, above every route, and deliberately not
-       on each reply. The boss asked to put a page live; publishing is real,
-       implemented, and switched off, so no coworker on any route was going
-       to be handed the tool. Attaching this to replies instead would print
-       it three times on a two-way fan-out — the CEO's and both
-       specialists' — which is the shape of #64. The turn is the thing that
-       is true here, not any one participant's answer.
-
-       It goes on screen only. Unlike the stray-name note it explains
-       nothing about routing, so the coworker does not need it, and telling
-       a model its own tools are missing is an invitation to narrate the
-       absence rather than do the rest of the job.
-
-       DECIDED here, EMITTED after the boss's own bubble on whichever route
-       this turn takes. The first draft decided AND emitted down at the
-       @mention block, which sits below two routes that return before it
-       (a populated room, and /brainstorm) and above every user echo. Both
-       halves of that placement were wrong, and both were measured: in a
-       meeting room the note never fired at all, and on the @mention path
-       it printed above the request it answers, so on screen the office
-       said "nothing can go live from here yet" directly under the PREVIOUS
-       reply. A note above its own question points at the wrong exchange. */
+    /* Decided ONCE per boss turn, above every route, and deliberately not on each
+       reply. The boss asked to put a page live; publishing is real, implemented, and
+       switched off, so no coworker on any route was going to be handed the tool. */
     const doorNoteText = HQ.publishDoorNote
       ? HQ.publishDoorNote(text, HQ.icpPublishEnabled && HQ.icpPublishEnabled())
       : null;
@@ -486,20 +428,9 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
           id: HQ.uid('m'), from: 'user', name: 'You',
           text, target: targetLabel, thread: activeThread,
         }]);
-        /* A name that survived the filter is asked; a name that did not was
-           dropped in silence until now — see roomStrayNote. Screen-only, and
-           deliberately: `body` has the mentions stripped off it, so nobody in
-           the room is being told about a colleague who is not here. This is
-           the boss's own routing being narrated back to them.
-
-           `officeVoice: true` is what makes "screen-only" true. Stripping
-           the mentions out of `body` was only half of it: the note is its
-           own bubble in the same `chat` array, and `chatToMessages` reads
-           the last six bubbles with no filter, so the very next attendee's
-           envelope carried "[HQ]: (@Dax isn't in this meeting …)" — the
-           absent colleague named to the room after all, and the boss's
-           route-out arriving as something a participant said. The flag is
-           honoured at that choke point. */
+        /* Screen-only, and deliberately: `body` has the mentions stripped off it, so
+           nobody in the room is being told about a colleague who is not here. This is
+           the boss's own routing being narrated back to them. */
         const strayRoomNote = explicit
           ? roomStrayNote(explicit.targetNames, recipients, agents, activeRoom.kind)
           : '';
@@ -510,35 +441,18 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
         emitDoorNote(activeThread);
         setStreaming(true);
         if (onBossTurn) onBossTurn(true);
-        /* `userText` existed for exactly this and no caller ever set it, so
-           every downstream surface that wanted "what the boss asked" had to
-           slice the ASSEMBLED prompt instead. Here the boss's own words are
-           right there.
-
-           The catch clause is §7, same sweep as the standup/missions fixes:
-           it used to read "(Miko bowed out: OpenRouter 503: {"error": …})",
-           a raw dump introducing itself as a parenthetical system note.
-           snagCause() supplies the clause; "bowed out" is already the
-           subject+verb. Six call sites in this file had independently
-           copy-pasted the same raw ${err.message}. */
+        /* `userText` existed for exactly this and no caller ever set it, so every
+           downstream surface that wanted "what the boss asked" had to slice the
+           ASSEMBLED prompt instead. Here the boss's own words are right there. */
         const bowOut = (a, err) => setChat(prev => [...prev, {
           id: HQ.uid('m'), from: 'system', name: 'HQ',
           text: `(${a.name} bowed out — ${snagCause(err && err.message || String(err))})`,
           thread: activeThread }]);
         try {
           if (activeRoom.kind === 'meeting') {
-            /* A meeting takes turns. The seating modal promises attendees
-               "they'll all see each other's replies", and until now that was
-               simply false: all three were dispatched inside 19ms of each
-               other, every prompt was assembled before anybody had spoken,
-               and each one was told the others were "receiving the SAME
-               request in parallel". Three monologues stacked in one thread
-               is not a meeting, and the office said it was one at the exact
-               moment the boss was choosing who to invite.
-               Sequential costs wall-clock — that is what a meeting costs —
-               and it buys the thing the room is for: attendee two can
-               disagree with attendee one BY NAME, and the boss watches the
-               room fill in turn instead of three bubbles racing. */
+            /* Sequential costs wall-clock — that is what a meeting costs — and it buys the
+               thing the room is for: attendee two can disagree with attendee one BY NAME,
+               and the boss watches the room fill in turn instead of three bubbles racing. */
             const heardSoFar = [];
             /* Turn-taking is exactly what makes this loop leak past a
                stop: aborting attendee two's stream does nothing to stop
@@ -692,11 +606,6 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
           }
         }
         if (unknown.length) {
-          /* The room's twin, and the older of the two — this is the note
-             #350 was modelled on, and it had been reaching the brains for
-             longer. Same flag, same reason: a name the boss typed that
-             nobody answered to is the office narrating the boss's routing,
-             not something the coworker who DID get the message said. */
           setChat(prev => [...prev, {
             id: HQ.uid('m'), from: 'system', name: 'HQ',
             text: `(unknown teammate${unknown.length > 1 ? 's' : ''}: ${unknown.map(n => '@' + n).join(', ')})`,
@@ -726,29 +635,20 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
         }
         return;
       }
-      /* No matches at all — fall through to CEO so they can clarify, but
-         SAY SO first. The `unknown` note above lives inside `if
-         (dedup.length)`, so it only ever ran when some OTHER mention had
-         matched: the one case where the boss most needs telling — they
-         addressed somebody by name and nobody by that name exists — was
-         the one case that said nothing and quietly handed the message to
-         the CEO. Measured: "@Local In one sentence, disagree" to a roster
-         holding "Local Brain", answered by the CEO, with no line anywhere
-         saying the addressee had been changed. The CEO cannot clarify what
-         it was never told, and the boss reads a reply to a question they
-         believe went to a coworker. */
+      /* The `unknown` note above lives inside `if (dedup.length)`, so it only ever ran
+         when some OTHER mention had matched: the one case where the boss most needs
+         telling — they addressed somebody by name and nobody by that name exists — was
+         the one case that said nothing and quietly handed the message to the CEO. */
       if (unknown.length) {
         const targetThread = (typeof activeThread === 'string'
           && (activeThread === 'direct' || activeThread.startsWith('project:') || activeThread.startsWith('meeting:')))
           ? activeThread : 'direct';
         const team = agents.map(a => '@' + a.name).join(', ');
-        /* Built once and kept, because it goes to TWO readers. On screen it
-           is the line telling the boss their addressee was changed. In the
-           CEO's context it is the only thing that explains why a message
-           addressed to somebody else has arrived — and the comment above
-           says exactly that: "The CEO cannot clarify what it was never
-           told." It used to be told nothing, because this bubble only
-           existed in state. */
+        /* Built once and kept, because it goes to TWO readers. On screen it is the line
+           telling the boss their addressee was changed. In the CEO's context it is the
+           only thing that explains why a message addressed to somebody else has arrived
+           — and the comment above says exactly that: "The CEO cannot clarify what it was
+           never told." */
         strayNote = {
           id: HQ.uid('m'), from: 'system', name: 'HQ',
           text: `(nobody here is called ${unknown.map(n => '@' + n).join(' or ')}`
@@ -793,32 +693,10 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
       return;
     }
 
-    /* Thread-stamp BOTH sides of the CEO exchange. Without it they defaulted
-       to 'direct', so a user typing in an empty project/meeting room (zero
-       participants falls through to this path) watched their message vanish
-       from the room they were looking at.
-       The state write is an APPEND — `[...chat, userMsg]` from a stale
-       closure used to replace the whole array, erasing anything that had
-       landed since the last render (agent DMs, research lines). An append
-       cannot do that, whatever it is holding.
-
-       What the CEO is SENT is built separately, from the ref. It used to
-       be captured out of the updater above — `setChat(prev => { pendingChat
-       = [...prev, userMsg]; return pendingChat; })` — which reads back only
-       while this hook's queue is untouched, because React evaluates that
-       first updater eagerly. The stray-name branch pushes to chat a few
-       lines up, and on that path the queue is not untouched: `pendingChat`
-       stayed `[]` and `chatToMessages([])` is `[]`, so the chief of staff
-       was asked to reply to a conversation with nothing in it — no history
-       and not even the boss's question. Reproduced on 2026-08-15 with
-       "@Dana can you follow up on that margin thread?" against a roster of
-       Vera and Kip: the request that left the office carried exactly one
-       message, the system prompt. On screen it looked ordinary — the note,
-       the question, a confident answer to neither.
-
-       `setInput('')` above is not the same hazard: it is a different hook,
-       and eager evaluation is per queue. That is precisely why this held
-       for so long and then failed on one branch. */
+    /* Thread-stamp BOTH sides of the CEO exchange. Without it they defaulted to
+       'direct', so a user typing in an empty project/meeting room (zero participants
+       falls through to this path) watched their message vanish from the room they
+       were looking at. */
     const userMsg = { id: HQ.uid('m'), from: 'user', name: 'You', text, thread: activeThread };
     const pendingChat = [...chatRef.current, ...(strayNote ? [strayNote] : []), userMsg];
     setChat(prev => [...prev, userMsg]);
@@ -881,40 +759,10 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
       const stopped = err.name === 'AbortError';
       // Same raw-dump bug fixed everywhere else a run can fail this session (§7).
       setChat(prev => prev.map(m => m.id === ceoId
-        /* §7 wants try again / ask differently / PICK ANOTHER COWORKER, and
-           this is the surface where the third route matters most: it is the
-           CEO failing, i.e. the front door, and the CEO's brain is the one
-           thing a working floor tells you nothing about. Verified by driving
-           the real failure — the boss got "couldn't reach that brain" and a
-           RETRY that could only fail again, with Llama and Mika idle and
-           working two feet away.
-
-           Caught only because I reproduced the failure instead of assuming
-           my edit to chatErrorText covered it: agent dispatches and the CEO
-           stream have always been two different error-copy paths.
-
-           …and being two paths cost a second time, on the emptiest office
-           there is. Driven on a genuine first run — nobody hired, no key —
-           the boss's first ever message came back as
-
-             ⚠ hit a snag — couldn't reach that brain — it looks offline
-               from here
-
-           and ended there. withHandoff only ever offered rung one, so with
-           an empty floor there was nobody to name and the sentence simply
-           stopped: no route, and a diagnosis that promises a brain will be
-           back when none was ever configured — two bubbles under the same
-           office saying "We don't have a shared brain here". withRouteOut
-           carries the rest of the ladder (hire, or bring a brain), and both
-           paths now climb the same one.
-
-           The spine goes too. snagSentence gives "hit a snag — <cause>",
-           which is the INBOX's shape: those rows read "Kenji hit a snag —
-           …" and need the verb because the name is already there. Here the
-           bubble IS the CEO speaking, so the subject was missing and the
-           result read as a log line with two dashes in it. The coworker
-           bubble has always used the bare capitalised clause; the front
-           door now matches its own floor. */
+        /* §7 wants try again / ask differently / PICK ANOTHER COWORKER, and this is the
+           surface where the third route matters most: it is the CEO failing, i.e. the
+           front door, and the CEO's brain is the one thing a working floor tells you
+           nothing about. */
         ? {...m, text: stopped ? (m.text + ' …(stopped)')
              : withRouteOut(`⚠ ${snagOpener(err && err.message || String(err))}`,
                             otherBrains(agents, '', CafresoHQClient, err), CafresoHQClient, agents),
@@ -967,35 +815,9 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
       return (cleaned && cleaned !== m.text) ? { ...m, text: cleaned } : m;
     }));
 
-    /* …and the honesty guards, which the same census missed one function
-       over. The paragraph above records that the CEO is a reply path
-       nobody counted, because "the reply-hygiene census enumerates
-       `agentStream` callers, and the CEO runs on `ceoStream`". That pass
-       fixed the STRIPPING and stopped there. `honestyNotes` is called on
-       all three coworker dispatch paths in app.jsx and was called on none
-       of them here — so the one participant whose entire job is delegation
-       was the one whose delegation claims nobody checked.
-
-       Reproduced 2026-08-15 (office 9261, canned brain 9236) with Vera and
-       Kip hired. Asked "what margin are we running?", the chief of staff
-       replied, and the boss saw this verbatim:
-
-         I've got this covered — I pulled Vera and Kip in on it.
-
-         [Vera → Kip]: I'll take the vendor research, you handle the margin
-         numbers.
-         [Kip → Vera]: Numbers are done — we're at 34% margin on the
-         current mix.
-
-         So: 34% margin. Want me to have them write it up?
-
-       Neither coworker ran. The 34% is invented. Running `fabricatedRelay`
-       on that exact text returns the correction it should have shown —
-       the guard was right, it was simply never asked.
-
-       Scans `flush.raw()`, not the bubble: the strip above has already
-       removed the markers these guards look for, and scanning the cleaned
-       text is how the approval tray went blind (see `ontok.raw`). */
+    /* The paragraph above records that the CEO is a reply path nobody counted,
+       because "the reply-hygiene census enumerates `agentStream` callers, and the
+       CEO runs on `ceoStream`". That pass fixed the STRIPPING and stopped there. */
     if (HQ.honestyNotes && flush.note) {
       const rawCeo = flush.raw ? flush.raw() : finalText;
       for (const n of HQ.honestyNotes(rawCeo, {
@@ -1110,6 +932,7 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
       }
       if (targets.length) {
         setStreaming(true);
+        const before = new Set(chatRef.current.map(m => m.id));   // answers from earlier are not answers to this
         try {
           await Promise.all(targets.map(t =>
             onDispatchToAgent(t.agent, t.body, {
@@ -1128,30 +951,21 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
             })
           ));
 
-          /* Synthesis pass — combine specialist outputs into one tight CEO reply.
-             Only do this for 2+ specialists (single DMs should have been a
-             HANDOFF_TO per the orchestrator prompt). Captures the latest reply
-             from each delegated specialist by scanning chat history after the
-             fan-out completed.
-
-             It read `chatRef`, not a `setChat(prev => …)` capture, and the
-             difference is the whole feature. With the capture this block
-             scanned an EMPTY array on every run, found nought replies,
-             failed `replies.length >= 2`, and returned — so the combined
-             answer the boss is meant to get after a two-way fan-out has
-             never once been produced. Not degraded: absent, silently, for
-             as long as the code has existed. Measured on 2026-08-15 with
-             both specialists back and `targets=2`: `synthChat=0`, and
-             `asked.jsonl` on the brain shows no synthesis request at all.
-             See the note on `chatRef` for why the same line works 250
-             lines up and not here. */
+          /* Synthesis pass — combine specialist outputs into one tight CEO reply. Only do
+             this for 2+ specialists (single DMs should have been a HANDOFF_TO per the
+             orchestrator prompt). Captures the latest reply from each delegated specialist
+             by scanning chat history after the fan-out completed. */
           if (targets.length >= 2) {
+            /* The last words of the last reply can still be on their way to the screen. */
+            const writing = () => chatRef.current.some(m => m.streaming && !before.has(m.id) && m.thread === activeThread);
+            for (let i = 0; i < 20 && writing(); i++) await new Promise(r => setTimeout(r, 50));
             const synthChat = chatRef.current;
             const targetNames = new Set(targets.map(t => t.agent.name.toLowerCase()));
             const replies = [];
             for (let i = synthChat.length - 1; i >= 0 && replies.length < targets.length; i--) {
               const m = synthChat[i];
               if (m.from !== 'agent' || !m.text || m.thread !== activeThread) continue;
+              if (before.has(m.id)) continue;
               const speakerName = String(m.name || '').split(' · ')[0].trim().toLowerCase();
               if (!targetNames.has(speakerName)) continue;
               if (replies.find(r => r.from === speakerName)) continue;
@@ -1191,18 +1005,8 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
                   const c = HQ.cleanHarmony(HQ.visibleReply(String(m.text || ''), 'CafresoHQ'));
                   return (c && c !== m.text) ? { ...m, text: c } : m;
                 }));
-                /* …and the guards, for the same reason the reply above them
-                   has them — with one line of extra weight here. This is the
-                   only prompt in the office that ASKS for a file path: "cite
-                   vault paths if any were saved". `unfiledPath` is the guard
-                   for a named path nothing wrote, and turning this feature on
-                   without it would have shipped, on its first working run,
-                   precisely the defect it exists to catch.
-
-                   `delivered: targets.length` — the DMs on this run really
-                   did go out, which is what keeps fabricatedRelay and
-                   unsentHandoff quiet about a fan-out that actually
-                   happened. */
+                /* This is the only prompt in the office that ASKS for a file path: "cite vault
+                   paths if any were saved". */
                 if (HQ.honestyNotes && synthFlush.note) {
                   const rawSynth = synthFlush.raw ? synthFlush.raw() : '';
                   for (const n of HQ.honestyNotes(rawSynth, {
@@ -1234,11 +1038,8 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
 
   /* Stop reaches BOTH abort surfaces: the panel's own CEO controller and the
      per-agent controllers that dispatchToAgent registers in the host (room /
-     @-mention / brainstorm / handoff sends run through those) — but only the
-     ones THIS TURN started. `onStopAll` used to be wired here, which made the
-     little button the office-wide emergency brake without the brake's confirm
-     or its accounting: see abortTurnAgentRuns in app.jsx for the run where it
-     killed a delegated job the boss had not asked it to touch. */
+     @-mention / brainstorm / handoff sends run through those) — but only the ones
+     THIS TURN started. */
   const stop = () => {
     if (abortRef.current) abortRef.current.abort();
     if (onStopTurn) onStopTurn();
@@ -1298,6 +1099,7 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
   };
 
   const onKey = (e) => {
+    if (e.nativeEvent && e.nativeEvent.isComposing) return;   // Enter is choosing a word, not sending
     // When the popup is open, hijack arrows + tab/enter for selection.
     if (mention && mention.active && mention.hits.length) {
       if (e.key === 'ArrowDown') {
@@ -1475,24 +1277,8 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
             {activeRoom && activeRoom.kind === 'meeting' && <>No messages in this meeting yet. Type below to send to all attendees, or @-mention specific people.</>}
           </div>
         )}
-        {/* The same courtesy the inbox pays its own cap, on the surface the
-            boss reads far more often. Measured on a scratch office seeded
-            with 130 turns: one reload showed 100 opening on "turn 31", the
-            saved copy already held 80 opening on "turn 51", and a second
-            reload brought the screen down to match. Fifty turns gone for
-            good, and the thread simply began at turn 51 — which reads
-            exactly like a beginning.
-
-            Above the list, not below it, for the reason the inbox states:
-            the dropped ones are the OLDEST, and the top is where someone
-            scrolling back stops and concludes they have seen everything.
-
-            Read off `visibleChat[0]` rather than a total, because
-            `capChatFair` stamps the oldest survivor of EACH thread and this
-            view shows one thread at a time. Suppressed while searching:
-            `visibleChat` then spans every room and is ordered by the chat
-            array, so its first row is not this thread's oldest survivor and
-            the count would be answering a question nobody asked. */}
+        {/* Fifty turns gone for good, and the thread simply began at turn 51 — which
+           reads exactly like a beginning. */}
         {!searchQuery && visibleChat.length > 0 && visibleChat[0].droppedBefore > 0 && (
           <div className="msg-system" style={{opacity:0.65,fontStyle:'italic'}}>
             ⋯ {visibleChat[0].droppedBefore} older message{visibleChat[0].droppedBefore === 1 ? '' : 's'} rolled
@@ -1517,22 +1303,12 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
               </div>
             );
           }
-          /* Search (line ~200) deliberately looks across ALL threads, so a
-             hit here can belong to a thread other than `activeThread` — the
-             same reason "Ask this again" above scopes its own walk to
-             `m.thread || 'direct'` rather than the chat array's interleaved
-             order. quoteReply/startDM used to skip that scoping entirely:
-             they populated the composer without ever switching threads, so
-             a reply to a search hit from project:acme (found while browsing
-             DIRECT) silently sent as `thread: activeThread` — i.e. DIRECT —
-             landing nowhere near the message it was replying to, with no
-             error and no visible sign of the mismatch. `switchToMessageThread`
-             below is the fix both handlers now share: snap to the hit's own
-             thread (and drop the search filter, since leaving it active
-             would keep showing the cross-thread result list instead of the
-             thread the user just landed in) before touching the composer —
-             or refuse outright if that thread has no composer at all
-             (`team`/`research` are read-only; see `isReadOnly` below). */
+          /* `switchToMessageThread` below is the fix both handlers now share: snap to the
+             hit's own thread (and drop the search filter, since leaving it active would
+             keep showing the cross-thread result list instead of the thread the user just
+             landed in) before touching the composer — or refuse outright if that thread
+             has no composer at all (`team`/`research` are read-only; see `isReadOnly`
+             below). */
           const switchToMessageThread = () => {
             const targetThread = m.thread || 'direct';
             if (targetThread === 'team' || targetThread === 'research') {
@@ -1774,13 +1550,8 @@ function ChatPanel({ agents, chat, setChat, projects = [], meetings = [], setMee
         {showDelegate && (
           <div className="delegate-pop">
             <div className="title">HAND OFF TO…</div>
-            {/* §7: this is the ONE empty state the boss reaches by
-                actively trying to delegate — they opened a hand-off picker.
-                It used to say "No coworkers yet." and stop, which is the
-                worst place in the office to be told no and offered nothing.
-                The stand-up sheet already had the right shape (a line that
-                explains, then the button that fixes it); this now matches
-                it. */}
+            {/* §7: this is the ONE empty state the boss reaches by actively trying to
+               delegate — they opened a hand-off picker. */}
             {agents.length === 0 && (
               <div className="muted" style={{padding:'6px',fontSize:15}}>
                 Nobody to hand off to yet.
@@ -1954,19 +1725,24 @@ function MessageBody({ text }) {
   return <>{out}</>;
 }
 
-/* Inline-code-aware paragraph renderer. Splits on backticks and wraps
-   the inner runs in <code>; everything else preserves newlines via
-   white-space: pre-wrap. Also renders ![alt](url) markdown image embeds
-   inline — used by BROWSER_SCREENSHOT to surface PNGs (the data: URL
-   sits in the message text).
-
-   .msg-image has always shipped with `cursor: zoom-in` and a CSS comment
-   promising "click to open at full size in a new tab" (styles.css, since
-   the very first commit) — but the <img> itself never carried an onClick.
-   A screenshot capped to the chat column's width by max-width:100% had no
-   way to be seen at native resolution; the cursor just lied. Wired here so
-   the click actually does what the affordance has always claimed. */
+/* Inline-code-aware paragraph renderer. Splits on backticks and wraps the inner
+   runs in <code>; everything else preserves newlines via white-space: pre-wrap.
+   Also renders ![alt](url) markdown image embeds inline — used by
+   BROWSER_SCREENSHOT to surface PNGs (the data: URL sits in the message text). */
 const _MD_IMAGE_RE = /!\[([^\]]*)\]\((data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+|https?:\/\/[^)\s]+)\)/g;
+/* A picture address in an AI's words can carry anything you told it, and
+   opening it hands that to whoever runs the server. So one from outside loads
+   when you ask for it. The office's own pictures show at once. */
+function MsgImage({ src, alt }) {
+  const [show, setShow] = useState(() => src.startsWith('data:') || src.startsWith(window.location.origin + '/'));
+  if (!show) {
+    let host = src;
+    try { host = new URL(src).host; } catch (_e) { /* show it as it was written */ }
+    return <button type="button" className="px-btn ghost sz-sm" title={src} onClick={() => setShow(true)}>🖼 Show picture from {host}</button>;
+  }
+  return <img src={src} alt={alt || 'screenshot'} className="msg-image" loading="lazy" referrerPolicy="no-referrer"
+    onClick={() => window.open(src, '_blank', 'noopener,noreferrer')}/>;
+}
 function MessageProse({ text }) {
   if (!text) return null;
   // First pass: split on image embeds. The text BETWEEN images is then
@@ -2003,8 +1779,7 @@ function MessageProse({ text }) {
     return <p key={key} style={{whiteSpace:'pre-wrap', margin:0}}>{parts}</p>;
   };
   return <>{blocks.map((b, i) => b.kind === 'img'
-    ? <img key={'img'+i} src={b.src} alt={b.alt || 'screenshot'} className="msg-image" loading="lazy"
-        onClick={() => window.open(b.src, '_blank', 'noopener,noreferrer')}/>
+    ? <MsgImage key={'img'+i} src={b.src} alt={b.alt}/>
     : renderText(b.value, 'b'+i))}</>;
 }
 

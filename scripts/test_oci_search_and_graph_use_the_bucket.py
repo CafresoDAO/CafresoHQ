@@ -22,7 +22,7 @@ map. Both looked like ordinary, honest "nothing here" answers.
 Root cause and fix, mirrored across both doors:
 
   * `/vault/search` gained an explicit `if _vault_backend == 'oci':` arm —
-    `serve._oci_vault_search()` — that lists the bucket, fetches each
+    `library._oci_vault_search()` — that lists the bucket, fetches each
     text-like object, and scores it with the exact same `_vault_search_hit`
     helper the fs arm uses (factored out so the two can't drift the way
     the OCI-delete ticket's copy-by-hand `except` blocks did).
@@ -42,10 +42,11 @@ import datetime
 import sys
 import tempfile
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-SERVE_RAW = (ROOT / 'serve.py').read_text(encoding='utf-8')
+SERVE_RAW = server_source()
 KG_RAW = (ROOT / 'kg_builder.py').read_text(encoding='utf-8')
 FAILS = []
 
@@ -159,7 +160,7 @@ def main():
     }
     fake = FakeOciClient(names, contents)
 
-    import serve
+    import library
     # A decoy local vault, filled with content that would surface if either
     # door were still silently falling through to the fs branch. If a
     # search/graph result ever contains anything from THIS directory, the
@@ -169,20 +170,20 @@ def main():
         'DECOY vendor content — must never appear in an oci-backend result',
         encoding='utf-8')
 
-    orig = dict(_vault_backend=serve._vault_backend, _vault_root=serve._vault_root,
-                _oci_object_client=serve._oci_object_client,
-                _oci_vault_namespace=serve._oci_vault_namespace,
-                _oci_vault_bucket=serve._oci_vault_bucket,
-                _oci_vault_prefix=serve._oci_vault_prefix)
+    orig = dict(_vault_backend=library._vault_backend, _vault_root=library._vault_root,
+                _oci_object_client=library._oci_object_client,
+                _oci_vault_namespace=library._oci_vault_namespace,
+                _oci_vault_bucket=library._oci_vault_bucket,
+                _oci_vault_prefix=library._oci_vault_prefix)
     try:
-        serve._vault_backend = 'oci'
-        serve._vault_root = str(decoy_dir)
-        serve._oci_object_client = lambda: fake
-        serve._oci_vault_namespace = 'ns'
-        serve._oci_vault_bucket = 'bucket'
-        serve._oci_vault_prefix = 'pre'
+        library._vault_backend = 'oci'
+        library._vault_root = str(decoy_dir)
+        library._oci_object_client = lambda: fake
+        library._oci_vault_namespace = 'ns'
+        library._oci_vault_bucket = 'bucket'
+        library._oci_vault_prefix = 'pre'
 
-        result = serve._oci_vault_search('vendor', 'vendor', 10)
+        result = library._oci_vault_search('vendor', 'vendor', 10)
         paths = [h['path'] for h in result['hits']]
         check('search found the bucket hit',
               'vendor-summary.md' in paths, result)
@@ -196,7 +197,7 @@ def main():
 
         import kg_builder
         kg_builder.init(
-            vault_root=lambda: serve._vault_root,
+            vault_root=lambda: library._vault_root,
             state_dir=lambda: Path(tempfile.mkdtemp(prefix='oci-state-')),
             memory_dir=lambda: Path(tempfile.mkdtemp(prefix='oci-mem-')),
             obsidian_request=lambda *a, **k: (0, {}, b''),
@@ -250,9 +251,9 @@ def main():
         fake2 = FakeOciClient([o.name for o in names_with_size], contents)
         fake2.list_objects = lambda ns, b, prefix='', fields='', limit=1000: _FakeResp(
             _FakeData(objects=names_with_size))
-        serve._oci_object_client = lambda: fake2
+        library._oci_object_client = lambda: fake2
         kg_builder.init(
-            vault_root=lambda: serve._vault_root,
+            vault_root=lambda: library._vault_root,
             state_dir=lambda: Path(tempfile.mkdtemp(prefix='oci-state2-')),
             memory_dir=lambda: Path(tempfile.mkdtemp(prefix='oci-mem2-')),
             obsidian_request=lambda *a, **k: (0, {}, b''),
@@ -264,7 +265,7 @@ def main():
               sig1 != sig3, [sig1, sig3])
     finally:
         for k, v in orig.items():
-            setattr(serve, k, v)
+            setattr(library, k, v)
         import shutil
         shutil.rmtree(decoy_dir, ignore_errors=True)
 

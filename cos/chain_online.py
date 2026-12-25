@@ -70,6 +70,10 @@ def cycles_view(cycles, burn_per_day, freeze_days, what='it'):
     return out
 
 
+def _app_id(folder):
+    return 'app_' + hashlib.sha1(folder.encode('utf-8')).hexdigest()[:12]
+
+
 def _why(err):
     """What the tool said, short enough to read."""
     lines = [l.strip() for l in str(err or '').splitlines() if l.strip()]
@@ -285,7 +289,7 @@ class Online(object):
         recs = self._records()
         apps = []
         for folder, room in self._projects():
-            aid = 'app_' + hashlib.sha1(folder.encode('utf-8')).hexdigest()[:12]
+            aid = _app_id(folder)
             rec = recs.get(aid) or {}
             name = rec.get('name') or os.path.basename(folder.rstrip('/\\')) or 'An app'
             modern = os.path.isfile(os.path.join(folder, 'icp.yaml'))
@@ -309,10 +313,41 @@ class Online(object):
                 app['why'] = tool['why']
             elif not going:
                 app['can'] = True
-            if ids and tool['ok'] and not going:
+            if ids and tool['ok'] and not going and not room:       # its icp.yaml names the server that is asked
                 app['cycles'] = self._cycles(folder, ids, name)
             apps.append(app)
         return apps
+
+    def app_of(self, folder):
+        folder = os.path.realpath(folder)
+        office = self._office_apps()
+        made = office.of_folder(folder) if office is not None else None
+        if made:
+            return made['id']
+        if any(os.path.isfile(os.path.join(folder, n)) for n in ('icp.yaml', 'dfx.json')):
+            return _app_id(folder)
+        return ''
+
+    def new_app(self, name, files):
+        office = self._office_apps()
+        if office is None:
+            raise cos.Problem('This office cannot make apps yet. Update CafresoHQ and try again.', 409)
+        code, body = office.make({'name': name, 'files': files})
+        if code != 201:
+            raise cos.Problem(body.get('error') or 'The app could not be made.')
+        return body['folder']
+
+    def _all(self, tool):
+        """The apps this office made, then the person's own projects with an icp.yaml."""
+        office = self._office_apps()
+        made = []
+        if office is not None:
+            try:
+                made = self._office_view(office, tool)
+            except Exception as e:                          # noqa: BLE001
+                print('[chain] the office\'s own apps could not be read: %s' % e, flush=True)
+        theirs = {os.path.realpath(a['_folder']) for a in made}
+        return made + [a for a in self._folder_apps(tool) if a['_folder'] not in theirs]
 
     def _office_view(self, apps, tool):
         out = []
@@ -325,21 +360,17 @@ class Online(object):
                         'at': int((a.get('liveAt') or 0) * 1000), 'error': a.get('error') or '', 'state': state,
                         'cycles': self._cycles(a['folder'], ids, a['name']) if ids and tool['ok'] and a.get('network') == 'ic' else None,
                         'can': tool['ok'] and state in ('online', 'not_online', 'failed'),
-                        'why': '' if tool['ok'] else tool['why'], '_folder': a['folder']})
+                        'why': '' if tool['ok'] else tool['why'], '_folder': a['folder'], '_made': True})
             if going:
                 out[-1].update(state=going['state'], asking=going.get('title', ''), can=False)
         return out
 
     def view(self, fresh=False):
         tool = self.tool(fresh)
-        office = self._office_apps()
-        try:
-            apps = self._office_view(office, tool) if office is not None else self._folder_apps(tool)
-        except Exception:                                   # noqa: BLE001
-            apps = self._folder_apps(tool)
+        apps = self._all(tool)
         self._warn(apps)
         apps.sort(key=lambda a: (a['state'] not in ('waiting', 'going_online'), not (a['cycles'] or {}).get('low'), a['name'].lower()))
-        return {'tool': tool, 'through': 'office' if office is not None else 'folders',
+        return {'tool': tool, 'through': self.through(),
                 'network': 'test' if self.local() else 'ic',
                 'apps': [{k: v for k, v in a.items() if not k.startswith('_')} for a in apps]}
 
@@ -357,9 +388,7 @@ class Online(object):
         tool = self.tool(True)
         if not tool['ok']:
             raise cos.Problem(tool['why'] or 'The icp tool is not ready on this computer.', 409)
-        office = self._office_apps()
-        apps = self._office_view(office, tool) if office is not None else self._folder_apps(tool)
-        app = next((a for a in apps if a['id'] == aid), None)
+        app = next((a for a in self._all(tool) if a['id'] == aid), None)
         if app is None:
             raise cos.Problem('That app has gone.', 404)
         with self.lock:
@@ -368,7 +397,7 @@ class Online(object):
             if not app['can']:
                 raise cos.Problem(app['why'] or '%s cannot go online from here yet.' % app['name'], 409)
             self.going[aid] = {'state': 'waiting'}
-        threading.Thread(target=self._go, name='online-' + aid, args=(app, tool, office), daemon=True).start()
+        threading.Thread(target=self._go, name='online-' + aid, args=(app, tool, self._office_apps() if app.get('_made') else None), daemon=True).start()
         return dict({k: v for k, v in app.items() if not k.startswith('_')}, state='waiting', can=False)
 
     def _go(self, app, tool, office):

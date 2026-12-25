@@ -14,7 +14,7 @@ Other pieces call (docs/os/CONTRACTS.md):
     kit.remember(kernel, coworker, note, shared=False, topic='', project='', job='')
 
 and may also call brief_report, learn, skills_for, use_skill, connectors_for,
-use_connector, ask_for_connector and search, all below.
+use_connector, ask_for_connector, heard, tools_for and search, all below.
 
 What needs the person's yes goes through the `share` door: a note a coworker
 wants the whole team to have, a skill a coworker wants everyone to follow, a
@@ -37,6 +37,7 @@ import uuid
 
 import cos
 
+from . import kit_facts
 from . import kit_files as files
 from . import kit_skills as sk
 from .kit_connectors import Connectors
@@ -57,6 +58,7 @@ class _Kit(object):
         self.state = pathlib.Path(kernel.state).parent          # the office's own folder: where coworker_kit keeps its files
         self.lib = files.Library(files.default_root(self.state))
         self.memory = files.Memory(self.lib)
+        self.facts = kit_facts.Facts(self.memory, self.state / 'library-facts')
         self.skills = sk.Skills(self.lib, self.state)
         self.connectors = Connectors(self.state)
         self.index = Index(self.lib)
@@ -87,6 +89,11 @@ def _roster(K):
                 out.append({'id': str(a['id']), 'name': str(a['name']), 'role': str(a.get('role') or a.get('title') or '')[:80]})
     except (OSError, ValueError):
         pass
+    runtime = K.kernel.piece('runtime')
+    for a in runtime.people(K.kernel) if hasattr(runtime, 'people') else []:        # hired on the new desktop
+        if safe_name(a['name']) not in seen:
+            seen.add(safe_name(a['name']))
+            out.append({'id': a['name'], 'name': a['name'], 'role': a['role']})
     for p in K.lib.paths():
         if p.startswith('Agents/'):
             folder = p.split('/', 2)[1]
@@ -129,6 +136,11 @@ def _say(text, most=90):
     return text if len(text) <= most else text[:most - 1].rstrip() + '…'
 
 
+def _job_title(K, job):
+    rt = K.kernel.piece('runtime') if job else None
+    return rt.title(K.kernel, job) if hasattr(rt, 'title') else ''
+
+
 # ── Memory ───────────────────────────────────────────────────────────────────
 def remember(kernel, coworker, note, shared=False, topic='', project='', job=''):
     """A coworker keeps something for later jobs. With shared=True it is a
@@ -137,6 +149,7 @@ def remember(kernel, coworker, note, shared=False, topic='', project='', job='')
     -> {'saved': bool, 'waiting': bool, 'text': a sentence}"""
     K = _k(kernel)
     name = _who(K, coworker)['name'] or files.HOME
+    title_of_job = _job_title(K, job)
     try:
         text = files.clean(note, files.SAY_MAX, 'The note')
         if shared:
@@ -144,7 +157,7 @@ def remember(kernel, coworker, note, shared=False, topic='', project='', job='')
             title = 'Add to what every coworker knows: “%s”' % _say(text, 110)
 
             def do():
-                path, _ = K.memory.add(scope, text, topic)
+                path, _ = K.facts.track(scope, lambda: K.memory.add(scope, text, topic), name, job, title_of_job)
                 K.index.dirty()
                 kernel.emit('kit.shared', 'Every coworker now knows: %s' % _say(text), coworker=name, job=job,
                             what='note', scope='team', path=path)
@@ -152,7 +165,7 @@ def remember(kernel, coworker, note, shared=False, topic='', project='', job='')
                      name, job, do, target='Team notes, in your Library', text=text)
             return {'saved': False, 'waiting': True, 'text': 'The person has been asked whether the whole team should know this.'}
         scope = Scope('project', project) if project else Scope('coworker', name)
-        path, said = K.memory.add(scope, text, topic)
+        path, said = K.facts.track(scope, lambda: K.memory.add(scope, text, topic), name, job, title_of_job)
     except Refused as e:
         return {'saved': False, 'waiting': False, 'text': str(e)}
     K.index.dirty()
@@ -192,8 +205,19 @@ def _propose(K, what, title, detail, coworker, job, do, target='', text='', stop
 # ── The brief ────────────────────────────────────────────────────────────────
 def brief(kernel, coworker, job='', about='', project='', budget=BRIEF_BUDGET, tools=False):
     """Memory and skills to put in front of a job, most useful first, never
-    longer than `budget` characters. The last line says what was left out."""
-    return brief_report(kernel, coworker, job, about, project, budget, tools)['text']
+    longer than `budget` characters. The last line says what was left out.
+    With a job's id, which facts it was told is kept, so the person can ask
+    later why a coworker knew something."""
+    K = _k(kernel)
+    r = brief_report(kernel, coworker, job, about, project, budget, tools)
+    if job:
+        name = r['coworker']
+        try:
+            K.facts.tell(job, _job_title(K, job), name, [Scope('coworker', name), Scope('team')]
+                         + ([Scope('project', r['project'])] if r['project'] else []), r)
+        except (OSError, Refused) as e:             # the job matters more than the record of it
+            print('[kit] what %s was told was not recorded: %s' % (job, e), flush=True)
+    return r['text']
 
 
 def brief_report(kernel, coworker, job='', about='', project='', budget=BRIEF_BUDGET, tools=False):
@@ -494,6 +518,80 @@ def ask_for_connector(kernel, coworker, connector, why='', job='', stop=None):
     return {'allowed': d.allowed, 'reason': d.reason}
 
 
+# ── A coworker's own hands on the Library, during a job ──────────────────────
+HOW_TO_KEEP = ('To keep something for later jobs (a decision, a preference, how something works here), write it on a line of its own '
+               'that starts with "Remember:". One short fact per line, only what will still matter next time, never a password or a key. '
+               'For something everyone here should know, start the line with "Remember for everyone:".')
+_KEEP = re.compile(r'^[ \t>*-]*\**Remember( for everyone)?:\**[ \t]*(\S.*)$', re.M)
+LINES_MAX = 8                       # facts taken from one answer
+
+
+def heard(kernel, coworker, said, job=''):
+    """Keep the "Remember:" lines of an answer. This is how any AI, with
+    tools or without, writes in the Library. -> how many were kept or asked about"""
+    n, seen = 0, set()
+    for everyone, note in _KEEP.findall(re.sub(r'(?s)```.*?```', '', str(said or ''))):
+        note = note.strip().strip('*').strip()
+        if note and note not in seen and len(seen) < LINES_MAX:
+            seen.add(note)
+            got = remember(kernel, coworker, note[:600], shared=bool(everyone), job=job)
+            n += got['saved'] or got['waiting']
+    return n
+
+
+def tools_for(kernel, coworker, job='', project='', stop=None):
+    """{name: (tool, run(args) -> str)} for an AI that can use tools."""
+    K = _k(kernel)
+    who = _who(K, coworker)
+
+    def tool(name, about, props, need=()):
+        return {'type': 'function', 'function': {'name': name, 'description': about, 'parameters': {
+            'type': 'object', 'properties': {n: {'type': 'string', 'description': d} for n, d in props.items()}, 'required': list(need)}}}
+
+    def keep(a):
+        whose = str((a or {}).get('for') or 'me').lower()
+        return remember(kernel, coworker, (a or {}).get('fact'), shared=whose in ('everyone', 'team'), topic=str((a or {}).get('topic') or ''),
+                        project=project if whose == 'project' else '', job=job)['text']
+
+    def find(a):
+        want = str((a or {}).get('about') or '').strip()
+        if not want:
+            return 'Say what to look for.'
+        rows = [f for sc in [Scope('coworker', who['name']), Scope('team')] + ([Scope('project', project)] if project else [])
+                for f in K.facts.of(sc)]
+        w = words(want)
+        rows = sorted(((len(w & words(f['text'] + ' ' + f['topic'])), f) for f in rows), key=lambda x: -x[0])
+        return '\n\n'.join('%s%s' % (f['topic'] + ': ' if f['topic'] else '', f['text'][:1500]) for n, f in rows[:8] if n) \
+            or 'Nothing in the Library about that.'
+    out = {
+        'library_save': (tool('library_save', 'Keep one fact in the office\'s Library for later jobs: a decision, a preference, how something works. '
+                              'Never a password or a key.',
+                              {'fact': 'The fact, in one or two plain sentences.',
+                               'topic': 'Leave empty for something to have in mind in every job. Otherwise the topic to file it under.',
+                               'for': '"me" (the default), "project" for whoever works on this project, or "everyone", which asks the person first.'},
+                              ('fact',)), keep),
+        'library_find': (tool('library_find', 'Look up what you, the team or this project already know about something.',
+                              {'about': 'What to look for, in a few words.'}, ('about',)), find)}
+    if K.skills.usable(who):
+        out['use_skill'] = (tool('use_skill', 'Open one of your skills and get its steps.', {'name': 'The skill\'s name.', 'file': 'Another file of that skill, if you need it.'}, ('name',)),
+                            lambda a: use_skill(kernel, coworker, str((a or {}).get('name') or ''), job, str((a or {}).get('file') or ''))
+                            or 'You have no skill called that.')
+    mine = _connectors_for(K, who)
+    if mine:
+        t = tool('use_connector', 'Use a connector you were given: %s' % '; '.join(
+            '%s (%s)' % (c['name'], ', '.join(x['name'] for x in c['tools'])) for c in mine)[:3000],
+            {'connector': 'Its name.', 'tool': 'The tool\'s name.'}, ('connector', 'tool'))
+        t['function']['parameters']['properties']['arguments'] = {'type': 'object', 'description': 'What the tool needs.'}
+
+        def use(a):
+            a = a or {}
+            args = a.get('arguments')
+            return use_connector(kernel, coworker, str(a.get('connector') or ''), str(a.get('tool') or ''),
+                                 args if isinstance(args, dict) else {}, job, stop=stop)['text']
+        out['use_connector'] = (t, use)
+    return out
+
+
 # ── Search ───────────────────────────────────────────────────────────────────
 def search(kernel, query, limit=20, kinds=None):
     """Notes, skills, connectors and the Library's other files that match.
@@ -696,7 +794,7 @@ def mount(kernel):
 
     def memory_set(req):
         sc = scope_of(req.body.get('who'))
-        text = M.set_core(sc, req.body.get('text'))
+        text = K.facts.track(sc, lambda: M.set_core(sc, req.body.get('text')), 'person', what='rewritten')
         K.index.dirty()
         kernel.emit('kit.remembered', 'You changed %s' % ('the team notes' if sc.kind == 'team' else 'what %s %s' % (
             sc.name, 'always has in mind' if sc.kind == 'coworker' else 'knows')), scope=sc.who, by='person', path=sc.core_path)
@@ -704,7 +802,7 @@ def mount(kernel):
 
     def memory_add(req):
         sc = scope_of(req.body.get('who'))
-        path, said = M.add(sc, req.body.get('text'), str(req.body.get('topic') or ''))
+        path, said = K.facts.track(sc, lambda: M.add(sc, req.body.get('text'), str(req.body.get('topic') or '')), 'person')
         K.index.dirty()
         kernel.emit('kit.remembered', 'You added a note to %s: %s' % (
             'the team notes' if sc.kind == 'team' else sc.name + '\'s memory' if sc.kind == 'coworker' else 'the project ' + sc.name,
@@ -721,16 +819,65 @@ def mount(kernel):
         path = str(req.body.get('path') or '') or ('notes/' + files.topic_name(req.body.get('topic')))
         if path == 'notes/':
             raise Refused('The note needs a name.')
-        full = M.set_note(sc, path, req.body.get('text'))
+        full = K.facts.track(sc, lambda: M.set_note(sc, path, req.body.get('text')), 'person', what='rewritten')
         K.index.dirty()
         kernel.emit('kit.remembered', 'You wrote the note %s' % title_of(full), scope=sc.who, by='person', path=full)
         return {'path': full[len(sc.folder) + 1:]}
 
     def note_remove(req):
         sc = scope_of(req.body.get('who'))
-        M.drop_note(sc, req.body.get('path'))
+        K.facts.track(sc, lambda: M.drop_note(sc, req.body.get('path')), 'person', what='forgotten')
         K.index.dirty()
         return {}
+
+    # one fact at a time
+    def facts_get(req):
+        """?who=team, a coworker's or a project's; without it, everything."""
+        paths, who = K.lib.paths(), req.query.get('who', '')
+        scopes = [scope_of(who)] if who else (
+            [Scope('team')] + [Scope('coworker', a['name']) for a in _roster(K)] + [Scope('project', p) for p in _projects(K, paths)])
+        out = [f for sc in scopes for f in K.facts.of(sc, paths)]
+        core = {sc.who: (paths.get(sc.core_path) or (0, 0))[1] for sc in scopes}
+        return {'facts': out[:1000], 'total': len(out), 'core_max': files.CORE_MAX, 'core_size': core}
+
+    def fact_act(req):
+        sc, fid, act = scope_of(req.body.get('who')), str(req.body.get('id') or ''), req.params.get('act')
+        out = {'id': fid}
+        if act == 'change':
+            out['id'], said = K.facts.change(sc, fid, req.body.get('text')), 'You changed what %s: %s' % (_knows(sc), _say(req.body.get('text')))
+        elif act == 'forget':
+            said = 'You took this out of what %s: %s' % (_knows(sc), _say(K.facts.forget(sc, fid)))
+        elif act == 'always':
+            on = bool(req.body.get('on'))
+            out['id'] = K.facts.always(sc, fid, on, str(req.body.get('topic') or ''))
+            said = 'You chose what %s before every job' % _knows(sc)
+        elif act == 'give':
+            to = scope_of(req.body.get('to'))
+            out['id'], out['who'] = K.facts.give(sc, fid, to), to.who
+            said = 'You moved something from what %s to what %s' % (_knows(sc), _knows(to))
+        else:
+            raise cos.Problem('There is nothing like that here.', 404)
+        K.index.dirty()
+        kernel.emit('kit.remembered', said, scope=out.get('who') or sc.who, by='person')
+        return out
+
+    def changes_get(req):
+        return {'changes': K.facts.changes(), 'days': kit_facts.CHANGES_DAYS}
+
+    def change_undo(req):
+        K.facts.undo(_param(req, 'id'))
+        K.index.dirty()
+        kernel.emit('kit.remembered', 'You put a change in the Library back as it was', by='person')
+        return {}
+
+    def job_get(req):
+        """What one job was told, and what it wrote down."""
+        job = _param(req, 'id')
+        told = K.facts.told(job)
+        here = {f['id'] for who in {f['who'] for f in (told or {}).get('facts', [])} for f in K.facts.of(scope_of(who))}
+        if told:
+            told = dict(told, facts=[dict(f, still=f['id'] in here) for f in told['facts']])
+        return {'job': job, 'title': _job_title(K, job), 'told': told, 'learned': K.facts.learned(job)}
 
     def brief_get(req):
         q = req.query
@@ -939,6 +1086,9 @@ def mount(kernel):
             ('POST', '/cos/kit/remember', memory_add),
             ('GET', '/cos/kit/memory/note', note_get), ('POST', '/cos/kit/memory/note', note_set),
             ('POST', '/cos/kit/memory/note/remove', note_remove),
+            ('GET', '/cos/kit/facts', facts_get), ('POST', '/cos/kit/facts/<act>', fact_act),
+            ('GET', '/cos/kit/changes', changes_get), ('POST', '/cos/kit/changes/<id>/undo', change_undo),
+            ('GET', '/cos/kit/jobs/<id>', job_get),
             ('GET', '/cos/kit/brief', brief_get), ('GET', '/cos/kit/knows', knows),
             ('GET', '/cos/kit/skills', skills_list), ('POST', '/cos/kit/skills', skill_add),
             ('GET', '/cos/kit/skills/<id>', skill_get),
@@ -951,6 +1101,10 @@ def mount(kernel):
             ('GET', '/cos/kit/search', search_get)):
         kernel.route(method, path, _problem(fn))
     threading.Thread(target=_keep_up, args=(K,), daemon=True, name='kit').start()
+
+
+def _knows(scope):
+    return 'every coworker knows' if scope.kind == 'team' else '%s knows' % scope.name
 
 
 def _and(names):

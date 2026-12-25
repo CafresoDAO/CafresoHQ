@@ -155,7 +155,7 @@ def edited(before, old, new):
         f = Path(d) / 'a.txt'
         f.write_bytes(before)
         hands = object.__new__(workbench.Toolbox)
-        hands.folder = type('F', (), {'resolve': lambda self, p, writing=False: (f, 'a.txt')})()
+        hands.folder = workbench.Folder(d)
         hands._change = lambda name, full, rel, text: text.encode()
         try:
             return hands._edit_file({'path': 'a.txt', 'old': old, 'new': new})

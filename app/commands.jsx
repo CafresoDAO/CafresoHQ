@@ -222,12 +222,9 @@ function AppGlobalCommands({
         const hits = whoCan(agents, q, a => grantedTools(a.tools, HQ.capabilityFacts(a)));
         const toast = window.cafresohqToast;
         if (!hits.length) {
-          /* This used to end "(Hire one or set capabilities on an existing
-             agent.)" — and `capabilities` is a field nothing in the product
-             writes. Of the two ways out it offered, one was a control that
-             does not exist. Job titles are the real input here and they are
-             a select at hire with no later edit, so the honest routes are a
-             new hire or asking whoever is nearest. */
+          /* Of the two ways out it offered, one was a control that does not exist. Job
+             titles are the real input here and they are a select at hire with no later
+             edit, so the honest routes are a new hire or asking whoever is nearest. */
           toast && toast.warn(
             `No coworker's job title covers "${q}". Titles are set when you hire and can't be changed after — `
             + `hire someone from the front desk, or @-mention whoever is closest and say what you need.`,
@@ -239,32 +236,19 @@ function AppGlobalCommands({
       }
     },
 
-    /* Help / discovery.
-
-       This used to pop its own toast listing four shortcuts, two of which
-       — "/ — graph filter" and "⌘P — graph palette" — never existed
-       anywhere in the app (no keydown listener in views/graph.jsx at all;
-       the real global `/` handler in app.jsx focuses the chat composer,
-       not any graph filter; no 'p'/'P' key handler exists anywhere in the
-       repo). That toast was a second, hand-maintained shortcuts list that
-       drifted the moment the real one changed — ShortcutHud (ui/panels.jsx,
-       opened by the real ⌘K handler this entry's own hint names) is the
-       one place that list is actually kept in sync with app.jsx's key
-       handlers. Opening it instead of a separate toast means there is only
-       one shortcuts list left to go stale. */
+    /* Opening it instead of a separate toast means there is only one shortcuts list
+       left to go stale. */
     { id: 'help.shortcuts', label: 'Keyboard shortcuts', section: 'Help', icon: '⌨',
       run: () => onShortcuts && onShortcuts()
     },
     { id: 'help.tour', label: 'Replay onboarding tour', section: 'Help', icon: '🎓',
       run: () => window.dispatchEvent(new CustomEvent('cafresohq:replayTour'))
     },
-    /* The door back from the checklist's ✕ (`## 412.`) — see the `showGettingStarted`
-       listener in app.jsx for what that click actually took away. The tour
-       above is NOT that door: it opens a different surface, and the
-       checklist's render guard hides the card for as long as the tour is up.
-       Listed unconditionally, like the tour, because the palette cannot see
-       `gsDismissed` and a command that appears only once you already know
-       to look for it is not a way back. */
+    /* The tour above is NOT that door: it opens a different surface, and the
+       checklist's render guard hides the card for as long as the tour is up. Listed
+       unconditionally, like the tour, because the palette cannot see `gsDismissed`
+       and a command that appears only once you already know to look for it is not a
+       way back. */
     { id: 'help.gettingstarted', label: 'Show getting started checklist', section: 'Help', icon: '✦',
       /* The checklist hangs in the office; Home does without it. */
       run: () => {

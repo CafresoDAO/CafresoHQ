@@ -58,6 +58,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -192,7 +193,7 @@ def structure_checks():
     print()
     print('=== both doors claim, neither merely looks ===')
     fs_src = (ROOT / 'fs_routes.py').read_text(encoding='utf-8')
-    serve = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    serve = server_source()
     check('the claim is exclusive, not a create-if-you-feel-like-it',
           re.search(r'O_CREAT\s*\|\s*os\.O_EXCL', fs_src))
     check('the Projects door claims the name it writes to',

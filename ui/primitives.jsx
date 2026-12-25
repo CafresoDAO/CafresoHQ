@@ -3,7 +3,7 @@ import { Tab } from './office.jsx';
    CafresoHQ — main app components (chat, office, cards, modals)
    ========================================================================== */
 
-const { useState, useEffect, useLayoutEffect, useRef, useMemo, createContext, useContext } = React;
+const { createContext, useContext } = React;
 
 /* ------------ Theme vocabulary system ------------ */
 const THEME_VOCAB = {
@@ -111,38 +111,7 @@ function setDevMode(on) {
 }
 const NAV_ITEMS = ALL_NAV_ITEMS.filter(([k]) => (isDevMode() || !DEV_ONLY_VIEWS.includes(k)) && (k !== 'computer' || hasComputer()));
 
-/* ─────────────────────────────────────────────────────────────────────
-   <Btn>
-   The single button component for the app. Wraps the existing .px-btn
-   styles so existing markup keeps working — but adds:
-     · loading state (spinner inside, label hidden, click disabled)
-     · disabled handled visually + behaviorally
-     · size variants (sm | md | lg) using token-driven padding/text size
-     · icon before/after label slots
-     · full-width option
-
-   Why a thin wrapper? The pixel-art identity lives in CSS already; we
-   don't need a fresh DOM. We just want the JSX surface to be uniform.
-
-   Variants:    primary | secondary | ghost | danger
-   Sizes:       sm | md (default) | lg
-   States:      default | hover (CSS) | active (CSS) | disabled | loading
-   Props:
-     variant      str   default 'secondary'
-     size         str   default 'md'
-     loading      bool  swaps label for spinner; locks click
-     disabled     bool  visually + behaviorally disabled
-     icon         node  rendered before the label
-     iconAfter    node  rendered after the label
-     full         bool  width:100%
-     onClick      fn
-     title        str   tooltip
-     className    str   extra classes
-     style        obj
-     children     node  label
-   Use <Btn type="submit"> in <form> contexts; defaults to "button" so
-   nothing accidentally submits.
-   ───────────────────────────────────────────────────────────────────── */
+/* <Btn> The single button component for the app. */
 function Btn({
   variant = 'secondary',
   size = 'md',

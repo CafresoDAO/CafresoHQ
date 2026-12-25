@@ -8,7 +8,7 @@ Other tools give you one agent in a chat box, or a cloud sandbox you rent by the
 
 1. **Rooms.** Every job gets its own throwaway Cafreso Linux computer, with a copy of your project inside. The coworker is root in there and can install, build, break and retry without asking. A room saves a restore point before each job, so the whole computer can be rewound, not just the files.
 2. **Doors.** You are asked only when something would leave a room: keeping changes in your real files, putting something online, sending a message, spending money, changing your real computer. Eight kinds of door, one card, the same words everywhere, on desktop and phone. No coworker and no part of the software can answer a door. Money is always asked.
-3. **One desktop.** HQ opens as a desktop, not a web page: a Home that shows who is working and what needs you, apps in windows, a dock, one bar to ask for anything (Ctrl or Cmd K), and one list of everything that happened. On Cafreso Linux it is the home screen. On a phone the same apps open one at a time.
+3. **One desktop.** HQ opens as a desktop, not a web page: a Home that shows who is working and what needs you, apps in windows, a dock with five places (Home, Work, Library, Build, Settings), one bar to ask for anything (Ctrl or Cmd K), and one list of everything that happened. On Cafreso Linux it is the home screen. On a phone the same apps open one at a time.
 
 ## What you can do that you cannot do elsewhere
 
@@ -17,7 +17,8 @@ Other tools give you one agent in a chat box, or a cloud sandbox you rent by the
 - **Keep or Throw away.** A finished job shows what changed, its test results and a short recording. One press keeps it, one throws the room away.
 - **Give a coworker a wallet, with limits you set.** Its own canister on the Internet Computer holds its keys by threshold signing, so no key ever sits on a disk. Limits per trade and per day are enforced on chain, not by trusting the app. Crypto first; stock tokens only where the law allows.
 - **Put an app online in one yes.** What a coworker builds in its room goes to the Internet Computer through the Online app, and shows up on your Obsidian.Computer desktop and in BankingBrave where it belongs.
-- **One Library.** Memory, skills and connectors are shared across coworkers, and travel with them from AI to AI.
+- **One Library, and you can see inside it.** Every fact says who wrote it, in which job, and which jobs were told it. Change it, forget it, give it to someone else, or put back what a coworker changed. Any AI can write in it, and what is known stays when you switch AI.
+- **Build.** One place for a project: its files, how it looks, who works on it, what coworkers know about it, and putting it online.
 
 ## What we will not do
 
@@ -31,4 +32,4 @@ Warm paper and dark ink, one orange accent for the thing to press. Colour means 
 
 ## How it is built
 
-A small kernel (`cos/`) with an event bus, doors and a route table; nine pieces that plug into it and never into each other's insides; one shell (`cos_ui/`) where each piece is an app. The old office keeps working unchanged beside it, and the new desktop opens at `/os` until Anthony says it becomes the front door. Contracts: `docs/os/CONTRACTS.md`.
+A small kernel (`cos/`) with an event bus, doors and a route table; ten pieces that plug into it and never into each other's insides; one shell (`cos_ui/`) where each piece is an app. The new desktop opens first on your own computer. The old office keeps working unchanged beside it, under Settings, and a switch there makes it open first instead; a hosted office still opens the old one. Old pages go only after the new desktop has been tried on a real machine. Contracts: `docs/os/CONTRACTS.md`.

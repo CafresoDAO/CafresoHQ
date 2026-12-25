@@ -18,10 +18,6 @@ import { aiName, officeAI, settingsForAI, tryAI } from '../ui/connect.jsx';
    "couldn't reach that brain — it looks offline from here", which is a
    confident diagnosis of the wrong subject. cleanCause strips the raw
    error without inventing a cause. */
-/* officeCause joins it for the office-restore mirror writes below (#402):
-   those PUTs go to the office's OWN backend, so the office IS the subject
-   and its table has sentences cleanCause cannot invent — "the office isn't
-   answering", "isn't allowed to touch that file". */
 import { cleanCause, officeCause } from '../app/floor.jsx';
 /* VaultTab was written for this exact panel — Settings → Connections —
    but never actually mounted anywhere: `modals/providers.jsx`, the file
@@ -40,25 +36,10 @@ import { PhonePanel } from './phone.jsx';
    GENERATE_VIDEO — see the comment above MediaTab's own definition in
    providers.jsx for the full unreachable-tool story. */
 import { MediaTab } from './providers.jsx';
-/* BraveTab — the third door left behind in the same unmounted file, and
-   the one that was doing the most damage. It holds the ONLY controls that
-   set `braveEnabled` and `braveKey`, and those two are exactly what
-   `TOOL_REGISTRY.search.requires()` reads. Unmounted, no boss could ever
-   turn web search on by pressing anything, so no coworker was ever handed
-   `[SEARCH: query]` — while the front desk hires them saying "can search
-   the web" and the roster card stamps them CAN USE: WEB.
-
-   What a coworker DOES get is BROWSER_FETCH, which is handed to anyone
-   claiming 'web' unconditionally. Measured live on a fresh office: asked
-   to search, Llama did the only thing left and fetched
-   google.com/search?q=… — which answers 200 with a bot-check page — and
-   then wrote three headlines attributed to the Guardian, CNBC and Forbes
-   out of a page that contained none. See the note on BROWSER_FETCH in
-   hq-runtime for the other half of that.
-
-   Connections, not Media: this is a key the boss supplies, and on a
-   managed box Cafreso holds it — the same argument the panel's own
-   comment makes about why CONNECTIONS is self-hosted-only. */
+/* BraveTab — the third door left behind in the same unmounted file, and the one
+   that was doing the most damage. It holds the ONLY controls that set
+   `braveEnabled` and `braveKey`, and those two are exactly what
+   `TOOL_REGISTRY.search.requires()` reads. */
 import { BraveTab } from './providers.jsx';
 /* BrowserKeysTab — the fourth and last panel out of that unmounted file,
    and the only one whose absence the office was already complaining about
@@ -70,10 +51,6 @@ import { BrowserKeysTab } from './providers.jsx';
 const { useState: useStateM, useEffect: useEffectM, useRef: useRefM,
         useCallback: useCallbackM } = React;
 const SETTINGS_TABS = [
-  /* BRAIN first: "what is my office thinking with, and does it work" is the
-     question a boss opens Settings to answer, and it used to be split
-     across three tabs (a read-only row in Account, a list in Connections,
-     a picker per coworker in Roster) with no place to test it. */
   { id: 'brain',       ico: '🧠', label: 'BRAIN',       desc: 'what your office thinks with' },
   { id: 'agents',      ico: '👥', label: 'AGENTS',      desc: 'each coworker’s brain and tools' },
   /* Self-hosted installs only (filtered out when health.managed) — see
@@ -87,14 +64,11 @@ const SETTINGS_TABS = [
 // old/removed id → canonical id, so deep-links (openSettings('keys') from the
 // old "add a key" chip, saved last-tab values, tour buttons) never dead-end.
 /* `keys` and `agentcli` point at CONNECTIONS now that it exists. Both were
-   parked on 'account' only because there was nowhere better to send them:
-   the ⚠ ADD AI KEY chip's own tooltip has been promising "Settings →
-   Connections" the whole time, and the onboarding checklist's FIRST step
-   ("Your AI brain") lands here too — the two places a boss with no working
-   brain is most likely to click. `agentcli` was the old CODE AGENTS tab,
-   which is precisely the new "on this machine" panel.
-   A managed install has no CONNECTIONS tab; SettingsModal's activeTab
-   fallback catches that and lands on the first visible tab instead. */
+   parked on 'account' only because there was nowhere better to send them: the ⚠
+   ADD AI KEY chip's own tooltip has been promising "Settings → Connections" the
+   whole time, and the onboarding checklist's FIRST step ("Your AI brain") lands
+   here too — the two places a boss with no working brain is most likely to
+   click. */
 const SETTINGS_TAB_ALIAS = {
   global: 'appearance', modules: 'icp-services',
   keys: 'connections', system: 'account', agentcli: 'connections',
@@ -138,12 +112,6 @@ const SETTINGS_INDEX = [
   /* A boss looking for this types "search", and until now the settings
      search answered nothing because the panel was mounted nowhere. Both
      halves of `search.requires()` live behind this one entry. */
-  /* The door the coworker cards send the boss to by name — "read your
-     Library once you connect one in Settings → Connections" — and until
-     #130 it was the one Connections panel with no entry here at all, so
-     the settings search answered nothing for it. `vault` and `obsidian`
-     stay in the keywords on purpose: a boss who learned the old word,
-     or who came looking for the Obsidian folder, still lands on it. */
   { tab:'connections', label:'Library', hint:'the folder your coworkers file decks, documents, research and notes into', kw:'connections library vault markdown obsidian notes folder directory cabinet documents decks research artifacts rest oci bucket' },
   { tab:'connections', label:'Web search', hint:'give coworkers a real [SEARCH:] tool — without it they can only fetch a URL you name', kw:'connections brave search web internet google lookup research news key api tool' },
   { tab:'agents', label:'Coworker brain & creativity', hint:'per-coworker brain settings', kw:'roster model temperature creativity brain coworker' },
@@ -176,28 +144,16 @@ const SETTINGS_INDEX = [
    balances live on-chain under the user's Internet Identity — the module hides
    them and pauses agent spending, nothing more. */
 
-/* ── Self-host connections (north-star §1: "bring the subscriptions you
-   already have") ───────────────────────────────────────────────────────
-   The gap this closes: the front desk only shows a cloud provider's card
-   when detect.authenticated is true (modals/hire.jsx — "a card that would
-   fail its first task is worse than no card", which is right). But when
-   the key ISN'T set the card is simply absent, so a self-hosted boss is
-   never told those coworkers exist, let alone how to enable them. Silence,
-   not a wrong answer — and silence on the one path north-star §1 names
-   first.
+/* Self-host connections (north-star §1: "bring the subscriptions you.
 
-   Why this is a read-only status panel and NOT a key-entry form: the
-   drivers treat keys as env/operator config on purpose.
-   drivers/local_http.py's configure() actively REFUSES runtime settings
-   ("this driver has no runtime settings", 400), and hire.jsx's own note
-   says the key "lives server-side, so … keys never reach the browser".
-   A browser form would need a new secret-accepting endpoint — fighting a
-   deliberate security posture rather than filling a gap. So: show what is
-   connected, and for what isn't, name the exact environment variable and
-   where to get the key. The boss sets it where secrets belong.
+   already have").
 
-   Managed installs never see this tab (gated on health.managed in
-   SettingsModal) — there the container already holds the keys. */
+   The gap this closes: the front desk only shows a cloud provider's card when
+   detect.authenticated is true (modals/hire.jsx — "a card that would fail its
+   first task is worse than no card", which is right). But when the key ISN'T set
+   the card is simply absent, so a self-hosted boss is never told those coworkers
+   exist, let alone how to enable them. Silence, not a wrong answer — and silence
+   on the one path north-star §1 names first. */
 const SELF_HOST_PROVIDERS = [
   { id: 'openrouter', label: 'OpenRouter', env: 'OPENROUTER_API_KEY',
     where: 'openrouter.ai/keys', note: 'free open-weights models · no card needed to start' },
@@ -207,13 +163,9 @@ const SELF_HOST_PROVIDERS = [
     where: 'aistudio.google.com/apikey', note: 'generous free tier' },
 ];
 
-/* The sign-in for a coworker's OWN brain, on that coworker's config (2026-11-21).
-   Anthony signed his hosted office into his Claude subscription by approving on claude.ai
-   and pasting back one code, and asked for exactly that flow for everyone. Before this, the
-   only places it lived were the hire shelf (which hides a coworker once hired) and
-   Settings → Connections (hidden in managed offices), so hiring Claude before finishing the
-   sign-in left nowhere to paste the code. This shows, under the Brain picker, whatever the
-   chosen brain still needs: install it, sign in with the subscription, or nothing more. */
+/* Anthony signed his hosted office into his Claude subscription by approving on
+   claude.ai and pasting back one code, and asked for exactly that flow for
+   everyone. */
 const SUBSCRIPTION_DRIVER = { claudecode: 'claude-code', cafresohq: 'claude-code', codex: 'codex' };
 const SUBSCRIPTION_NAME = { 'claude-code': 'your Claude subscription', codex: 'your ChatGPT subscription' };
 export function subscriptionDriverFor(model) {
@@ -333,38 +285,19 @@ function ConnectionsPanel({ onGo }) {
         {drivers !== null && ['claude-code', 'codex', 'gemini', 'ollama', 'lmstudio'].map(id => {
           const det = detectOf(id);
           if (!det) return null;
-          /* A local daemon counts as live only on a real probe
-             (detect.version === 'reachable') — hire.jsx uses the same rule,
-             because `installed` is true for these from the default URL
-             alone. But "not found on this machine" is the wrong SENTENCE
-             for that state: LM Studio may well be installed and simply not
-             running, and telling someone their software is absent when it
-             is merely closed sends them to a download page for something
-             they already have. Say which it is. */
+          /* A local daemon counts as live only on a real probe (detect.version ===
+             'reachable') — hire.jsx uses the same rule, because `installed` is true for
+             these from the default URL alone. */
           const isDaemon = id === 'ollama' || id === 'lmstudio';
-          /* `probeError` means the CLI was actually RUN and failed — not
-             that it is missing. Both states used to collapse into
-             `installed`, so a Codex shim whose vendored binary was gone
-             read as "found · needs a sign-in": a confident diagnosis of
-             the wrong problem, sending someone to a login screen for a
-             program that cannot start. Keep it out of `live` so neither
-             the sentence nor the dot claims readiness. */
+          /* `probeError` means the CLI was actually RUN and failed — not that it is
+             missing. */
           const broken = !isDaemon && !!det.probeError;
           const live = isDaemon ? det.version === 'reachable' : (!!det.installed && !broken);
           const label = { 'claude-code': 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI',
                           ollama: 'Ollama', lmstudio: 'LM Studio' }[id];
-          /* The daemon branch used to read "not answering — start it and
-             reopen this" whenever `det.installed`. For this driver family
-             `installed` is `bool(base_url)` and the base URL has a default,
-             so it is true on every machine ever — including one where the
-             software was never installed. Measured here: no LM Studio.app,
-             no `lms` on PATH, and the office instructing me to start it.
-             The other branch is unreachable.
-
-             Nothing in the detection path can tell "installed and stopped"
-             apart from "never installed", so the sentence must not pick
-             one. It says what was observed — a configured address, nothing
-             answering — and leaves both remedies open. */
+          /* For this driver family `installed` is `bool(base_url)` and the base URL has a
+             default, so it is true on every machine ever — including one where the
+             software was never installed. */
           const offText = broken
             ? `installed, but it ${det.probeError} — a sign-in will not fix it`
             : isDaemon
@@ -465,61 +398,9 @@ function ConnectionsPanel({ onGo }) {
   );
 }
 
-/* Tool chips shown in Hire + Roster. The wallet tool only appears when the
-   Money module is on — with money off, agents shouldn't even be offerable a
-   wallet (the runtime gate in hq-runtime.jsx enforces the same rule).
-
-   NEVER_WIRED: four catalog entries with no tool behind them anywhere —
-   audited 2026-08-13 by grepping every `claimed.has('<id>')` check in
-   hq-runtime.jsx's toolsForAgent (the only place a claimed tool becomes a
-   real one) and every TOOL_REGISTRY entry name. 'email'/'cal'/'db'/'slack'
-   gate nothing, because EMAIL_SEND/CALENDAR/DATABASE/SLACK were never
-   built as tools at all — not ungated, just absent. A boss checking these
-   in Hire or Roster was granting nothing, silently: the model itself is
-   protected (its prompt separates "claimed" from "wired up for real
-   execution", so it correctly refuses to act on a phantom capability),
-   but the boss saw a checkbox with no effect and no warning. Hidden
-   rather than left half-true.
-
-   DECOYS: 'code'/'files' were left visible by that audit, on the grounds
-   that the capability behind them is real and removing them "needs a
-   product decision this filter shouldn't make silently". Revisited
-   2026-08-14, on this card, in this order:
-
-     TOOLS   [ Web Search ] [ Vault Notes ] [ Code Exec ] [ File Access ]
-     …
-     🛡 File & shell access                              (•——)  ← the switch
-
-   Real file and shell access is granted by that switch, twenty lines
-   below the grid, and by nothing else. So the boss is shown three
-   controls for one capability and two of them are decoys — tick both,
-   watch nothing happen, and never look further down the card. That is
-   not a product decision being deferred; it is a §5 wrong door being
-   left in place, and it got worse when the unwired-tools hint started
-   naming these two boxes by their printed labels and telling the boss to
-   go and tick them.
-
-   Hidden, therefore, on the same grounds as the four above — with one
-   difference worth stating: nothing is lost. The four had no door
-   anywhere; these two have a working one already on the same card, which
-   is what makes hiding them safe rather than a capability removal. The
-   hint now names that switch instead (hq-runtime.jsx, ELEVATION_DOOR).
-
-   'img' stayed visible and stayed inert, as a genuinely different case:
-   GENERATE_IMAGE/GENERATE_VIDEO are real tools that were gated on the
-   imageProvider/videoProvider settings Settings → Media (MediaTab,
-   providers.jsx) writes, so this checkbox's real door was on ANOTHER
-   screen, not this card. Hiding it here would have left the coworker card
-   silent about images altogether, so it was filed separately rather than
-   guessed at.
-
-   Settled 2026-08-15, and not by hiding it: the box is a real door now.
-   `toolsForAgent` requires BOTH the claim and a provider, so ticking this
-   grants and unticking it removes, which is the whole contract of a
-   checkbox. The provider remains a second, separate requirement on
-   another screen — and the hint channel now names whichever of the two is
-   actually shut (hq-runtime.jsx, claimNeedsMediaDoor) rather than always
-   sending the boss back to this card. */
+/* Tool chips shown in Hire + Roster. The wallet tool only appears when the Money
+   module is on — with money off, agents shouldn't even be offerable a wallet
+   (the runtime gate in hq-runtime.jsx enforces the same rule). */
 const NEVER_WIRED_TOOL_IDS = new Set(['email', 'cal', 'db', 'slack']);
 /* Real capability, but this checkbox is not its door — see DECOYS above. */
 const GRANTED_ELSEWHERE_TOOL_IDS = new Set(['code', 'files']);
@@ -549,40 +430,7 @@ function fromBaseUnits(raw, decimals) {
   } catch { return '0'; }
 }
 
-/* ── The "per ___ h" boxes ────────────────────────────────────────────────
-   Two windows in this panel are typed in hours and stored on-chain in
-   seconds: the agent's rolling SPEND-CAP window, and the payroll PERIOD.
-   Neither is an amount, and both decide how much money moves.
-
-   Both used to be read straight out of the box with
-   `Math.round(parseFloat(hrs || '0') * 3600)` and written back with
-   `String(Math.round(secs / 3600) || 24)`, and that pair leaks in both
-   directions.
-
-   Clearing the spend-cap window box — or typing 0 — stored `windowSecs: 0`.
-   In the state canister that is not "zero hours", it is a documented MODE:
-   recordSpend treats `windowSecs == 0` as "per-transaction cap only" and
-   rolls the window on EVERY call, so `spent0` resets to 0 each time and the
-   gate degrades to `amount > spendCap` alone. A 0.1 ICP cap the boss set to
-   mean "0.1 ICP a day, autonomously" became 0.1 ICP PER TRANSFER with no
-   ceiling at all — ten sends in a minute is 1 ICP, and nothing stops the
-   eleventh. There is no affordance anywhere in this panel for that mode; it
-   was reachable only by emptying a text box.
-
-   And the read-back then covered it up. `Math.round(0 / 3600) || 24` is 24,
-   so the box the boss looked at afterwards said the stored window was
-   86400 seconds when it was 0 — the one control that limits autonomous
-   agent spending, displayed as in force while it was switched off. The same
-   `|| 24` mislabels every genuine sub-half-hour setting: a 900-second
-   window (15 minutes) also read back "24", and pressing SAVE on that screen
-   then wrote the 24 hours the boss had been shown.
-
-   `parseFloat('abc')` is NaN, and `Math.max(60, NaN)` is NaN, so a
-   non-numeric box also put NaN across the bridge as a period.
-
-   So: hours in, seconds out, and null when the box does not hold a positive
-   number — the callers refuse and say so rather than picking a schedule for
-   the boss. Nothing here rounds toward more spending. */
+/* Neither is an amount, and both decide how much money moves. */
 function hoursToSecs(text) {
   const n = parseFloat(String(text == null ? '' : text).trim());
   if (!Number.isFinite(n) || n <= 0) return null;
@@ -1349,16 +1197,8 @@ function SettingsModal({ open, onClose, agents, onDismiss, onUpdateAgent, scanli
                 <h4>{sel ? `${sel.name.toUpperCase()} · CONFIG` : 'NO AGENT'}</h4>
                 {sel && (
                   <div className="stack">
-                    {/* §6's table, on the two rows that had been printing
-                        the machine's word for years: `model (as a selector)`
-                        → coworker, and `temperature` → hidden, or a
-                        "creativity" dial if it ever surfaced. It surfaced.
-                        The coworker card settled on **Brain** for the
-                        selector in the 2026-08-06 audit; this is the same
-                        control on a different screen and gets the same
-                        word. Labels only — the stored fields are still
-                        `model` and `temperature`, so nothing about an
-                        agent's saved settings moves. */}
+                    {/* Labels only — the stored fields are still `model` and `temperature`, so
+                       nothing about an agent's saved settings moves. */}
                     <div className="row-knob">
                       <span className="lbl">Brain</span>
                       <ModelPicker value={sel.model} onChange={v=>update({model:v})}/>
@@ -1538,10 +1378,6 @@ function BrainTab({ onGo, managed }) {
     return () => { live = false; };
   }, []);
   const shared = health && health.brain && health.brain.model ? health.brain : null;
-  /* No shared brain: the boss picks the office's own, from what this machine
-     has. Until 2026-12 this screen could only say "not set" — nothing in
-     Settings wrote `provider`, so a running LM Studio could be hired but
-     never made the office brain. It is switched only once it has answered. */
   const own = shared ? '' : officeAI(cfg);
   const ready = shared ? true : C.hasUsableKey();
   const [swap, setSwap] = useStateM(null);        // null · {model, busy} · {model, ok, text}
@@ -1760,15 +1596,8 @@ function AccountTab({ usageTokens = 0 }) {
     } catch (_e) { setNote('reset failed'); }
   };
 
-  /* Office backup — the whole browser-side office (chat, team, tasks,
-     prefs) as one JSON file, and back. Everything lives in localStorage
-     under the cafresohq prefixes; one cleared browser profile is the whole
-     office gone, and until this existed there was no way out. Secrets
-     never travel: the encrypted agent-key blob and the raw device AES key
-     are excluded outright, and any *Key field inside the client-settings
-     blob is blanked — the same "keys NOT included" contract the Hermes
-     config export makes. Enforced on BOTH directions, so a hand-edited
-     backup can't smuggle a key into storage either. */
+  /* Office backup — the whole browser-side office (chat, team, tasks, prefs) as
+     one JSON file, and back. */
   const OFFICE_HQ_PREFIX = 'cafresohq_hq_v1:';
   const OFFICE_EXPORT_PREFIXES = [OFFICE_HQ_PREFIX, 'cafresohq:', 'cafresohq_client_v1'];
   const OFFICE_EXPORT_BLOCKED = ['cafresohq_agent_keys_v1', 'cafresohq_device_key_v1'];
@@ -1784,14 +1613,6 @@ function AccountTab({ usageTokens = 0 }) {
      there is nothing stale left for that fetch to reassert. */
   const OFFICE_FILE_BACKED = {
     agents: { scope: 'memory', name: 'agents' },
-    /* #413 — the conversation and the boss's saved layouts became
-       file-backed, so they became restorable-and-then-silently-un-restored
-       exactly like the thirteen above. Two rows in a lookup table, and the
-       structural drift check in
-       test_a_restored_office_does_not_snap_back_to_the_old_file.py is what
-       caught them: OFFICE BACKUP would have written the localStorage half
-       and left hq-state/chat.json holding the office as it was before the
-       restore, for the very next mount fetch to reassert. */
     chat: { scope: 'state', name: 'chat' },
     savedWorkspaces: { scope: 'state', name: 'workspaces' },
     messages: { scope: 'state', name: 'messages' },
@@ -1818,24 +1639,10 @@ function AccountTab({ usageTokens = 0 }) {
     return raw;
   };
   const officeInputRef = useRefM(null);
-  /* #402 — the mirror write above is the whole reason OFFICE_FILE_BACKED
-     exists, and it used to be `fetch(…).catch(() => {})`: no `r.ok` check,
-     the rejection swallowed, the settled results discarded, and
-     `window.location.reload()` run unconditionally underneath. So EVERY way
-     that PUT can fail — the office not running, a 403, a 500, or the 200
-     SPA-fallback a host with no backend serves — resolved as though it had
-     worked, and the reload then did the exact thing this code was written
-     to prevent: the mount-fetch pulled the old file back over the restored
-     value and the restore silently undid itself.
-     Measured on the real body, four responses (offline / 403 / 500 /
-     healthy): all four wrote 3 localStorage keys, attempted 2 PUTs, fired
-     the reload, and left `notes: ['']`. A total failure of the mirror was
-     BYTE-IDENTICAL to a complete success, and a reload is what success
-     looks like — the boss confirmed a danger dialog, watched the app
-     reload, and got their old office back with nothing said anywhere.
-     Now: resolve to null on success and to a record on failure, hold the
-     failed writes so the boss can retry exactly those, and do NOT reload
-     while a stale file is still out there waiting to reassert itself. */
+  /* A total failure of the mirror was BYTE-IDENTICAL to a complete success, and a
+     reload is what success looks like — the boss confirmed a danger dialog,
+     watched the app reload, and got their old office back with nothing said
+     anywhere. */
   const [officeRetry, setOfficeRetry] = useStateM(null);   // null | [{target, raw, where, why}]
   const _putOfficeFile = (target, raw) => {
     return fetch(`${apiBase}/hq/${target.scope}/${target.name}`, {
@@ -1989,16 +1796,11 @@ function AccountTab({ usageTokens = 0 }) {
     : null;
   const fmtTokens = (n) => n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n);
 
-  /* "Cafreso HQ Premium ... active" was hardcoded here with no gate at
-     all — shown identically whether /health said managed:true or
-     managed:false. A bare `python3 serve.py` self-host (health.managed
-     false, health.brain null — confirmed live) got told it had an ACTIVE
-     PAID plan with a brain "included", which is the exact fabricated-
-     state failure this panel had already been caught doing twice before
-     (see the "false span" note below, on Usage) — just not here yet.
-     Self-hosted installs are the audience north-star §1 names first
-     ("bring your own subscriptions"), so this is the first tab many of
-     them will ever open. */
+  /* A bare `python3 serve.py` self-host (health.managed false, health.brain null —
+     confirmed live) got told it had an ACTIVE PAID plan with a brain "included",
+     which is the exact fabricated- state failure this panel had already been
+     caught doing twice before (see the "false span" note below, on Usage) — just
+     not here yet. */
   const managed = !!(health && health.managed);
   return (
     <div className="control-board">
@@ -2115,9 +1917,6 @@ function AccountTab({ usageTokens = 0 }) {
   );
 }
 // Hermes backend services the user can pick (the free LLM behind Hermes). Each
-// row adapts the key field's label / placeholder / "get a free key" link. Gemini
-// direct is the most reliable free tier (≈15 RPM / 1500 per day) — the fix for
-// OpenRouter :free's 20 RPM / 50-per-day throttling. Mirrors serve.py
-// _HERMES_PROVIDERS + claude-client HERMES_PROVIDER_KEY_FIELD.
+// row adapts the key field's label / placeholder / "get a free key" link.
 
 export { SettingsModal, visibleToolsCatalog };

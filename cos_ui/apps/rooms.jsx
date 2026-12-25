@@ -335,7 +335,7 @@ function RoomPage({ id, os, can }) {
       {ask && ask.what === 'keep' && room ? (
         <Sheet title={`Keep ${many(files.length, 'change')} in ${room.name}?`} onClose={() => setAsk(null)}
                actions={<><Button onClick={() => setAsk(null)}>Not yet</Button>
-                 <Button kind="primary" disabled={busy || clashes.length > 0} onClick={() => act(() => api.post(`/cos/rooms/${room.id}/keep`), 'Kept in your real folder')}>Keep {many(files.length, 'file')} in {room.name}</Button></>}>
+                 <Button kind="primary" disabled={busy || clashes.length > 0} onClick={() => act(() => api.post(`/cos/rooms/${room.id}/keep`, { seen: changes.seen }), 'Kept in your real folder')}>Keep {many(files.length, 'file')} in {room.name}</Button></>}>
           {clashes.length
             ? <Banner tone="bad">Nothing can be kept yet. These files changed in your real folder as well: {clashes.join(', ')}. Rewind the room or change your copy, then try again.</Banner>
             : <Hint>These files are copied from the room into your real folder. Nothing else in your folder is touched, and the room stays until you throw it away.</Hint>}

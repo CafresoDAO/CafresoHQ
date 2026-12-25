@@ -1,25 +1,17 @@
-"""
-Generate square iOS / PWA icons from the master cf-black.png logo.
+"""Generate square iOS / PWA icons from the master cf-black.png logo.
 
 The master logo is a tall portrait PNG (~1697x2000) with a black cursive "Cf"
 on white. iOS Safari's "Add to Home Screen" expects a SQUARE opaque icon and
 falls back to the page title letter when given a non-square source.
 
 This script produces:
-  - apple-touch-icon.png   (180x180)  iPhone home screen
-  - apple-touch-icon-152.png (152x152) iPad retina
-  - apple-touch-icon-167.png (167x167) iPad Pro
-  - icon-192.png            (192x192)  PWA manifest
-  - icon-512.png            (512x512)  PWA manifest / install splash
-  - favicon-32.png          (32x32)    browser tab
-  - favicon-16.png          (16x16)    browser tab small
-
-All outputs use a banana-yellow background (#F5D25D, Cafreso brand-banana)
-with the centered Cf monogram tinted coffee (#262313, brand-coffee). 12%
-safe padding so iOS's rounded-corner mask doesn't clip the mark.
-
-Run from the project root:
-    python assets/make-icons.py
+- apple-touch-icon.png   (180x180)  iPhone home screen
+- apple-touch-icon-152.png (152x152) iPad retina
+- apple-touch-icon-167.png (167x167) iPad Pro
+- icon-192.png            (192x192)  PWA manifest
+- icon-512.png            (512x512)  PWA manifest / install splash
+- favicon-32.png          (32x32)    browser tab
+- favicon-16.png          (16x16)    browser tab small
 """
 from __future__ import annotations
 from pathlib import Path

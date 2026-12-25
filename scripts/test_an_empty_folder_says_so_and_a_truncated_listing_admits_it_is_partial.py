@@ -35,10 +35,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 IDE = (ROOT / 'views' / 'ide.jsx').read_text(encoding='utf-8')
-SERVE = (ROOT / 'serve.py').read_text(encoding='utf-8')
+SERVE = server_source()
 FAILS = []
 
 

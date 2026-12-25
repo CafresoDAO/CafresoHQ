@@ -43,6 +43,7 @@ then either goes on with it or closes it as interrupted. Undo works after both.
 Nothing is ever done twice: a step that was cut off is told to the brain as cut
 off, and the brain looks before it does it again.
 """
+import contextlib
 import difflib
 import fnmatch
 import hashlib
@@ -50,8 +51,10 @@ import json
 import os
 import pathlib
 import re
+import secrets
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -64,7 +67,7 @@ import on_windows
 import os_sandbox_win
 import prices
 import runs
-from drivers.base import DriverError
+from drivers.base import DriverError, home_tools, secret_names
 from drivers.local_http import ToolsUnsupported, hang_up
 
 ACCESS = ('look', 'ask', 'auto')
@@ -86,11 +89,31 @@ SKIP_DIRS = {'.git', 'node_modules', '.venv', 'venv', '__pycache__', '.next', '.
              'target', '.dfx', '.cache', '.pytest_cache', '.mypy_cache', '.turbo', 'vendor', '.gradle',
              '.idea', 'Pods', 'DerivedData', 'coverage'}
 SCAN_FILES, SCAN_BYTES, SCAN_ONE = 6000, 64 << 20, 1 << 20
+CLOCK_SLACK_S = 2.0                # how coarse a file system's times can be (FAT)
+SEARCH_S = 20                      # the longest one search of the files may take
 
 _SECRET_FILE = re.compile(r'(^|/)(\.env(\..+)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|id_(rsa|dsa|ecdsa|ed25519)|'
                           r'[^/]*\.(pem|p12|pfx|key|keystore|jks)|credentials(\.json)?|\.ssh/.*|\.aws/.*|\.gnupg/.*)$', re.I)
 _ENV_SAMPLE = re.compile(r'(^|/)\.env\.(example|sample|template|dist)$', re.I)
-_SECRET_ENV = re.compile(r'KEY|TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE|OCI_|_AUTH', re.I)
+# Characters that change how a line reads without showing: they turn its order
+# round, go back to its start, or take no room.
+_UNSEEN = re.compile('[\x00-\x08\x0b-\x1f\x7f-\x9f\xad\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff\U000e0000-\U000e007f]')
+
+
+def visible(text):
+    """`text` for a person who is about to say yes to it: nothing left hidden."""
+    return _UNSEEN.sub(lambda m: '\\u%04X' % ord(m.group()), text)
+
+
+def _is_git(name):
+    """Whether this computer would open its .git folder by this name. A Mac and
+    Windows take any case, and Windows some other spellings too."""
+    n = re.sub('[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]', '', name).lower().split(':')[0].rstrip(' .')
+    return n == '.git' or bool(re.fullmatch(r'git~\d+', n))
+
+
+CANNOT_SAVE = ('This office cannot save to its own folder, so the job was not started (%s). Check that the disk is not '
+               'full and that the folder can be written to.')
 
 
 class Refused(Exception):
@@ -98,6 +121,49 @@ class Refused(Exception):
 
 
 # ── The folder ───────────────────────────────────────────────────────────────
+_STEPS = os.open in os.supports_dir_fd and hasattr(os, 'O_NOFOLLOW')        # not on Windows
+
+
+def folder_in(root, rel, make=False):
+    """An open folder below root. A link on the way there is an OSError, so a
+    program that swaps a folder for a link meanwhile leads nowhere else."""
+    fd = os.open(str(root), os.O_RDONLY | os.O_DIRECTORY)
+    for part in rel.split('/') if rel else ():
+        try:
+            if make:
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(part, dir_fd=fd)
+            below = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+        finally:
+            os.close(fd)
+        fd = below
+    return fd
+
+
+def file_at(folder, name, full):
+    """An ordinary file, open for reading, in the open folder. `full` is its
+    path, for Windows. Anything else in its place is an OSError."""
+    if folder is None:
+        if os.path.islink(full):
+            raise OSError('a link')
+        return open(full, 'rb')
+    f = os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder), 'rb')
+    if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+        f.close()
+        raise OSError('not a file')
+    return f
+
+
+def open_in(root, rel):
+    folder, _, name = rel.rpartition('/')
+    fd = folder_in(root, folder) if _STEPS else None
+    try:
+        return file_at(fd, name, os.path.join(str(root), rel))
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
 class Folder(object):
     """One job's folder. Every path a brain names goes through `resolve`."""
 
@@ -115,9 +181,14 @@ class Folder(object):
         if _SECRET_FILE.search(rel) and not _ENV_SAMPLE.search(rel):
             raise Refused('%s looks like it holds passwords or keys, so it is off limits.' % rel)
         # A file in .git (a hook, the config) runs later with nobody asked.
-        if writing and (rel == '.' or '.git' in pathlib.PurePosixPath(rel).parts):
+        if writing and (rel == '.' or any(map(_is_git, pathlib.PurePosixPath(rel).parts))):
             raise Refused('That cannot be written to.')
         return full, rel
+
+    def read(self, rel):
+        """The bytes of a file `resolve` or `walk` named."""
+        with open_in(self.root, rel) as f:
+            return f.read()
 
     def walk(self, start=None, all_dirs=False):
         """(relative path, full path) of every ordinary file, links not followed."""
@@ -148,7 +219,8 @@ def _digest(data):
 
 # Git runs these by itself, later, outside any sandbox and with nobody asked.
 _GIT_RUNS = re.compile(r'^\s*(fsmonitor|hookspath|sshcommand|pager|editor|askpass|program|textconv|external|clean|smudge|'
-                       r'process|command|driver|helper|cmd|path|\w+\s*=\s*"?!)', re.I)
+                       r'process|command|driver|helper|cmd|path|gitproxy|alternaterefscommand|uploadpack|receivepack|'
+                       r'difffilter|packobjectshook|recentobjectshook|allow|[\w-]+\s*=\s*"?!)', re.I)
 
 
 def git_runs(root):
@@ -195,8 +267,7 @@ class Checkpoint(object):
                     st = os.stat(full)
                     at = None
                     if st.st_size <= SCAN_ONE and used + st.st_size <= SCAN_BYTES:
-                        with open(full, 'rb') as f:
-                            data = f.read()
+                        data = folder.read(rel)
                         at = (pack.tell(), len(data))
                     else:
                         self.partial = True
@@ -205,15 +276,70 @@ class Checkpoint(object):
                 if at:
                     pack.write(data)
                     used += len(data)
-                self.before[rel] = (st.st_size, st.st_mtime_ns, at)
+                self.before[rel] = (st.st_size, st.st_mtime_ns, at, st.st_mode & 0o777, st.st_ctime_ns)
                 rows.append([rel, self.before[rel]])
             pack.flush()
             os.fsync(pack.fileno())
         self._note(*rows, {'whole': True, 'partial': self.partial, 'git': self.git})
 
+    def _clock(self):
+        """The time as the folder's own file system tells it, or 0."""
+        try:
+            with tempfile.TemporaryFile(dir=str(self.folder.root)) as f:
+                f.write(b'.')
+                f.flush()
+                return os.fstat(f.fileno()).st_mtime
+        except OSError:
+            return 0
+
+    def tell_apart(self):
+        """From here on every change the job makes goes through `wrote_now` or
+        `anything`, so any other change to the folder is somebody else's."""
+        self.taken = self._clock()
+        if self.taken:
+            self._note({'taken': self.taken})
+
+    def wrote_now(self, rel, data):
+        self.wrote[rel] = _digest(data)
+        self._note({'wrote': [rel, self.wrote[rel]]})
+
+    @contextlib.contextmanager
+    def anything(self):
+        """While something runs that may change any file, such as a command."""
+        span = [self._clock(), 0]
+        self.spans.append(span)
+        self._note({'span': [len(self.spans) - 1, span]})
+        try:
+            yield
+        finally:
+            span[1] = self._clock()
+            self._note({'span': [len(self.spans) - 1, span]})
+
+    def _theirs(self, rel, st, data):
+        """Whether the file as it is now is somebody else's work: '' for no,
+        'all' when the job never touched it, 'mixed' when it did or may have."""
+        if not self.taken:
+            return ''
+        if st is None:                      # gone, and nothing says when
+            return '' if self.spans or rel in self.wrote else 'all'
+        if rel in self.wrote and (data is None or _digest(data) == self.wrote[rel]):
+            return ''
+        at = max(st.st_mtime, st.st_ctime)
+        if any(not a or not b or a - CLOCK_SLACK_S <= at <= b + CLOCK_SLACK_S for a, b in self.spans):
+            return ''
+        if at < self.taken and self.spans:  # moved here by a command, with its old time
+            return ''
+        return 'mixed' if self.spans or rel in self.wrote else 'all'
+
     def _at(self, folder, keep_dir):
         self.folder, self.dir = folder, pathlib.Path(keep_dir)
-        self.git, self.before, self.partial = {}, {}, False       # path -> (size, time, where in the pack) or None
+        # Whose change is whose. The file system's own clock is used, since a
+        # shared drive's can differ from this computer's.
+        self.wrote = {}          # path -> digest of what the job's own tools last put there
+        self.spans = []          # [from, to] of every command, when anything may have changed
+        self.taken = 0           # when this was taken; 0 = cannot say whose a change is
+        self.git, self.before, self.partial = {}, {}, False       # path -> (size, time, where in the pack, mode, when
+                                                                  # anything about it last changed) or None
 
     @classmethod
     def load(cls, folder, keep_dir):
@@ -223,8 +349,15 @@ class Checkpoint(object):
         self._at(folder, keep_dir)
         whole = False
         for row in job_state.lines_of(self.dir / 'before.jsonl'):
-            if isinstance(row, dict):
+            if isinstance(row, dict) and 'whole' in row:
                 whole, self.partial, self.git = True, bool(row.get('partial')), row.get('git') or {}
+            elif isinstance(row, dict):
+                self.taken = row.get('taken') or self.taken
+                if row.get('wrote'):
+                    self.wrote[row['wrote'][0]] = row['wrote'][1]
+                if row.get('span'):
+                    n, span = row['span']
+                    self.spans[n:n + 1] = [span]
             else:
                 self.before[row[0]] = tuple(row[1]) if row[1] else None
         return self if whole else None
@@ -235,7 +368,7 @@ class Checkpoint(object):
             f.flush()
             os.fsync(f.fileno())
 
-    def _set(self, rel, data, size=None, mtime=0):
+    def _set(self, rel, data, size=None, mtime=0, mode=None):
         """What `rel` was: these bytes, or no file at all."""
         at = None
         if data is not None:
@@ -244,7 +377,7 @@ class Checkpoint(object):
                 pack.write(data)
                 pack.flush()
                 os.fsync(pack.fileno())
-        self.before[rel] = None if data is None and size is None else (len(data) if size is None else size, mtime, at)
+        self.before[rel] = None if data is None and size is None else (len(data) if size is None else size, mtime, at, mode)
         self._note([rel, self.before[rel]])
 
     def original(self, rel):
@@ -256,19 +389,19 @@ class Checkpoint(object):
             data = pack.read(old[2][1])
         return data if len(data) == old[2][1] else None
 
-    def remember(self, rel, full):
+    def remember(self, rel):
         """About to write `rel`: make sure its original is in hand, for a
         folder too big to have been copied whole."""
         if rel in self.before and (self.before[rel] is None or self.before[rel][2] is not None):
             return
         try:
-            with open(str(full), 'rb') as f:
-                data = f.read()
+            with open_in(self.folder.root, rel) as f:
+                data, mode = f.read(), os.fstat(f.fileno()).st_mode & 0o777
         except FileNotFoundError:
             if rel not in self.before:
                 self._set(rel, None)
             return
-        self._set(rel, data)
+        self._set(rel, data, mode=mode)
 
     def leave_be(self, since):
         """Nobody was working for the job after `since`, so a file changed after
@@ -284,13 +417,12 @@ class Checkpoint(object):
                     continue
                 data = None
                 if st.st_size <= SCAN_ONE * 8:
-                    with open(full, 'rb') as f:
-                        data = f.read()
+                    data = self.folder.read(rel)
             except OSError:
                 continue
             if data is not None and self.before.get(rel) and data == self.original(rel):
                 continue
-            self._set(rel, data, st.st_size, st.st_mtime_ns)
+            self._set(rel, data, st.st_size, st.st_mtime_ns, st.st_mode & 0o777)
             theirs.append(rel)
         return theirs
 
@@ -314,25 +446,33 @@ class Checkpoint(object):
                 continue                       # never looked at, so not known to be new
             if old is None and full is None:
                 continue
-            new, size = None, 0
+            new, size, st = None, 0, None
             if full is not None:
                 try:
                     st = os.stat(full)
                     size = st.st_size
-                    if old is not None and (st.st_size, st.st_mtime_ns) == old[:2]:
+                    # A command can put a file's own time back (touch -r) after
+                    # changing it. It cannot put back the other one.
+                    if old is not None and (st.st_size, st.st_mtime_ns) == old[:2] and (
+                            old[2] is None or len(old) < 5 or old[4] == st.st_ctime_ns):
                         continue
                     if size <= SCAN_ONE * 8:
-                        with open(full, 'rb') as f:
-                            new = f.read()
+                        new = self.folder.read(rel)
                 except OSError:
                     continue
                 if new is not None and new == self.original(rel):
                     continue
+            other = self._theirs(rel, st, new)
+            if other == 'all':
+                continue
             status = 'added' if old is None else 'deleted' if full is None else 'edited'
-            known = (old is None or old[2] is not None) and (full is None or new is not None)
+            known = not other and (old is None or old[2] is not None) and (full is None or new is not None)
             row = {'path': rel, 'status': status, 'undoable': known, 'adds': 0, 'dels': 0}
+            if old and len(old) > 3:
+                row['_mode'] = old[3]
             row['_old'] = self.original(rel)
             row['_new'] = new
+            row['_mark'] = [old[0], old[1]] if status == 'deleted' else [st.st_size, st.st_mtime_ns]
             a, b = _text(row['_old'] or b''), _text(new or b'')
             if known and a is not None and b is not None and len(a) + len(b) < 800000:
                 for line in difflib.unified_diff(a.splitlines(), b.splitlines(), n=0, lineterm=''):
@@ -344,8 +484,24 @@ class Checkpoint(object):
             if len(rows) >= 500:
                 self.partial = True
                 break
+        self._pair(rows)
         self._keep(rows)
         return [{k: v for k, v in r.items() if not k.startswith('_')} for r in rows]
+
+    @staticmethod
+    def _pair(rows):
+        """A file too big to keep a copy of that was only moved can be moved
+        back. A move leaves its size and its time to the nanosecond."""
+        gone = {}
+        for r in rows:
+            if r['status'] == 'deleted' and r['_old'] is None:
+                gone.setdefault(tuple(r['_mark']), []).append(r)
+        for r in rows:
+            was = gone.get(tuple(r['_mark'])) if r['status'] == 'added' else None
+            if was:
+                old = was.pop(0)
+                old['undoable'] = r['undoable'] = True
+                old['movedTo'], r['movedFrom'], r['mark'] = r['path'], old['path'], r['_mark']
 
     def _keep(self, rows):
         if not rows:
@@ -353,9 +509,10 @@ class Checkpoint(object):
         meta = []
         for n, r in enumerate(rows):
             m = {k: v for k, v in r.items() if not k.startswith('_')}
+            m['mode'] = r.get('_mode')
             m['after'] = _digest(r['_new']) if r['_new'] is not None else ''
             for side in ('_old', '_new'):
-                if r[side] is not None and r['undoable']:
+                if r[side] is not None and r['undoable'] and not r.get('movedFrom'):
                     (self.dir / ('%d%s' % (n, side))).write_bytes(r[side])
                     m[side[1:]] = '%d%s' % (n, side)
             meta.append(m)
@@ -386,7 +543,7 @@ def diffs(keep_dir):
                 return None
         a, b = side('old'), side('new')
         lines = None
-        if m.get('undoable') and a is not None and b is not None:
+        if m.get('undoable') and not (m.get('movedFrom') or m.get('movedTo')) and a is not None and b is not None:
             lines = [l for l in difflib.unified_diff(a.splitlines(), b.splitlines(), n=3, lineterm='')][2:]
         out.append({'path': m['path'], 'status': m['status'], 'undoable': m['undoable'],
                     'adds': m['adds'], 'dels': m['dels'],
@@ -405,9 +562,21 @@ def undo(keep_dir):
         return {'restored': [], 'kept': [], 'error': 'This job was already undone.'}
     folder = Folder(kept['root'])
     restored, left = [], []
-    for m in kept['files']:
+    # An original there is no copy of may live on in a new file (converted, say),
+    # so a new file of the same kind is then never taken away.
+    lost = {pathlib.PurePosixPath(m['path']).suffix.lower() for m in kept['files']
+            if m['status'] == 'deleted' and not m.get('undoable')}
+    # What the job added goes first: it may stand where something else was.
+    for m in sorted(kept['files'], key=lambda m: m['status'] != 'added'):
         try:
             full = folder.root / m['path']
+            if m.get('movedTo'):
+                continue                           # told with the file it became
+            if m.get('movedFrom'):
+                (restored if _move_back(folder, m) else left).extend([m['movedFrom'], m['path']])
+                continue
+            if m['status'] == 'added' and full.suffix.lower() in lost:
+                raise OSError('may be the only copy')
             if not m.get('undoable') or full.is_symlink():
                 raise OSError('not kept')
             full.resolve().relative_to(folder.root)
@@ -429,35 +598,75 @@ def undo(keep_dir):
                     except OSError:
                         break
             else:
-                full.parent.mkdir(parents=True, exist_ok=True)
-                _write(full, old)
+                _write(folder.root, m['path'], old, m.get('mode'))
             restored.append(m['path'])
         except (OSError, ValueError):
             left.append(m['path'])
-    kept['undone'] = True
+    # Undoing a later job first can make room for the rest of this one, so it
+    # may be tried again while something it could put back is still waiting.
+    can = {m['path'] for m in kept['files'] if m.get('undoable') and not (
+        m['status'] == 'added' and not m.get('movedFrom') and pathlib.PurePosixPath(m['path']).suffix.lower() in lost)}
+    kept['undone'] = not can.intersection(left)
     job_state.save_json(os.path.join(str(keep_dir), 'meta.json'), kept)
-    return {'restored': restored, 'kept': left, 'error': ''}
+    # Named in the order the job's changes were listed.
+    listed = {m['path']: n for n, m in enumerate(kept['files'])}
+    restored, left = (sorted(x, key=lambda p: listed.get(p, len(listed))) for x in (restored, left))
+    return {'restored': restored, 'kept': left, 'undone': kept['undone'], 'error': ''}
 
 
-def _write(full, data):
-    """All of the new file or all of the old one, keeping its permissions."""
-    mode = None
+def _move_back(folder, m):
+    """→ whether the file is under its old name again"""
+    here, there = folder.root / m['path'], folder.root / m['movedFrom']
+
+    def same(p):
+        if p.is_symlink() or not p.is_file():
+            return False
+        p.resolve().relative_to(folder.root)
+        st = p.stat()
+        return [st.st_size, st.st_mtime_ns] == m['mark']
     try:
-        mode = os.stat(str(full)).st_mode & 0o777
-    except OSError:
-        pass
-    fd, tmp = tempfile.mkstemp(dir=str(full.parent), prefix='.hq-')
+        if same(there) and not here.exists():
+            return True                            # an undo that was cut short got this far
+        if not same(here) or os.path.lexists(str(there)):
+            return False
+        there.parent.mkdir(parents=True, exist_ok=True)
+        there.parent.resolve().relative_to(folder.root)
+        os.rename(str(here), str(there))
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _write(root, rel, data, mode=None):
+    """All of the new file or all of the old one, keeping its permissions
+    unless `mode` says what they were."""
+    folder, _, name = rel.rpartition('/')
+    if _STEPS:
+        at, where = folder_in(root, folder, make=True), ''
+    else:
+        at, where = None, os.path.join(str(root), folder)
+        os.makedirs(where, exist_ok=True)
+    to, tmp = os.path.join(where, name), os.path.join(where, '.hq-' + secrets.token_hex(8))
     try:
-        with os.fdopen(fd, 'wb') as f:
+        if mode is None:
+            try:
+                mode = os.stat(to, dir_fd=at).st_mode & 0o777
+            except OSError:
+                mode = 0o644
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0), 0o600, dir_fd=at), 'wb') as f:
             f.write(data)
-        os.chmod(tmp, mode if mode is not None else 0o644)
-        os.replace(tmp, str(full))
+            if at is not None:
+                os.fchmod(f.fileno(), mode)
+        if at is None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, to, src_dir_fd=at, dst_dir_fd=at)
     except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        with contextlib.suppress(OSError):
+            os.unlink(tmp, dir_fd=at)
         raise
+    finally:
+        if at is not None:
+            os.close(at)
 
 
 # ── The tools ────────────────────────────────────────────────────────────────
@@ -504,6 +713,96 @@ def _arg_of(name, args):
     return '' if isinstance(args, dict) else str(args)
 
 
+def _shown(before, old, new):
+    """A change as the person sees it before their yes. A diff alone can be
+    empty, or leave out that something is lost, so that is said in words."""
+    a = (old or '').splitlines()
+    diff = list(difflib.unified_diff(a, new.splitlines(), n=2, lineterm=''))[2:]
+    say = []
+    if before is not None and old is None:
+        say.append('This replaces a file that is not text (%d bytes).' % len(before))
+    elif before is None and not new:
+        say.append('This creates an empty file.')
+    elif old and set(re.findall(r'\r\n|\r|\n', old)) != set(re.findall(r'\r\n|\r|\n', new)) or not diff:
+        say.append('The line endings change%s.' % ('' if diff else ', and nothing else'))
+    return visible('\n'.join(say + diff))
+
+
+# One bad pattern can keep Python busy for hours, and nothing else in the same
+# program runs meanwhile. So the search is a program of its own, which can be ended.
+_SEARCHER = r"""
+import json, os, re, stat, sys
+ask = json.load(sys.stdin.buffer)
+rx, found = re.compile(ask['pattern']), 0
+steps = os.open in os.supports_dir_fd and hasattr(os, 'O_NOFOLLOW')
+def opened(r, f):               # no link followed, as open_in does
+    if not steps:
+        return open(f, 'rb')
+    fd = os.open(ask['root'], os.O_RDONLY)
+    for part in r.split('/'):
+        try:
+            below = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        finally:
+            os.close(fd)
+        fd = below
+    return open(fd, 'rb')
+for r, f in ask['files']:
+    try:
+        with opened(r, f) as fh:
+            st = os.fstat(fh.fileno())
+            if st.st_size > ask['big'] or not stat.S_ISREG(st.st_mode):
+                continue
+            data = fh.read()
+        text = '' if b'\0' in data[:8000] else data.decode('utf-8')
+    except (OSError, ValueError):
+        continue
+    for n, line in enumerate(text.splitlines(), 1):
+        if rx.search(line[:2000]):
+            print(json.dumps('%s:%d: %s' % (r, n, line.strip()[:240])), flush=True)
+            found += 1
+            if found >= 200:
+                sys.exit()
+print('null', flush=True)
+"""
+
+
+def _search(pattern, root, files, stop):
+    """→ (the lines found, whether every file was looked through)"""
+    if not files:
+        return [], True
+    p = subprocess.Popen([sys.executable, '-I', '-c', _SEARCHER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    out = []
+
+    def listen():
+        for line in p.stdout:
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass
+
+    def tell():
+        try:
+            with p.stdin:
+                p.stdin.write(json.dumps({'pattern': pattern, 'root': str(root), 'files': files, 'big': SCAN_ONE * 2}).encode())
+        except OSError:
+            pass
+    ear, mouth = threading.Thread(target=listen, daemon=True), threading.Thread(target=tell, daemon=True)
+    ear.start()
+    mouth.start()
+    until = time.monotonic() + SEARCH_S
+    while ear.is_alive() and time.monotonic() < until and not stop.is_set():
+        ear.join(0.1)
+    p.kill()
+    p.wait()
+    ear.join(2)
+    mouth.join(2)
+    p.stdout.close()
+    found = list(out)
+    whole = bool(found) and found[-1] is None
+    return [x for x in found if x is not None][:200], whole
+
+
 class Toolbox(object):
     """Runs one job's tools. `ask(name, arg, detail)` → True, or raises Refused."""
 
@@ -515,7 +814,8 @@ class Toolbox(object):
 
     def run(self, name, args):
         if name in self.extra:
-            return self.extra[name](args)
+            with self.checkpoint.anything() if self.checkpoint else contextlib.nullcontext():
+                return self.extra[name](args)
         if name not in {t['function']['name'] for t in tools_for(self.access)}:
             raise Refused('There is no tool called %s here.' % (name or '(unnamed)'))
         return getattr(self, '_' + name)(args)
@@ -538,7 +838,7 @@ class Toolbox(object):
             raise Refused('There is no file at %s.' % rel)
         if full.stat().st_size > 20 << 20:
             raise Refused('%s is too big to read. Search it instead.' % rel)
-        text = _text(full.read_bytes())
+        text = _text(self.folder.read(rel))
         if text is None:
             raise Refused('%s is not a text file.' % rel)
         lines = text.splitlines(True)
@@ -566,44 +866,41 @@ class Toolbox(object):
         full, rel = self.folder.resolve(a.get('path'))
         glob = str(a.get('glob') or '').strip()
         files = [(rel, str(full))] if full.is_file() else self.folder.walk(full)
-        out, until = [], time.time() + 20
+        todo = []
         for r, f in files:
             if glob and not fnmatch.fnmatch(r.rsplit('/', 1)[-1], glob) and not fnmatch.fnmatch(r, glob):
                 continue
             if _SECRET_FILE.search(r) and not _ENV_SAMPLE.search(r):
                 continue
-            if time.time() > until or self.stop.is_set():
-                out.append('… stopped early. Search a smaller folder.')
-                break
-            try:
-                if os.path.getsize(f) > SCAN_ONE * 2:
-                    continue
-                with open(f, 'rb') as fh:
-                    text = _text(fh.read())
-            except OSError:
-                continue
-            for n, line in enumerate((text or '').splitlines(), 1):
-                if rx.search(line[:2000]):
-                    out.append('%s:%d: %s' % (r, n, line.strip()[:240]))
-                    if len(out) >= 200:
-                        return '\n'.join(out + ['… more matches not shown.'])
+            todo.append([r, f])
+        out, whole = _search(rx.pattern, self.folder.root, todo, self.stop)
+        if len(out) >= 200:
+            out.append('… more matches not shown.')
+        elif not whole:
+            out.append('… stopped early. Search a smaller folder, or use a simpler pattern.')
         return '\n'.join(out) or 'No matches.'
 
     def _change(self, name, full, rel, new):
-        old = None
-        if full.exists():
-            if not full.is_file():
+        def now():
+            if self.folder.resolve(str(full), writing=True)[0] != full:
+                raise Refused('%s leads somewhere else now, so nothing was written.' % rel)
+            if full.exists() and not full.is_file():
                 raise Refused('%s is a folder.' % rel)
-            old = _text(full.read_bytes())
+            return self.folder.read(rel) if full.exists() else None
+        before = now()
+        old = None if before is None else _text(before)
         if old == new:
             return 'No change: %s already says that.' % rel
         if self.access == 'ask':
-            diff = '\n'.join(list(difflib.unified_diff((old or '').splitlines(), new.splitlines(), n=2, lineterm=''))[2:])
-            self.ask(name, rel, diff)
-        self.checkpoint.remember(rel, full)
-        full.parent.mkdir(parents=True, exist_ok=True)
-        _write(full, new.encode('utf-8'))
-        return ('Created %s.' if old is None else 'Changed %s.') % rel
+            self.ask(name, visible(rel), _shown(before, old, new))
+            # The answer can take hours, and the person may have worked on it.
+            if now() != before:
+                raise Refused('%s was changed by someone else while you waited for a yes, so nothing was written. '
+                              'Read it again first.' % rel)
+        self.checkpoint.remember(rel)
+        _write(self.folder.root, rel, new.encode('utf-8'))
+        self.checkpoint.wrote_now(rel, new.encode('utf-8'))
+        return ('Created %s.' if before is None else 'Changed %s.') % rel
 
     def _write_file(self, a):
         full, rel = self.folder.resolve(a.get('path'), writing=True)
@@ -618,7 +915,7 @@ class Toolbox(object):
             raise Refused('edit_file needs old (the exact text) and new.')
         if not full.is_file():
             raise Refused('There is no file at %s. Use write_file to create it.' % rel)
-        text = _text(full.read_bytes())
+        text = _text(self.folder.read(rel))
         if text is None:
             raise Refused('%s is not a text file.' % rel)
         # An AI writes a new line as \n and is never told that this file uses
@@ -641,19 +938,14 @@ class Toolbox(object):
             secs = max(1, min(COMMAND_MAX_S, int(a.get('timeout') or COMMAND_S)))
         except (TypeError, ValueError):
             secs = COMMAND_S
-        if len(cmd) > SHOWN_MAX:
+        shown = visible(cmd)
+        if len(shown) > SHOWN_MAX:
             raise Refused('That command is too long for a person to check. Put it in a script file and run that.')
         if cmd not in self.allowed_commands:
-            self.ask('run_command', cmd, cmd)
+            self.ask('run_command', shown, shown)
             self.allowed_commands.add(cmd)
-        return run_shell(cmd, str(self.folder.root), secs, self.stop, self.own_home, self.record)
-
-
-# Where people keep language tools in their home folder. A sandboxed command
-# may read these, and nothing else there.
-_HOME_TOOLS = ('.nvm', '.pyenv', '.rbenv', '.rustup', '.asdf', '.volta', '.bun', '.deno', '.cargo/bin',
-               '.local/bin', '.local/lib', '.local/share/fnm', '.local/share/mise', '.local/share/uv',
-               '.npm-global', '.gitconfig', '.config/git')
+        with self.checkpoint.anything():
+            return run_shell(cmd, str(self.folder.root), secs, self.stop, self.own_home, self.record)
 
 
 _SEATBELT = '/usr/bin/sandbox-exec'      # what macOS keeps its own programs in
@@ -705,7 +997,8 @@ def run_shell(cmd, cwd, secs, stop, own_home, record=None):
     """Run it, wait, and end everything it started, so a job leaves nothing
     running behind it. The office's keys are not passed on. In a sandbox where
     this machine has one. `record` (job_state.Record) is told what is running."""
-    env = {k: v for k, v in os.environ.items() if not _SECRET_ENV.search(k)}
+    hidden = set(secret_names())
+    env = {k: v for k, v in os.environ.items() if k not in hidden}
     for k in [k for k in env if re.match(r'GIT_CONFIG_(COUNT|VALUE_)', k)]:
         del env[k]      # the names went with the keys above, and git stops at half a list
     env.update(CI='1', TERM='dumb', GIT_TERMINAL_PROMPT='0')
@@ -728,7 +1021,7 @@ def _run_caged(kind, cmd, cwd, secs, stop, env, own_home, record=None, also=()):
     """→ (why it was ended, exit code, output, bytes of output)
     `also`: more folders the command may change (Linux only), beside its own."""
     home = pathlib.Path.home()
-    reads = [home / d for d in _HOME_TOOLS]
+    reads = home_tools(home)
     for d in map(pathlib.Path, env.get('PATH', '').split(os.pathsep)):
         # A tool folder somewhere unusual, and the lib beside it. Never the
         # home folder itself, what is above it, or a whole drive.
@@ -737,7 +1030,7 @@ def _run_caged(kind, cmd, cwd, secs, stop, env, own_home, record=None, also=()):
     # On Windows 0o700 would shut out the person too, for what the account makes
     # in it; there the folders above already keep other accounts out.
     own_home.mkdir(parents=True, exist_ok=True, mode=0o777 if kind == 'windows' else 0o700)
-    if (home / '.gitconfig').is_file():
+    if home / '.gitconfig' in reads:
         env.setdefault('GIT_CONFIG_GLOBAL', str(home / '.gitconfig'))
     if (home / '.rustup').is_dir():
         env.setdefault('RUSTUP_HOME', str(home / '.rustup'))
@@ -951,16 +1244,17 @@ class Bench(object):
     drop_approval(id) -> None, the job no longer needs an answer
     cli_tools() -> tool names a command-line agent may use here
     touch() -> the office is busy (a hosted one is not stopped as idle)
+    extras(cwd, access, ask) -> [(tool, run(args))] only this folder's jobs get
 
     crew.py fills in two more: `on_finish(summary)`, told about each job that
     ends, and `more_tools(rid, job, drv, model, ask)` -> {name: (schema, function)}.
     """
 
     def __init__(self, store, get_driver, allowed, home, new_approval, drop_approval, cli_tools, touch,
-                 computer=lambda agent, cwd: None):
+                 computer=lambda agent, cwd: None, extras=lambda cwd, access, ask: []):
         self.store, self.get_driver, self.allowed, self.home = store, get_driver, allowed, home
         self.new_approval, self.drop_approval = new_approval, drop_approval
-        self.cli_tools, self.touch, self.computer = cli_tools, touch, computer
+        self.cli_tools, self.touch, self.computer, self.extras = cli_tools, touch, computer, extras
         self.machine = lambda agent='': ''      # what a job is told about the computer; the office sets it
         self._lock = threading.Lock()
         self.max_live, self.on_finish, self.more_tools = MAX_LIVE, None, None
@@ -1039,7 +1333,10 @@ class Bench(object):
                              'cwd': cwd}
             if access != 'look' and self._busy_folder(cwd):
                 return 409, {'error': 'Another job is changing files in that folder. Wait for it, or stop it first.'}
-            rid = self.store.create()
+            try:
+                rid = self.store.create()
+            except OSError as e:
+                return 503, {'error': CANNOT_SAVE % (e.strerror or e)}
             job = self._live[rid] = self._job(rid, cwd, access, extra)
         name = str(req.get('agentName') or '').strip()[:80] or drv.MANIFEST['displayName']
         try:
@@ -1050,10 +1347,14 @@ class Bench(object):
             job['thread'] = threading.Thread(target=self._run, name='job-' + rid, daemon=True,
                                              args=(rid, job, drv, name, p['model'], p['prompt'], p['earlier']))
             job['thread'].start()
-        except Exception:
+        except Exception as e:                                      # noqa: BLE001
             with self._lock:
                 self._live.pop(rid, None)
-            raise
+            job['record'].clear()
+            self.store.drop(rid)         # or it would be listed as working for ever
+            if not isinstance(e, OSError):
+                raise
+            return 503, {'error': CANNOT_SAVE % (e.strerror or e)}
         return 202, {'id': rid, 'cwd': cwd}
 
     def _full(self):
@@ -1086,7 +1387,11 @@ class Bench(object):
     def _folder(self, cwd, prompt):
         if cwd:
             p = pathlib.Path(os.path.expanduser(cwd))
-            if not p.is_absolute() or not p.is_dir():
+            try:
+                there = p.is_absolute() and p.is_dir()
+            except (OSError, ValueError):                # a name no file system can hold
+                there = False
+            if not there:
                 return '', 'That folder is not there any more. Pick another one.'
             p = p.resolve()
             if not self.allowed(str(p)):
@@ -1181,26 +1486,33 @@ class Bench(object):
         (and its folder) back before this returns; the rest is on its thread."""
         for path in sorted(pathlib.Path(self.store.root).glob('run_*.files/job.json')):
             rid = path.parent.name[:-len('.files')]
-            record = job_state.Record(path.parent)
             try:
-                evs = self.store.events(rid)
-            except KeyError:
-                evs = []
-            readable = record.load()
-            if readable and record.held_by_another():
-                continue
-            if not evs or not evs[0].get('work') or evs[-1].get('type') == 'finished':
-                record.clear()
-                continue
-            died = max(record.last_beat(), evs[-1].get('at', 0) / 1000.0)
-            job = self._job(rid, evs[0].get('cwd') or '', evs[0].get('access') or 'look',
-                            {k: evs[0][k] for k in ('via', 'helperOf', 'hops', 'commands') if evs[0].get(k)})
-            job['record'] = record
-            job['thread'] = threading.Thread(target=self._take_up, name='job-' + rid, daemon=True,
-                                             args=(rid, job, evs, died, readable))
-            with self._lock:
-                self._live[rid] = job
-            job['thread'].start()
+                self._recover_one(rid, path)
+            except Exception as e:                                  # noqa: BLE001
+                # One job that cannot be read never keeps the office shut.
+                print('[workbench] could not recover %s: %s: %s' % (rid, type(e).__name__, e), flush=True)
+
+    def _recover_one(self, rid, path):
+        record = job_state.Record(path.parent)
+        try:
+            evs = self.store.events(rid)
+        except KeyError:
+            evs = []
+        readable = record.load()
+        if readable and record.held_by_another():
+            return
+        if not evs or not evs[0].get('work') or evs[-1].get('type') == 'finished':
+            record.clear()
+            return
+        died = max(record.last_beat(), evs[-1].get('at', 0) / 1000.0)
+        job = self._job(rid, evs[0].get('cwd') or '', evs[0].get('access') or 'look',
+                        {k: evs[0][k] for k in ('via', 'helperOf', 'hops', 'commands') if evs[0].get(k)})
+        job['record'] = record
+        job['thread'] = threading.Thread(target=self._take_up, name='job-' + rid, daemon=True,
+                                         args=(rid, job, evs, died, readable))
+        with self._lock:
+            self._live[rid] = job
+        job['thread'].start()
 
     def _take_up(self, rid, job, evs, died, readable):
         first, record = evs[0], job['record']
@@ -1323,6 +1635,8 @@ class Bench(object):
                                'access': ACCESS_TEXT[job['access']]}
             messages = self._recap(earlier) + [{'role': 'user', 'content': prompt}]
             work = self._own_loop if hasattr(drv, 'converse') else self._their_loop
+            if checkpoint and so_far is None and hasattr(drv, 'converse'):
+                checkpoint.tell_apart()          # the other kind change files on their own
             work(rid, job, drv, model, system, messages, folder, checkpoint, end, so_far)
         except _Closing:
             pass
@@ -1370,11 +1684,12 @@ class Bench(object):
                 print('[workbench] after %s: %s: %s' % (rid, type(e).__name__, e))
         self._tidy()
 
-    def _step(self, rid, turn, name, args, act, call=0):
+    def _step(self, rid, turn, name, args, act, call=0, broken=False):
         """Log a step, do it, log what came of it. → the text for the brain."""
-        if name == 'update_plan':
+        if name == 'update_plan' and not broken:
+            steps = args.get('steps')
             steps = [{'text': str(s.get('text') or '')[:200], 'done': bool(s.get('done'))}
-                     for s in (args or {}).get('steps') or [] if isinstance(s, dict)][:30]
+                     for s in (steps if isinstance(steps, list) else []) if isinstance(s, dict)][:30]
             self.store.append(rid, 'plan', steps=steps, turn=turn, call=call)
             return 'Plan shown.', True
         self.store.append(rid, 'tool', turn=turn, name=name, arg=_arg_of(name, args)[:500], call=call)
@@ -1384,6 +1699,10 @@ class Bench(object):
             text, ok = str(e), False
         except OSError as e:
             text, ok = 'That did not work: %s' % (e.strerror or e), False
+        except (ValueError, TypeError, AttributeError) as e:
+            print('[workbench] %s %s: %s: %s' % (rid, name, type(e).__name__, e), flush=True)
+            text, ok = 'That did not work: something in the request was not in a form this tool can use.', False
+        text = runs.clean(text)
         if self.closing:
             raise _Closing()                 # cut off by us, so the next office says so
         self.store.append(rid, 'tool_result', turn=turn, name=name, text=text[-runs.RESULT_MAX:], ok=ok, call=call)
@@ -1474,6 +1793,7 @@ class Bench(object):
                       pathlib.Path(self.store.root).parent / 'os-home', job['record'])     # the coworkers' own, os_tools.py
         box.allowed_commands.update(job['extra'].get('commands') or [])
         more = self.more_tools(rid, job, drv, model, ask) if self.more_tools else {}
+        more.update((t['function']['name'], (t, run)) for t, run in self.extras(job['cwd'], job['access'], ask))
         box.extra = {n: fn for n, (_schema, fn) in more.items()}
         tools = tools_for(job['access']) + [schema for schema, _fn2 in more.values()]
         if job['access'] != 'look':
@@ -1496,7 +1816,7 @@ class Bench(object):
             msgs.append(msg)
             record.say(m=msg, **more)
         budget = 60000 if drv.MANIFEST.get('costHint') == 'free-local' else 400000
-        repeats, silent = {}, 0
+        repeats, silent, broken = {}, 0, 0
         while end['turns'] < MAX_TURNS:
             if job['stop'].is_set():
                 return
@@ -1510,6 +1830,7 @@ class Bench(object):
                 continue
             if job['stop'].is_set():
                 return
+            r = dict(r, text=runs.clean(r['text']), toolCalls=runs.clean(r['toolCalls']))
             end['turns'] += 1
             used = r['inTokens'] + r['outTokens']
             end['tokens'] += used
@@ -1554,7 +1875,16 @@ class Bench(object):
                 if not isinstance(args, dict):
                     text = 'That tool call was not complete, valid JSON, so nothing was done. Send it again' \
                            + (', in smaller pieces.' if r['finish'] == 'length' else '.')
+
+                    def refuse(why=text):
+                        raise Refused(why)
+                    text, _ok = self._step(rid, end['turns'], tname, {}, refuse, n, broken=True)
+                    broken += 1
+                    if broken >= 4:
+                        raise DriverError('It kept sending steps that were cut off or garbled, so it was stopped. '
+                                          'Ask for the work in smaller pieces, or try another AI.')
                 else:
+                    broken = 0
                     text, ok = self._step(rid, end['turns'], tname, args, lambda: box.run(tname, args), n)
                     # The same step failing the same way is a brain going in circles.
                     key = '' if ok else tname + json.dumps(args, sort_keys=True)

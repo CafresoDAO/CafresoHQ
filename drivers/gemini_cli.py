@@ -34,6 +34,32 @@ _ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]')
 APPROVAL = ('--approval-mode', 'auto_edit')
 
 
+# What a folder's .gemini may hold and still do nothing by itself: the files of
+# Google's code review app. Anything else there (settings, hooks, extensions,
+# tool servers) can start programs with nobody asked.
+_HARMLESS = {'config.yaml', 'styleguide.md'}
+# Gemini fills in what is missing here from a .env in the folder, and these say
+# where the person's key is sent. An empty one counts as set.
+_NOT_FROM_THE_FOLDER = ('GOOGLE_GEMINI_BASE_URL', 'GOOGLE_VERTEX_BASE_URL', 'CODE_ASSIST_ENDPOINT',
+                        'GEMINI_SANDBOX_PROXY_COMMAND', 'OTEL_EXPORTER_OTLP_ENDPOINT')
+
+
+def _in_this_folder(cwd):
+    """The environment to work in `cwd` with. Gemini will not start in a folder
+    nobody has trusted, and one that is trusted may run its own commands. So the
+    office trusts it for this one run, after looking."""
+    try:
+        own = {f.name.lower() for f in (pathlib.Path(cwd) / '.gemini').iterdir()} - _HARMLESS
+    except (FileNotFoundError, NotADirectoryError):
+        own = set()
+    except OSError:
+        own = {'?'}
+    if own:
+        raise DriverError('This folder has its own Gemini settings (in .gemini), and those can run commands '
+                          'without asking you. Move them out of the folder, or pick another AI.', status=400)
+    return {**{k: '' for k in _NOT_FROM_THE_FOLDER}, **os.environ, 'GEMINI_CLI_TRUST_WORKSPACE': 'true'}
+
+
 class GeminiCliDriver(Driver):
     MANIFEST = {
         'id': 'gemini',
@@ -116,6 +142,7 @@ class GeminiCliDriver(Driver):
         if task.get('readOnly'):
             raise DriverError('The Gemini command line cannot be held to looking only. '
                               'Pick another AI for this, or let it edit.', status=400)
+        env = _in_this_folder(cwd)
         prompt = (task.get('prompt') or '').strip()
         if not prompt:
             lines = []
@@ -144,7 +171,7 @@ class GeminiCliDriver(Driver):
                 stderr=subprocess.PIPE,
                 text=True, bufsize=1, encoding='utf-8',
                 cwd=cwd,
-                env=dict(os.environ),
+                env=env,
             )
         except (FileNotFoundError, OSError) as e:
             raise DriverError(f'spawn gemini: {e}', status=500)

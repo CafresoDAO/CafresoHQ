@@ -11,6 +11,7 @@ office itself always starts.
 """
 import importlib
 import json
+import os
 import pathlib
 import re
 import threading
@@ -23,7 +24,7 @@ VERSION = '2.0.0-preview'
 
 # Load order matters only where one piece calls another at mount time. `doors`
 # comes first because every other piece may ask through it.
-PIECES = ('doors', 'trust', 'machine', 'brains', 'rooms', 'runtime', 'watch', 'kit', 'chain')
+PIECES = ('doors', 'trust', 'machine', 'brains', 'rooms', 'runtime', 'watch', 'kit', 'chain', 'build')
 
 
 class Office(object):
@@ -103,6 +104,8 @@ class Kernel(object):
         self.problems = {}
         self.lock = threading.RLock()
         self.route('GET', '/cos/about', self._about)
+        self.route('GET', '/cos/front', lambda req: {'front': self.front()})
+        self.route('POST', '/cos/front', self._front_set)
         self.route('GET', '/cos/events', self._events)
         self.route('GET', '/cos/events/recent', self._recent)
 
@@ -209,7 +212,24 @@ class Kernel(object):
             return status, out
         return (405 if seen else 404), {'ok': False, 'error': 'not found'}
 
+    # -- which screen opens first --------------------------------------------
+    def front(self):
+        """'desktop', or 'office' when the person chose to open the old office first."""
+        try:
+            return 'office' if json.loads((self.state / 'front.json').read_text('utf-8')).get('front') == 'office' else 'desktop'
+        except (OSError, ValueError, AttributeError):
+            return 'desktop'
+
     # -- the kernel's own routes ----------------------------------------------
+    def _front_set(self, req):
+        want = (req.body or {}).get('front')
+        if want not in ('desktop', 'office'):
+            raise Problem('Choose the new desktop or the old office.')
+        tmp = self.state / 'front.json.new'
+        tmp.write_text(json.dumps({'front': want}), 'utf-8')
+        os.replace(str(tmp), str(self.state / 'front.json'))
+        return {'front': want}
+
     def _about(self, req):
         return {'version': VERSION,
                 'pieces': sorted(self.pieces),

@@ -1,38 +1,15 @@
-/* CafresoHQ — minimal service worker.
- * Network-first for the UI SHELL, with an offline fallback for navigations.
- * Nothing that reports CURRENT STATE is ever cached.
- *
- * Cross-origin scope: when the UI is served from an ICP canister and the API
- * lives in a separate container origin, this SW must NOT intercept the API
- * requests — they pass straight through to the network (with whatever
- * credentials the page set). The fetch handler early-returns for any request
- * whose origin isn't this SW's own origin, so it only ever manages the
- * same-origin UI shell.
- *
- * ── Why this is an ALLOWLIST ──────────────────────────────────────────────
- * It used to be a denylist: cache everything same-origin except a list of
- * known-live prefixes. That defaults to CACHING, so every endpoint added
- * after the list was written became cacheable silently. Driven for real on a
- * throwaway office (this worker had never once executed — hq.html unregisters
- * it on load), and the result was the worst thing found in this codebase all
- * day. With the server COMPLETELY DEAD:
- *
- *     GET /health                 → 200 {"status": "ok", …}
- *     GET /agent/drivers?probe=1  → 200 {"drivers": [ … ]}
- *     GET /missions/scheduled     → 200 {"schedules": [], …}
- *
- * The office reporting itself healthy while nothing is running. That defeats
- * the offline banner, the front desk's "your office isn't answering", and
- * every §7 route out at once — and it reintroduces the Tier-1 health
- * false-positive at the network layer, BELOW the app, where no amount of care
- * in the UI could detect it. A boss would see a working office and nothing
- * would work.
- *
- * So the default is now DON'T CACHE. Only the static shell is eligible:
- * hashed bundles, /assets/, and a handful of exact files. Anything new —
- * every future endpoint — is uncached unless someone deliberately adds it,
- * which is the direction a mistake should fall.
- */
+/* CafresoHQ — minimal service worker. Network-first for the UI SHELL, with an
+   offline fallback for navigations. Nothing that reports CURRENT STATE is ever
+   cached.
+
+   Cross-origin scope: when the UI is served from an ICP canister and the API
+   lives in a separate container origin, this SW must NOT intercept the API
+   requests — they pass straight through to the network (with whatever
+   credentials the page set). The fetch handler early-returns for any request
+   whose origin isn't this SW's own origin, so it only ever manages the
+   same-origin UI shell.
+
+   Why this is an ALLOWLIST. */
 const CACHE_NAME = 'cafresohq-shell-v4';
 const SHELL_URLS = [
   '/hq.html',
@@ -79,11 +56,8 @@ self.addEventListener('fetch', (event) => {
 
   const navigating = req.mode === 'navigate';
 
-  /* Anything that is not a shell asset and is not a page load goes straight to
-     the network, uncached and un-intercepted. A failed API call must FAIL —
-     the app has honest words for that — rather than be answered from a cache
-     or, as the old fallback did, be handed `/hq.html` and leave the caller
-     parsing a web page as JSON. */
+  /* Anything that is not a shell asset and is not a page load goes straight to the
+     network, uncached and un-intercepted. */
   if (!navigating && !isShellAsset(url)) return;
 
   event.respondWith(

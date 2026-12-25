@@ -73,6 +73,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -126,7 +127,7 @@ def offences(body_text, secrets=()):
 def structural():
     print('\nRound 1 — the shapes are gone from the source')
 
-    serve = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    serve = server_source()
     # The relay shape: an upstream response body sliced, decoded and sent as
     # `error`. Walked as an expression, not grepped, so a reformat cannot
     # hide one.

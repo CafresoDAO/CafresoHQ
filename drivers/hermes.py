@@ -71,19 +71,9 @@ def capability_file():
     return os.path.join(home(), 'capability_mode')
 
 
-# ── why a reply came back empty ──────────────────────────────────────────────
 # Hermes's chat-completions stream drops the agent's error on the floor: when
-# the model call fails it still closes the stream with finish_reason "stop"
-# and no text, so the office could only guess "offline or busy". Seen live
-# 2026-11-18: the shared Gemma had been reloaded with an 8,192-token context,
-# every CEO turn (13–45K tokens) was refused with exceed_context_size_error,
-# and the boss saw the same guess for hours. The error IS written to
-# HERMES_HOME/logs/errors.log; this reads it back, plus the model server's own
-# state, and says what happened in one sentence.
-#
-# Only `agent.conversation_loop` lines count: the auxiliary client logs
-# "payment / credit error" for OpenRouter/Nous fallbacks on every compression
-# attempt, and those are not why the main reply failed.
+# the model call fails it still closes the stream with finish_reason "stop" and
+# no text, so the office could only guess "offline or busy".
 _LOG_LINE = re.compile(
     r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ (?:ERROR|WARNING) .*?agent\.conversation_loop: (.*)$')
 
@@ -272,15 +262,7 @@ def note_gateway_alive():
     _gateway_seen_alive = True
 
 def gateway_can_appear(binary_override=''):
-    """Could a gateway plausibly answer within the proxy's retry budget?
-
-    True when the CLI is on this machine (a `hermes gateway` can be running,
-    starting, or mid-restart — the fleet container installs the `hermes-agent`
-    wheel, so its console script always resolves there) or when one has already
-    answered us in this process. False is the fresh-machine answer: there is no
-    hermes here and there never has been, so a connection refusal is a settled
-    fact rather than a passing one, and sitting through ten retries only buys
-    silence. See #399."""
+    """Could a gateway plausibly answer within the proxy's retry budget?"""
     return _gateway_seen_alive or bool(resolve(binary_override))
 
 def _config_failure(verb, exc, what='settings'):
@@ -342,27 +324,6 @@ def api_server_key():
     return ''
 
 
-# ── config.yaml: model ───────────────────────────────────────────────────────
-# read_model() answered '' for three different situations and the front desk
-# drew the same empty Model dropdown over all of them (#403, measured on a real
-# GET /hermes/model):
-#
-#   no config.yaml at all              -> 200 model=''   ← honest: no hermes here
-#   config.yaml with no model.default  -> 200 model=''   ← honest: nothing is set
-#   config.yaml the office CANNOT READ -> 200 model=''   ← a lie
-#
-# The third is the office saying "no model is set" about a file that may well
-# set one — a config owned by another user, a mode that locks this process out,
-# bytes that are not utf-8. #401 named it EXPOSED; this splits the "we could not
-# look" case out of the "nothing is there" case, which is the distinction the
-# office already draws everywhere else (`## 395`'s officeCause, `## 397`'s night
-# card, `## 399`'s _NO_BRAIN_MESSAGE/_NO_BRAIN_HINT pair, /vault/status's
-# `restDetail` + `unanswered` fields one file over).
-#
-# NOT an exception and NOT a non-2xx: the browser's `hermesGetModel` answers
-# `{model:'', presets:[]}` on any !r.ok, so a 502 here would empty the preset
-# list as well and take away the boss's only way to SET a model. The problem
-# rides alongside the answer instead, the way /vault/status's does.
 def _read_config_text():
     """(text, problem). `problem` is '' when the office could look — INCLUDING
     the case where there simply is no config.yaml, which is what a machine with

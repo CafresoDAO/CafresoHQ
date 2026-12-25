@@ -65,9 +65,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
-SERVE_RAW = (ROOT / 'serve.py').read_text(encoding='utf-8')
+SERVE_RAW = server_source()
 VAULT_JSX = (ROOT / 'views' / 'vault.jsx').read_text(encoding='utf-8')
 CORE_JSX = (ROOT / 'views' / 'core.jsx').read_text(encoding='utf-8')
 FAILS = []

@@ -72,7 +72,7 @@ def main():
         r"\}\s*"
         r"(?:/\*.*?\*/\s*)?"
         r"logActivity && logActivity\(toolActivity\(agent, ev\)\);\s*"
-        r"pulseGraph && pulseGraph\(ev\);\s*"
+        r"pulseGraph && pulseGraph\(ev, agent\);\s*"
         r"recordToolReceipt && recordToolReceipt\(agent, ev\);",
         MISS, re.S)
     check("the mission's onTool 'done' branch logs activity and records "
@@ -82,7 +82,7 @@ def main():
 
     # ── 4. toolActivity is actually imported, not a dangling reference ──
     check("toolActivity is imported from app/floor.jsx",
-          "import { snagCause, snagSentence, toolActivity } from './app/floor.jsx';" in MISS,
+          re.search(r"import \{[^}]*\btoolActivity\b[^}]*\} from './app/floor\.jsx';", MISS) is not None,
           'a call to an unimported toolActivity would throw at runtime the '
           'first time a mission tool call finished')
 

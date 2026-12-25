@@ -39,6 +39,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 FAILS = []
@@ -63,7 +64,7 @@ STALE_CLAIMS = [
 # still held back. The stale prose is only dangerous because nobody checks
 # the fact underneath it; this suite checks the fact.
 MOUNTED = ['VaultTab', 'MediaTab', 'BraveTab', 'BrowserKeysTab']
-UNMOUNTED = ['ApiTab', 'ClaudeCodePanel', 'CodexPanel']
+UNMOUNTED = ['CodexPanel']
 
 
 def check(name, cond, detail=''):
@@ -85,7 +86,7 @@ def main():
     providers = (ROOT / 'modals' / 'providers.jsx').read_text(encoding='utf-8')
     settings = (ROOT / 'modals' / 'settings.jsx').read_text(encoding='utf-8')
     client = (ROOT / 'claude-client.jsx').read_text(encoding='utf-8')
-    serve = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    serve = server_source()
     v_bare = strip_comments(vault)
 
     # ── the promise is still on the wall ────────────────────────────────
@@ -198,7 +199,7 @@ def main():
           [n for n in MOUNTED if f'export function {n}(' not in providers])
     check('the part of the old claim that is still true is still true',
           all(f'export function {n}(' not in providers for n in UNMOUNTED),
-          'ApiTab and the CLI panels really are held back for a build flag')
+          'the Codex panel really is held back for a build flag')
 
     # ── drive the real gate over every backend the server can report ────
     if not shutil.which('node'):

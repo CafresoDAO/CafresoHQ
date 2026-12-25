@@ -7,40 +7,11 @@ const { useState: useSV, useMemo: useMV, useRef: useRV } = React;
 
 const _isHtmlPath = (path) => /\.html?$/i.test(path || '');
 
-/* A note with nothing a preview could render, i.e. one that must open on
-   the editor instead. #151
-
-   The Preview checkbox starts ON and is shared across every note the room
-   opens, and the preview branch renders INSTEAD of the textarea — there is
-   no textarea behind it. So the office asked for a new note's path, filed
-   the empty buffer, and handed back a blank pane with no cursor, no
-   placeholder and nothing to click: the one thing a boss does next, type,
-   went nowhere at all. Driven live: named a note, typed a heading and a
-   line, pressed Save, and the server took `"size": 0`.
-
-   The rule is the honest one and it covers the already-filed casualties
-   too, not just the moment of creation: when there is nothing to preview,
-   a preview is not a view of the note, it is a wall in front of it. */
+/* A note with nothing a preview could render, i.e. one that must open on the
+   editor instead. */
 const _nothingToPreview = (content) => !String(content || '').trim();
 
-/* The first path segment that would make a note invisible, or null.
-
-   Every listing this room has skips dotted parts — serve.py's fs and oci
-   branches filter `part.startswith('.')` outright, and the REST walk skips
-   dot-entries at every level — so filing a note at `.drafts/plan.md` files
-   it where no list in the product will ever show it. The server refuses
-   such writes now (#140, `_vault_hidden_part`), but the client must refuse
-   FIRST: newNote opens a dirty buffer and the 2.5s autosave files it
-   without the boss pressing anything, so by the time the server's 400
-   lands, the boss has typed into a buffer that was never going to be kept.
-   Refuse at the prompt, before there is a buffer to lose.
-
-   '..' is deliberately not treated as hidden — it is a traversal attempt,
-   the server refuses it as one, and calling it "hidden" would send the
-   boss to rename a file that was never the problem. And only DESTINATIONS
-   are checked: a dotted SOURCE stays movable, because rescuing
-   `.lost/plan.md` back to `plan.md` is the one move that fixes an
-   already-invisible file instead of trapping it. */
+/* The first path segment that would make a note invisible, or null. */
 const _hiddenPart = (path) => {
   for (let part of String(path || '').replace(/\\/g, '/').split('/')) {
     part = part.trim();
@@ -512,20 +483,7 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
     if (libFolder && d !== libFolder && !d.startsWith(libFolder + '/')) setLibFolder(d);
   }, [notePath]);
   const _isMobileV = typeof window !== 'undefined' && window.matchMedia('(max-width: 768px)').matches;
-  /* Opens on FILES, not the graph. It used to default to 'graph' on any
-     viewport under 768px, which is the phone AND a narrow window.
-
-     Measured on a fresh office right after the first delivery landed: the
-     boss taps the filing cabinet to look at the thing their coworker just
-     filed, and gets a network diagram plus an analysis panel telling them
-     the cabinet is "Dispersed — many scattered topics, consider bridging
-     them", with "Separate clusters: 2" and a "Structural gap" between the
-     one note and the coworker who wrote it. On a cabinet containing one
-     file.
-
-     A filing cabinet's job is to show you your files. The graph is a
-     genuinely good power feature and it is one tap away — but it cannot be
-     the answer to "where is my document". */
+  /* Opens on FILES, not the graph. */
   const [vaultTab, setVaultTab] = useSV(_isMobileV ? 'tree' : null); // 'tree' | 'graph' | 'editor'
   /* Kind filter for the tree — the Library holds notes, decks, documents
      and research side by side now, and a boss looking for "the deck" should
@@ -609,35 +567,9 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
     try { window.CafresoHQGraph && window.CafresoHQGraph.refresh(); } catch (_e) {}
   };
 
-  /* §7, "every failure is one honest sentence": these used to be native
-     `alert()`s, three of them interpolating a raw `e.message` straight at
-     the boss — the exact thing the note further down criticises the removed
-     Obsidian button for, sitting five lines from where it was written. The
-     vault had already moved to hqConfirm/hqPrompt for confirm and prompt;
-     the alerts were simply left behind, and the comment claiming they were
-     gone was never checked against the file it lives in.
-
-     `say` for things that merely happened, `snag` for things that failed —
-     the latter runs the cause through the same classifier the floor and the
-     chat paths use, so a vault failure reads like every other failure in the
-     office instead of like a browser dialog.
-
-     A CLAUSE, not a sentence: these messages bring their own subject and
-     verb ("Couldn't delete that note"), so they need the half without the
-     "hit a snag — " spine that snagSentence prepends for surfaces that have
-     none. Written the wrong way first and caught by reading the toast it
-     actually produced: "Couldn't delete that note — hit a snag —
-     NetworkError…", two spines in one line. floor.jsx says this in as many
-     words — "no regex surgery at the call site" — and names the twin mistake
-     (stripping the prefix instead) that once printed a verbless "Kenji that
-     brain isn't signed in yet". The shapes exist precisely so no call site
-     has to improvise.
-
-     And officeCAUSE, not snagCause. This paragraph named snagCause while the
-     line below called officeCause, which is how the bug it documents gets
-     re-introduced: the vault is a filing cabinet, and snagCause's every
-     sentence names a brain, so an offline delete announced "couldn't reach
-     that brain — it looks offline from here" about the boss's own files. */
+  /* The vault had already moved to hqConfirm/hqPrompt for confirm and prompt; the
+     alerts were simply left behind, and the comment claiming they were gone was
+     never checked against the file it lives in. */
   const say = (text, kind = 'info') => {
     const t = window.cafresohqToast;
     if (t && t[kind]) t[kind](text);
@@ -646,12 +578,8 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
     say(`${what} — ${officeCause((err && err.message) || String(err))}`, 'error');
   };
 
-  /* A rename moves the file and then walks the vault making inbound
-     [[links]] follow it. Notes it can't rewrite — bytes that aren't
-     utf-8, a read-only file — used to be skipped in silence, so a move
-     that stranded a link looked exactly like a move with no links to
-     follow, while the graph kept drawing the backlink it had just
-     declined to move (#347). The server names them now; say them. */
+  /* A rename moves the file and then walks the vault making inbound [[links]]
+     follow it. */
   const sayStranded = (res) => {
     const list = (res && res.linksStranded) || [];
     if (list.length) {
@@ -667,11 +595,9 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
     }
   };
 
-  /* A standing search must not go stale behind a refresh: hit rows kept
-     pre-move paths after a drag (a click opened nothing) and a matching
-     new file never appeared. Re-run the SAME query the hits were made
-     with (hitQ) against the fresh Library; on failure the old hits stand
-     — a refresh must never turn results into an error screen. */
+  /* A standing search must not go stale behind a refresh: hit rows kept pre-move
+     paths after a drag (a click opened nothing) and a matching new file never
+     appeared. */
   const _refreshHits = async () => {
     if (hits === null || !hitQ) return;
     try {
@@ -697,27 +623,8 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
     try {
       const s = await CafresoHQClient.vaultStatus();
       if (!s.configured) { setStatus(s); setFiles([]); return; }
-      /* `status` is what dismisses the loading screen, and the listing is a
-         SECOND round trip behind it. Setting status here — as this branch
-         used to — renders the tree with `files` still at its initial [], and
-         `emptyTreeState` reads that as a fact: "Your Library is empty ·
-         ➕ Write your first note".
-
-         Measured live on a fresh office (#142). The first-delivery modal
-         had just said "filed it in your cabinet · 📁 Sites/simple-page-….html"
-         and offered one button, "Open the page →". Pressing it landed on the
-         Library announcing the cabinet was empty and inviting the boss to
-         write their first note. The file was on disk the whole time; six
-         seconds later the tree showed it, with a Preview. So the office
-         contradicted itself on the one screen the whole first run pays off
-         on, and the contradiction was the office's own doing.
-
-         The bridge branch above already lands `files` before `status`, which
-         is why it never showed this. Same order here: status only goes up
-         once the listing it will be rendered against has settled, success or
-         failure. Empty is then a thing the office ESTABLISHED, not the shape
-         of a variable nobody has filled in yet — the same rule the rest of
-         the office follows about not asserting what it hasn't checked. */
+      /* `status` is what dismisses the loading screen, and the listing is a SECOND
+         round trip behind it. */
       try {
         const list = await CafresoHQClient.vaultList();
         setFiles(list);
@@ -829,29 +736,14 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
     return () => window.removeEventListener('keydown', onSaveKey);
   }, []);
 
-  /* Bridge-mode search: VaultBridge has no vault:search message — the shell
-     only exposes list/read/write/create/remove — so vaultSearch() was being
-     called unconditionally and hitting the LOCAL serve.py /vault/search
-     endpoint even inside the encrypted shell, where that endpoint has no
-     relationship to the boss's actual (encrypted, parent-held) notes. A
-     search for a word that IS in the vault came back empty, or errored, with
-     nothing telling the boss their real notes were never even looked at —
-     exactly the silent-wrong-answer failure the vetKeys trust story can't
-     afford. Mirrors serve.py's own /vault/search scoring (title match worth
-     3, then raw occurrence count, accent-folded via _foldAccents above so
-     'unicas' finds 'únicas' on this arm exactly as it does on the server
-     arm — the two had silently diverged: this arm matched on plain
-     .toLowerCase(), so an accented note was findable through the server
-     vault but invisible through the encrypted bridge one, the more
-     security-conscious of the two paths).
-
-     Split on whitespace into words and require every word somewhere (title
-     or body), not the whole query as one literal phrase — see
-     _vault_search_hit in serve.py for the live-reproduced bug this mirrors
-     the fix for: "meeting planning" found nothing in a note that said
-     "a meeting … about Q3 planning" because the two words are never
-     adjacent, even though either word alone found it fine. A single-word
-     query is a list of one word, so this is unchanged for the common case. */
+  /* Bridge-mode search: VaultBridge has no vault:search message — the shell only
+     exposes list/read/write/create/remove — so vaultSearch() was being called
+     unconditionally and hitting the LOCAL serve.py /vault/search endpoint even
+     inside the encrypted shell, where that endpoint has no relationship to the
+     boss's actual (encrypted, parent-held) notes. A search for a word that IS in
+     the vault came back empty, or errored, with nothing telling the boss their
+     real notes were never even looked at — exactly the silent-wrong-answer failure
+     the vetKeys trust story can't afford. */
   const bridgeSearch = async (query) => {
     const tokens = String(query).split(/\s+/).map(w => _foldAccents(w)[0]).filter(Boolean);
     if (!tokens.length) return [];
@@ -926,11 +818,6 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
     return () => clearTimeout(t);
   }, [q]);
 
-  /* One hit row for both layouts: title, an honest match count (the score
-     IS a count — the old ×100 "percent" showed 300.0), and the server's
-     match-centered snippet with the query lit up. hitQ is the query the
-     hits were MADE with — typing after a search must not strip the
-     highlights out from under the still-shown results. */
   const hitRow = (h, open) => (
     <div key={h.path} className="tree-row tree-file" role="button" tabIndex={0}
       style={{ flexDirection: 'column', alignItems: 'stretch', height: 'auto', padding: '4px 8px', gap: 2 }}
@@ -951,21 +838,8 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
     </div>
   );
 
-  /* A dirty buffer flushes before the editor moves off a note — and a
-     flush that FAILS has to stop the move. Every leave path awaited the
-     quiet save but never looked at the answer: saveNote catches its own
-     errors (it only sets the '⚠ Retry save' chip), so a failed flush
-     resolved exactly like a clean one and the caller went on to replace —
-     or drop — the buffer holding the only copy of the boss's typing,
-     right after the office failed to file it. Driven in source: kill the
-     server, type into a note, click another note — openByPath awaited the
-     flush, saveNote swallowed the NetworkError, and setOpenNote replaced
-     the dirty buffer; the '⚠ Retry save' chip that knew better was wiped
-     by openByPath's own setSaveState(''). Dirty survives a failed save
-     (saveNote only clears it on success, and only if nothing was typed
-     meanwhile), so "still dirty afterwards" IS the verdict: true means
-     moved on, false means stay put — out loud, with the Retry chip still
-     standing. */
+  /* A dirty buffer flushes before the editor moves off a note — and a flush that
+     FAILS has to stop the move. */
   const flushBeforeLeave = async () => {
     const n = openNoteRef.current;
     if (!n || !n.dirty) return true;
@@ -987,15 +861,9 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
     // Files the text editor can't open — decks, PDFs, images, archives.
     const fileMeta = files.find(f => f.path === path);
     if (fileMeta?.isBinary) {
-      /* Bridge mode has no local file to hand back: the bytes live encrypted
-         in the parent shell and VaultBridge exposes read/write for text only,
-         so the notice below is still the whole truth there.
-
-         On a server backend it was never true. Until now `isBinary` was set
-         by exactly one producer — the encrypted bridge index — so this notice
-         was the ONLY thing that could happen to a non-text file, and every
-         server-backed office got it: a boss with a deck in a folder on their
-         own disk, sent to another website to look at it. §5. */
+      /* Bridge mode has no local file to hand back: the bytes live encrypted in the
+         parent shell and VaultBridge exposes read/write for text only, so the notice
+         below is still the whole truth there. */
       if (_bridge) {
         say(`"${fileMeta.title}" is an image or media file — open it from the Library at hq.cafreso.com to view it.`, 'info');
         return;
@@ -1013,37 +881,23 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
     setBusy(true); setErr(null); setSaveState('');
     try {
       let text;
+      const seen = {};        // which version of the note this is
       if (_bridge) {
         const id = _pathToId.current[path];
         if (!id) throw new Error('File not found in the Library index: ' + path);
         text = await _bridge.read(id);
       } else {
-        text = await CafresoHQClient.vaultRead(path);
+        text = await CafresoHQClient.vaultRead(path, seen);
       }
-      /* The far side of the read. `flushBeforeLeave` answered "nothing to
-         lose" BEFORE this trip, and both halves of that answer can expire
-         while it is in flight:
-
-         — A LATER open supersedes this one. Two tree clicks in a slow
-           Library, or one click in the graph POPOUT: that is a separate
-           browser window posting on BroadcastChannel('cafresohq-graph'), so
-           the modal `.backdrop` this window puts up covers nothing of it.
-           Last read to LAND used to win, which is not the last note clicked.
-         — A KEYSTROKE lands in the buffer while the read runs. The flush
-           above already filed a clean verdict on a buffer that has since
-           gone dirty, so the write below drops typing that was never saved.
-
-         Measured pre-fix through scripts/harness_vault_note_race.mjs:
-         `bufferAfterBothLanded: "Research/slow.md"` for a boss whose last
-         click was Inbox/fast.md, and `typedTextSurvived: false` /
-         `typedTextOnDisk: false` in both scenarios. Re-derive rather than
-         trust, the same shape moveByDrag uses on this same buffer. */
+      /* `flushBeforeLeave` answered "nothing to lose" BEFORE this trip, and both
+         halves of that answer can expire while it is in flight. */
       if (openSeqRef.current !== seq) { setBusy(false); return; }
       if (openNoteRef.current && openNoteRef.current.dirty) {
         if (!(await flushBeforeLeave())) { setBusy(false); return; }
         if (openSeqRef.current !== seq) { setBusy(false); return; }
       }
-      setOpenNote({ path, id: _pathToId.current[path] || null, content: text, dirty: false });
+      setOpenNote({ path, id: _pathToId.current[path] || null, content: text, hash: seen.hash || '', dirty: false });
+      setClash(false);
       /* Only ever OFF, never back on: a boss who unchecked Preview meant it,
          and an empty note is no reason to overrule them in the other
          direction. */
@@ -1054,12 +908,9 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
       for (let i = 1; i < parts.length; i++) newExp.add(parts.slice(0, i).join('/'));
       setExpanded(newExp);
     } catch (e) {
-      /* Never setErr here: the view-level error replaces the ENTIRE
-         Library — tree, editor, graph — with "The cabinet won't open",
-         and this catch fires for ONE note that wouldn't open (a stale
-         graph id, a note deleted elsewhere). Driven live: one click on
-         an office node in the links graph blanked the whole room. The
-         room is fine; only this door stuck. */
+      /* Never setErr here: the view-level error replaces the ENTIRE Library — tree,
+         editor, graph — with "The cabinet won't open", and this catch fires for ONE
+         note that wouldn't open (a stale graph id, a note deleted elsewhere). */
       snag("Couldn't open that note", e);
     }
     setBusy(false);
@@ -1071,32 +922,33 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
      flush-on-leave below mean typed text can no longer be silently lost. */
   const [saveState, setSaveState] = React.useState('');   // '' | 'saving' | 'saved' | 'error: …'
   const openNoteRef = React.useRef(null);
-  /* Which open request the editor buffer belongs to. Every door that SEEDS
-     or REPLACES the buffer claims the next number before it suspends, and
-     openByPath refuses to write a note whose number has been superseded —
-     the far-side re-check #404 added, in the same shape moveByDrag already
-     used for the same buffer. */
   const openSeqRef = React.useRef(0);
   // Per-path signature of the last-saved [[wikilink]] set — see saveNote.
   const lastLinkSigRef = React.useRef({});
   openNoteRef.current = openNote;
 
+  /* A coworker changed the note that is open here. Their words are in the
+     file and yours are on screen; you say which stays. */
+  const [clash, setClash] = React.useState(false);
+  const savingRef = React.useRef(null);
+
   const saveNote = async (opts) => {
+    /* One save at a time: a second one, sent before the first has answered,
+       would be refused as if somebody else had changed the note. */
+    while (savingRef.current) await savingRef.current;
     const note = openNoteRef.current;
     if (!note || !note.dirty) return;
-    /* A brand-new note is only ever filed by the QUIET autosave (newNote
-       opens a dirty buffer; nothing else saves it), and quiet used to skip
-       refresh() entirely — so the note existed on the server, sat open in
-       the editor, and appeared in neither the file tree nor the graph
-       until a manual ↻. Driven live: create, type a [[wikilink]], switch
-       to the graph — two nodes, no edge, no tree row. Quiet still skips
-       the refresh for ordinary edits; a save that CREATES the file
-       refreshes everything, and a save whose wikilink set changed
-       refreshes the graph (never mid-prose — the signature only moves
-       when the link structure does). */
+    let settled;
+    savingRef.current = new Promise(r => { settled = r; });
+    /* Driven live: create, type a [[wikilink]], switch to the graph — two nodes, no
+       edge, no tree row. Quiet still skips the refresh for ordinary edits; a save
+       that CREATES the file refreshes everything, and a save whose wikilink set
+       changed refreshes the graph (never mid-prose — the signature only moves when
+       the link structure does). */
     const creating = _bridge ? !note.id : !files.some(f => f.path === note.path);
     setBusy(true); setSaveState('saving');
     try {
+      let hash = note.hash || '';
       if (_bridge) {
         if (note.id) {
           await _bridge.write(note.id, note.content);
@@ -1105,11 +957,13 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
           setOpenNote(n => (n && n.path === note.path ? { ...n, id: meta.id } : n));
         }
       } else {
-        await CafresoHQClient.vaultWrite(note.path, note.content, 'write');
+        const r = await CafresoHQClient.vaultWrite(note.path, note.content, 'write', { was: opts && opts.force ? '' : hash });
+        hash = (r && r.hash) || '';
+        setClash(false);
       }
       // Clear dirty only if nothing was typed while the save was in flight.
       setOpenNote(n => (n && n.path === note.path && n.content === note.content)
-        ? { ...n, dirty: false } : n);
+        ? { ...n, dirty: false, hash } : (n && n.path === note.path) ? { ...n, hash } : n);
       setSaveState('saved');
       const linkSig = ((note.content || '').match(/\[\[[^\]]+\]\]/g) || []).sort().join('|');
       const linksChanged = lastLinkSigRef.current[note.path] !== linkSig;
@@ -1125,9 +979,51 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
          fixed this file's alerts — I had grepped for alert() and
          setErr(), and this is neither. */
       setSaveState('error: ' + officeCause(e && e.message));
+      if (e && e.changed) setClash(true);
+      /* Nobody is left to ask, so both are kept: theirs under the note's name,
+         yours beside it. */
+      if (e && e.changed && opts && opts.leaving) {
+        const copy = note.path.replace(/(\.[^./]+)?$/, ` (your edit ${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')})$1`);
+        try {
+          await CafresoHQClient.vaultWrite(copy, note.content, 'write');
+          say(`"${note.path}" was changed by someone else while you were editing it. Your words are in "${copy}".`, 'info');
+        } catch (_e) { /* the office is away too; the note itself is unharmed */ }
+      }
     }
+    savingRef.current = null; settled();
     setBusy(false);
   };
+  const takeTheirs = async () => {
+    const n = openNoteRef.current;
+    if (!n) return;
+    try {
+      const seen = {};
+      const text = await CafresoHQClient.vaultRead(n.path, seen);
+      setOpenNote(o => (o && o.path === n.path ? { ...o, content: text, hash: seen.hash || '', dirty: false } : o));
+      setClash(false); setSaveState('');
+    } catch (e) { snag("Couldn't open that note", e); }
+  };
+  const clashBar = clash && openNote && (
+    <div className="ws-conflict" role="alert">⚠ This note was changed while you were editing it. Your words are not saved yet.
+      <button onClick={takeTheirs}>Use the changed note</button>
+      <button onClick={() => saveNote({ force: true })}>Keep mine</button>
+    </div>
+  );
+  /* An open note you are not editing follows the file, so what you start to
+     change is what is there. Only where the office can tell versions apart. */
+  React.useEffect(() => {
+    if (!openNote || openNote.dirty || openNote.binary || !openNote.hash) return;
+    const { path, hash } = openNote;
+    const t = setInterval(async () => {
+      if (document.hidden || savingRef.current) return;
+      try {
+        const seen = {};
+        const text = await CafresoHQClient.vaultRead(path, seen);
+        if (seen.hash && seen.hash !== hash) setOpenNote(o => (o && o.path === path && !o.dirty && o.hash === hash ? { ...o, content: text, hash: seen.hash } : o));
+      } catch (_e) { /* gone or away: the next save says so */ }
+    }, 4000);
+    return () => clearInterval(t);
+  }, [openNote && openNote.path, openNote && openNote.hash, openNote && openNote.dirty]);
   const saveNoteRef = React.useRef(saveNote);
   saveNoteRef.current = saveNote;
 
@@ -1142,7 +1038,7 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
   // fires a final save of any dirty buffer.
   React.useEffect(() => () => {
     const n = openNoteRef.current;
-    if (n && n.dirty) saveNoteRef.current({ quiet: true });
+    if (n && n.dirty) saveNoteRef.current({ quiet: true, leaving: true });
   }, []);
 
   // Closing or switching notes flushes the dirty buffer first — and a
@@ -1182,12 +1078,8 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
     await uploadFiles(list);
   };
 
-  /* Dragging a file onto the Library used to hand it to the BROWSER —
-     the default drop navigates the whole app away to the dropped file,
-     unsaved keystrokes and all. Both roots preventDefault whenever
-     files are over them, in every backend: the navigation is the trap,
-     the upload is the feature. The bridge vault has no upload door, so
-     there the drop is refused out loud instead of silently eaten. */
+  /* The bridge vault has no upload door, so there the drop is refused out loud
+     instead of silently eaten. */
   const [dropArmed, setDropArmed] = useSV(false);
   const _dragHasFiles = (e) =>
     e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
@@ -1224,15 +1116,12 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
     }}>Drop to file in the Library</div>
   ) : null;
 
-  /* ⌘V with a screenshot on the clipboard used to do NOTHING — the
-     textarea can't take an image, so the single most common way a
-     picture reaches a note was a silent no-op. Now a pasted file is
-     filed beside the open note and its embed (or wikilink, for
-     non-images) lands at the cursor; the buffer goes dirty and the
-     quiet autosave does the rest. Text-only pastes keep the default.
-     The server answers with the path it ACTUALLY saved (sanitized,
-     collision-stepped), so the inserted reference can never dangle;
-     a spacey name is written in the <angle> form every parser reads. */
+  /* Now a pasted file is filed beside the open note and its embed (or wikilink,
+     for non-images) lands at the cursor; the buffer goes dirty and the quiet
+     autosave does the rest. Text-only pastes keep the default. The server answers
+     with the path it ACTUALLY saved (sanitized, collision-stepped), so the
+     inserted reference can never dangle; a spacey name is written in the <angle>
+     form every parser reads. */
   const onEditorPaste = async (e) => {
     const list = Array.from((e.clipboardData && e.clipboardData.files) || []);
     if (!list.length) return;
@@ -1439,22 +1328,15 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
       ))}
     </div>
   ) : null;
-  /* The links graph draws OFFICE nodes too — agents, tasks, receipts —
-     and clicking one used to feed its id ('agent:…') straight into
-     openByPath, whose 404 hit the view-level error state: one click on a
-     legitimately-drawn node replaced the entire Library (tree, editor,
-     graph) with "The cabinet won't open." Reproduced live. Only an id
-     the file list actually holds is a note this room can open; anything
+  /* Only an id the file list actually holds is a note this room can open; anything
      else keeps its engine-side selection highlight and nothing more. */
   const openGraphNode = (p, open) => {
     if (files.some(f => f.path === p)) open(p);
   };
 
-  /* A [[wikilink]] in the preview used to render as an inert chip —
-     cursor:auto, click swallowed. In a Library whose graph is BUILT from
-     these links, the link itself has to be a door. Delegated here (the
-     preview is dangerouslySetInnerHTML, so the spans carry data-wikilink
-     instead of their own handlers). */
+  /* In a Library whose graph is BUILT from these links, the link itself has to be
+     a door. Delegated here (the preview is dangerouslySetInnerHTML, so the spans
+     carry data-wikilink instead of their own handlers). */
   const openWikilink = async (e) => {
     const el = e.target && e.target.closest && e.target.closest('.md-wikilink');
     if (!el) return;
@@ -1462,12 +1344,10 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
     if (!target) return;
     const hitPath = _wikiResolvePath(files, target);
     if (hitPath) { await openByPath(hitPath); return; }
-    /* A dead link is where the NEXT note gets born in a linked library —
-       a toast alone was a dead end. Offer the create; on yes, open the
-       same empty dirty buffer newNote opens (the quiet autosave files
-       it). A bare name lands beside the note that links to it; a path
-       goes where it says. Hidden parts are refused exactly as newNote
-       refuses them (#140). */
+    /* A dead link is where the NEXT note gets born in a linked library — a toast
+       alone was a dead end. Offer the create; on yes, open the same empty dirty
+       buffer newNote opens (the quiet autosave files it). A bare name lands beside
+       the note that links to it; a path goes where it says. */
     const hidden = _hiddenPart(target);
     if (hidden) { say(_hiddenMsg(hidden), 'error'); return; }
     if (!(await window.hqConfirm(`"${target}" isn't in the Library yet — create it?`))) return;
@@ -1558,22 +1438,11 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
       } else {
         res = await CafresoHQClient.vaultRename(n.path, to.trim());
       }
-      /* `n` was read before the prompt and the rename — two awaits — and
-         this retarget used to fire on WHATEVER is open now. Swap the buffer
-         inside that gap (the graph popout is a separate window and the modal
-         backdrop does not reach it) and the note on screen is relabelled
-         with the renamed note's new path: the next keystroke's autosave then
-         writes THAT note's body over the file just renamed, and the renamed
-         note's content is gone from the Library entirely. Measured pre-fix
-         through scripts/harness_vault_note_race.mjs:
-         `renamedNoteBody: "IDEA BODY EDITED"`,
-         `quarterlyBodySurvivesSomewhere: false`, zero lines said.
-
-         Keyed on the note the dialog was actually about, which is the exact
-         re-derivation moveByDrag does thirty lines up (`const o0 =
-         openNoteRef.current; if (o0 && inside(o0.path))`). The boss still
-         gets the move they asked for — they asked for it — and the
-         displacement is said out loud rather than performed on the buffer. */
+      /* Swap the buffer inside that gap (the graph popout is a separate window and the
+         modal backdrop does not reach it) and the note on screen is relabelled with
+         the renamed note's new path: the next keystroke's autosave then writes THAT
+         note's body over the file just renamed, and the renamed note's content is gone
+         from the Library entirely. */
       const nowOpen = openNoteRef.current;
       setOpenNote(o => (o && o.path === n.path) ? { ...o, path: to.trim() } : o);
       if (!nowOpen || nowOpen.path !== n.path) {
@@ -1613,17 +1482,10 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
     try {
       if (_bridge) await _bridge.remove(n.id || n.path);
       else await CafresoHQClient.vaultDelete(n.path);
-      /* Same gap, same buffer, pointed the other way: `n` was read before the
-         confirm and the DELETE, and the close used to be unconditional. A
-         buffer that changed hands during the dialog was blanked — with its
-         unsaved typing, because nothing on this path flushes — and
-         `setSaveState('')` wiped the '⚠ Retry save' chip that knew better,
-         which is verbatim the failure flushBeforeLeave's own docstring was
-         written to close. Measured pre-fix through
-         scripts/harness_vault_note_race.mjs: `bufferAfter: null`,
-         `typedTextStillInBuffer: false`, `typedTextOnDisk: false`. The
-         deletion the boss asked for still happens; only the close is keyed
-         to the note the dialog named. */
+      /* A buffer that changed hands during the dialog was blanked — with its unsaved
+         typing, because nothing on this path flushes — and `setSaveState('')` wiped
+         the '⚠ Retry save' chip that knew better, which is verbatim the failure
+         flushBeforeLeave's own docstring was written to close. */
       const nowOpen = openNoteRef.current;
       if (!nowOpen || nowOpen.path === n.path) {
         setSaveState('');
@@ -1644,11 +1506,8 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
     const hidden = _hiddenPart(path);
     if (hidden) { say(_hiddenMsg(hidden), 'error'); return; }
     const norm = path.endsWith('.md') ? path : path + '.md';
-    /* An existing path here used to open an EMPTY dirty buffer over the
-       real note, and the 2.5s quiet autosave filed it — the note's whole
-       content gone, zero keystrokes, no message. Reproduced live before
-       this guard. Case-insensitive because the shipping fs backend sits
-       on a case-insensitive disk, where the write clobbers either way. */
+    /* Case-insensitive because the shipping fs backend sits on a case-insensitive
+       disk, where the write clobbers either way. */
     const existing = files.find(f => String(f.path).toLowerCase() === norm.toLowerCase());
     if (existing) {
       say(`"${existing.path}" already exists — opening it instead.`, 'info');
@@ -1666,22 +1525,10 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
     if (_nothingToPreview('')) setPreview(false);
   };
 
-  /* First-run: a brand-new boss used to land on a silently blank tree —
-     three tiny toolbar icons were the only doors in. The welcome names
-     what the Library holds and repeats the two real doors as full-size
-     buttons. Rendered only in place of the TREE — search and toolbar
-     stay. A filter that empties a non-empty Library says so instead,
-     because "blank" reads as "lost your files".
-
-     "Rendered only after status resolved (the !status screen owns the
-     loading moment)" is what this comment used to say, and it named the
-     wrong fact. `status` resolving means the office knows there IS a
-     cabinet; the LISTING is a second round trip behind it, so a resolved
-     status with `files` still at [] is the ordinary state of this view
-     for as long as that trip takes — and this block called it empty.
-     `refresh` now holds `status` back until the listing settles, which is
-     what makes the sentence above true. See its comment for the first run
-     this cost. */
+  /* The welcome names what the Library holds and repeats the two real doors as
+     full-size buttons. Rendered only in place of the TREE — search and toolbar
+     stay. A filter that empties a non-empty Library says so instead, because
+     "blank" reads as "lost your files". */
   const emptyTreeState = files.length === 0 ? (
     <div style={{ padding: '18px 14px', fontSize: 11, lineHeight: 1.6 }}>
       <div style={{ fontSize: 22, marginBottom: 6 }} aria-hidden="true">📓</div>
@@ -1734,36 +1581,11 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
     );
   })();
 
-  /* `openInObsidian` lived here, was REMOVED, and is now back behind the
-     gate it always needed. The removal note used to read, in part:
-
-         the ONLY backend it can ever reach is /vault/open, which 400s
-         unconditionally unless _vault_backend === 'rest' — and the one UI
-         that could ever set that (modals/providers.jsx's VaultTab, with
-         its DETECT OBSIDIAN button and REST key field) is deliberately
-         excluded from the bundle (see modals.jsx's own comment: "kept for
-         a future self-host build flag").
-
-     Every clause of that was true when written and none of it is true now.
-     `modals/settings.jsx` imports VaultTab, MediaTab, BraveTab and
-     BrowserKeysTab from providers.jsx and renders VaultTab under
-     Connections, so providers.jsx ships; modals.jsx's barrel comment,
-     which was the whole evidence for "excluded", has been wrong for as
-     long as that import has existed and is corrected there too.
-
-     What the stale premise hid is worse than the dead button it justified.
-     VaultTab tells the boss, in as many words, that Obsidian REST "unlocks
-     plugin-mediated file access and open-in-Obsidian". The switch really
-     works — the backend flips, and POST /vault/open is fully implemented.
-     So a boss installed a community plugin, pasted an API key, threw the
-     switch, and the one capability the switch named by name did not exist
-     anywhere in the product. §5: a wrong door is worse than a locked one,
-     and this door had been bricked up while the sign stayed on the wall.
-
-     The original complaint was still right, though, and the gate is how
-     both things can be true at once: the button had a 0% success rate in
-     every shipped build, by construction, sitting on the single most-visited
-     pane in the vault — */
+  /* the ONLY backend it can ever reach is /vault/open, which 400s unconditionally
+     unless _vault_backend === 'rest' — and the one UI that could ever set that
+     (modals/providers.jsx's VaultTab, with its DETECT OBSIDIAN button and REST key
+     field) is deliberately excluded from the bundle (see modals.jsx's own comment:
+     "kept for a future self-host build flag"). */
   const openInObsidian = async () => {
     const n = openNoteRef.current;
     if (!n || !n.path) return;
@@ -1771,16 +1593,7 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
       await CafresoHQClient.vaultOpenInObsidian(n.path);
       say('Opened in Obsidian');
     } catch (e) {
-      /* Never the old alert(), and never its cause text. That read "Could
-         not open in Obsidian: open-in-Obsidian requires REST backend" —
-         raw backend vocabulary at a boss who asked to open a note.
-
-         `obsidianCause`, not the `snag` every other handler here uses.
-         Driven live with the plugin shut, snag said "Couldn't open that in
-         Obsidian — the office isn't answering — check it's still running":
-         the office answered fine, it was Obsidian that refused, and the
-         one sentence the boss got named the wrong program. Obsidian is a
-         fifth subject; see the table in app/floor.jsx. */
+      /* `obsidianCause`, not the `snag` every other handler here uses. */
       say(`Couldn't open that in Obsidian — ${obsidianCause((e && e.message) || String(e))}`,
           'error');
     }
@@ -1810,24 +1623,7 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
   if (!status) {
     return <div className={_isMobileV ? "vault-mobile" : "view-soon"} style={_isMobileV ? {display:'flex',flexDirection:'column',height:'100%',background:'var(--paper)'} : undefined}><div className="section-title">📓 LIBRARY</div><div className="empty-state"><div className="empty-title">Loading…</div></div></div>;
   }
-  /* The whole-cabinet failure screen. It used to read, in full:
-
-          Error
-          NetworkError when attempting to fetch resource.
-
-      — the raw browser exception under the literal word "Error", with no
-      button on it anywhere. Three §7 breaches at once (raw dump, dev word,
-      no way forward) on the surface §3.6 calls "the cabinet", and it
-      REPLACES the file tree, so the boss loses sight of their documents and
-      is handed a stack-trace fragment instead. Driven live by failing
-      /vault/status; the app's own offline banner answers the very same
-      outage with "Your office is offline… then hit Retry", which is the bar
-      this never met.
-
-      Classifying here rather than at the five setErr() call sites on
-      purpose: this is the single choke point they all render through, so
-      one honest sentence covers every one of them, and `err` stays the raw
-      cause for anyone debugging. */
+  /* The whole-cabinet failure screen. */
   if (err) {
     const cause = officeCause(err);
     return (
@@ -1835,15 +1631,9 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
         <div className="section-title">📓 LIBRARY</div>
         <div className="empty-state">
           <div className="empty-title">The cabinet won't open</div>
-          {/* The reassurance used to end "...this is the office not answering,
-              not the vault losing anything", which was written when {cause}
-              said "couldn't reach that brain" and so had to name the office
-              itself. Now that officeCause names it correctly, that clause
-              repeated the sentence directly before it — measured live:
-              "the office isn't answering — check it's still running. Your
-              files are safe where they are — this is the office not
-              answering, not the vault losing anything." The reassurance is
-              still needed; the re-diagnosis is not. */}
+          {/* Your files are safe where they are — this is the office not answering, not the
+             vault losing anything." The reassurance is still needed; the re-diagnosis is
+             not. */}
           <div className="empty-sub">{cause}. Your files are safe where they are — nothing has been lost.</div>
           <button className="px-btn primary" style={{marginTop:16,fontSize:12,padding:'10px 20px'}}
                   onClick={() => { setErr(null); setStatus(null); refresh(); }}>↻ Try again</button>
@@ -1875,28 +1665,10 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
       await openByPath(p);
       setVaultTab('editor');
     };
-    /* The phone shows ONE pane, chosen by `vaultTab`, and the 'editor' pane
-       renders only `vaultTab === 'editor' && openNote`. So every path that
-       drops the open note without also moving the tab left the Library
-       showing a tab bar over an empty box: two tabs, neither highlighted,
-       nothing underneath. The ✕ button remembered to move the tab; nothing
-       else did, and the two that matter most are the two that end a note —
-
-         · 🗑 Delete: deleteNote setOpenNote(null)s and refreshes. The
-           confirm said "This cannot be undone", the boss said yes, and the
-           Library went blank on them — reading, on the surface §3.6 calls
-           the cabinet, exactly like the delete took the whole cabinet with
-           it. Reproduced by reading the render: the 'editor' entry drops
-           out of the tab bar (it is gated on openNote too), so there is not
-           even a lit tab to explain the empty pane.
-         · Esc: the window-level handler calls closeNote() directly. And
-           `_isMobileV` is `max-width: 768px` — a narrow desktop WINDOW, not
-           just a phone — so this is one keypress away on a laptop.
-
-       Derived here rather than patched into each caller: the invariant is
-       "no note, no editor pane", and stating it once at the render means the
-       next path that closes a note cannot reopen this hole. `setVaultTab`
-       still stores what the boss picked; only what we DRAW falls back. */
+    /* The phone shows ONE pane, chosen by `vaultTab`, and the 'editor' pane renders
+       only `vaultTab === 'editor' && openNote`. So every path that drops the open
+       note without also moving the tab left the Library showing a tab bar over an
+       empty box: two tabs, neither highlighted, nothing underneath. */
     const tab = (vaultTab === 'editor' && !openNote) ? 'tree' : vaultTab;
     return (
       <div className="vault-mobile" {...dropZoneProps} style={{display:'flex',flexDirection:'column',height:'100%',background:'var(--paper)',position:'relative'}}>
@@ -2002,6 +1774,7 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
                 )}
                 <button className="px-btn ghost" onClick={async () => { if (await closeNote()) setVaultTab('tree'); }} title="Close" style={{fontSize:11}}>{'✕'}</button>
               </div>
+              {clashBar}
               {openNote.binary ? (
                 <FiledFilePanel path={openNote.path} size={openNote.size} />
               ) : preview ? (
@@ -2098,6 +1871,7 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
               style={{fontSize:11}}
             >✕</button>
           </div>
+          {clashBar}
           {openNote.binary ? (
             <FiledFilePanel path={openNote.path} size={openNote.size} />
           ) : preview ? (

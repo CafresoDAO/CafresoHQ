@@ -23,6 +23,7 @@ import json
 import pathlib
 import subprocess
 import sys
+from server_source import server_source
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FAILS = []
@@ -64,7 +65,7 @@ console.log(JSON.stringify(out));
 def main():
     print('a search hit shows why it matched')
     vault = (ROOT / 'views' / 'vault.jsx').read_text(encoding='utf-8')
-    serve = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    serve = server_source()
 
     fn = brace_lift(vault, 'const _snippetParts = (snippet, q) => {')
     p = subprocess.run(['node', '-e', HARNESS % fn], capture_output=True,
