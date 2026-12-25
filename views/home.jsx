@@ -246,7 +246,7 @@ export function withIdea(typed, idea) {
   return /\s$/.test(idea) ? idea + own : idea + '\n\n' + own;
 }
 
-function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects, continuing, onStarted, onLined, seed, newAccess, setNewAccess }) {
+function Composer({ hasCrew, ais, looked, choice, setChoice, refresh, onSignIn, projects, continuing, onStarted, onLined, seed, newAccess, setNewAccess }) {
   const slot = continuing ? continuing.id : 'new';
   const [text, setText] = useState(() => readDraft(slot));
   useEffect(() => { keepDraft(slot, text); }, [slot, text]);
@@ -309,7 +309,8 @@ function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects,
             })}
           </>)}
         </Menu>
-        {!continuing && (
+        {/* An office too old for /crew would start a "later" job at once. */}
+        {!continuing && hasCrew && (
           <Menu wide label="When" value={sayWhen(when) + (when.until ? `, until ${when.until}` : '')} title="Start now, later, or again and again">
             {() => <WhenForm {...{ when, setWhen, access: real, ownRules: !!(AI[choice.driver] || {}).rules }} />}
           </Menu>
@@ -707,7 +708,7 @@ export function HomeView({ projects, agents }) {
   }, [jobs]);
   const onSignIn = () => setSigningIn(true);
   const connected = (driver, model) => { setSigningIn(false); if (driver) setChoice({ driver, model }); };
-  const shared = { ais, looked, choice, setChoice, refresh, onSignIn, projects, newAccess, setNewAccess };
+  const shared = { hasCrew: !!crew, ais, looked, choice, setChoice, refresh, onSignIn, projects, newAccess, setNewAccess };
   const started = (id) => { setOpen(id); load(); };
   const [setup, lookSetup] = useSetup(api, jobs ? jobs.filter(j => j.status !== 'running').length : -1);
   const lined = () => { load(); if (!open) setOpen('board'); };
@@ -727,10 +728,10 @@ export function HomeView({ projects, agents }) {
       <aside className="hm-side" aria-label="Jobs">
         <button type="button" className={'hm-btn primary hm-new' + (!open ? ' on' : '')} disabled={none && !open} onClick={newJob}>+ New job</button>
         {none && !open && <p className="hm-dim hm-none">Connect an AI first.</p>}
-        <button type="button" className={'hm-jobrow hm-every' + (open === 'board' ? ' on' : '')} aria-current={open === 'board' ? 'true' : undefined} onClick={() => setOpen('board')}>
+        {crew && <button type="button" className={'hm-jobrow hm-every' + (open === 'board' ? ' on' : '')} aria-current={open === 'board' ? 'true' : undefined} onClick={() => setOpen('board')}>
           <span className="hm-one"><b>Everyone</b></span>
-          <span className="hm-dim">{!crew ? '' : needs ? `${needs} need${needs === 1 ? 's' : ''} you` : `${crew.now.filter(r => !r.helperOf).length} working${crew.queue.length ? `, ${crew.queue.length} waiting` : ''}`}</span>
-        </button>
+          <span className="hm-dim">{needs ? `${needs} need${needs === 1 ? 's' : ''} you` : `${crew.now.filter(r => !r.helperOf).length} working${crew.queue.length ? `, ${crew.queue.length} waiting` : ''}`}</span>
+        </button>}
         <div className="hm-jobs">
           {rows.map(j => (
             <button type="button" key={j.id} className={'hm-jobrow' + (j.id === open ? ' on' : '')} aria-current={j.id === open ? 'true' : undefined} onClick={() => setOpen(j.id)}>
