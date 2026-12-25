@@ -625,7 +625,7 @@ _BRAIN_CAUSES = [
      'that brain is rate-limited — try again soon'),
     (re.compile(r"insufficient|quota|billing|payment required|\b402\b", re.I),
      'that brain is out of credit — try another'),
-    (re.compile(r"econnrefused|connection refused|enotfound|failed to fetch|network ?error|load failed|dns", re.I),
+    (re.compile(r"econnrefused|connection refused|actively refused|enotfound|failed to fetch|network ?error|load failed|dns", re.I),
      "couldn't reach that brain — try again"),
     (re.compile(r"did ?n[o']?t start responding|did ?n[o']?t respond|not responding", re.I),
      'that brain is still warming up — try again'),

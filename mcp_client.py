@@ -1,4 +1,4 @@
-"""Talking to a connector: a small MCP client. Standard library only.
+"""Talking to a connector: a small MCP client. Standard library and on_windows.py only.
 
 A connector is a program on this computer (`command`, over its own input and
 output) or an address (`url`, over HTTP). Both speak MCP, in one of two eras:
@@ -27,6 +27,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+import on_windows
 
 LEGACY, MODERN = '2025-11-25', '2026-07-28'
 ME = {'name': 'CafresoHQ', 'version': '1.0.0'}
@@ -175,14 +177,14 @@ class _Program(_Connection):
             raise ConnectorError('This connector needs %s, which is not on this computer.%s' % (cmd or 'a command', need))
         env = {k: v for k, v in os.environ.items() if not _SECRET_ENV.search(k)}
         env.update({str(k): str(v) for k, v in (spec.get('env') or {}).items()})
-        extra = {'start_new_session': True} if os.name != 'nt' else {
-            'creationflags': getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)}
+        extra = on_windows.TOGETHER if os.name == 'nt' else {'start_new_session': True}
         self._waiting, self._words, self._write = {}, [], threading.Lock()
         try:
             self.p = subprocess.Popen([found, *map(str, spec.get('args') or [])], cwd=cwd, env=env, stdin=subprocess.PIPE,
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, **extra)
         except OSError as e:
             raise ConnectorError('%s could not start: %s' % (cmd, e.strerror or e))
+        self._family = on_windows.keep_together(self.p) if os.name == 'nt' else None
         threading.Thread(target=self._read, daemon=True, name='connector').start()
         threading.Thread(target=self._hear, daemon=True, name='connector-log').start()
 
@@ -258,6 +260,8 @@ class _Program(_Connection):
             if os.name == 'nt':
                 if p.poll() is None:
                     subprocess.run(['taskkill', '/F', '/T', '/PID', str(p.pid)], capture_output=True)
+                family, self._family = self._family, None
+                on_windows.end_family(family)           # also what outlived the program itself
             else:
                 os.killpg(p.pid, signal.SIGKILL)
         except OSError:
