@@ -1,0 +1,44 @@
+/* Build. Tokens only (cos_ui/design/tokens.css). */
+.build-grid { display: grid; gap: var(--s-3); grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.build-mark { width: 38px; height: 38px; flex: none; border-radius: var(--r-md); display: grid; place-items: center; font-weight: 700; background: var(--quiet-soft); color: var(--ink-2); }
+.build-mark.icp { background: var(--chain-soft); color: var(--chain); }
+.build-name { font-weight: 700; font-size: var(--t-lg); overflow-wrap: anywhere; }
+.build-split { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: var(--s-4); align-items: start; }
+.build-main { display: flex; flex-direction: column; gap: var(--s-3); min-width: 0; }
+.build-side { display: flex; flex-direction: column; gap: var(--s-3); position: sticky; top: 0; }
+.build-look { border: 1px solid var(--line-2); border-radius: var(--r-lg); overflow: hidden; background: var(--paper-3); height: clamp(320px, 58vh, 720px); }
+.build-look.phone { width: 390px; max-width: 100%; margin: 0 auto; }
+.build-look iframe { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
+.build-files { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: var(--s-3); }
+.build-files nav { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; }
+.build-list { max-height: 54vh; overflow: auto; }
+.build-list small { display: block; padding: var(--s-2) var(--s-2) 2px; color: var(--ink-3); font-size: var(--t-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.build-list button { display: block; width: 100%; padding: 5px var(--s-2); border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-2); font: var(--t-sm)/1.4 var(--mono); text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.build-list button.in { padding-left: var(--s-4); }
+.build-list button:hover { background: var(--quiet-soft); }
+.build-list button[aria-current="true"] { background: var(--accent-soft); color: var(--accent); }
+.build-file { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; }
+.build-path { font: 600 var(--t-sm)/1.4 var(--mono); overflow-wrap: anywhere; }
+.build-back { display: none; }
+.build-edit { position: relative; height: 54vh; min-height: 280px; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--code); overflow: hidden; }
+.build-edit:focus-within { box-shadow: var(--focus); }
+.build-code { position: absolute; inset: 0; overflow: hidden; display: flex; width: 100%; }
+.build-edit pre, .build-edit textarea { margin: 0; padding: var(--s-3); font: 13px/20px var(--mono); white-space: pre; tab-size: 2; letter-spacing: 0; }
+.build-code pre { flex: none; }
+.build-code .build-nums { position: sticky; left: 0; width: 48px; padding-left: 0; padding-right: 10px; text-align: right; color: var(--ink-3); background: var(--code); user-select: none; z-index: 1; }
+.build-edit textarea { position: absolute; inset: 0 0 0 48px; width: calc(100% - 48px); height: 100%; border: 0; outline: 0; resize: none; background: transparent; color: transparent; caret-color: var(--ink); overflow: auto; }
+.build-edit textarea::selection { background: color-mix(in srgb, var(--accent) 25%, transparent); }
+.build-code i { font-style: normal; } .build-code .c { color: var(--ink-3); } .build-code .s { color: var(--working); } .build-code .n { color: var(--asks); } .build-code .w { color: var(--chain); }
+.build-job { display: flex; gap: var(--s-2); align-items: center; width: 100%; min-height: 44px; padding: var(--s-2); border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.build-job:hover { background: var(--quiet-soft); }
+.build-job b { display: block; font-size: var(--t-sm); font-weight: 600; } .build-job small { color: var(--ink-3); font-size: var(--t-xs); }
+@media (max-width: 720px) {
+  .build-split { grid-template-columns: minmax(0, 1fr); }
+  .build-side { position: static; }
+  .build-files { grid-template-columns: minmax(0, 1fr); }
+  .build-files.open nav, .build-files:not(.open) .build-file { display: none; }
+  .build-back { display: inline-flex; }
+  .build-list button { min-height: 44px; }
+  .build-main .c-btn.small, .build-side .c-btn.small { min-height: 44px; }
+  .build-edit pre, .build-edit textarea { font-size: 16px; line-height: 24px; }
+}
