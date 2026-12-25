@@ -1315,7 +1315,7 @@ import workbench as _workbench
 _bench = _workbench.Bench(_runs.store, _drivers.get, _within_allowed_dirs, _work_home,
                           lambda payload: _new_approval(payload), _work_drop_approval,
                           lambda: list(_cafresohq_allowed_tools), _runs_busy,
-                          lambda agent, cwd: _computer_for_cli(agent, cwd),
+                          lambda agent, cwd: _computer_for_cli(agent, cwd, job=True),
                           lambda cwd, access, ask: _icp_apps.tools(cwd, access, ask))
 _bench.machine = lambda agent='': '' if not _os_tools_live() else \
     _os_tools.about(agent) if agent else _os_tools.for_jobs()
@@ -1450,7 +1450,22 @@ def _withdraw_approval(aid):
 
 _os_tools = os_tools.OsTools(
     _cafresohq_allowed_dirs, _hq_state_dir, os.path.dirname(os.path.abspath(__file__)),
-    _new_approval, _withdraw_approval, os_root.Door(), lambda: [PORT]) if os_tools.switched_on() else None
+    _new_approval, _withdraw_approval, os_root.Door(), lambda: [PORT],
+    lambda: _roster()) if os_tools.switched_on() else None
+
+def _roster():
+    """The coworkers, as the office last saved them. [] when there is no list."""
+    try:
+        with open(str(_hq_memory_dir / 'agents.json'), 'r', encoding='utf-8') as f:
+            found = json.load(f)
+    except (OSError, ValueError):
+        return []
+    return found if isinstance(found, list) else []
+
+
+# Who has access is asked on every computer, also where the computer tools are off.
+_access = _os_tools or os_tools.OsTools([], _hq_state_dir, '.', None, None, roster=lambda: _roster())
+
 
 def _os_tools_live():
     """The computer tools when they are on AND this machine can hold them."""
@@ -1458,7 +1473,7 @@ def _os_tools_live():
 
 _OFFICE_SCHEME = 'http'     # main() makes this https when it serves TLS
 
-def _computer_for_cli(agent, cwd):
+def _computer_for_cli(agent, cwd, job=False):
     """How a brain with MCP reaches the computer tools; None when they are off.
     No key in here: this ends up on a command line. os_mcp.py inherits it."""
     if not _os_tools_live():
@@ -1466,7 +1481,7 @@ def _computer_for_cli(agent, cwd):
     return {'command': sys.executable,
             'args': [os.path.join(os.path.dirname(os.path.abspath(__file__)), 'os_mcp.py')],
             'env': {'CAFRESOHQ_HQ_URL': f'{_OFFICE_SCHEME}://127.0.0.1:{PORT}',
-                    'CAFRESOHQ_AGENT': agent, 'CAFRESOHQ_CWD': cwd or ''}}
+                    'CAFRESOHQ_AGENT': agent, 'CAFRESOHQ_CWD': cwd or '', **({'CAFRESOHQ_JOB': '1'} if job else {})}}
 
 
 def _computer_guard(agent, computer):
@@ -2699,6 +2714,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if not (_cafresohq_allowed_dirs and _cafresohq_allowed_tools):
                 return self._send_json(503, {'error':
                     'tools requested but CAFRESOHQ_ALLOWED_DIRS/TOOLS not configured'})
+            if self._no_access(task['agentName']):
+                return
             task['tools'] = list(_cafresohq_allowed_tools)
             task['addDirs'] = list(_cafresohq_allowed_dirs)
             task['computer'] = _computer_for_cli(task['agentName'], task['cwd'])
@@ -3406,7 +3423,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if not _os_tools:
             return self._send_json(503, {'ok': False, 'error': 'computer tools are switched off'})
         return self._send_json(200, _os_tools.call(
-            str(tool or ''), args, body.get('agent') or '', str(body.get('cwd') or '')))
+            str(tool or ''), args, body.get('agent') or '', str(body.get('cwd') or ''),
+            job=bool(body.get('job'))))
 
     def _os_result(self):
         qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -3458,6 +3476,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._send_json(200, {'ok': False, 'error': str(e)})
         return self._send_json(200, {'ok': True})
 
+    def _no_access(self, agent):
+        """Refuse a coworker whose computer access the person switched off. True
+        when the answer has been sent. The page checks too; this is for when it
+        is out of date."""
+        if not (agent and _access.access_off(agent)):
+            return False
+        why = _access.lost_access(agent)
+        self._send_json(403, {'ok': False, 'error': why})
+        return True
+
     def _tool_exec(self):
         """Execute a bracket-format tool call dispatched by the frontend.
         Body: {tool, arg, body?}
@@ -3476,6 +3504,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         tool    = (req.get('tool') or '').upper()
         arg     = (req.get('arg') or '').strip()
         content = req.get('body') or ''
+
+        if self._no_access(str(req.get('agent') or '').strip()[:60]):
+            return
 
         # Optional project cwd — if supplied and valid (within allowed dirs),
         # use it as the base for relative paths and BASH cwd.
@@ -4183,6 +4214,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # elevated agent must know it runs under HQ's authority and where its
         # boundaries are. Both allowlists come from server-side env, NOT from
         # the request body.
+        if self._no_access(agent):
+            return
         cwd = self._agent_task_cwd(body)
         computer = _computer_for_cli(agent, cwd)
         guard = _computer_guard(agent, computer)
@@ -4262,6 +4295,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # The same hands and the same HOST policy as /cafresohq/stream. In Cafreso
         # Linux Codex cannot build its own sandbox, so without the computer tools
         # a hired Codex could do nothing there.
+        if self._no_access(agent):
+            return
         cwd = self._agent_task_cwd(body)
         computer = _computer_for_cli(agent, cwd)
         guard = _computer_guard(agent, computer)

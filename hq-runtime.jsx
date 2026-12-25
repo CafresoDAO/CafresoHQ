@@ -980,6 +980,43 @@ function honestyNotes(raw, opts) {
   const shown = shownBody(raw, o.self);
   push(unverifiedSources(shown, o.visits));
   push(unfiledPath(shown, o.visits));
+  /* "I've created index.html" from a coworker with no computer access, on a run
+     that made nothing. `noComputer` comes from the caller, which knows (Hermes has hands of its own); a
+     coworker with access may have made the file in its own folder, or on an
+     earlier run, so nothing is said about those. Only a plain first-person claim
+     with the file as its object counts: a false alarm here calls an honest
+     coworker a liar. Kept in here, not beside it, because suites lift this
+     function by name. */
+  const makes = /^(VAULT_NEW|VAULT_APPEND|MEMORY_WRITE|MEMORY_APPEND|EXPORT_\w+|GENERATE_\w+|FILE_WRITE|BASH|COMPUTER|PUBLISH_SITE)$/i;
+  if (o.noComputer && Array.isArray(o.visits) && !delivered && !o.skipKinds
+      && !o.visits.some(v => v && !v.failed && makes.test(String(v.name || '')))) {
+    const said = shown.replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)/g, '\n')
+      .replace(/(\bfiles?\b[^\n]*:)((?:\s*\n\s*(?:[-*•]|\d+[.)])\s[^\n]*)+)/gi, (_m, head, list) => head + list.replace(/\s*\n\s*(?:[-*•]|\d+[.)])\s+/g, ' '));
+    const claim = /\bI(?:[\x27’]ve|\s+have)?(?:\s+(?:just|now|also|successfully|gone ahead and))*\s+(?:created|made|saved|written|wrote|built|generated|exported|produced|put together)\b/i;
+    const doubt = /\b(?:if|once|after|when|until|before|earlier|already|yesterday|previous(?:ly)?|last|would|could|can[\x27’]t|cannot|haven[\x27’]t|didn[\x27’]t|not|never|unable)\b/i;
+    const file = /(?:^|[\s\x60\x22\x27(*])((?:[\w~.-]+\/)*[\w-][\w.-]*\.(?:html?|css|jsx?|tsx?|json|py|sh|sql|rs|go|java|mo|sol|toml|ya?ml|xml|svg|md|txt|csv|pdf|docx?|xlsx?|pptx?|zip|png|jpe?g))(?![\w/])/gi;
+    const elsewhere = /\b(?:of|from|about|for|on|against|using|with|based|how|that|which|because|so)\b/i;
+    const told = out.join(' ');
+    const names = [];
+    for (const line of said.split(/(?<=[.!?])\s+|\n+/)) {
+      const at = claim.exec(line);
+      if (!at || doubt.test(line)) continue;
+      const rest = line.slice(at.index + at[0].length);
+      for (const m of rest.matchAll(file)) {
+        /* The words since the last thing they said they did: in "made a page for
+           the bakery and saved it as index.html" that is "it as". */
+        const lead = rest.slice(0, m.index).split(/\b(?:saved|wrote|written|named|called)\b/i).pop();
+        if (/^[A-Z]\w*\.js$/.test(m[1])) continue;        // Node.js, Vue.js: a name, not a file
+        if (elsewhere.test(lead) || names.includes(m[1]) || told.includes(m[1])) continue;
+        names.push(m[1]);
+      }
+    }
+    if (names.length) {
+      const some = names.slice(0, 4).map(n => '`' + n + '`').join(', ') + (names.length > 4 ? ' and more' : '');
+      out.push(`_(${some}: no file was made on this run. ${o.self || 'This coworker'} has no computer access, so anything `
+        + 'above is only text. For real files, switch on computer access for them in Settings.)_');
+    }
+  }
   return out;
 }
 
@@ -1556,7 +1593,7 @@ const TOOL_REGISTRY = {
     requires: () => true,
     doc: '- [FILE_READ: <path>] — read a local file. Path must be within the configured allowed directories.',
     docShort: 'Read a local file by absolute path within the allowed directories.',
-    run: async (path, { signal, cwd, meta }) => CafresoHQClient.toolExec('FILE_READ', path.trim(), { signal, cwd, meta }),
+    run: async (path, { signal, cwd, meta, agentName }) => CafresoHQClient.toolExec('FILE_READ', path.trim(), { signal, cwd, meta, agent: agentName }),
   },
   dir_list: {
     name: 'DIR_LIST',
@@ -1564,7 +1601,7 @@ const TOOL_REGISTRY = {
     requires: () => true,
     doc: '- [DIR_LIST: <path>] — list files and subdirectories at a path. Use to explore project structure before reading files.',
     docShort: 'List files and subdirectories at a path. Use to explore structure before reading.',
-    run: async (path, { signal, cwd, meta }) => CafresoHQClient.toolExec('DIR_LIST', path.trim(), { signal, cwd, meta }),
+    run: async (path, { signal, cwd, meta, agentName }) => CafresoHQClient.toolExec('DIR_LIST', path.trim(), { signal, cwd, meta, agent: agentName }),
   },
   file_write: {
     name: 'FILE_WRITE',
@@ -1572,7 +1609,7 @@ const TOOL_REGISTRY = {
     requires: () => true,
     doc: '- [FILE_WRITE: <path>]\n<content>\n[/FILE_WRITE] — write (create or overwrite) a local file. Path must be within allowed directories.',
     docShort: 'Write (create or overwrite) a local file; body goes in the "body" field.',
-    run: async (path, { cwd, meta }, body) => CafresoHQClient.toolExec('FILE_WRITE', path.trim(), { body: body || '', cwd, meta }),
+    run: async (path, { cwd, meta, agentName }, body) => CafresoHQClient.toolExec('FILE_WRITE', path.trim(), { body: body || '', cwd, meta, agent: agentName }),
   },
   bash: {
     name: 'BASH',
@@ -1580,7 +1617,7 @@ const TOOL_REGISTRY = {
     requires: () => true,
     doc: '- [BASH: <command>] — run a shell command on the proxy machine (cwd = project dir or first allowed dir). Requires Bash in CAFRESOHQ_ALLOWED_TOOLS.',
     docShort: 'Run a shell command on the proxy machine. Requires Bash in CAFRESOHQ_ALLOWED_TOOLS.',
-    run: async (cmd, { signal, cwd, meta }) => CafresoHQClient.toolExec('BASH', cmd.trim(), { signal, cwd, meta }),
+    run: async (cmd, { signal, cwd, meta, agentName }) => CafresoHQClient.toolExec('BASH', cmd.trim(), { signal, cwd, meta, agent: agentName }),
   },
   /* The machine itself: files, commands, programs, packages, settings. One
      marker for all of them, with the arguments as JSON. What each may do, and
@@ -3749,7 +3786,7 @@ FILE-DELIVERY RULE: There is no Library wired up this session, so there is nowhe
        live as "Opened ./site" directly above "Not a directory: ./site". */
     const meta = {};
     try {
-      result = await call.tool.run(call.arg, { signal, cwd, meta }, call.body);
+      result = await call.tool.run(call.arg, { signal, cwd, meta, agentName: agent.name }, call.body);
     } catch (err) {
       result = `That didn't work — ${err.message}`;   // see the note on the sibling path
       meta.failed = true;

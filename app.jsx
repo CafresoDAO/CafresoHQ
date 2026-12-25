@@ -2588,7 +2588,7 @@ ${d.text}` : d.text,
        turn where the office had just told the boss "nothing was saved to
        their memory" is the office's own ledger contradicting the office. */
     const honestyFor = (raw) => (HQ.honestyNotes
-      ? HQ.honestyNotes(raw, { delivered: dmQueue.length, roster: agentsRef.current.map(x => x.name), self: agent.name,
+      ? HQ.honestyNotes(raw, { delivered: dmQueue.length, roster: agentsRef.current.map(x => x.name), self: agent.name, noComputer: !agent.elevated && !/^hermes:/.test(agent.model),
           visits: toolVisits })
       : []);
     let honesty = null;
@@ -3973,7 +3973,7 @@ ${d.text}` : d.text,
        finished. `buf` is safe to read here — unlike the @mention path it is
        never rewritten with the cleaned text on this dispatch. */
     const honestyFor = (raw) => (HQ.honestyNotes
-      ? HQ.honestyNotes(raw, { delivered: dmQueue.length, roster: agentsRef.current.map(x => x.name), self: a.name,
+      ? HQ.honestyNotes(raw, { delivered: dmQueue.length, roster: agentsRef.current.map(x => x.name), self: a.name, noComputer: !a.elevated && !/^hermes:/.test(a.model),
           visits: toolVisits })
       : []);
     let honesty = null;
@@ -4614,7 +4614,7 @@ ${d.text}` : d.text,
        cabinet-write notes must stay quiet or they contradict three surfaces
        that are telling the boss the truth. */
     const honestyFor = (raw) => (HQ.honestyNotes
-      ? HQ.honestyNotes(raw, { delivered: dmQueue.length, roster: agentsRef.current.map(x => x.name), self: agent.name,
+      ? HQ.honestyNotes(raw, { delivered: dmQueue.length, roster: agentsRef.current.map(x => x.name), self: agent.name, noComputer: !agent.elevated && !/^hermes:/.test(agent.model),
           skipKinds: deliveryFiled ? ['VAULT_NEW', 'VAULT_APPEND'] : undefined, visits: toolVisits })
       : []);
     let honesty = null;

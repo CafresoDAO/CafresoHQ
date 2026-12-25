@@ -2,6 +2,7 @@ import { CafresoHQClient } from '../claude-client.jsx';
 /* The page's own React; see the note at the top of views/canisters.jsx. */
 const { useState, useEffect, useRef } = React;
 import { Btn } from '../ui/primitives.jsx';
+import { FilePreview, previewKind } from './ide.jsx';
 
 /* COMPUTER: what coworkers are looking at and doing on this machine, as it
    happens. Every use of a computer tool leaves a record in the office
@@ -31,6 +32,30 @@ function Picture({ id, label }) {
   return src ? <img className="cmp-picture" src={src} alt={label} /> : <p className="can-note">Opening the picture…</p>;
 }
 
+/* A web page a coworker built, working. Only after a click, because a page's own
+   scripts run and may load things from the internet. The frame is closed off from
+   the office, and files beside the page load too. */
+function BuiltPage({ view }) {
+  const [shown, setShown] = useState(0);          // 0 is closed; each load is a new number
+  if (!shown) {
+    return (
+      <div className="cmp-page">
+        <Btn variant="primary" onClick={() => setShown(1)}>Show the page</Btn>
+        <p className="can-note">This runs the page {view.agent} built, closed off from your office.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="cmp-page">
+      <div className="cmp-live"><FilePreview key={shown} nonce={shown} file={{ path: view.path, content: view.now, partial: view.partial }} /></div>
+      <div className="cmp-live-acts">
+        <Btn size="sm" onClick={() => setShown(shown + 1)}>Load again</Btn>
+        <Btn size="sm" onClick={() => setShown(0)}>Close the page</Btn>
+      </div>
+    </div>
+  );
+}
+
 function Detail({ view }) {
   const v = view;
   const local = v.url && /^https?:\/\/(localhost|127\.0\.0\.1)([:/]|$)/i.test(v.url);
@@ -51,6 +76,7 @@ function Detail({ view }) {
       {v.command && v.command !== v.title ? <pre className="cmp-text">{v.command}</pre> : null}
       {v.gone ? <p className="can-note">The file can’t be shown now: {v.gone}.</p> : null}
       {v.picture ? <Picture id={v.id} label={v.title} /> : null}
+      {v.now && v.path && previewKind(v.path) === 'html' ? <BuiltPage key={v.id} view={v} /> : null}
       {typeof v.now === 'string' ? <pre className="cmp-text" tabIndex={0} aria-label="The file as it is now">{v.now || '(empty file)'}</pre>
         : v.url || v.picture ? null
         : <pre className="cmp-text" tabIndex={0} aria-label="What came back">{v.text || (v.running ? 'Working…' : '(nothing came back)')}</pre>}

@@ -172,6 +172,7 @@ TOOLS = {
              token=_s('For balance. icp: a name such as CF or ckBTC, or a ledger id. Ethereum networks: the '
                       'token contract. Leave out for the network\'s own coin.'))),
 }
+NO_ACCESS = 'the person has switched off computer access for you. Do not try another way; say you need it'
 _WEB_PAGE = re.compile(r'https?://[^\s/@\\]+(/\S*)?', re.I)
 _NEEDS_DESKTOP = ('run_as_root', 'background')
 # Opened by the person's own apps, so nothing a program could hide in: no web
@@ -309,15 +310,17 @@ class OsTools:
     submit(payload) -> entry with 'id', 'event', 'decision', 'reason'
     withdraw(id)    forget a decided request
     root            an os_root.Door, or None where there is no full control
-    office_ports()  what a root command may not connect to"""
+    office_ports()  what a root command may not connect to
+    roster()        the office's coworkers, each with 'name' and 'elevated'"""
 
-    def __init__(self, allowed_dirs, state_dir, app_dir, submit, withdraw, root=None, office_ports=lambda: []):
+    def __init__(self, allowed_dirs, state_dir, app_dir, submit, withdraw, root=None, office_ports=lambda: [],
+                 roster=lambda: []):
         self.home = pathlib.Path(os.path.realpath(os.path.expanduser('~')))
         self.allowed = [pathlib.Path(d).resolve() for d in allowed_dirs]
         self.state = pathlib.Path(state_dir).resolve()
         self.off_limits = [self.state, pathlib.Path(app_dir).resolve()]
         self._submit, self._withdraw = submit, withdraw
-        self._root, self._office_ports = root, office_ports
+        self._root, self._office_ports, self._roster = root, office_ports, roster
         self.views = os_views.Views(self.state)
         self._waiting = {}
         self._lock = threading.Lock()
@@ -339,6 +342,29 @@ class OsTools:
         except (OSError, ValueError, AttributeError):
             return 'ask'
         return rule if rule in ('normal', 'off') else 'ask'
+
+    def access_off(self, agent, patience=5):
+        """Is this someone on the roster whose computer access is switched off?
+        Whoever is not on it, such as a program using the MCP server, is not
+        judged here. The page saves the roster a moment after the switch is
+        pressed, so a no is looked at again before it is believed."""
+        until = time.time() + patience
+        while True:
+            same = [a for a in self._roster() if isinstance(a, dict) and str(a.get('name') or '').strip()[:60] == agent]
+            if not same or any(a.get('elevated') for a in same):
+                return False
+            if time.time() >= until:
+                return True
+            time.sleep(0.1)
+
+    def lost_access(self, agent):
+        """The refusal, after taking back what the coworker still held."""
+        if agent in self._trusted():
+            try:
+                self.take_back(agent)
+            except (SandboxError, OSError) as e:
+                sys.stderr.write(f'[os] could not take back full control: {e}\n')
+        return NO_ACCESS
 
     def listing(self):
         """The tools, in MCP's shape, which is also plain JSON Schema."""
@@ -390,7 +416,8 @@ class OsTools:
             out.append('- open_on_desktop opens an app, a document or a page on the person\'s screen.'
                        + (f' Apps: {", ".join(names[:20])}.' if names else ''))
         if 'show_person' in have:
-            out.append('- show_person puts your result in front of the person in CafresoHQ.')
+            out.append('- show_person puts your result in front of the person in CafresoHQ. A web page you built shows '
+                       'there as a working page: give the path of its .html file. It needs no server for that.')
         out.append('- Hidden folders in the home folder are closed to you: they hold sign-ins and keys. '
                    'system_info tells you the memory, the disk space and your working folder.')
         return '\n'.join(out)
@@ -459,7 +486,8 @@ class OsTools:
                 if p.suffix.lower() in _PICTURES:
                     v['picture'] = p.is_file()
                 else:
-                    v['now'] = self._op('read', ro=[p], path=str(p), start=1, count=5000)['text']
+                    out = self._op('read', ro=[p], path=str(p), start=1, count=5000)
+                    v.update(now=out['text'], partial=bool(out['more']))
             except (Refused, SandboxError) as e:
                 v['gone'] = str(e)
         if v.get('kept') and self._full_control():
@@ -564,14 +592,17 @@ class OsTools:
             return str(p)
 
     # ── Calling ─────────────────────────────────────────────────────────────
-    def call(self, name, args, agent='', cwd=''):
+    def call(self, name, args, agent='', cwd='', job=False):
         """{'ok', 'result', 'failed'} now, or {'pending': id} while the person
-        decides; then wait(id)."""
+        decides; then wait(id). A `job` is one the person started on Home, under
+        the AI's own name, so the roster has no say in it."""
         named = bool(agent)
         agent = str(agent or 'a coworker')[:60]
         try:
             if self.problem():
                 raise Refused(self.problem())
+            if not job and self.access_off(agent):
+                raise Refused(self.lost_access(agent))
             if name not in TOOLS:
                 raise Refused(f'there is no tool called {str(name)[:40]!r}. There are: {", ".join(TOOLS)}')
             group, looks, _, schema = TOOLS[name]
@@ -599,7 +630,7 @@ class OsTools:
             'input': plan.shown if plan.shown is not None else args})
         entry['lastPoll'] = time.time()
         with self._lock:
-            self._waiting[entry['id']] = (entry, agent, name, args, ws, plan)
+            self._waiting[entry['id']] = (entry, agent, name, args, ws, plan, job)
         return {'ok': True, 'pending': entry['id']}
 
     def wait(self, wid, timeout=25):
@@ -609,7 +640,7 @@ class OsTools:
             held = self._waiting.get(wid)
         if held is None:
             return {'ok': False, 'error': 'nothing is waiting under that id'}
-        entry, agent, name, args, ws, plan = held
+        entry, agent, name, args, ws, plan, job = held
         entry['lastPoll'] = time.time()
         if not entry['event'].wait(timeout):
             entry['lastPoll'] = time.time()
@@ -623,6 +654,10 @@ class OsTools:
             self._audit(agent, name, args, 'declined', why)
             return {'ok': True, 'failed': True,
                     'result': f'Not done: {why}. Do not try to get the same result another way.'}
+        if not job and self.access_off(agent):
+            why = self.lost_access(agent)
+            self._audit(agent, name, args, 'refused', why)
+            return {'ok': True, 'failed': True, 'result': f'Not done: {why}.'}
         return self._finish(agent, name, args, ws, plan, 'approved')
 
     def _first_yes(self, plan, agent, named):
