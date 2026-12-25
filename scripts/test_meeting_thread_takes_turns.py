@@ -164,7 +164,8 @@ check('a run that threw reports saying nothing, not the last turn\'s words',
 # ── 6. the composer names who will read it ──────────────────────────────
 # Smaller, same class: the banner listed three attendees and the box under
 # it still said "Message CafresoHQ…", who is not in the room.
-ph = re.search(r'placeholder=\{[\s\S]{0,900}?\n\s*/>', chat[chat.index('const send'):])
+# 1200, not 900: the value is now wrapped in phonePlaceholder(…, _isMobileChat).
+ph = re.search(r'placeholder=\{[\s\S]{0,1200}?\n\s*/>', chat[chat.index('const send'):])
 ph = ph.group(0) if ph else ''
 check('the composer addresses the room it is in',
       'activeRoom && activeRoom.participants.length' in ph

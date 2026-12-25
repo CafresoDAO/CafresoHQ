@@ -144,7 +144,7 @@ def main():
     check('the Getting Started checklist reads the shared answer',
           re.search(r'assigned=\{taskDelegated\}', app),
           'app.jsx GettingStarted props')
-    coach = app[app.index('const coachMark = React.useMemo('):]
+    coach = app[app.index('const nextCoachMark = React.useMemo('):]
     coach = coach[:coach.index('\n  }, [') + 200]
     check('...and so does the coach mark',
           re.search(r'const assigned = taskDelegated;', coach), coach[:400])

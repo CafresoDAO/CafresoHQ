@@ -356,7 +356,7 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
      and its state machine live in ui/signin.jsx (#435) so Settings mounts
      the very same one; `signin` keeps its name because the desk-card
      post-map below reads it. Polls stop when the modal closes. */
-  const signinCtl = useAgentSignin({ onSignedIn: () => loadDrivers(true), isAlive: () => driversAlive.current });
+  const signinCtl = useAgentSignin({ onSignedIn: () => loadDrivers(true), isAlive: () => driversAlive.current, open });
   const signin = signinCtl.signin;
 
   /* Reset the form whenever the modal (re)opens so a previous draft never bleeds

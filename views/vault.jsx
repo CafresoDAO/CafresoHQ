@@ -1720,7 +1720,7 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
                 <input ref={fileInputRef} type="file" multiple style={{display:'none'}} onChange={onUpload}/>
               </div>
               <div style={{padding:'4px 6px',display:'flex',flexDirection:'column',gap:3}}>
-                <input style={{width:'100%',boxSizing:'border-box'}} value={q} aria-label="Search the Library" onChange={e=>setQ(e.target.value)} placeholder="Search the Library…" onKeyDown={e=>e.key==='Enter'&&search()} />
+                <input className="view-search" style={{width:'100%',flex:'none',boxSizing:'border-box'}} value={q} aria-label="Search the Library" onChange={e=>setQ(e.target.value)} placeholder="Search the Library…" onKeyDown={e=>e.key==='Enter'&&search()} />
               </div>
               {searchState === 'found' ? (
                 <div style={{overflowY:'auto',flex:1}}>
@@ -1806,7 +1806,7 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
           <input ref={fileInputRef} type="file" multiple style={{display:'none'}} onChange={onUpload}/>
         </div>
         <div style={{padding:'4px 6px',display:'flex',flexDirection:'column',gap:3}}>
-          <input style={{width:'100%',boxSizing:'border-box'}} value={q} aria-label="Search the Library" onChange={e=>setQ(e.target.value)} placeholder="Search the Library…" onKeyDown={e=>e.key==='Enter'&&search()} />
+          <input className="view-search" style={{width:'100%',flex:'none',boxSizing:'border-box'}} value={q} aria-label="Search the Library" onChange={e=>setQ(e.target.value)} placeholder="Search the Library…" onKeyDown={e=>e.key==='Enter'&&search()} />
         </div>
         {searchState === 'found' ? (
           <div style={{overflowY:'auto',flex:1}}>

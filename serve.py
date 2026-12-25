@@ -2936,7 +2936,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             roster = []
         _gc_approvals()
         with _approvals_lock:
-            asks = [{'id': e['id'], 'tool': e['tool'], 'agent': e['agent'], 'summary': e['summary']}
+            asks = [{'id': e['id'], 'tool': e['tool'], 'agent': e['agent'], 'summary': e['summary'], 'input': e['input']}
                     for e in _approvals_pending.values() if e['decision'] is None]
         return self._send_json(200, _wrist_mod.creatures(
             roster if isinstance(roster, list) else [], _runs.list(200), asks, time.time()))
@@ -3169,7 +3169,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header('content-type', 'text/event-stream')
             self.send_header('x-accel-buffering', 'no')
             self.end_headers()
-            for ev in _runs.follow(rid, after):
+            for ev in (_bench if _bench.owns(rid) else _runs).follow(rid, after):
                 self.wfile.write(b': still here\n\n' if ev is None else
                                  b'data: ' + json.dumps(ev).encode('ascii') + b'\n\n')
                 self.wfile.flush()
@@ -3881,7 +3881,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._send_json(400, {'error': 'agent and text are required'})
         with _LOGIN_JOBS_LOCK:
             proc, fd = _LOGIN_PROCS.get(agent, (None, None))
-        if proc is None or proc.poll() is not None:
+            # A cancelled CLI takes a moment to go; it is no longer waiting.
+            waiting = (_LOGIN_JOBS.get(agent) or {}).get('status') == 'running'
+        if proc is None or not waiting or proc.poll() is not None:
             return self._send_json(404, {'error': 'no sign-in is waiting for input'})
         data = (text + '\n').encode('utf-8')
         try:
@@ -4505,7 +4507,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         with _approvals_lock:
             entry = _approvals_pending.get(aid)
         if not entry:
-            return self._send_json(404, {'error': 'unknown approval id'})
+            return self._send_json(404, {'error': 'That was already answered, or it waited too long.'})
         # Block this thread until decision or timeout. ThreadingMixIn means
         # other requests keep flowing while we wait.
         decided = entry['event'].wait(timeout=wait_s)
@@ -4553,7 +4555,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         with _approvals_lock:
             entry = _approvals_pending.get(aid)
             if not entry:
-                return self._send_json(404, {'error': 'unknown approval id'})
+                return self._send_json(404, {'error': 'That was already answered, or it waited too long.'})
             if entry['decision'] is not None:
                 return self._send_json(409, {'error': 'already decided'})
             entry['decision'] = decision

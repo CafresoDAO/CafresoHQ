@@ -593,8 +593,9 @@ function App() {
       setFirstRunQuiet(true);
       setTimeout(() => {
         /* Faster than us: the boss already opened the hire sheet from an
-           empty desk. Leave the board they asked for alone. */
-        if (cancelled || hireOpenRef.current || firstRunAgentsRef.current.length > 0) { setFirstRunQuiet(false); return; }
+           empty desk. Leave the board they asked for alone, and if they
+           have closed it again, leave it closed. */
+        if (cancelled || hireSeenRef.current || firstRunAgentsRef.current.length > 0) { setFirstRunQuiet(false); return; }
         setHireWelcome(true); setHireOpen(true);
       }, 1600);
     /* The wait is for the roster to be read at start-up. Someone who came
@@ -663,7 +664,7 @@ function App() {
     return () => ch.close();
   }, []);
   const [hireOpen, setHireOpen] = useStateA(false);
-  const hireOpenRef = useRefA(false); hireOpenRef.current = hireOpen;
+  const hireSeenRef = useRefA(false); if (hireOpen) hireSeenRef.current = true;
   /* The coworker being offered a first assignment (null = sheet closed).
      Set by onHire on a genuinely first hire — see OFFICE_AS_INTERFACE §3.4. */
   const [starterFor, setStarterFor] = useStateA(null);
@@ -993,7 +994,7 @@ function App() {
     () => tasks.some(t => t.assignedTo)
       || activity.some(e => e.action === 'assigned' && e.taskId),
     [tasks, activity]);
-  const coachMark = React.useMemo(() => {
+  const nextCoachMark = React.useMemo(() => {
     if (gsDismissed) return null;
     const seen = coachSeen || {};
     const hired = agents.length > 0;
@@ -1004,11 +1005,11 @@ function App() {
        before any chat, and "say hi and brief them" to a boss who just did
        exactly that reads as if the office missed it. */
     if (hired && !chatted && !assigned && !seen.chat)
-      return { k: 'chat', text: 'Your first hire is at their desk — say hi and brief them.', cta: 'Open chat', act: () => goTo('chat') };
+      return { k: 'chat', text: 'Your first hire is at their desk — say hi and brief them.', cta: 'Open chat', at: 'chat', act: () => goTo('chat') };
     if (chatted && !assigned && !seen.task)
-      return { k: 'task', text: 'Give them something real: drop a task on their desk.', cta: 'Open tasks', act: () => goTo('tasks') };
+      return { k: 'task', text: 'Give them something real: drop a task on their desk.', cta: 'Open tasks', at: 'tasks', act: () => goTo('tasks') };
     if (assigned && !sawWork && !seen.watch)
-      return { k: 'watch', text: 'Work is in flight — watch the desk light up.', cta: 'Open office', act: () => goTo('visual') };
+      return { k: 'watch', text: 'Work is in flight — watch the desk light up.', cta: 'Open office', at: 'visual', act: () => goTo('visual') };
     return null;
     /* `taskDelegated`, not `tasks` — the body no longer reads `tasks`
        directly, and a deps list that names a value the body doesn't use
@@ -5255,7 +5256,7 @@ ${d.text}` : d.text,
                    copies into the audit trail, so it outlives the row. */
                 title: approvalTitle(p.tool, p.summary, p.input),
                 by: p.agent || 'claude-code',
-                kind: desk ? 'connect a desktop' : p.tool === 'This computer' ? 'this computer' : p.tool === 'Internet Computer' ? 'goes online' : 'claude-code · tool use',
+                kind: desk ? 'connect a desktop' : p.tool === 'This computer' ? 'this computer' : p.tool === 'Internet Computer' ? 'goes online' : p.agent === 'claude-code' ? 'claude-code · tool use' : 'a job on Home',
                 elevated: !desk,          // red border + "agent waiting" treatment
                 external: true,
                 cwd: p.cwd,
@@ -5771,7 +5772,7 @@ ${d.text}` : d.text,
       const last = new Date(lastStandup || 0);
       const sameDay = last.toDateString() === now.toDateString();
       if (!sameDay && agents.length > 0 && !standupOpen) {
-        say('🌅 End-of-day stand-up ready (press U)', 'STAND-UP');
+        say(window.matchMedia('(max-width: 768px)').matches ? '🌅 End-of-day stand-up ready (Tools → Stand-up)' : '🌅 End-of-day stand-up ready (press U)', 'STAND-UP');
         setLastStandup(Date.now()); // suppress repeat-toasts within the same day
       }
     };
@@ -6237,6 +6238,12 @@ ${d.text}` : d.text,
   const vocab = getVocab(theme);
   /* A job asks inside its own page on Home, with the full change to read. */
   const onHome = !desktopMode && activeView === 'home';
+  /* Not on the view it points at: on a phone "say hi" sat on the message box,
+     next to a button that opened the chat already on screen. A phone has no
+     spare corner on any page but the office floor, so there it hangs only
+     over the floor. */
+  const coachMark = nextCoachMark && (desktopMode
+    || (isNarrowViewport ? activeView === 'visual' : activeView !== nextCoachMark.at)) ? nextCoachMark : null;
   const trayApprovals = onHome ? approvals.filter(a => !a.job) : approvals;
   /* The floor's own instruments, shown on the floor. */
   const onFloor = desktopMode || activeView === 'visual';
@@ -6351,18 +6358,6 @@ ${d.text}` : d.text,
           meetingCount={meetings.length}
         />
       ) : null}
-      {/* Mobile floating approvals badge — always visible when pending */}
-      {trayApprovals.length > 0 && isNarrowViewport && (
-        <button className="mobile-approvals-fab" onClick={() => {
-          // Scroll to top of view-area where the ApprovalTray lives
-          const va = document.querySelector('.view-area');
-          if (va) va.scrollTo({ top: 0, behavior: 'smooth' });
-        }}>
-          <span>🔔</span>
-          <span className="maf-count">{trayApprovals.length}</span>
-          <span className="maf-label">APPROVAL{trayApprovals.length > 1 ? 'S' : ''}</span>
-        </button>
-      )}
       {!(onHome && isNarrowViewport) && <PaletteFab />}
       <div className="main">
         <div className="topbar">
@@ -6461,14 +6456,14 @@ ${d.text}` : d.text,
             {!onHome && !officeCanWork && agents.length === 0 && (
               <button className="chip chip-warn" onClick={()=>setHireOpen(true)}
                 title={emptyOfficeNote(frontDeskBrains)}
-                style={{cursor:'pointer', background:'rgba(232,169,169,0.16)', borderColor:'rgba(232,169,169,0.5)', color:'#E8A9A9'}}>
+                style={{cursor:'pointer'}}>
                 ⚠ NOBODY HIRED
               </button>
             )}
             {!officeCanWork && agents.length > 0 && (
               <button className="chip chip-warn" onClick={()=>openSettings('keys')}
                 title="No brain is signed in yet — your coworkers are hired, but nobody can start work until you add one. Click to open Settings → Connections."
-                style={{cursor:'pointer', background:'rgba(232,169,169,0.16)', borderColor:'rgba(232,169,169,0.5)', color:'#E8A9A9'}}>
+                style={{cursor:'pointer'}}>
                 ⚠ ADD AI KEY
               </button>
             )}
@@ -7016,8 +7011,8 @@ ${d.text}` : d.text,
             {
               id: 'palette',
               title: 'Tools & command palette',
-              body: 'Tap 🛠️ for the Tools drawer (Inbox, Memory, Stand-up, Settings…) or the corner button for the command palette — search any action, view, or coworker.',
-              target: '.palette-fab',
+              body: 'Tap 🛠️ Tools for the drawer (Search, Inbox, Memory, Stand-up, Settings…). Search opens the command palette — find any action, view, or coworker.',
+              target: '.mtab-tools',
             },
             {
               id: 'hire',

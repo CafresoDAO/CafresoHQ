@@ -96,10 +96,15 @@ def main():
           'on mobile stops being correct — revisit the media query')
 
     # ── the replacement discovery path must survive ────────────────────────
-    check('the command palette FAB is not hidden on mobile',
-          not re.search(r'\.palette-fab\s*\{[^}]*display:\s*none', mob),
-          'styles.css: the palette is what a phone user reaches for instead '
-          '— hiding both would remove discovery entirely')
+    # The palette's phone door moved from a floating button into the Tools
+    # drawer (Tools → Search). Either door is fine; losing both is not.
+    office = (ROOT / 'ui' / 'office.jsx').read_text(encoding='utf-8')
+    drawer_door = re.search(r"label:\s*'Search'[^}]*cafresohqPalette\.open", office)
+    fab_door = not re.search(r'\.palette-fab\s*\{[^}]*display:\s*none', mob)
+    check('the command palette still has a door on mobile',
+          bool(drawer_door) or fab_door,
+          'the palette is what a phone user reaches for instead of shortcuts '
+          '— keep Tools → Search in ui/office.jsx or the .palette-fab button')
 
     print()
     if FAILS:
