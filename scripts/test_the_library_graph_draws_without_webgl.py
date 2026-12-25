@@ -71,7 +71,11 @@ const [base, mode, shots] = process.argv.slice(1);
     }, sel);
     const dots = await look('canvas.sigma-nodes');
     out.dots = dots.n;
-    out.links = (await look('canvas.sigma-edges')).n;
+    out.brain = (await look('canvas.sigma-lobes')).n;
+    const swap = p.getByRole('button', { name: 'Brain', exact: true });
+    await swap.click(); await p.waitForTimeout(1200);
+    out.links = (await look('canvas.sigma-edges')).n;   // the links map's own straight links
+    await swap.click(); await p.waitForTimeout(1200);
     await p.mouse.move(dots.first.x, dots.first.y);
     await p.waitForTimeout(500);
     out.ring = (await look('canvas.sigma-hovers')).n;
@@ -129,6 +133,7 @@ def main():
             check(f'{what}: this browser really has no WebGL to give', off['webgl'] is False)
             check(f'{what}: no "Graph failed to load"', off['failed'] == 0)
             check(f'{what}: the dots are drawn', off.get('dots', 0) > 100, off)
+            check(f'{what}: the brain is drawn', off.get('brain', 0) > 5000, off)
             check(f'{what}: the links are drawn', off.get('links', 0) > 100, off)
             check(f'{what}: pointing at a dot marks it', off.get('ring', 0) > 20, off)
             check(f'{what}: a click opens its note', 'note body' in off.get('opened', ''), off)
