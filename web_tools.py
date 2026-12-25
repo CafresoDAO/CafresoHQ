@@ -177,6 +177,9 @@ class _CDPWebSocket:
 
 # A page that could not be fetched, said in one sentence the boss can act on.
 _PAGE_FETCH_CAUSES = (
+    (('is not on the public internet',),             # os_sandbox.public_address
+     'it is on this computer or its own network, and coworkers only open '
+     'pages on the public internet'),
     # DNS. The commonest one, and the only one where the boss's own typo is
     # the likely cause, so it is the only one that asks him to look at what
     # he typed.
@@ -256,16 +259,21 @@ class _OpenHTTPS(urllib.request.HTTPSHandler):
         return self.do_open(_PublicHTTPS, req)
 
 
-def _get(url, headers=None):
-    """(final address, content type, body) of a page on the public internet.
-    Every redirect is connected the same way, so none can lead back inside."""
+def _open(url, headers=None):
+    """The answer of an address on the public internet. Every redirect is
+    connected the same way, so none can lead back inside."""
     if urllib.parse.urlsplit(url).scheme not in ('http', 'https'):
         raise ValueError('only http and https addresses can be opened')
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _OpenHTTP, _OpenHTTPS)
     req = urllib.request.Request(url, headers={'User-Agent': _AGENT, 'Accept-Language': 'en,*;q=0.5'})
     for k, v in (headers or {}).items():
         req.add_unredirected_header(k, v)         # a key goes to the place it is for, not where that sends us
-    with opener.open(req, timeout=20) as r:
+    return opener.open(req, timeout=20)
+
+
+def _get(url, headers=None):
+    """(final address, content type, body)"""
+    with _open(url, headers) as r:
         return r.geturl(), r.headers.get('Content-Type', ''), r.read(_PAGE_BYTES)
 
 
@@ -518,7 +526,9 @@ def _browser_fetch(self):
     Returns { url, status, title, text, length } where text is the
     page's readable content with HTML stripped + whitespace normalised.
     No JS execution — for that, use /browser/screenshot which goes
-    through CDP. Hard cap on size (default 50KB) so a giant page
+    through CDP. Public addresses only: the office's own request would pass
+    every gate of the office itself, and a page can tell a coworker what to
+    open next. Hard cap on size (default 50KB) so a giant page
     doesn't blow up the agent's context."""
     qs = urllib.parse.urlparse(self.path).query
     params = urllib.parse.parse_qs(qs)
@@ -533,12 +543,7 @@ def _browser_fetch(self):
     if not (url.startswith('http://') or url.startswith('https://')):
         return self._send_json(400, {'error': 'url must start with http:// or https://'})
     try:
-        req = urllib.request.Request(url, headers={
-            'User-Agent': 'CafresoHQ/1.0 (+browser-shim)',
-            'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
-            'Accept-Language': 'en-US,en;q=0.9',
-        })
-        with urllib.request.urlopen(req, timeout=20) as r:
+        with _open(url, {'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8'}) as r:
             status = r.status
             ctype = r.headers.get('Content-Type', '')
             # Read up to 2MB raw before processing
@@ -626,13 +631,33 @@ def _browser_screenshot(self):
     if not url:
         return self._send_json(400, {'error': 'url query parameter required'})
     try:
+        _public(url)
         png_b64 = self._cdp_screenshot(cdp_info['base'], url, width, height, full_page)
+    except (PermissionError, socket.gaierror) as e:
+        return self._send_json(200, {'error': _page_fetch_cause(e)})
     except Exception as e:
         return self._send_json(502, {'error': f'screenshot failed: {type(e).__name__}: {e}'})
     return self._send_json(200, {
         'url': url, 'width': width, 'height': height,
         'png': 'data:image/png;base64,' + png_b64,
     })
+
+
+def _public(url):
+    """Raises unless `url` is a web address on the public internet."""
+    u = urllib.parse.urlsplit(url)
+    if u.scheme not in ('http', 'https') or not u.hostname:
+        raise PermissionError('%s is not on the public internet' % url[:200])
+    os_sandbox.public_address(u.hostname, u.port or (443 if u.scheme == 'https' else 80))
+
+
+def _all_public(tree):
+    """The same for everything a browser tab shows: a browser follows redirects
+    by itself, and a page can frame another. `tree` is Chrome's frameTree."""
+    if tree['frame']['url'].startswith(('http:', 'https:')):      # not about:blank or an error page
+        _public(tree['frame']['url'])
+    for child in tree.get('childFrames') or []:
+        _all_public(child)
 
 
 def _cdp_screenshot(self, base, url, width, height, full_page):
@@ -663,6 +688,17 @@ def _cdp_screenshot(self, base, url, width, height, full_page):
         ws.wait_for_event('Page.loadEventFired', timeout=12)
         # Tiny grace period for late-rendering JS.
         time.sleep(0.6)
+        _all_public(ws.call('Page.getFrameTree', {})['result']['frameTree'])
+        # A frame from another site is a target of its own, below this tab.
+        conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=5)
+        conn.request('GET', '/json/list')
+        rows, below = json.loads(conn.getresponse().read().decode('utf-8', 'replace')), {tab_id}
+        conn.close()
+        for _n in rows:                                    # once for each level there can be
+            below.update(t['id'] for t in rows if t.get('parentId') in below)
+        for t in rows:
+            if t['id'] in below:
+                _all_public({'frame': t})
         cap = ws.call('Page.captureScreenshot',
                       {'format': 'png', 'captureBeyondViewport': bool(full_page)})
         ws.close()
