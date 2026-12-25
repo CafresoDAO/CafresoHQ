@@ -130,7 +130,7 @@ def main():
     # --- source-shape / wiring checks (run even without node) ---------------
 
     check("app.jsx's memory useFileStored call uses ks('memory'), not k('memory')",
-          re.search(r"useFileStored\(ks\('memory'\),\s*'memory',\s*'context',\s*SEED_MEMORY\)", app_src) is not None)
+          re.search(r"useFileStored\(ks\('memory'\),\s*'memory',\s*'context',\s*SEED_MEMORY[,)]", app_src) is not None)
 
     check("k('memory') is no longer wired into memory's useFileStored call",
           re.search(r"useFileStored\(k\('memory'\)", app_src) is None)

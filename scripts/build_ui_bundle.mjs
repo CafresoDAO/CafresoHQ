@@ -260,7 +260,7 @@ function listUiSources(root) {
       if (e.isDirectory()) {
         if (!skip.has(e.name) && !e.name.startsWith('.')) walk(path.join(dir, e.name));
       } else if (e.name.endsWith('.jsx')
-                 || e.name === 'graph-engine.js' || e.name === 'graph-canvas.js' || e.name === 'analytics.worker.js') {
+                 || e.name === 'graph-engine.js' || e.name === 'graph-canvas.js' || e.name === 'graph-brain.js' || e.name === 'analytics.worker.js') {
         out.push(path.join(dir, e.name));
       }
     }
@@ -303,7 +303,7 @@ async function main() {
       if (!fname) return;
       const f = String(fname);
       if (f.includes('node_modules') || f.includes('dist-ui')) return;
-      if (f.endsWith('.jsx') || f === 'graph-engine.js' || f === 'graph-canvas.js' || f === 'analytics.worker.js') rebuild();
+      if (f.endsWith('.jsx') || f === 'graph-engine.js' || f === 'graph-canvas.js' || f === 'graph-brain.js' || f === 'analytics.worker.js') rebuild();
     };
     try {
       fs.watch(ROOT, { recursive: true }, onChange);

@@ -888,6 +888,9 @@ function shortfallLine(kind, subject) {
   if (kind === 'ranout') {
     return s ? `stopped part-way through "${s}"` : 'stopped part-way through';
   }
+  if (kind === 'cut') {
+    return s ? `was cut off part-way through "${s}"` : 'was cut off part-way through';
+  }
   /* A driver that would not start is not the same shortfall as a coworker who
      came back empty, and saying "came back with nothing" over an "⚠ Codex
      exited 127" banner blames the coworker for the machine. The distinction

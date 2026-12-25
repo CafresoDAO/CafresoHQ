@@ -7,7 +7,7 @@ to see how Claude's CafresoHQ builds and thinks over time."
 1. Every note has a lobe, decided by its folder, then its type; the same Library always draws
    the same brain.
 2. The view can switch between the links map and the brain, and remembers the choice.
-3. A note the office just touched pulses; one touched in the last day keeps a faint glow.
+3. A note the office just touched pulses; one touched in the last day keeps a ring.
 4. Replay fills the Library in, oldest edit first, and says honestly what it is.
 5. Reduced motion: no glide, no travelling ring, no replay animation.
 
@@ -20,6 +20,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ENGINE = (ROOT / 'graph-engine.js').read_text(encoding='utf-8')
+SHAPE = (ROOT / 'graph-brain.js').read_text(encoding='utf-8')
 VIEW = (ROOT / 'views' / 'graph.jsx').read_text(encoding='utf-8')
 FAILS = []
 
@@ -33,7 +34,7 @@ def check(name, ok, detail=''):
 def lobes_of(cases):
     """Runs the engine's own lobeOf on [id, type, isBinary] cases."""
     start = ENGINE.index('const LOBE_WORDS = [')
-    end = ENGINE.index('// Golden-angle spiral')
+    end = ENGINE.index('const PULSE_MS')
     js = ENGINE[start:end] + '\nconsole.log(JSON.stringify(%s.map(([id, type, bin]) => lobeOf(id, type, bin ? { isBinary: true } : null))));' % json.dumps(cases)
     return json.loads(subprocess.run(['node', '-e', js], capture_output=True, text=True, check=True).stdout)
 
@@ -61,13 +62,13 @@ def main():
     check('five lobes, each with a name and what it does',
           all(("id: '%s'" % i) in ENGINE for i in ('frontal', 'parietal', 'occipital', 'temporal', 'cerebellum'))
           and all(("hint: '%s'" % h) in ENGINE for h in ('deciding', 'doing', 'taking in', 'remembering', 'making')))
-    check('a note is placed by rule, most linked in the middle, so the brain never reshuffles',
-          'ids.sort((a, b) => (g.degree(b) - g.degree(a)) || (a < b ? -1 : 1));' in ENGINE and 'k * GOLDEN' in ENGINE
+    check('a note is placed by rule, so the brain never reshuffles (test_the_library_brain_has_a_shape.py)',
+          'return placeNotes(' in ENGINE and 'Math.random(' not in SHAPE
           and 'Math.random' not in ENGINE[ENGINE.index('_brainPositions() {'):ENGINE.index('_place(positions) {')])
     check('the brain opens already in place, like the links map',
           "if (this.layout === 'brain') { this._mode = 'static'; this._place(this._brainPositions()); }" in ENGINE)
     check('dots take their lobe colour in a form the renderer can read',
-          'hslToRgb(l.hue' in ENGINE and 'return `rgb(${Math.round(r)}' in ENGINE)
+          'hslToRgb(l.hue' in ENGINE and 'const color = `rgb(${Math.round(r)}' in ENGINE)
     check('the lobes are drawn under the links, and on the first frame',
           "createCanvasContext('lobes', { beforeLayer: 'edges'" in ENGINE and 'this.renderer.resize(true);' in ENGINE
           and "this.renderer.on('afterRender', () => { this._drawLobes(); this._drawPulses(); });" in ENGINE)
@@ -90,14 +91,14 @@ def main():
           'before[n.id] === undefined || (n.mtime || 0) > before[n.id]' in VIEW and 'eng.pulse(touched)' in VIEW)
     check('...but the first load, and a bulk change, do not light up the whole map',
           'if (before && (' in VIEW and 'touched.length <= 60' in VIEW)
-    check('a note touched in the last day keeps a faint glow',
-          'const RECENT_MS = 24 * 3600 * 1000;' in ENGINE and 'age > RECENT_MS' in ENGINE)
+    check('a note touched in the last day keeps a ring',
+          'const RECENT_MS = 24 * 3600 * 1000;' in ENGINE and '<= RECENT_MS)' in ENGINE)
 
     check('replay fills in by last edit and says so', 'oldest edit\n     first", not a recording' in ENGINE
           and "'Replay: watch the Library fill in, oldest edit first'" in VIEW)
     check('replay hides what has not appeared yet and always ends with everything shown',
           'if (this._replay && !(d._mtime && d._mtime <= this._replay.cut)) return false;' in ENGINE
-          and 'this._replay = null; this._replayRaf = 0; this._refreshReducers();' in ENGINE)
+          and 'this._replay = null; this._replayRaf = 0; this._fibres = null; this._refreshReducers();' in ENGINE)
     check('replay can be stopped', 'stopReplay()' in ENGINE and 'e.stopReplay()' in VIEW)
 
     check('reduced motion: the layouts swap without a glide',

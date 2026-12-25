@@ -72,7 +72,7 @@ def main():
         r"\}\s*"
         r"(?:/\*.*?\*/\s*)?"
         r"logActivity && logActivity\(toolActivity\(agent, ev\)\);\s*"
-        r"pulseGraph && pulseGraph\(ev\);\s*"
+        r"pulseGraph && pulseGraph\(ev, agent\);\s*"
         r"recordToolReceipt && recordToolReceipt\(agent, ev\);",
         MISS, re.S)
     check("the mission's onTool 'done' branch logs activity and records "

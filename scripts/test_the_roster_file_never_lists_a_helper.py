@@ -90,7 +90,7 @@ def main():
     check('the agents roster passes the write filter',
           re.search(r"useFileStored\(k\('agents'\),\s*'memory',\s*'agents',"
                     r"\s*seedAgents,\s*persistableAgents,\s*\{\s*"
-                    r'persistTransform:\s*persistableAgents\s*\}\)', app_bare)
+                    r'persistTransform:\s*persistableAgents\s*[,}]', app_bare)
           is not None)
     for scrub in ('tasksOnLoad', 'missionsOnLoad'):
         check(f'{scrub} never runs at write time',
