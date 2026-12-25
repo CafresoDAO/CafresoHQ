@@ -182,6 +182,24 @@ async function buildViewer() {
   return 'graph-viewer.js';
 }
 
+// The new HQ desktop (cos_ui/, docs/os/CONTRACTS.md). Its own page (cos.html)
+// and its own bundle, React included, at fixed names like the graph viewer.
+async function buildCos() {
+  const entry = path.join(ROOT, 'cos_ui', 'index.jsx');
+  if (!fs.existsSync(entry)) return null;
+  const r = await esbuild.build({
+    entryPoints: [entry], bundle: true, format: 'iife', target: TARGET,
+    jsx: 'automatic', loader: { '.jsx': 'jsx', '.js': 'js', '.css': 'css' },
+    minify: true, sourcemap: false, write: false, legalComments: 'none',
+    outdir: OUT, entryNames: 'cos-shell',
+    define: { 'process.env.NODE_ENV': '"production"' },
+  });
+  for (const f of r.outputFiles) {
+    fs.writeFileSync(path.join(OUT, f.path.endsWith('.css') ? 'cos-shell.css' : 'cos-shell.js'), f.contents);
+  }
+  return 'cos-shell.js';
+}
+
 async function buildEngines() {
   const result = {};
   for (const b of ENGINE_BUNDLES) {
@@ -211,6 +229,7 @@ async function build() {
   const app = await bundleApp();
   const engines = await buildEngines();
   const viewer = await buildViewer();
+  await buildCos();
 
   const manifest = {
     vendor: vendor.js,
