@@ -1092,7 +1092,8 @@ class Runtime(object):
 
     def _did_not_work(self, job, rid, status, error, e, at):
         who = job.get('coworker') or 'A coworker'
-        if status == 'error' and not self.doc['hold']:
+        # A job the old office started keeps the old office's own rules: never tried again from here.
+        if status == 'error' and not self.doc['hold'] and job.get('origin') != 'office':
             down = not self.healthy(job['brain'])
             nxt = self.next_brain(job) if down and len(job['handed']) < HANDS_MAX else None
             if nxt:
@@ -1127,7 +1128,7 @@ class Runtime(object):
 
     def _brain_trouble(self, job, rid, at):
         """The bench says this job's AI is not answering, and is waiting for it."""
-        if job.get('moving') or job.get('stopping') or len(job['handed']) >= HANDS_MAX:
+        if job.get('moving') or job.get('stopping') or len(job['handed']) >= HANDS_MAX or job.get('origin') == 'office':
             return
         nxt = self.next_brain(job)
         if not nxt:

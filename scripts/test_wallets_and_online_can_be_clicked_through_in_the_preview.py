@@ -155,6 +155,9 @@ def main():
     if not node:
         print('  FAIL node is not on this computer')
         return 1
+    if subprocess.run([node, '-e', 'require("playwright")'], capture_output=True).returncode:
+        print('  skip  Playwright is not on this machine')
+        return 0
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Quiet, directory=ROOT))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     with tempfile.TemporaryDirectory() as tmp:

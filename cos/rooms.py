@@ -268,11 +268,16 @@ class _Gate(object):
 class _Record(object):
     """Stands in for job_state.Record: told which processes a command is."""
 
-    def __init__(self, live):
-        self.live = live
+    def __init__(self, live, note=None):
+        self.live, self.note = live, note
 
     def started(self, pid, group=False):
         self.live[pid] = _started(pid)
+        if self.note:                       # on disk, so an office that dies leaves a note of what it was running
+            try:
+                self.note()
+            except Exception:
+                pass
 
     def ended(self, pid):
         self.live.pop(pid, None)
@@ -756,6 +761,10 @@ class Rooms(object):
                                 stdout=out, stderr=subprocess.STDOUT, start_new_session=True, cwd='/',
                                 env={'LC_ALL': 'C.UTF-8'})
 
+    def _note_running(self, r):
+        with self.lock_of(r['id']):
+            self.write(r)
+
     def _run_inside(self, r, command, timeout, stop, root, extra):
         live = self.live_of(r['id'])
         with tempfile.TemporaryFile() as out:
@@ -808,7 +817,8 @@ class Rooms(object):
         live = self.live_of(r['id'])
         try:
             note, rc, text, size = wb._run_caged(kind, command, str(d / 'project'), timeout, stop or threading.Event(),
-                                                 self.env_for(r, False, extra), d / 'home', _Record(live['pids']))
+                                                 self.env_for(r, False, extra), d / 'home',
+                                                 _Record(live['pids'], lambda: self._note_running(r)))
         except wb.Refused as e:
             return {'code': 126, 'out': str(e)}
         text = _ANSI.sub('', text or '')

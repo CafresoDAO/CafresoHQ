@@ -281,6 +281,9 @@ def main():
     if not os.path.exists(os.path.join(ROOT, 'dist-ui', 'cos-shell.js')):
         check('the bundle is built (run `npm run build` first)', False)
         return
+    if subprocess.run(['node', '-e', 'require("playwright")'], capture_output=True).returncode:
+        print('  skip  Playwright is not on this machine')
+        return
     tmp = tempfile.mkdtemp(prefix='kit-office-')
     state, lib, shots = os.path.join(tmp, 'state'), os.path.join(tmp, 'Library'), os.environ.get('KIT_SHOTS') or os.path.join(tmp, 'shots')
     os.makedirs(os.path.join(state, 'memory'))
