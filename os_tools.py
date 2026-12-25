@@ -1070,15 +1070,40 @@ class OsTools:
         return Plan(run, 'may lose unsaved work', f'Quit {name}',
                     {'program': name, 'number': pid, 'memory': _size(mem)})
 
+    @staticmethod
+    def _share(root='/sys/fs/cgroup'):
+        """What this desktop may use of the machine under it: (cores, memory, in
+        use), None where there is no limit. /proc shows the whole machine, so a
+        coworker planned builds for 16 cores and 8 GB on a desktop with 2 and 3."""
+        def read(name):
+            try:
+                return pathlib.Path(root, name).read_text('ascii').split()
+            except (OSError, ValueError):
+                return []
+        cpu, top, used = read('cpu.max'), read('memory.max'), read('memory.current')
+        cores = int(cpu[0]) / int(cpu[1]) if len(cpu) == 2 and cpu[0].isdigit() else None
+        if not (top and top[0].isdigit() and used):
+            return cores, None, None
+        # Files kept in memory are given back when something needs the room.
+        stat = read('memory.stat')
+        kept = int(stat[stat.index('inactive_file') + 1]) if 'inactive_file' in stat else 0
+        return cores, int(top[0]), max(0, int(used[0]) - kept)
+
     def _do_system_info(self, ws):
         def run():
             info = {'System': machine()}
             with open('/proc/meminfo') as f:
                 mem = {k: int(v.split()[0]) * 1024 for k, v in (ln.split(':') for ln in f)}
             disk = shutil.disk_usage(ws)
+            total, free, cores = mem['MemTotal'], mem['MemAvailable'], os.cpu_count()
+            share, top, used = self._share()
+            if share:
+                cores = min(cores, max(1, round(share)))
+            if top and top < total:
+                total, free = top, min(free, max(0, top - used))
             info.update({
-                'Kernel': os.uname().release, 'Processor': f'{os.uname().machine}, {os.cpu_count()} cores',
-                'Memory': f'{_size(mem["MemAvailable"])} free of {_size(mem["MemTotal"])}',
+                'Kernel': os.uname().release, 'Processor': f'{os.uname().machine}, {cores} cores',
+                'Memory': f'{_size(free)} free of {_size(total)}',
                 'Disk': f'{_size(disk.free)} free of {_size(disk.total)}',
                 'Account': os.environ.get('USER') or str(os.geteuid()),
                 'Working folder': self._tilde(ws),

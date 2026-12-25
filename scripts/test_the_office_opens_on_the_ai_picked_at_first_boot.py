@@ -31,8 +31,8 @@ def load(name):
 C = load('test_an_ai_connects_in_one_click')
 S = load('test_a_coworker_signs_in_with_the_subscription_you_already_pay_for')
 H = S.H
-HOME = "(document.querySelector('.hm-first .connect-opt.is-open .connect-title') || {}).textContent || " \
-       "((document.querySelector('.hm-ideas') && !document.querySelector('.hm-pick.warn')) ? 'ready' : '')"
+HOME = "(document.querySelector('.fr .connect-opt.is-open .connect-title') || {}).textContent || " \
+       "((document.querySelector('.hm-box') && !document.querySelector('.hm-pick.warn')) ? 'ready' : '')"
 TO_OFFICE = "[...document.querySelectorAll('.rail nav a')].find(a => /Office/.test(a.textContent)).click()"
 CREW = "!!document.querySelector('.welcome-crew')"
 OPEN_PANE = "((document.querySelector('.modal .connect-opt.is-open .connect-title') || {}).textContent || '')"

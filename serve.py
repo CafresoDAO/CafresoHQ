@@ -42,6 +42,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import webbrowser
+
+import on_windows
+on_windows.settle()
 
 # Load local .env if present
 _env_path = pathlib.Path(__file__).resolve().parent / '.env'
@@ -68,6 +72,8 @@ from drivers.base import probe_cli as _probe_cli
 
 # Listen port. Env-configurable (the Dockerfile + entrypoint set PORT) so a
 # self-hoster can avoid a clash with another local service; defaults to 8787.
+# Started by hand with no PORT, the office picks a free one itself (first_run.py,
+# from __main__), so a clash is not the member's to sort out.
 PORT = int(os.environ.get('PORT', '8787') or '8787')
 
 def _local_route(env_names, default):
@@ -610,6 +616,7 @@ def _detect_runtime():
 
 _RUNTIME_ENV = _detect_runtime()
 import connect_routes
+import first_run
 import exporters
 import fs_routes
 import os_root
@@ -656,6 +663,8 @@ _KEY_PROTECTED_PREFIXES = (
     '/crew',
     # /devices makes and removes the keys phones use to reach this office.
     '/devices',
+    # /import reads a member's own Hermes folder: its memory and skills.
+    '/import/',
     # /marketplace/worker/* switches the network coworker on and off and
     # points it at a canister — a stranger who can reach it can put this
     # office to work for other people's jobs (and stop it working for you).
@@ -1541,8 +1550,15 @@ except Exception as _e:      # a bad run file must never stop the server booting
 # Jobs with a real folder, for any AI. Same run files, same /runs routes; the
 # approvals land in the same list as the Claude Code hook's, so a job can be
 # answered from the tray, the bell or the watch as well as from its own page.
+if not _ALLOWED_DIRS_EXPLICIT:
+    first_run.restore_folder(_hq_state_dir, _cafresohq_allowed_dirs)
+
+
 def _work_home():
-    return os.path.join(_cafresohq_allowed_dirs[0], 'CafresoHQ') if _cafresohq_allowed_dirs else ''
+    if not _cafresohq_allowed_dirs:
+        return ''
+    top = _cafresohq_allowed_dirs[0]
+    return top if top == first_run.other_folder() else os.path.join(top, 'CafresoHQ')
 
 
 def _work_drop_approval(aid):
@@ -3094,7 +3110,7 @@ _PAGE_FETCH_CAUSES = (
     (('nodename nor servname', 'name or service not known', 'getaddrinfo failed',
       'temporary failure in name resolution', 'no address associated'),
      'there is no site at that address; check the spelling of the domain'),
-    (('connection refused',),
+    (('connection refused', 'actively refused'),        # the second is how Windows says it
      'nothing answered at that address, so the site may be down or that port '
      'may not be the right one'),
     (('certificate verify failed', 'certificate has expired', 'ssl:',
@@ -3103,7 +3119,8 @@ _PAGE_FETCH_CAUSES = (
      'rather than trust it'),
     (('timed out', 'timeout'),
      'that page took too long to answer, so I stopped waiting'),
-    (('network is unreachable', 'no route to host', 'connection reset'),
+    (('network is unreachable', 'no route to host', 'connection reset',
+      'unreachable network', 'unreachable host', 'forcibly closed'),
      'the office could not reach the network to get there; check the '
      'connection and try again'),
 )
@@ -3304,6 +3321,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._wrist()
         if self.path == '/devices':
             return self._devices_route('GET')
+        if self.path == '/import/hermes':
+            return self._import_hermes()
         if self.path in ('/gap/status', '/news/status'):
             return self._cron_status_proxy()
         if self.path.startswith('/brave/'):
@@ -3338,6 +3357,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                          'here': connect_routes.is_this_computer(self.headers.get('Host'))})
         if self.path == '/agents/connect/model':
             return self._send_json(200, connect_routes.model_status())
+        if self.path == '/agents/setup':
+            return self._send_json(200, first_run.status(
+                _hq_state_dir, _work_home(), self.server.server_address[1],
+                [r for r in _runs.list(200) if r.get('kind') == 'work'],
+                local=_RUNTIME_ENV == 'local' and _fleet_mode not in ('oci-fleet', 'fleet'),
+                desktop=os.environ.get('CAFRESOHQ_DESKTOP') == '1',
+                can_move=not _ALLOWED_DIRS_EXPLICIT))
         if self.path.split('?')[0] == connect_routes.CALLBACK_PATH:
             return self._openrouter_callback()
         if self.path.split('?')[0] == '/agents/login/status':
@@ -3707,6 +3733,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._graph_publish()
         if self.path.startswith('/agents/connect/'):
             return self._agents_connect()
+        if self.path == '/agents/setup/folder':
+            if _ALLOWED_DIRS_EXPLICIT:
+                return self._send_json(409, {'error': 'This office was told which folders to use (CAFRESOHQ_ALLOWED_DIRS). Change that and start it again.'})
+            return self._send_json(*first_run.use_other_folder(_hq_state_dir, _cafresohq_allowed_dirs))
         if self.path == '/agents/login':
             return self._agents_login()
         if self.path == '/agents/login/input':
@@ -4152,7 +4182,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header('content-type', 'text/event-stream')
             self.send_header('cache-control', 'no-store')
             self.end_headers()
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             drv.cancel(handle)
             return
         try:
@@ -4160,7 +4190,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 try:
                     self.wfile.write(b'data: ' + json.dumps(ev).encode('utf-8') + b'\n\n')
                     self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     break
         finally:
             drv.cancel(handle)   # idempotent; reaps the subprocess
@@ -4189,7 +4219,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header('content-type', 'text/event-stream')
             self.send_header('cache-control', 'no-store')
             self.end_headers()
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             drv.cancel(handle)
             return
 
@@ -4210,7 +4240,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 self.wfile.write(b'data: ' + json.dumps(obj).encode('utf-8') + b'\n\n')
                 self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 dead['pipe'] = True
                 return False
             return True
@@ -4264,7 +4294,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 try:
                     self.wfile.write(b'data: [DONE]\n\n')
                     self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     pass
 
     # ---- Tool execution proxy (bracket-format tools for any provider) ------
@@ -5576,6 +5606,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     #                               screenshots are available so we can
     #                               surface the right hint.
     # ──────────────────────────────────────────────────────────────────────
+    def _import_hermes(self):
+        """GET /import/hermes: what the member's own Hermes folder can bring here.
+        Read only; see hermes_import.py. A hosted office's ~/.hermes is the
+        office's own brain, not the member's, so there is nothing to offer."""
+        if not self._rebind_host_gate():
+            return
+        if _fleet_mode not in ('', 'local'):
+            return self._send_json(200, {'found': False, 'folder': '', 'agents': []})
+        import hermes_import
+        return self._send_json(200, hermes_import.read())
+
     def _browser_status(self):
         cdp_ok, cdp_info = self._browser_cdp_probe()
         return self._send_json(200, {
@@ -6432,7 +6473,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 # memory read (#142) — likewise guard against a non-list body.
                 return self._send_json(200, None)
             try:
-                data = filepath.read_text(encoding='utf-8')
+                data = on_windows.read_text(filepath)
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')
                 self.end_headers()
@@ -6513,7 +6554,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header('content-length', str(len(body)))
         self.end_headers()
         try: self.wfile.write(body)
-        except (BrokenPipeError, ConnectionResetError): pass
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
 
     def _vault(self, method):
         global _vault_root, _vault_backend, _vault_rest_url, _vault_rest_key
@@ -6598,7 +6639,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     self.send_header('content-length', str(len(body)))
                     self.end_headers()
                     try: self.wfile.write(body)
-                    except (BrokenPipeError, ConnectionResetError): pass
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
                     return
                 if method == 'DELETE':
                     try:
@@ -6649,7 +6690,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     self.send_header('content-length', str(len(body)))
                     self.end_headers()
                     try: self.wfile.write(body)
-                    except (BrokenPipeError, ConnectionResetError): pass
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
                     return
                 if method == 'DELETE':
                     if not blob_path.exists():
@@ -6801,7 +6842,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.send_header('content-type', 'text/markdown; charset=utf-8')
                 self.end_headers()
                 try: self.wfile.write(body)
-                except (BrokenPipeError, ConnectionResetError): pass
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
                 return
             if _vault_backend == 'oci':
                 try:
@@ -6812,7 +6853,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     self.send_header('content-type', 'text/markdown; charset=utf-8')
                     self.end_headers()
                     try: self.wfile.write(content)
-                    except (BrokenPipeError, ConnectionResetError): pass
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
                     return
                 except Exception as e:
                     err = str(e)
@@ -6845,7 +6886,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header('content-type', 'text/markdown; charset=utf-8')
             self.end_headers()
             try: self.wfile.write(text.encode('utf-8'))
-            except (BrokenPipeError, ConnectionResetError): pass
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
             return
 
         # ---------- Raw file (the door for everything the editor can't open) --
@@ -6902,7 +6943,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header('content-security-policy', 'sandbox')
             self.end_headers()
             try: self.wfile.write(data)
-            except (BrokenPipeError, ConnectionResetError): pass
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
             return
 
         # ---------- Write/Append ----------
@@ -7165,7 +7206,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                         same = False
                 if not same:
                     return self._send_json(409, {'error': 'target already exists'})
-            if s_path.is_dir() and (d_path == s_path
+                # Windows resolves a name to the spelling on disk, so the new
+                # capitals were gone before the move. Put them back.
+                typed = pathlib.PurePosixPath(dst.replace('\\', '/').strip('/')).name
+                for name in (typed, typed + '.md'):
+                    if name.lower() == d_path.name.lower():
+                        d_path = d_path.with_name(name)
+            # As text: to Windows "drawer" and "Drawer" are the same path.
+            if s_path.is_dir() and (str(d_path) == str(s_path)
                                     or s_path in d_path.parents):
                 # refuse before mkdir plants the target INSIDE the source
                 # and os.replace fails halfway
@@ -7173,7 +7221,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     400, {'error': 'cannot move a folder into itself'})
             try:
                 d_path.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(str(s_path), str(d_path))
+                # On Windows only rename can move a folder to its own name.
+                (os.rename if s_path.is_dir() else os.replace)(str(s_path), str(d_path))
             except Exception as e:
                 sys.stderr.write('[vault] POST /vault/rename %s: %s\n' % (src, e))
                 return self._send_json(500, {'error': 'that note could not be moved — '
@@ -7495,7 +7544,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     break
                 try:
                     self.wfile.write(chunk)
-                except (BrokenPipeError, ConnectionResetError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     break
         except Exception as e:
             try: self._send_json(502, {'error': f'brave: {e}'})
@@ -7554,7 +7603,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 try:
                     self.wfile.write(chunk)
                     self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     break
         except Exception as e:
             try:
@@ -8033,7 +8082,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 try:
                     self.wfile.write(out)
                     self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     broken = True
                     break
                 tail = (tail + out)[-16384:]
@@ -8043,7 +8092,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     try:
                         self.wfile.write(rest)
                         self.wfile.flush()
-                    except (BrokenPipeError, ConnectionResetError):
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                         pass
                     tail = (tail + rest)[-16384:]
             self._record_hermes_usage(principal, upstream_path, tail)
@@ -8189,6 +8238,16 @@ class ThreadedServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
         if _SAME_USER_ONLY and client_address[0].startswith('127.'):
             return _loopback_peer_uid(client_address) == os.getuid()
         return True
+
+    def handle_error(self, request, client_address):
+        # A page that was reloaded or closed mid-answer is not a fault. Windows
+        # calls it "aborted" where other systems say "reset".
+        if not isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+            super().handle_error(request, client_address)
+
+    def server_bind(self):
+        on_windows.own_the_port(self)
+        super().server_bind()
 
     allow_reuse_address = True
     daemon_threads = True
@@ -8593,6 +8652,20 @@ if __name__ == '__main__':
     # here because both the TLS-auto and bind-host decisions below depend on it.
     _is_local_run = _RUNTIME_ENV == 'local' and _fleet_mode not in ('oci-fleet', 'fleet')
 
+    # CAFRESOHQ_OPEN=1 (the start script): show the office in the browser.
+    _open_page = os.environ.pop('CAFRESOHQ_OPEN', '') == '1'
+    if _is_local_run and not os.environ.get('PORT', '').strip():
+        PORT, _already = first_run.choose_port(_hq_state_dir)
+        if _already:
+            print(f'Your office is already running -> {_already}')
+            if _open_page:
+                webbrowser.open(_already)
+            sys.exit(0)
+        if PORT != first_run.PORTS[0]:
+            print(f'  Port {first_run.PORTS[0]} is in use by another program, so your office uses {PORT}.')
+    if _is_local_run:
+        first_run.lend_python()
+
     # TLS — explicit cert/key (mkcert or any trusted pair) win. Otherwise, for a
     # local deployment (anything NOT behind the OCI Fleet gateway — native run
     # OR `docker run -e CAFRESOHQ_FLEET_MODE=local`), auto-provision a localhost
@@ -8652,7 +8725,13 @@ if __name__ == '__main__':
                          name='hq-restore', daemon=True).start()
     else:
         _hq_restore_done.set()
-    with ThreadedServer((_bind_host, PORT), Handler) as httpd:
+    try:
+        _httpd = ThreadedServer((_bind_host, PORT), Handler)
+    except (OSError, OverflowError) as _e:
+        sys.exit(first_run.port_taken_line(PORT, _e))
+    if _is_local_run:
+        first_run.remember_port(_hq_state_dir, PORT)
+    with _httpd as httpd:
         if _tls_on:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.load_cert_chain(_tls_cert, _tls_key)
@@ -8667,6 +8746,11 @@ if __name__ == '__main__':
                 print('  ⚠  paired phones cannot connect: %s' % e)
         lan = _local_ip()
         print(f'CafresoHQ -> {_scheme}://localhost:{PORT}/hq.html')
+        if _open_page:
+            # The door is open but nobody answers until serve_forever below,
+            # and some systems wait for the browser: so from a thread.
+            threading.Thread(target=webbrowser.open, daemon=True,
+                             args=(f'{_scheme}://localhost:{PORT}/hq.html',)).start()
         _stale = _ui_bundle_stale()
         if _stale:
             # flush: stdout is BLOCK-buffered whenever it is not a terminal —
@@ -8677,7 +8761,7 @@ if __name__ == '__main__':
             # the code, and sitting in an unflushed buffer. A warning that only
             # appears on a tty is not a warning.
             print('  ⚠  ' + _ui_stale_sentence(_stale), flush=True)
-        if lan:
+        if lan and _bind_host not in ('127.0.0.1', 'localhost', '::1'):
             print(f'  📱 Mobile / LAN  -> {_scheme}://{lan}:{PORT}/hq.html')
         if _tls_on and _local_deploy:
             if _tls_trusted:

@@ -87,7 +87,7 @@ def structural_checks(serve_src: str, pty_src: str) -> None:
     m = re.search(
         r"def _agent_stream\(self\):.*?"
         r"try:\s*\n\s*self\.send_response\(200\).*?"
-        r"except \(BrokenPipeError, ConnectionResetError\):\s*\n\s*drv\.cancel\(handle\)\s*\n\s*return",
+        r"except \(BrokenPipeError, ConnectionResetError, ConnectionAbortedError\):\s*\n\s*drv\.cancel\(handle\)\s*\n\s*return",
         serve_src, re.S)
     check('_agent_stream guards the header write and cancels on a broken pipe',
           bool(m))
@@ -95,7 +95,7 @@ def structural_checks(serve_src: str, pty_src: str) -> None:
     m = re.search(
         r"def _agent_stream_legacy\(self.*?"
         r"try:\s*\n\s*self\.send_response\(200\).*?"
-        r"except \(BrokenPipeError, ConnectionResetError\):\s*\n\s*drv\.cancel\(handle\)\s*\n\s*return",
+        r"except \(BrokenPipeError, ConnectionResetError, ConnectionAbortedError\):\s*\n\s*drv\.cancel\(handle\)\s*\n\s*return",
         serve_src, re.S)
     check('_agent_stream_legacy guards the header write and cancels on a broken pipe',
           bool(m))
@@ -105,7 +105,7 @@ def structural_checks(serve_src: str, pty_src: str) -> None:
         r"self\.send_header\('content-type', 'text/event-stream'\)\s*\n\s*"
         r"self\.send_header\('cache-control', 'no-store'\)\s*\n\s*"
         r"self\.end_headers\(\)\s*\n"
-        r"    except \(BrokenPipeError, ConnectionResetError\):\s*\n"
+        r"    except \(BrokenPipeError, ConnectionResetError, ConnectionAbortedError\):\s*\n"
         r"        try: proc\.kill\(\)",
         pty_src)
     check('_terminal_stream guards the header write and kills the subprocess on a broken pipe',
