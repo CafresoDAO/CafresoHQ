@@ -104,8 +104,9 @@ const URL0 = process.argv[2], ROOM = process.argv[3];
     },
     async handBack({ note }) {
       await page.locator('.watch-acts').getByRole('button', { name: 'Hand back' }).click();
-      await page.locator('textarea').fill(note);
-      await page.getByRole('button', { name: 'Hand back' }).last().click();
+      const sheet = page.getByRole('dialog');                      // the desk behind has a textarea of its own
+      await sheet.locator('textarea').fill(note);
+      await sheet.getByRole('button', { name: 'Hand back' }).click();
       await page.locator('.watch-mode:not(.driving)').waitFor({ timeout: 10000 });
       await page.waitForTimeout(600);
       return { mode: await page.locator('.watch-mode').innerText() };
