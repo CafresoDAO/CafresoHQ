@@ -744,6 +744,19 @@ def _fs_mkdir(self):
         return _fs_failure(self, 500, 'mkdir failed', e, NO_MKDIR)
     return self._send_json(200, {'ok': True, 'path': str(target)})
 
+def _respelled(src, dp, typed):
+    """`dp` in the capitals the person typed, when it is `src` itself under
+    another spelling; else None. Windows hands back the spelling on disk."""
+    try:
+        want = dp.with_name(os.path.basename(typed.replace('\\', '/').rstrip('/')))
+        if (want.name != src.name and want.name.lower() == src.name.lower()
+                and want.name not in os.listdir(str(want.parent)) and os.path.samefile(str(src), str(want))):
+            return want
+    except (OSError, ValueError):       # ValueError: a path with no name in it
+        pass
+    return None
+
+
 def _fs_rename(self):
     """POST /fs/rename  {from, to}  — rename/move within the working tree."""
     if not self._fs_mutate_ok():
@@ -814,6 +827,24 @@ def _fs_rename(self):
     # just-claimed placeholder with the real move, which cannot race
     # because nobody else could have claimed `dp` in between.
     is_dir_move = move_src.is_dir() and not move_src.is_symlink()
+    # Two cases need no claim, because the move itself is safe. A new spelling
+    # of the same name ("notes" to "Notes") on a disk that ignores capitals:
+    # `to` exists, but only as the source. And Windows, where os.rename refuses
+    # a name that is taken, and nothing can be moved onto a folder, not even
+    # the empty one a claim leaves.
+    respelled = _respelled(move_src, dp, dst)
+    if respelled or os.name == 'nt':
+        dp = respelled or dp
+        try:
+            dp.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(str(move_src), str(dp))
+        except FileExistsError:
+            return self._send_json(409, {'error': 'target already exists'})
+        except NotADirectoryError as e:
+            return _fs_failure(self, 409, 'rename: something in the way', e, IN_THE_WAY)
+        except OSError as e:
+            return _fs_failure(self, 500, 'rename failed', e, NO_MOVE)
+        return self._send_json(200, {'ok': True, 'from': str(move_src), 'to': str(dp)})
     try:
         dp.parent.mkdir(parents=True, exist_ok=True)
         if is_dir_move:

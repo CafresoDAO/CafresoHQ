@@ -1,11 +1,12 @@
 import { CafresoHQClient } from '../claude-client.jsx';
 import { HQ } from '../hq-runtime.jsx';
 import { Sprite } from '../sprites.jsx';
-import { brainName, canDoPhrase, poweredBy, specialtyTag, startingBrain, statBars } from '../app/cast.jsx';
+import { brainName, canDoPhrase, memoryRoot, poweredBy, specialtyTag, startingBrain, statBars } from '../app/cast.jsx';
 import { Modal, ModelPicker, loadTemplates, saveTemplates } from './base.jsx';
 import { visibleToolsCatalog } from './settings.jsx';
 import { AgentSignin, useAgentSignin } from '../ui/signin.jsx';
 import { ConnectAI, aiName, settingsForAI, tryAI } from '../ui/connect.jsx';
+import { HermesOffer } from './hermes-import.jsx';
 import { computerGrantWords } from '../ui/primitives.jsx';
 const { useState: useStateM, useEffect: useEffectM, useRef: useRefM } = React;
 
@@ -153,6 +154,18 @@ function hireNeedsNote(name, currentAgents, model) {
       + 'and hand-offs all go to the first match, and two rows sharing one '
       + 'name share one LET GO button. Give this hire a different name in the '
       + 'NAME box above.';
+  }
+  /* Two different names can still come out as one private notebook folder:
+     José and Josè are both Agents/Jos_, and would read each other's notes.
+     Case-folded, because Mac and Windows folders are. (typeof: the suites
+     above run this function on its own.) */
+  const folder = typeof memoryRoot === 'function'
+    ? (who) => memoryRoot({ name: String(who).trim() }).toLowerCase() : null;
+  const shares = folder && (currentAgents || []).find(a => a && a.name && folder(a.name) === folder(typed));
+  if (shares) {
+    return `${typed} would share a private notebook with ${shares.name}, because `
+      + 'their names look the same once accents and symbols are left out. '
+      + 'Change this name a little in the NAME box above.';
   }
   if (!String(model == null ? '' : model).trim()) {
     return `${typed} has no brain yet, so they would sit at their desk unable `
@@ -867,6 +880,8 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
       footer={footer}
     >
           {showBoard ? (
+            <>
+            <HermesOffer agents={currentAgents} />
             <div className="hire-board">
               {driverList === null && (
                 <div className="frontdesk-head" style={{gridColumn: '1 / -1'}}>
@@ -1015,6 +1030,7 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
                 </div>
               )}
             </div>
+            </>
           ) : (
           <div className="form-grid">
             <div className="form-row">
@@ -1168,4 +1184,4 @@ function HireModal({ open, onClose, onHire, currentAgents = [], welcome = false,
    ACCOUNT replaces SYSTEM as the "is my HQ
    healthy" surface, in plan-and-usage language instead of gateway jargon. */
 
-export { HireModal };
+export { HireModal, candidateReady, realModel };

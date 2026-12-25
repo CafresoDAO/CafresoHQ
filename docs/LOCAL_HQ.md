@@ -17,11 +17,13 @@ that starts `serve.py` at login and restarts it if it dies, then waits for
 `/health`. Nothing system-wide, no admin password. `uninstall` removes it;
 `status`, `restart` (rebuilds the UI first) and `logs` do what they say.
 
-- Port: `8787` by default — the shell probes 8787 and 8788 on its own. If
-  another program holds the port (on this Mac, Docker Desktop forwards 8787
-  and 8788 for the search-worker container), install with another one:
-  `PORT=8789 scripts/local_hq.sh install`, then type that port once in the
-  shell's **custom port** field — it remembers it.
+- Port: the first free one from `8787` to `8796`, picked by the installer
+  (Docker Desktop, for one, holds 8787 on some Macs). The shell looks on all
+  ten. To choose the port yourself: `PORT=8789 scripts/local_hq.sh install`.
+  Outside those ten, type it once in the shell's **custom port** field.
+- Started by hand (`sh Start-CafresoHQ.sh` or `python3 serve.py`) with no
+  `PORT`, the office does the same, goes back to the port it had last time, and
+  a second start opens the office that is already running (`first_run.py`).
 - State: `<repo>/hq-state` by default (`CAFRESOHQ_HQ_STATE_DIR` to move it).
   The roster, tasks and chat live in the browser's storage for the shell's
   origin, so the same office looks the same from ai.cafreso.com every time.

@@ -98,6 +98,7 @@ PRECEDES_KW = re.compile(r'\bkw\s*:\s*$')
 # appear here. Deleting a name is then a failing test, not a clean run.
 SPEAKING_DIRS = ['.', 'views', 'ui', 'app', 'modals']
 SPEAKING_FILES = [
+    'modals/hermes-import.jsx',
     'agent_runner.jsx', 'app.jsx', 'claude-client.jsx', 'cooccur.jsx',
     'features.jsx', 'hq-runtime.jsx', 'missions.jsx', 'modals.jsx',
     'tweaks-panel.jsx', 'views.jsx',

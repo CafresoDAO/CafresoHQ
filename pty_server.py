@@ -1061,7 +1061,7 @@ def _terminal_stream(self):
         self.send_header('content-type', 'text/event-stream')
         self.send_header('cache-control', 'no-store')
         self.end_headers()
-    except (BrokenPipeError, ConnectionResetError):
+    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
         try: proc.kill()
         except Exception: pass
         return
@@ -1070,7 +1070,7 @@ def _terminal_stream(self):
         try:
             self.wfile.write(b'data: ' + json.dumps(obj).encode('utf-8') + b'\n\n')
             self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             return False
         return True
 
@@ -1211,7 +1211,7 @@ def _terminal_stream(self):
                 hint = stderr_text[:300] or 'is the gemini CLI logged in? run it once in PTY mode to authenticate'
                 sse_delta(f'\n⚠ gemini returned no content — {hint}\n', 'error')
             try: self.wfile.write(b'data: [DONE]\n\n'); self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError): pass
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
 
     else:  # codex
         def _content_text(value):
@@ -1304,5 +1304,5 @@ def _terminal_stream(self):
             elif not text_emitted:
                 sse_delta(f'\n⚠ Codex returned no content (exit {rc})\n', 'error')
             try: self.wfile.write(b'data: [DONE]\n\n'); self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError): pass
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
 
