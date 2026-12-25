@@ -71,7 +71,7 @@ def shutdown(kernel): ...                                            # optional
 | watch | `watch.started`, `watch.ended`, `watch.took_over`, `watch.handed_back`, `watch.recorded` |
 | brains | `brain.tested`, `brain.down`, `brain.back`, `brain.fell_back` |
 | kit | `kit.remembered`, `kit.skill_added`, `kit.connector_added`, `kit.shared` |
-| chain | `app.put_online`, `wallet.made`, `wallet.paid`, `wallet.limit_changed`, `wallet.refused` |
+| chain | `app.put_online`, `app.not_online`, `app.cycles_low`, `wallet.made`, `wallet.paid`, `wallet.waiting` (over a limit, waits for the owner), `wallet.limit_changed`, `wallet.refused`, `wallet.frozen`, `wallet.unfrozen` |
 | trust | `trust.rule_changed`, `trust.limit_reached`, `trust.checked` |
 | machine | `machine.checked`, `machine.low` (memory, disk), `machine.gpu` |
 
@@ -96,7 +96,7 @@ Kinds: `keep`, `publish`, `send`, `spend` (with `amount`, `currency`), `install`
 ### Calls between pieces (stable; ask the lead before changing)
 
 ```python
-rooms.make(kernel, project, job='', coworker='', name='') -> room dict      # copies the project in
+rooms.make(kernel, project, job='', coworker='', name='', own=False) -> room dict   # copies the project in; own=True only for a folder the office made itself
 rooms.run(kernel, room_id, command, timeout=600, stop=None, root=False) -> {'code', 'out'}
 rooms.path(kernel, room_id) -> folder of the room's copy of the project (for a job's cwd)
 rooms.save(kernel, room_id, label) -> restore point dict
@@ -109,7 +109,8 @@ rooms.pause(kernel, room_id); rooms.resume(kernel, room_id)     # freeze and tha
 rooms.get(kernel, room_id) -> room dict or None; rooms.all(kernel) -> [room dict]
 
 brains.pick(kernel, coworker='', want=None) -> {'driver', 'model', 'label'}  # first healthy in the person's order
-brains.next_after(kernel, brain) -> the fallback, or None
+brains.next_after(kernel, brain, coworker='', job='', stop=None, why='') -> the fallback, or None (asks the `spend` door before free -> paid)
+brains.report(kernel, brain, ok, why='')      # a job says its AI failed or recovered mid-work
 brains.healthy(kernel) -> [brain dict]
 
 trust.limits(kernel, coworker='') -> {'day': money, 'job': money, 'spent_today': money}

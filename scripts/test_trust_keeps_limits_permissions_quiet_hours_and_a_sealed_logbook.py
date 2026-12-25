@@ -86,7 +86,7 @@ with tempfile.TemporaryDirectory() as tmp:
     read = r['reading']
     check('a sentence is read into who, what kind, where and until when',
           read['ok'] and (read['coworker'], read['kind'], read['target']) == ('Mara', 'keep', 'Website')
-          and 0 < read['until'] - time.time() <= 7 * 86400 + 60)
+          and 0 < read['until'] - time.time() <= 8 * 86400 + 60)   # on a Friday, "Friday" is next week's, to the end of that day
     check('nothing is given by reading it', k.call('GET', '/cos/trust')[1]['standing'] == [])
     for words in ('Otto may spend 5 ICP on cycles', 'Otto can pay invoices', 'Mara may take over rooms', 'Mara may swap tokens'):
         st, r = k.call('POST', '/cos/trust/standing', body={'words': words})

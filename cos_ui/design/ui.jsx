@@ -142,7 +142,7 @@ export const Pill = ({ tone = '', live, dot, icon, children }) => (
 export const STATE_WORDS = {
   working: ['working', 'Working'], waiting: ['', 'Waiting its turn'], asks: ['asks', 'Needs your yes'],
   done: ['', 'Done'], failed: ['stopped', 'Did not work'], stopped: ['stopped', 'Stopped'],
-  interrupted: ['stopped', 'Interrupted'], paused: ['', 'Paused'], asleep: ['', 'Asleep'], ready: ['working', 'Ready'],
+  interrupted: ['stopped', 'Interrupted'], paused: ['', 'Paused'], asleep: ['', 'Asleep'], ready: ['working', 'Ready'], kept: ['', 'Kept'], thrown_away: ['', 'Thrown away'],
 };
 export const StatePill = ({ state }) => {
   const [tone, word] = STATE_WORDS[state] || ['', state];

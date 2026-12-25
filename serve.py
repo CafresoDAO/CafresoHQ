@@ -3253,6 +3253,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # activity (they'd keep a container "busy" forever).
         if self.path == '/idle':
             import time as _t
+            # A room or an OS job at work is activity too (cos/machine.py), so a
+            # desktop is not put to sleep under a coworker.
+            _m = _cos.piece('machine')
+            if _m is not None:
+                try:
+                    if (_m.busy(_cos) or {}).get('busy'):
+                        return self._send_json(200, {'idle_seconds': 0})
+                except Exception:
+                    pass
             return self._send_json(200, {'idle_seconds': int(_t.time() - _LAST_ACTIVITY[0])})
         _touch_activity(self.path)
         # Track REAL browser traffic separately (the night runner self-calls

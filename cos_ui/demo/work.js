@@ -20,7 +20,7 @@ const ais = [
   { id: 'ollama', label: 'Ollama', ready: false },
 ];
 const projects = [{ name: 'Website', path: 'Website' }, { name: 'ckBAT Pulse', path: 'ckBAT Pulse' }, { name: 'Weekly note', path: 'Weekly note' }];
-const limits = { at_once: 4, at_once_most: 6, day: usd(10), spent_today: usd(3.42), job: usd(0), hold: false };
+const limits = { at_once: 4, at_once_most: 6, day: usd(25), spent_today: usd(11.37), job: usd(0), hold: false };
 const bills = { 'Claude Code': 'Covered by a plan you already pay for', Codex: 'Covered by a plan you already pay for',
                 'LM Studio': 'Free: it runs on this computer', Ollama: 'Free: it runs on this computer' };
 

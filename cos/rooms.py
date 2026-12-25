@@ -819,7 +819,7 @@ class Rooms(object):
         return {'code': rc, 'out': text}
 
     # ── making a room ───────────────────────────────────────────────────────
-    def make(self, project, job='', coworker='', name=''):
+    def make(self, project, job='', coworker='', name='', own=False):
         office = self.kernel.office
         if not project or not os.path.isdir(str(project)):
             raise cos.Problem('That project folder is not there.', 404)
@@ -829,7 +829,9 @@ class Rooms(object):
         if real in ('/', home, os.path.dirname(home)) or len(pathlib.Path(real).parts) < 2 \
                 or (state + os.sep).startswith(real + os.sep) or (real + os.sep).startswith(str(self.dir) + os.sep):
             raise cos.Problem('A room needs one project folder, not your whole home or disk.', 400)
-        if office.within_allowed and not office.within_allowed(real):
+        # `own` is for a folder the office made itself (the safety check's). Only
+        # another piece can say so; the route that people and apps call never does.
+        if not own and office.within_allowed and not office.within_allowed(real):
             raise cos.Problem('That folder has not been opened to the office yet.', 403)
         with self.lock:
             have = [r for r in self.rooms.values()]
@@ -1202,9 +1204,9 @@ def _of(kernel):
     return rooms
 
 
-def make(kernel, project, job='', coworker='', name=''):
+def make(kernel, project, job='', coworker='', name='', own=False):
     """A new room with a copy of the project inside. → room dict"""
-    return _of(kernel).make(project, job=job, coworker=coworker, name=name)
+    return _of(kernel).make(project, job=job, coworker=coworker, name=name, own=own)
 
 
 def run(kernel, room_id, command, timeout=600, stop=None, root=False, env=None):

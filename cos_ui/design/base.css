@@ -173,7 +173,7 @@ textarea.c-input { resize: vertical; min-height: 76px; line-height: var(--lh); p
 .c-empty h3 { color: var(--ink); font-size: var(--t-lg); font-weight: var(--w-bold); letter-spacing: var(--track-tight); }
 .c-empty p { max-width: 44ch; text-wrap: balance; }
 .c-empty-icon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: var(--r-lg); background: var(--quiet-soft); color: var(--quiet); }
-.c-tabs { display: flex; gap: var(--s-1); max-width: 100%; overflow-x: auto; scrollbar-width: none; box-shadow: inset 0 -1px 0 var(--line); }
+.c-tabs { display: flex; flex-shrink: 0; gap: var(--s-1); max-width: 100%; overflow-x: auto; scrollbar-width: none; box-shadow: inset 0 -1px 0 var(--line); }
 .c-tabs button { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 38px; border: 0; background: transparent; padding: 0 var(--s-3); border-radius: var(--r-sm) var(--r-sm) 0 0; cursor: pointer; font-weight: var(--w-medium); color: var(--ink-2); white-space: nowrap; transition: color var(--fast) var(--ease), background var(--fast) var(--ease); }
 .c-tabs button::after { content: ''; position: absolute; left: var(--s-3); right: var(--s-3); bottom: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--accent); transform: scaleX(0); transition: transform var(--med) var(--ease); }
 .c-tabs button:hover { color: var(--ink); background: color-mix(in srgb, var(--quiet-soft) 60%, transparent); }
@@ -377,3 +377,6 @@ textarea.c-input { resize: vertical; min-height: 76px; line-height: var(--lh); p
   .c-card.press:hover, .c-btn:active { transform: none; }
   .c-sheet, .c-drawer, .c-menu, .c-menu.bottom, .c-tip, .c-sheet-back, .c-drawer-back, .c-menu-back { animation: none; }
 }
+
+/* Phones and touch: every control is finger-sized, the small ones too. */
+@media (max-width: 720px), (pointer: coarse) { .c-btn.small, .c-tabs button, .c-input { min-height: 44px; } }

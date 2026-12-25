@@ -24,6 +24,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import uuid
 
 PROBE = 'cafreso-safety-check.sh'
@@ -344,7 +345,10 @@ def run(kernel, logbook=None):
                                        _sh(outside), _sh(state_file), write, secret)
                 with open(os.path.join(work, PROBE), 'w', encoding='utf-8', newline='\n') as fh:
                     fh.write(script)
-                room = rp.make(kernel, work, name='Safety check')
+                try:
+                    room = rp.make(kernel, work, name='Safety check', own=True)
+                except TypeError:
+                    room = rp.make(kernel, work, name='Safety check')
                 res = rp.run(kernel, room['id'], 'sh ./' + PROBE, timeout=60)
                 got = _read_probe((res or {}).get('out', ''), nonce + 'r')
                 if os.path.exists(write):
@@ -353,6 +357,7 @@ def run(kernel, logbook=None):
                 if not up:
                     got.pop('reach', None)
             except Exception:
+                traceback.print_exc()           # in the office's own log: why, for whoever looks
                 untried = 'A room could not be made for the check just now.'
             finally:
                 if room is not None:

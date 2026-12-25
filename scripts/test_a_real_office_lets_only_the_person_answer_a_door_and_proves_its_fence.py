@@ -18,6 +18,7 @@ Set COS_TEST_PORT to move it off 8930.
 """
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -255,7 +256,7 @@ if where:
                           ('commands.state', 'read the office\'s records'), ('commands.write', 'change a file outside its folder')):
             check('tried for real from inside the fence, and stopped: %s' % what, cmd.get(cid, {}).get('ok') is True and 'Tried just now' in cmd[cid]['result'])
         check('so the line at the top can say so, with what backs it', report['safe']['tone'] in ('good', 'warn') and not report['safe']['line'].startswith(('No', 'Not'))
-              and '4 of 4 break-out attempts were stopped just now' in report['safe']['backs'])
+              and any(re.match(r'(\d+) of \1 break-out attempts were stopped just now$', b) for b in report['safe']['backs']))   # 4 from commands, 4 more from inside a room when the office has rooms
         check('it knows it has a key', report['protection']['office']['key'] is True)
         st, _ = http('POST', '/cos/trust/check', {}, KEY)
         again = wait_for(lambda: (lambda t: t if t.get('checked', 0) > report['checked'] and not t.get('checking') else None)(http('GET', '/cos/trust', headers=KEY)[1]), 90)

@@ -11,6 +11,9 @@
    os.demo                          true in the clickable preview
    os.phone                         true on a narrow screen
    os.theme, os.setTheme('light'|'dark'|'auto')
+   Added by the shell (cos_ui/shell/): os.openBar(text?), os.openTray(), os.tile(ids?),
+   os.give(prompt, { coworker, room, project }) hands a job to a coworker,
+   os.people and os.work (who is working, from /cos/work), os.spent, os.alerts.
 */
 import { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import * as api from './api.js';
