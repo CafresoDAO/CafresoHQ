@@ -121,6 +121,8 @@ async function officeEnv(shellPath) {
     // the (read-only) app.
     CAFRESOHQ_HQ_STATE_DIR: path.join(app.getPath('userData'), 'hq-state'),
     HERMES_HOME: launcher.hermesHome(app.getPath('userData')),
+    // That folder is the office's, so it is not offered as one to import from.
+    CAFRESOHQ_OWN_HERMES: process.env.HERMES_HOME ? '' : '1',
     API_SERVER_ENABLED: 'true',
     PYTHONDONTWRITEBYTECODE: '1',
     PYTHONUNBUFFERED: '1',
