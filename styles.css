@@ -1817,7 +1817,7 @@ body.night .rail .brand.brand-cf-clean:hover {
 .rail .brand .dot {
   width: 8px; height: 8px; background: var(--live);
   box-shadow: 0 0 0 2px rgba(111,168,111,0.25);
-  animation: pulse 1.8s ease-in-out infinite;
+  animation: pulse 1.8s steps(4) infinite;
 }
 .rail .me .avatar.me-avatar {
   background: transparent;
@@ -2391,7 +2391,7 @@ body.night .office-task-rail .otr-more { color: var(--brand-banana); border-colo
   width: 6px; height: 6px; background: var(--live);
 }
 .room .nameplate .pip.idle { background: var(--ink-3); }
-.room .nameplate .pip.busy { background: var(--warn); animation: pulse 0.9s infinite; }
+.room .nameplate .pip.busy { background: var(--warn); animation: pulse 0.9s steps(4) infinite; }
 
 .room .interior {
   position: relative;
@@ -2658,7 +2658,7 @@ body.night .out-tray::after { background: #3a3050; }
   flex-shrink: 0;
 }
 .subord-name .pip.idle { background: var(--ink-3, #c5b9ae); }
-.subord-name .pip.busy { background: var(--warn, #f0a830); animation: pulse 0.9s infinite; }
+.subord-name .pip.busy { background: var(--warn, #f0a830); animation: pulse 0.9s steps(4) infinite; }
 
 /* night mode overrides */
 body.night .subord-desk { filter: brightness(0.85); }
@@ -2692,7 +2692,7 @@ body.night .subord-name { color: var(--accent-teal, #00d4b5); }
 .ticker-track .line {
   display: flex; gap: 22px;
   position: absolute; white-space: nowrap;
-  animation: scroll 60s linear infinite;
+  animation: scroll 60s steps(900) infinite;   /* about 1px each; see .bob */
 }
 .ticker-track .line span { display: inline-flex; align-items: center; gap: 6px; }
 /* NOT --ink-3 here, and the reason is the surface. `--ink-3` is
@@ -4798,7 +4798,12 @@ body.night .focus-overlay { background: linear-gradient(180deg, #2a2340 0%, #1e1
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-2px); }
 }
-.bob { animation: bob 2.2s ease-in-out infinite; }
+/* STEPS, NOT GLIDES, for anything decorative that never ends. A gliding
+   transform redraws the screen 60 times a second for as long as the office is
+   open, and where there is no graphics card (Cafreso Linux, a virtual machine)
+   that is a whole processor core spent on clouds. Whole-pixel steps suit pixel
+   art and draw only when something has visibly moved. */
+.bob { animation: bob 2.2s steps(2) infinite; }
 .bob.slow { animation-duration: 3.1s; }
 .bob.fast { animation-duration: 1.6s; }
 
@@ -6034,7 +6039,7 @@ body.night .starter-outcome { color: #b0a3c8; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   margin-top: 2px;
 }
-.nightshift-board.is-live { animation: nsb-glow 2.4s ease-in-out infinite; }
+.nightshift-board.is-live { animation: nsb-glow 2.4s steps(4) infinite; }
 @keyframes nsb-glow {
   0%, 100% { box-shadow: 0 1px 0 rgba(0,0,0,0.25); }
   50%      { box-shadow: 0 0 8px 1px rgba(124,107,255,0.45); }
@@ -6393,7 +6398,7 @@ body.night .delivery-path { background: #241d33; color: #e8dcff; }
 .ws-pip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 20px; border: 1px solid var(--rule); font-size: 10px; color: var(--ink-3); white-space: nowrap; }
 .ws-pip .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); }
 .ws-pip.working { background: var(--accent-sun); color: #241a0e; border-color: var(--accent-sun); }
-.ws-pip.working .dot { background: #241a0e; animation: ws-blink 1s infinite; }
+.ws-pip.working .dot { background: #241a0e; animation: ws-blink 1s steps(4) infinite; }
 @keyframes ws-blink { 50% { opacity: 0.35; } }
 .ws-classic { flex: 1; min-height: 0; }
 /* Was a single centred line ("switch to Classic to create one"). Now a
@@ -8815,7 +8820,7 @@ body.night .poster { filter: brightness(0.7) saturate(0.85); }
   font-size: 8px;
   letter-spacing: 0.08em;
   color: #7c6bff;
-  animation: cta-bounce 1.8s ease-in-out infinite;
+  animation: cta-bounce 1.8s steps(3) infinite;
 }
 @keyframes cta-bounce {
   0%, 100% { transform: translateY(0); }
@@ -8937,7 +8942,7 @@ body.night .poster { filter: brightness(0.7) saturate(0.85); }
   cursor: pointer;
   white-space: nowrap;
   margin-right: 0; left: auto; align-items: flex-end;
-  animation: attn-pulse 1.8s ease-in-out infinite;
+  animation: attn-pulse 1.8s steps(4) infinite;
 }
 .otr-attn:hover { background: hsl(350 74% 52%); }
 @keyframes attn-pulse {
@@ -9001,7 +9006,7 @@ body.night .poster { filter: brightness(0.7) saturate(0.85); }
 /* Composed with the bob so the idle sway resumes seamlessly after the
    one-shot (a lone `animation:` here would freeze the sprite for as long
    as the 'done' mood lingers). */
-.bob.stretch { animation: sprite-stretch 0.7s ease-out 1, bob 3.1s ease-in-out infinite; }
+.bob.stretch { animation: sprite-stretch 0.7s ease-out 1, bob 3.1s steps(2) infinite; }
 @keyframes sprite-stretch {
   0%   { transform: scaleY(1); }
   40%  { transform: scaleY(1.14) translateY(-2px); }
@@ -9020,7 +9025,7 @@ body.night .poster { filter: brightness(0.7) saturate(0.85); }
 .ws-mtabs button.on { color: var(--accent-sun); }
 .ws-mtabs .mi { font-size: 17px; line-height: 1; position: relative; }
 .ws-mtabs .ml { font-size: 9px; letter-spacing: 0.02em; }
-.ws-mtabs .mbadge { position: absolute; top: -2px; right: -6px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-sun); animation: ws-blink 1s infinite; }
+.ws-mtabs .mbadge { position: absolute; top: -2px; right: -6px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-sun); animation: ws-blink 1s steps(4) infinite; }
 
 /* ── Open Floor: wall fixtures, live-work layer, floor places ─────────────
    The "real HQ" pass. Wall chip + LIVE pip + P&L frame hang on the .rooms
@@ -9035,7 +9040,7 @@ body.night .poster { filter: brightness(0.7) saturate(0.85); }
   border: 1px solid var(--ink);
   padding: 3px 6px;
   z-index: 2; pointer-events: none;
-  animation: pulse 1.6s infinite;
+  animation: pulse 1.6s steps(4) infinite;
 }
 /* Wall-mounted P&L board — agent wallet spend/cap, on-chain truth */
 .pl-frame {
@@ -9527,7 +9532,7 @@ body.night .px-moon { display: block; }
   background-repeat: no-repeat;
   background-size: 100% 100%;
   image-rendering: pixelated;
-  animation: px-drift 70s ease-in-out infinite alternate;
+  animation: px-drift 70s steps(52) infinite alternate;   /* 1px each; see .bob */
 }
 .px-cloud.c1 { left: 6%; top: 36px; }
 .px-cloud.c2 { right: 22%; top: 92px; animation-duration: 95s; animation-delay: -30s; }
@@ -9561,7 +9566,7 @@ body.night .px-skyline.near { background-image: url('assets/px/skyline_near_nigh
   background: url('assets/px/fg_canopy.png') no-repeat top left / 100% 100%;
   image-rendering: pixelated;
   z-index: 2; pointer-events: none;
-  animation: px-sway 11s ease-in-out infinite alternate;
+  animation: px-sway 11s steps(12) infinite alternate;
 }
 .px-canopy.left { left: -28px; }
 .px-canopy.right {
@@ -10192,7 +10197,7 @@ body.night .px-lobby .px-int, body.night .px-lobby { filter: brightness(0.85); }
   background: url('assets/px/char_maximus.png') no-repeat 0 0 / 64px 32px;
   image-rendering: pixelated;
   z-index: 3;
-  animation: px-dogframes 0.5s steps(2) infinite, px-patrol 26s ease-in-out infinite;
+  animation: px-dogframes 0.5s steps(2) infinite, px-patrol 26s steps(150) infinite;   /* 2px each */
 }
 @keyframes px-dogframes { from { background-position-x: 0; } to { background-position-x: -64px; } }
 @keyframes px-patrol {
@@ -10443,7 +10448,7 @@ body.night .px-sky::after { background: linear-gradient(to top, rgba(120, 90, 17
   background: radial-gradient(circle, rgba(200, 210, 255, 0.35) 0, rgba(200, 210, 255, 0.10) 45%, transparent 70%);
 }
 @media (prefers-reduced-motion: no-preference) {
-  body.night .px-stars { animation: px-twinkle 7s ease-in-out infinite alternate; }
+  body.night .px-stars { animation: px-twinkle 7s steps(6) infinite alternate; }
 }
 @keyframes px-twinkle { from { opacity: 0.55; } to { opacity: 0.88; } }
 
@@ -10491,7 +10496,7 @@ body.night .px-bubble.quiet { opacity: 0.5; }
    same screen. Gated like every ambient motion in the scene. */
 .px-glow.thinking { background: rgba(88, 200, 216, 0.36); animation: none; opacity: 0.6; }
 @media (prefers-reduced-motion: no-preference) {
-  .px-glow.thinking { animation: px-think 2.6s ease-in-out infinite alternate; }
+  .px-glow.thinking { animation: px-think 2.6s steps(6) infinite alternate; }
 }
 @keyframes px-think { from { opacity: 0.32; } to { opacity: 0.85; } }
 
@@ -10637,7 +10642,7 @@ body.night .px-bubble.quiet { opacity: 0.5; }
 /* Illuminated Aura for Hired Marketplace Workers */
 .marketplace-illuminated {
   filter: drop-shadow(0 0 6px rgba(57, 255, 20, 0.8)) drop-shadow(0 0 12px rgba(57, 255, 20, 0.4));
-  animation: pulse-marketplace 2s ease-in-out infinite alternate;
+  animation: pulse-marketplace 2s steps(6) infinite alternate;
 }
 
 @keyframes pulse-marketplace {
@@ -11098,6 +11103,11 @@ body.theme-pro .hq-dock {
 
 /* ── Dialogs ── */
 .backdrop { background: rgb(20 14 10 / 0.46); backdrop-filter: blur(6px); }
+/* The office holds still behind a dialog. Every move back there would make the
+   browser blur the whole screen again, the dearest thing this page can draw. */
+body:has(.backdrop) :is(.pxhq, .ticker, .me-avatar) *,
+body:has(.backdrop) :is(.pxhq, .ticker, .me-avatar) *::before,
+body:has(.backdrop) :is(.pxhq, .ticker, .me-avatar) *::after { animation-play-state: paused !important; }
 .modal {
   border: 1px solid var(--frame-line);
   border-radius: 16px;
@@ -11585,7 +11595,7 @@ body.night .rail nav a.active svg { filter: none; }
 
 .hm-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); flex: none; }
 .hm-dot.ok, .hm-dot.run { background: var(--live); }
-.hm-dot.run { animation: hm-pulse 1.4s ease-in-out infinite; }
+.hm-dot.run { animation: hm-pulse 1.4s steps(4) infinite; }
 .hm-dot.wait { background: var(--accent-sun); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-sun) 35%, transparent); }
 .hm-dot.bad { background: var(--error); }
 @keyframes hm-pulse { 50% { opacity: 0.35; } }
