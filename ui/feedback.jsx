@@ -548,8 +548,18 @@ function PaletteUI({ query, setQuery, selectedIdx, setSelectedIdx, grouped, flat
     if (!isMobile) setTimeout(() => inputRef.current && inputRef.current.focus(), 30);
   }, []);
 
+  /* Focus can land outside the list (a click on the page behind it, a dialog
+     opening under it). Escape still closes it. */
+  React.useEffect(() => {
+    const esc = (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); onClose(); } };
+    document.addEventListener('keydown', esc);
+    return () => document.removeEventListener('keydown', esc);
+  }, [onClose]);
+
   const handleKey = (e) => {
     if (e.key === 'Escape') { e.preventDefault(); onClose(); return; }
+    /* Rows are chosen with the arrows, so Tab has only the search box to be in. */
+    if (e.key === 'Tab') { e.preventDefault(); if (inputRef.current) inputRef.current.focus(); return; }
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setSelectedIdx(i => (i + 1) % Math.max(1, flatVisible.length));

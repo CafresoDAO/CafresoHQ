@@ -233,19 +233,36 @@ function FolderPicker({ cwd, setCwd, projects, close }) {
 }
 
 /* ── The box ─────────────────────────────────────────────────────────────── */
+/* What was typed but not sent, kept while you look at something else. */
+const DRAFT = 'cafresohq-home-draft:';
+const readDraft = (id) => { try { return sessionStorage.getItem(DRAFT + id) || ''; } catch (_e) { return ''; } };
+const keepDraft = (id, text) => { try { if (text) sessionStorage.setItem(DRAFT + id, text); else sessionStorage.removeItem(DRAFT + id); } catch (_e) { /* private mode: only the draft is lost */ } };
+
+/* An example gives a start to an empty box. It never wipes what is in it. */
+export function withIdea(typed, idea) {
+  const old = IDEAS.find(i => typed.startsWith(i[1]));
+  const own = (old ? typed.slice(old[1].length) : typed).trim();
+  if (!own) return idea;
+  return /\s$/.test(idea) ? idea + own : idea + '\n\n' + own;
+}
+
 function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects, continuing, onStarted, onLined, seed, newAccess, setNewAccess }) {
-  const [text, setText] = useState('');
+  const slot = continuing ? continuing.id : 'new';
+  const [text, setText] = useState(() => readDraft(slot));
+  useEffect(() => { keepDraft(slot, text); }, [slot, text]);
   const [cwd, setCwd] = useState('');
-  /* A follow-up keeps its job's access and leaves the choice for new jobs alone:
-     looking at a job that edits freely must not make the next one do so. */
-  const [forThis, setForThis] = useState('ask');
-  const [access, setAccess] = continuing ? [forThis, setForThis] : [newAccess, setNewAccess];
+  /* What you picked for new jobs is remembered. What an example or an older
+     job came with holds for this one box only: looking at a job that edits
+     freely must not make the next one do so. */
+  const [once, setOnce] = useState('');
+  const access = once || (continuing ? 'ask' : newAccess);
+  const setAccess = (a) => { if (continuing) setOnce(a); else { setOnce(''); setNewAccess(a); } };
   const [busy, setBusy] = useState(false), [err, setErr] = useState('');
   const [when, setWhen] = useState(NOW);
   const going = !!continuing && continuing.going;      // then this waits for it to end
   const box = useRef(null);
-  useEffect(() => { if (seed) { setText(seed.text); if (canUse(choice.driver, seed.access)) setAccess(seed.access); if (box.current) box.current.focus(); } }, [seed]);
-  useEffect(() => { if (continuing && ['ask', 'auto', 'look'].includes(continuing.access)) setAccess(continuing.access); }, [continuing && continuing.id]);
+  useEffect(() => { if (seed) { setText(t => withIdea(t, seed.text)); if (canUse(choice.driver, seed.access)) setOnce(seed.access); if (box.current) box.current.focus(); } }, [seed]);
+  useEffect(() => { if (continuing && ['ask', 'auto', 'look'].includes(continuing.access)) setOnce(continuing.access); }, [continuing && continuing.id]);
   const real = canUse(choice.driver, access) ? access : 'auto';
   const picked = ais.find(a => a.id === choice.driver && a.state.ok);
   const needsModel = picked && !(AI[choice.driver] || {}).rules && !choice.model;
@@ -258,7 +275,7 @@ function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects,
     try {
       const r = await sendJob({ prompt: text.trim(), driver: choice.driver, model: choice.model, access: real,
         ...(continuing ? { continueFrom: continuing.id } : { cwd }) }, continuing ? NOW : when);
-      setText(''); setWhen(NOW);
+      setText(''); keepDraft(slot, ''); setOnce(o => (continuing ? o : '')); setWhen(NOW);
       if (r.id) onStarted(r.id); else onLined();
     } catch (e) { setErr(e.message); }
     setBusy(false);
@@ -306,11 +323,11 @@ function Composer({ ais, looked, choice, setChoice, refresh, onSignIn, projects,
 
 /* ── One job ─────────────────────────────────────────────────────────────── */
 const DID = {
-  ask_helpers: 'Asked helpers', hand_off: 'Handed on', list_files: 'Looked in', read_file: 'Read', search_files: 'Searched for', write_file: 'Wrote', edit_file: 'Edited', run_command: 'Ran',
+  ask_helpers: 'Asked helpers', hand_off: 'Handed on', list_files: 'Looked in', read_file: 'Read', search_files: 'Searched for', write_file: 'Wrote', edit_file: 'Edited', run_command: 'Ran', put_online: 'Put online',
   Read: 'Read', Write: 'Wrote', Edit: 'Edited', MultiEdit: 'Edited', Glob: 'Looked for', Grep: 'Searched for', Bash: 'Ran', WebFetch: 'Opened', WebSearch: 'Searched the web for',
 };
 /* No result yet is not done yet, and may be waiting on a yes. */
-const DOING = { ask_helpers: 'Asking helpers', write_file: 'Write', edit_file: 'Edit', run_command: 'Run', Write: 'Write', Edit: 'Edit', MultiEdit: 'Edit', Bash: 'Run' };
+const DOING = { ask_helpers: 'Asking helpers', write_file: 'Write', edit_file: 'Edit', run_command: 'Run', put_online: 'Put online', Write: 'Write', Edit: 'Edit', MultiEdit: 'Edit', Bash: 'Run' };
 export const verb = (s) => (s.text === undefined && DOING[s.name]) || DID[s.name] || s.name;
 const STATUS = { running: 'Working', done: 'Done', error: 'Stopped', cancelled: 'Stopped by you', out_of_turns: 'Out of steps', interrupted: 'Interrupted' };
 export const statusOf = (r) => (r.waiting ? 'Needs you' : STATUS[r.status] || r.status);
@@ -353,11 +370,11 @@ function Ask({ ev, onAnswer }) {
     try { await api('/approvals/external/decide', { id: ev.id, decision, reason: decision === 'deny' ? why.trim() : '' }); onAnswer(); }
     catch (e) { setErr(e.message); setBusy(false); }
   };
-  const cmd = ev.name === 'run_command', join = ev.name === 'bring_in';
+  const cmd = ev.name === 'run_command', join = ev.name === 'bring_in', online = ev.name === 'put_online';
   return (
     <div className="hm-ask" role="group" aria-label="Needs your yes">
-      <b>{cmd ? 'Run this command?' : join ? `Bring ${ev.arg} into this job?` : `${/^@@ -0,0 /.test(ev.detail) ? 'Create' : 'Change'} ${ev.arg}?`}</b>
-      {cmd ? <pre className="hm-cmd">{ev.detail}</pre> : join ? <p>{ev.detail}</p> : <DiffText text={ev.detail} />}
+      <b>{online ? `${ev.arg}?` : cmd ? 'Run this command?' : join ? `Bring ${ev.arg} into this job?` : `${/^@@ -0,0 /.test(ev.detail) ? 'Create' : 'Change'} ${ev.arg}?`}</b>
+      {cmd || online ? <pre className="hm-cmd">{ev.detail}</pre> : join ? <p>{ev.detail}</p> : <DiffText text={ev.detail} />}
       {cmd && <p className="hm-dim">{reach} A yes also covers this exact command again in this job.</p>}
       {cmd && <TurnOnSandbox onChange={s => setReach(s.reach)} />}
       <div className="hm-row">
@@ -399,7 +416,7 @@ function Changes({ run, live, onUndone }) {
     setSure(false);
     try {
       const r = await api(`/runs/${run.id}/undo`, {});
-      setDoc(d => ({ ...(d || { files: [] }), undone: true }));
+      setDoc(d => ({ ...(d || { files: [] }), undone: r.undone !== false }));
       setNote(r.kept.length ? `Put back, except ${r.kept.join(', ')}: changed again since, or too big to keep a copy of.` : '');
       onUndone();
     } catch (e) { setNote(e.message); }

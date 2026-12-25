@@ -50,7 +50,7 @@ jobs:
         run: python3 scripts/check_bundle.py
 
       - name: Byte-compile the Python entrypoints
-        run: python3 -m compileall -q serve.py first_run.py night_runner.py runs.py job_state.py on_windows.py workbench.py crew.py prices.py wrist.py claude_approval_hook.py
+        run: python3 -m compileall -q serve.py first_run.py night_runner.py runs.py job_state.py on_windows.py workbench.py crew.py prices.py icp_apps.py desk.py wrist.py claude_approval_hook.py
 
       - name: Byte-compile the Hermes reader
         run: python3 -m compileall -q hermes_import.py

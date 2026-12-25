@@ -16,7 +16,7 @@ import { taskKind, xpRecord } from './app/experience.jsx';
 import { attachVisit, chainHoldLine, doneLine, floorEmit, officeCause, shortfallLine, snagCause, snagSentence, toolActivity, visitLine, visitPlace } from './app/floor.jsx';
 import { formatToolInput, approvalTitle } from './app/approvals.jsx';
 import { attentionCount as attentionCountOf } from './app/attention.jsx';
-import { capChatFair, absorbChat, chatErrorText, k, ks, makeScreenEmitter, mergeByIdCap, mergeChat, mergeMessages, persistableAgents, persistableChat, persistableMessages, useFileStored, useStored } from './app/storage.jsx';
+import { capChatFair, absorbChat, chatErrorText, chatIdsAtBoot, mergeLists, k, ks, makeScreenEmitter, mergeByIdCap, mergeChat, mergeMessages, persistableAgents, persistableChat, persistableMessages, useFileStored, useStored } from './app/storage.jsx';
 import { ChatWindow, MSG_STATES, WindowFrame, _chatAnchor, _railRight } from './app/windows.jsx';
 /* ==========================================================================
    CafresoHQ — root app
@@ -105,7 +105,7 @@ function App() {
 
 
   const [agents, setAgents] = useFileStored(k('agents'), 'memory', 'agents', seedAgents, persistableAgents,
-    { persistTransform: persistableAgents });
+    { persistTransform: persistableAgents, absorb: mergeLists });
 
   // Keep the agent_runner shim aware of the current hired agents so it can
   // pick the right model when graph actions are dispatched.
@@ -226,8 +226,10 @@ function App() {
      and nowhere else. Without it the next persist here wrote this tab's
      copy over the other tab's message, in the file and in localStorage. */
   const chatMergeRef = useRefA([]);
+  const chatBootRef = useRefA(undefined);     // what this browser remembered before the file was read
+  if (chatBootRef.current === undefined) chatBootRef.current = chatIdsAtBoot(k('chat'));
   const [chat, setChat] = useFileStored(k('chat'), 'state', 'chat', HQ.INITIAL_CHAT,
-    (fetched) => mergeChat(chatMergeRef.current, fetched),
+    (fetched) => mergeChat(chatMergeRef.current, fetched, chatBootRef.current),
     { persistTransform: persistableChat, mergeOnDirty: true,
       absorb: (theirs, mine) => absorbChat(mine, theirs) });
   /* The live conversation, readable from a closure that was built some
@@ -1160,7 +1162,10 @@ function App() {
     .map(t => t && t.status === 'doing' && !t.blockedReason
       ? { ...applyStatus(t, 'inbox'), stalledNote: 'the run stopped when the page reloaded — start it again when you want it' }
       : t), []);
-  const [tasks, setTasks] = useFileStored(k('tasks'), 'state', 'tasks', SEED_TASKS, tasksOnLoad);
+  const [tasks, setTasks] = useFileStored(k('tasks'), 'state', 'tasks', SEED_TASKS, tasksOnLoad,
+    /* A tab that opens reads a running task as stopped. The tab running it knows better. */
+    { absorb: (theirs, mine, was) => mergeLists(theirs, mine, was,
+      (m, t) => m.status === 'doing' && t.status === 'inbox' && !!t.stalledNote) });
   /* Experience ledger (OFFICE_AS_INTERFACE §5) — append-only job history,
      the Phase B→C résumé bridge. xpRecord enforces append-only + one 'done'
      per job; nothing else writes this.
@@ -1233,12 +1238,15 @@ function App() {
      this same unscoped-`k()` gap and is NOT touched here — out of scope for
      a Memory Shelf fix and a larger change than one call site should make
      unreviewed. */
-  const [memory, setMemory] = useFileStored(ks('memory'), 'memory', 'context', SEED_MEMORY);
+  const [memory, setMemory] = useFileStored(ks('memory'), 'memory', 'context', SEED_MEMORY, undefined, { absorb: mergeLists });
   const [meetingOpen, setMeetingOpen] = useStateA(false);
   const [meetingParticipants, setMeetingParticipants] = useStateA([]);
   const [meetingPickerOpen, setMeetingPickerOpen] = useStateA(false);
   const [focus, setFocus] = useStateA(false);
-  const [approvals, setApprovals] = useStateA([]);
+  /* What a coworker asked for outlives a reload. Asks from outside this page
+     (a command line, the inbox, a job) are read back from the office instead. */
+  const [approvals, setApprovals] = useStored(k('approvals'), [],
+    xs => xs.filter(p => p && !p.external && !p.externalId && !p.inboxId && !p.job));
   const [ceoTokens, setCeoTokens] = useStateA(0);
   const onCeoUsage = (u) => setCeoTokens(t => t + (u.total || 0));
   const [activeView, setActiveView] = useStored(k('activeView'), 'home');
@@ -1419,7 +1427,7 @@ function App() {
   }, [messages]);
   const [standupOpen, setStandupOpen] = useStateA(false);
   const [lastStandup, setLastStandup] = useStored(k('lastStandup'), 0); // ms timestamp of last opened
-  const [pins, setPins] = useFileStored(k('pins'), 'state', 'pins', []);
+  const [pins, setPins] = useFileStored(k('pins'), 'state', 'pins', [], undefined, { absorb: mergeLists });
   /* Load-scrub: a mission persisted as 'running' must NOT auto-resume on
      reload — that silently restarted iterations (and token spend) the user
      never re-authorized, with a time budget already eaten by wall-clock
@@ -1603,15 +1611,15 @@ function App() {
     document.addEventListener('visibilitychange', onVisible);
     return () => { stop = true; clearInterval(t); document.removeEventListener('visibilitychange', onVisible); };
   }, []);
-  const [workflows, setWorkflows] = useFileStored(k('workflows'), 'state', 'workflows', []);
-  const [projects, setProjects] = useFileStored(k('projects'), 'state', 'projects', []);
+  const [workflows, setWorkflows] = useFileStored(k('workflows'), 'state', 'workflows', [], undefined, { absorb: mergeLists });
+  const [projects, setProjects] = useFileStored(k('projects'), 'state', 'projects', [], undefined, { absorb: mergeLists });
   /* Meetings (chat-room flavor) — ephemeral multi-agent rooms tied to the
      chat panel, NOT the same as the in-office MeetingRoom view (which is
      the conference-table sprite scene used for stand-ups). Each entry
      creates a `meeting:<id>` thread; messages sent in that thread fan
      out to every assigned agent in parallel. Persisted so a half-finished
      meeting survives reload. */
-  const [meetings, setMeetings] = useFileStored(k('meetings'), 'state', 'meetings', []);
+  const [meetings, setMeetings] = useFileStored(k('meetings'), 'state', 'meetings', [], undefined, { absorb: mergeLists });
   const [chatMeetingModalOpen, setChatMeetingModalOpen] = useStateA(false);
   const [workflowOpen, setWorkflowOpen] = useStateA(false);
   const onPin = (pin, { quiet = false } = {}) => {
@@ -2085,6 +2093,11 @@ ${d.text}` : d.text,
   const onDismiss = async (id) => {
     const a = agents.find(x=>x.id===id);
     if (!a) return;
+    /* One click on the way to something else used to end it. With assistants
+       the question below does the asking. */
+    if (!agents.some(x => x.reportsTo === id) && !(await window.hqConfirm(
+      `Let ${a.name} go? They leave the office for good. Work they have not finished goes back to the board.`,
+      { danger: true, okLabel: 'Let go' }))) return;
     // Detected-CLI agents are auto-(re)added by the local CLI sync on load —
     // remember an explicit dismissal so the sync respects the user's choice.
     if (String(id).startsWith('a_cli_')) {
@@ -6082,6 +6095,7 @@ ${d.text}` : d.text,
          "✓ Codex finished this · just now" directly over the error. The
          office certified a job whose CLI never started. */
       const shortfall = ending && ending.driverError ? 'error'
+        : /⚠ [^\n]*— this answer is incomplete\./.test(cleanBuf.slice(-260)) ? 'cut'   // claude-client's own words
         : ending && ending.ranOutOfHops ? 'ranout'
         : hasSubstance(cleanBuf) ? '' : 'empty';
       const produced = !shortfall;
@@ -6437,9 +6451,9 @@ ${d.text}` : d.text,
      The approval path passes nothing, correctly: by the time the boss
      stamps a step, the run that asked has long since left the registry. */
   const triggerChainStep = React.useCallback((nextTask, priorResult, fromAgent, fromRun) => {
-    // Find a suitable agent: prefer the same agent that did the prior step, else first idle
-    const agent = fromAgent ||
-      agents.find(a => a.id === nextTask.assignedTo) ||
+    // Whoever the step was given to; else whoever did the step before; else first idle.
+    const agent = agents.find(a => a.id === nextTask.assignedTo) ||
+      fromAgent ||
       agents.find(a => a.status === 'idle');
     if (!agent) return; // no agent available — task stays in inbox
     /* This used to build a `prompt` here — the next step's brief WITH the
@@ -6729,7 +6743,7 @@ ${d.text}` : d.text,
                    copies into the audit trail, so it outlives the row. */
                 title: approvalTitle(p.tool, p.summary, p.input),
                 by: p.agent || 'claude-code',
-                kind: desk ? 'connect a desktop' : p.tool === 'This computer' ? 'this computer' : 'claude-code · tool use',
+                kind: desk ? 'connect a desktop' : p.tool === 'This computer' ? 'this computer' : p.tool === 'Internet Computer' ? 'goes online' : 'claude-code · tool use',
                 elevated: !desk,          // red border + "agent waiting" treatment
                 external: true,
                 cwd: p.cwd,
