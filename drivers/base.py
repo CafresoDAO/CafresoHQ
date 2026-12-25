@@ -38,7 +38,7 @@ _KNOWN_FAILURES = (
      'or start the office from a terminal where `node` works.'),
     (re.compile(r'not logged in|login required|please (?:run|use)[^\n]{0,40}login|'
                 r'OAuth session expired|could not be refreshed|invalid_grant|'
-                r'unauthenticated|Error authenticating', re.I),
+                r'unauthenticated|Error authenticating|set an Auth method|Invalid auth method', re.I),
      '{name} is not signed in on this machine. Sign in from Settings → '
      'Connections, then try again.'),
     (re.compile(r'usage limit|rate.?limit|RESOURCE_EXHAUSTED|quota exceeded|\b429\b', re.I),
@@ -88,6 +88,16 @@ def tidy_stderr(text, limit=300):
             continue
         out.append(s)
     return '\n'.join(out)[:limit].rstrip()
+
+
+def said_on_stderr(handle):
+    """What a command-line AI printed as it ended. A thread reads it, and the
+    program can be gone a moment before that thread has read the last lines,
+    which are the ones that say why."""
+    reader = handle.private.get('stderrReader')
+    if reader is not None:
+        reader.join(timeout=2)
+    return ''.join(handle.private.get('stderr') or []).strip()
 
 
 def explain_failure(name, stderr_text, rc=None):

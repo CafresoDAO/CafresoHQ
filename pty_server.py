@@ -876,9 +876,7 @@ def _terminal_stream(self):
         # The prompt goes in argv (not stdin) — gemini reads --prompt, so we
         # skip the stdin write below for it.
         from drivers import gemini_cli
-        cmd = [bin_, *gemini_cli.APPROVAL, '--prompt', prompt]
-        if model:
-            cmd += ['--model', model]
+        cmd = [bin_, *gemini_cli.APPROVAL, '--prompt', prompt, *gemini_cli.model_args(model)]
     else:
         bin_ = self._codex_resolve()
         if not bin_:
@@ -911,16 +909,14 @@ def _terminal_stream(self):
                    '-C', str(cwd_path), *held,
                    '-c', 'model_provider="openai"',
                    '-c', 'approval_policy="never"']
-            if model:
-                cmd += ['--model', model]
+            cmd += codex.model_args(model)
         else:
             # Codex → OpenAI directly (OPENAI_API_KEY); no base_url override.
-            wire_model = model or 'gpt-4.1'
             cmd = [bin_, 'exec', '--json', '--skip-git-repo-check',
                    '-C', str(cwd_path), *held,
                    '-c', 'model_provider="openai"',
                    '-c', 'approval_policy="never"']
-            cmd += ['--model', wire_model]
+            cmd += codex.model_args(model)
 
     sys.stderr.write(
         f'[terminal] cli={cli} cwd={cwd_path} model={model or "(default)"}'

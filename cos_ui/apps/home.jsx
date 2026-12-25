@@ -109,7 +109,7 @@ function Home({ os }) {
                 : <div className="home-calm"><DoorIcon size={18} /> Nothing is waiting. When a coworker wants to let something out of its room, the card shows up here.</div>}
             </section>
             <section>
-              <Row gap={2} className="home-head"><Label>Who is working</Label></Row>
+              <Row gap={2} className="home-head"><Label>Who is working</Label><Grow />{can ? <button type="button" className="home-link" onClick={() => os.open('work', 'hire')}>Hire a coworker</button> : null}</Row>
               {people.length ? (
                 <div className="home-people">
                   {people.map(p => (
@@ -119,6 +119,7 @@ function Home({ os }) {
                         <div className="c-hint home-person-does">{p.state === 'asks' && p.asks ? 'Asks: ' + p.asks : p.title || sayState(p).replace(p.name + ' ', '').replace(/^./, c => c.toUpperCase())}{p.brain ? ' · ' + p.brain : ''}</div></Grow>
                       {p.state && p.state !== 'done' ? <StatePill state={p.state} /> : <Pill>Free</Pill>}
                       {p.room && os.has('watch') && appById('watch') && p.state === 'working' ? <Button small onClick={() => os.open('watch', p.room)}>Watch</Button> : null}
+                      {!p.job && appById('work') ? <Button small kind="ghost" onClick={() => os.open('work', 'talk/' + p.name)}>Talk</Button> : null}
                       {p.job && appById('work') ? <Button small kind="ghost" onClick={() => os.open('work', p.job)}>Open</Button> : null}
                     </div>
                   ))}

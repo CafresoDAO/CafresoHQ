@@ -134,14 +134,29 @@ function view() {
   const coworkers = cast.map(c => {
     const mine = [...listed, ...waiting].filter(j => j.coworker === c.name);
     const at = mine.find(j => j.state === 'asks') || mine.find(j => j.state === 'working') || mine.find(j => j.state === 'waiting');
-    return { name: c.name, role: c.role, state: at ? at.state : 'free', job: at ? at.id : '', doing: at ? (at.needs || at.doing || at.title) : '',
+    return { name: c.name, role: c.role, how: c.how || '', state: at ? at.state : 'free', job: at ? at.id : '', doing: at ? (at.needs || at.doing || at.title) : '',
              brain: at ? at.brain : c.brain, working: mine.filter(j => ['working', 'asks'].includes(j.state)).length,
              cost_today: usd(mine.reduce((a, j) => a + j.cost.amount, 0)) };
   });
   return { jobs: listed, waiting, plans: plans.map(showPlan), coworkers,
            limits: { ...limits, says: says(), reached: !!limits.day.amount && limits.spent_today.amount >= limits.day.amount },
-           ais, projects, rooms: true, ready: true };
+           ais, projects, repeats, rooms: true, ready: true };
 }
+const tomorrow = (h) => new Date(new Date().setHours(24 + h, 0, 0, 0)).getTime();
+const says_when = (r) => ({ day: 'Every day at ' + r.at, weekdays: 'Monday to Friday at ' + r.at, week: 'Every week at ' + r.at, hour: 'Every hour', once: 'Once, at ' + r.at })[r.every] + (r.until ? ', and keeps going until ' + r.until : '');
+const repeat = (r) => ({ id: uid('rep'), title: r.prompt.split('\n')[0].slice(0, 78), on: true, next: tomorrow(parseInt(r.at || '9', 10)), note: '', from_office: false, last: null, ...r, says: says_when(r), project_name: (projects.find(p => p.path === r.project) || {}).name || '' });
+const repeats = [
+  repeat({ prompt: 'Tell me what changed in the ckBAT price and who moved it', coworker: 'Vera', every: 'weekdays', at: '08:00', day: 1, until: '', project: '', changes: false,
+           last: { id: 'job_note', state: 'done', at: min(1100), says: 'The price rose 3% after a large buy on Tuesday. Nothing unusual since.' } }),
+  repeat({ prompt: 'Work through the list of small fixes on the website', coworker: 'Mara', every: 'week', at: '22:00', day: 5, until: '06:00', project: (projects[0] || {}).path, changes: true }),
+];
+const talks = { Mara: [
+  { by: 'you', text: 'Why is Team the highlighted plan?', at: Date.now() - 50 * 60000, job: 'talk', project: 'Website' },
+  { by: 'them', ok: true, text: 'Because you told me on 20 December that it is the one to highlight. It is also the plan most visitors pick.', suggests: '', at: Date.now() - 49 * 60000, job: 'talk' }] };
+const answering = {};
+const talkOf = (name) => { const c = cast.find(x => x.name === name); if (!c) throw new Error('Nobody here is called that.');
+  return { coworker: { name: c.name, role: c.role, how: c.how || '' }, messages: [...(talks[name] || [])], typing: '', projects,
+           answering: answering[name] ? { job: 'talk', state: 'working', doing: 'looking at the page', why: '', ask: null } : null }; };
 const need = (id) => { const j = byId(id); if (!j) throw new Error('That job is not here any more.'); return j; };
 const tell = (kind, text, j, data = {}) => demoEmit({ kind, text, coworker: j ? j.coworker : '', job: j ? j.id : '', room: j ? j.room : '', data });
 const refuse = (error) => ({ ok: false, error });
@@ -280,12 +295,32 @@ export default {
       pump();
       return { limits: view().limits };
     },
+    'POST /cos/work/repeats': ({ body }) => { const r = repeat(body), at = repeats.findIndex(x => x.id === body.id); if (at >= 0) repeats[at] = r; else repeats.push(r); return { repeats }; },
+    'POST /cos/work/repeats/<id>/<what>': ({ params }) => { const at = repeats.findIndex(r => r.id === params.id), r = repeats[at]; if (!r) return refuse('That repeating job is not here any more.');
+      if (params.what === 'remove') repeats.splice(at, 1);
+      else if (params.what === 'start') { const j = add({ title: r.title, coworker: r.coworker, brain: 'Claude Code', project: r.project_name, queued: Date.now() }); r.last = { id: j.id, state: 'working', at: Date.now(), says: '' }; pump(); }
+      else r.on = params.what === 'on';
+      return { repeats }; },
+    'GET /cos/work/talk/<name>': ({ params }) => talkOf(params.name),
+    'POST /cos/work/talk/<name>': ({ params, body }) => {
+      const t = talkOf(params.name);
+      if (t.answering) return refuse(`${params.name} is still answering. Wait a moment, or stop the answer first.`);
+      if (!String(body.text || '').trim()) return refuse('Say something first.');
+      const rows = talks[params.name] = [...t.messages, { by: 'you', text: body.text, at: Date.now(), job: 'talk', project: '' }];
+      answering[params.name] = true;
+      setTimeout(() => { delete answering[params.name];
+        rows.push({ by: 'them', ok: true, at: Date.now(), job: 'talk', text: 'I had a look. The page still shows the old prices in one place, under the three plans.', suggests: 'Replace the old prices under the plans on the pricing page with the new ones, and check it on a phone.' });
+        demoEmit({ kind: 'job.done', text: params.name + ' answered you', coworker: params.name, data: { notify: true, app: 'work', place: 'talk/' + params.name } }); }, 2200);
+      return talkOf(params.name);
+    },
+    'POST /cos/work/talk/<name>/forget': ({ params }) => { talks[params.name] = []; return talkOf(params.name); },
     'POST /cos/work/coworkers': ({ body }) => {
       const name = String(body.name || '').trim();
       if (!name) return refuse('Give the coworker a name.');
       const ai = ais.find(a => a.id === body.brain);
       const at = cast.findIndex(c => c.name.toLowerCase() === name.toLowerCase());
-      const mate = { name, role: String(body.role || '').trim(), brain: ai ? ai.label : 'Claude Code' };
+      if (body.new && at >= 0) return refuse(`${cast[at].name} already works here. Pick another name.`);
+      const mate = { name, role: String(body.role || '').trim(), how: String(body.how || ''), brain: ai ? ai.label : at >= 0 ? cast[at].brain : 'Claude Code' };
       if (at >= 0) cast[at] = mate; else cast.push(mate);
       return { coworkers: view().coworkers };
     },

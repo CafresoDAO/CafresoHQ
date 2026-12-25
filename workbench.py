@@ -51,8 +51,10 @@ import json
 import os
 import pathlib
 import re
+import secrets
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -66,7 +68,7 @@ import os_sandbox_win
 import prices
 import runs
 from drivers.base import DriverError, home_tools, secret_names
-from drivers.local_http import ToolsUnsupported, hang_up
+from drivers.local_http import NoRoom, ToolsUnsupported, hang_up
 
 ACCESS = ('look', 'ask', 'auto')
 MAX_TURNS = 200
@@ -119,6 +121,49 @@ class Refused(Exception):
 
 
 # ── The folder ───────────────────────────────────────────────────────────────
+_STEPS = os.open in os.supports_dir_fd and hasattr(os, 'O_NOFOLLOW')        # not on Windows
+
+
+def folder_in(root, rel, make=False):
+    """An open folder below root. A link on the way there is an OSError, so a
+    program that swaps a folder for a link meanwhile leads nowhere else."""
+    fd = os.open(str(root), os.O_RDONLY | os.O_DIRECTORY)
+    for part in rel.split('/') if rel else ():
+        try:
+            if make:
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(part, dir_fd=fd)
+            below = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+        finally:
+            os.close(fd)
+        fd = below
+    return fd
+
+
+def file_at(folder, name, full):
+    """An ordinary file, open for reading, in the open folder. `full` is its
+    path, for Windows. Anything else in its place is an OSError."""
+    if folder is None:
+        if os.path.islink(full):
+            raise OSError('a link')
+        return open(full, 'rb')
+    f = os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder), 'rb')
+    if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+        f.close()
+        raise OSError('not a file')
+    return f
+
+
+def open_in(root, rel):
+    folder, _, name = rel.rpartition('/')
+    fd = folder_in(root, folder) if _STEPS else None
+    try:
+        return file_at(fd, name, os.path.join(str(root), rel))
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
 class Folder(object):
     """One job's folder. Every path a brain names goes through `resolve`."""
 
@@ -139,6 +184,11 @@ class Folder(object):
         if writing and (rel == '.' or any(map(_is_git, pathlib.PurePosixPath(rel).parts))):
             raise Refused('That cannot be written to.')
         return full, rel
+
+    def read(self, rel):
+        """The bytes of a file `resolve` or `walk` named."""
+        with open_in(self.root, rel) as f:
+            return f.read()
 
     def walk(self, start=None, all_dirs=False):
         """(relative path, full path) of every ordinary file, links not followed."""
@@ -217,8 +267,7 @@ class Checkpoint(object):
                     st = os.stat(full)
                     at = None
                     if st.st_size <= SCAN_ONE and used + st.st_size <= SCAN_BYTES:
-                        with open(full, 'rb') as f:
-                            data = f.read()
+                        data = folder.read(rel)
                         at = (pack.tell(), len(data))
                     else:
                         self.partial = True
@@ -340,13 +389,13 @@ class Checkpoint(object):
             data = pack.read(old[2][1])
         return data if len(data) == old[2][1] else None
 
-    def remember(self, rel, full):
+    def remember(self, rel):
         """About to write `rel`: make sure its original is in hand, for a
         folder too big to have been copied whole."""
         if rel in self.before and (self.before[rel] is None or self.before[rel][2] is not None):
             return
         try:
-            with open(str(full), 'rb') as f:
+            with open_in(self.folder.root, rel) as f:
                 data, mode = f.read(), os.fstat(f.fileno()).st_mode & 0o777
         except FileNotFoundError:
             if rel not in self.before:
@@ -368,8 +417,7 @@ class Checkpoint(object):
                     continue
                 data = None
                 if st.st_size <= SCAN_ONE * 8:
-                    with open(full, 'rb') as f:
-                        data = f.read()
+                    data = self.folder.read(rel)
             except OSError:
                 continue
             if data is not None and self.before.get(rel) and data == self.original(rel):
@@ -409,8 +457,7 @@ class Checkpoint(object):
                             old[2] is None or len(old) < 5 or old[4] == st.st_ctime_ns):
                         continue
                     if size <= SCAN_ONE * 8:
-                        with open(full, 'rb') as f:
-                            new = f.read()
+                        new = self.folder.read(rel)
                 except OSError:
                     continue
                 if new is not None and new == self.original(rel):
@@ -551,8 +598,7 @@ def undo(keep_dir):
                     except OSError:
                         break
             else:
-                full.parent.mkdir(parents=True, exist_ok=True)
-                _write(full, old, m.get('mode'))
+                _write(folder.root, m['path'], old, m.get('mode'))
             restored.append(m['path'])
         except (OSError, ValueError):
             left.append(m['path'])
@@ -591,25 +637,36 @@ def _move_back(folder, m):
         return False
 
 
-def _write(full, data, mode=None):
+def _write(root, rel, data, mode=None):
     """All of the new file or all of the old one, keeping its permissions
     unless `mode` says what they were."""
+    folder, _, name = rel.rpartition('/')
+    if _STEPS:
+        at, where = folder_in(root, folder, make=True), ''
+    else:
+        at, where = None, os.path.join(str(root), folder)
+        os.makedirs(where, exist_ok=True)
+    to, tmp = os.path.join(where, name), os.path.join(where, '.hq-' + secrets.token_hex(8))
     try:
-        mode = os.stat(str(full)).st_mode & 0o777 if mode is None else mode
-    except OSError:
-        pass
-    fd, tmp = tempfile.mkstemp(dir=str(full.parent), prefix='.hq-')
-    try:
-        with os.fdopen(fd, 'wb') as f:
+        if mode is None:
+            try:
+                mode = os.stat(to, dir_fd=at).st_mode & 0o777
+            except OSError:
+                mode = 0o644
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0), 0o600, dir_fd=at), 'wb') as f:
             f.write(data)
-        os.chmod(tmp, mode if mode is not None else 0o644)
-        os.replace(tmp, str(full))
+            if at is not None:
+                os.fchmod(f.fileno(), mode)
+        if at is None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, to, src_dir_fd=at, dst_dir_fd=at)
     except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        with contextlib.suppress(OSError):
+            os.unlink(tmp, dir_fd=at)
         raise
+    finally:
+        if at is not None:
+            os.close(at)
 
 
 # ── The tools ────────────────────────────────────────────────────────────────
@@ -674,14 +731,27 @@ def _shown(before, old, new):
 # One bad pattern can keep Python busy for hours, and nothing else in the same
 # program runs meanwhile. So the search is a program of its own, which can be ended.
 _SEARCHER = r"""
-import json, os, re, sys
+import json, os, re, stat, sys
 ask = json.load(sys.stdin.buffer)
 rx, found = re.compile(ask['pattern']), 0
+steps = os.open in os.supports_dir_fd and hasattr(os, 'O_NOFOLLOW')
+def opened(r, f):               # no link followed, as open_in does
+    if not steps:
+        return open(f, 'rb')
+    fd = os.open(ask['root'], os.O_RDONLY)
+    for part in r.split('/'):
+        try:
+            below = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        finally:
+            os.close(fd)
+        fd = below
+    return open(fd, 'rb')
 for r, f in ask['files']:
     try:
-        if os.path.getsize(f) > ask['big']:
-            continue
-        with open(f, 'rb') as fh:
+        with opened(r, f) as fh:
+            st = os.fstat(fh.fileno())
+            if st.st_size > ask['big'] or not stat.S_ISREG(st.st_mode):
+                continue
             data = fh.read()
         text = '' if b'\0' in data[:8000] else data.decode('utf-8')
     except (OSError, ValueError):
@@ -696,7 +766,7 @@ print('null', flush=True)
 """
 
 
-def _search(pattern, files, stop):
+def _search(pattern, root, files, stop):
     """→ (the lines found, whether every file was looked through)"""
     if not files:
         return [], True
@@ -714,7 +784,7 @@ def _search(pattern, files, stop):
     def tell():
         try:
             with p.stdin:
-                p.stdin.write(json.dumps({'pattern': pattern, 'files': files, 'big': SCAN_ONE * 2}).encode())
+                p.stdin.write(json.dumps({'pattern': pattern, 'root': str(root), 'files': files, 'big': SCAN_ONE * 2}).encode())
         except OSError:
             pass
     ear, mouth = threading.Thread(target=listen, daemon=True), threading.Thread(target=tell, daemon=True)
@@ -741,6 +811,7 @@ class Toolbox(object):
         self.own_home, self.record = own_home, record
         self.allowed_commands = set()
         self.extra = {}          # name -> function(args), tools the office adds to this job
+        self.read_max = READ_MAX # less for a model that was loaded with little room
 
     def run(self, name, args):
         if name in self.extra:
@@ -768,7 +839,7 @@ class Toolbox(object):
             raise Refused('There is no file at %s.' % rel)
         if full.stat().st_size > 20 << 20:
             raise Refused('%s is too big to read. Search it instead.' % rel)
-        text = _text(full.read_bytes())
+        text = _text(self.folder.read(rel))
         if text is None:
             raise Refused('%s is not a text file.' % rel)
         lines = text.splitlines(True)
@@ -778,9 +849,9 @@ class Toolbox(object):
             start = 1
         out, size, n = [], 0, start - 1
         for line in lines[start - 1:]:
-            if out and size + len(line) > READ_MAX:
+            if out and size + len(line) > self.read_max:
                 break
-            out.append(line[:READ_MAX])
+            out.append(line[:self.read_max])
             size += len(line)
             n += 1
         body = ''.join(out)
@@ -803,7 +874,7 @@ class Toolbox(object):
             if _SECRET_FILE.search(r) and not _ENV_SAMPLE.search(r):
                 continue
             todo.append([r, f])
-        out, whole = _search(rx.pattern, todo, self.stop)
+        out, whole = _search(rx.pattern, self.folder.root, todo, self.stop)
         if len(out) >= 200:
             out.append('… more matches not shown.')
         elif not whole:
@@ -816,7 +887,7 @@ class Toolbox(object):
                 raise Refused('%s leads somewhere else now, so nothing was written.' % rel)
             if full.exists() and not full.is_file():
                 raise Refused('%s is a folder.' % rel)
-            return full.read_bytes() if full.exists() else None
+            return self.folder.read(rel) if full.exists() else None
         before = now()
         old = None if before is None else _text(before)
         if old == new:
@@ -827,9 +898,8 @@ class Toolbox(object):
             if now() != before:
                 raise Refused('%s was changed by someone else while you waited for a yes, so nothing was written. '
                               'Read it again first.' % rel)
-        self.checkpoint.remember(rel, full)
-        full.parent.mkdir(parents=True, exist_ok=True)
-        _write(full, new.encode('utf-8'))
+        self.checkpoint.remember(rel)
+        _write(self.folder.root, rel, new.encode('utf-8'))
         self.checkpoint.wrote_now(rel, new.encode('utf-8'))
         return ('Created %s.' if before is None else 'Changed %s.') % rel
 
@@ -846,7 +916,7 @@ class Toolbox(object):
             raise Refused('edit_file needs old (the exact text) and new.')
         if not full.is_file():
             raise Refused('There is no file at %s. Use write_file to create it.' % rel)
-        text = _text(full.read_bytes())
+        text = _text(self.folder.read(rel))
         if text is None:
             raise Refused('%s is not a text file.' % rel)
         # An AI writes a new line as \n and is never told that this file uses
@@ -1758,6 +1828,14 @@ class Bench(object):
                 msgs[0] = {'role': 'system', 'content': system + '\n\n' + text_protocol(tools)}
                 record.say(plain=True)
                 continue
+            except NoRoom as e:
+                # A model on this computer is often loaded with a few thousand
+                # tokens of room, less than one file. Carry on with less in hand.
+                budget = _less(msgs, tools if native else None, e, budget)
+                if not budget:
+                    raise
+                box.read_max = max(1500, min(box.read_max, budget // 3))
+                continue
             if job['stop'].is_set():
                 return
             r = dict(r, text=runs.clean(r['text']), toolCalls=runs.clean(r['toolCalls']))
@@ -1979,6 +2057,37 @@ def _conversation(talk, evs):
         out.append(m)
     fill()
     return out
+
+
+LEFT_OUT = '\n[the rest did not fit in this model\'s memory; read it in smaller parts, or search it]'
+
+
+def _size(msgs):
+    return sum(len(m.get('content') or '') + len(json.dumps(m.get('tool_calls') or '')) for m in msgs)
+
+
+def _less(msgs, tools, full, budget):
+    """The model said the conversation does not fit. Cut tool output, the newest
+    included, until it should, and return the new budget; 0 when what is left is
+    the job itself, which nobody may cut."""
+    size, fixed = _size(msgs), len(json.dumps(tools or []))
+    if full.need and full.room:
+        # A quarter of the room is kept for its thinking and its answer.
+        target = int((size + fixed) * full.room / full.need * .75) - fixed
+    else:
+        target = min(size, budget) // 2
+    _shorten(msgs, target)
+    over = _size(msgs) - target
+    for m in sorted((m for m in msgs if m['role'] == 'tool' or (m.get('content') or '').startswith('RESULT of ')),
+                    key=lambda m: -len(m['content'])):
+        if over <= 0:
+            break
+        c = m['content']
+        keep = max(400, len(c) - over - len(LEFT_OUT))
+        if keep + len(LEFT_OUT) < len(c):
+            m['content'] = c[:keep] + LEFT_OUT
+            over -= len(c) - len(m['content'])
+    return max(target, 1) if _size(msgs) < size else 0
 
 
 def _shorten(msgs, budget):

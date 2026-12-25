@@ -7,6 +7,7 @@ export const BellIcon = (p) => <I {...p}><path d="M6 9a6 6 0 1 1 12 0c0 6 2.5 7 
 export const SearchIcon = (p) => <I {...p}><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></I>;
 export const GridIcon = (p) => <I {...p}><rect x="4" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" /></I>;
 export const TileIcon = (p) => <I {...p}><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" /><path d="M12 4.5v15M12 12h8.5" /></I>;
+export const GearIcon = (p) => <I {...p}><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2.2" /><circle cx="9" cy="17" r="2.2" /></I>;
 export const SunIcon = (p) => <I {...p}><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.2 5.2 7 7M17 17l1.8 1.8M18.8 5.2 17 7M7 17l-1.8 1.8" /></I>;
 export const MoonIcon = (p) => <I {...p}><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z" /></I>;
 export const AutoIcon = (p) => <I {...p}><circle cx="12" cy="12" r="8.5" /><path d="M12 3.5v17" /><path d="M12 7.5 16.5 12 12 16.5" /></I>;

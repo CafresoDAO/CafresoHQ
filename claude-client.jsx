@@ -181,6 +181,8 @@ let VaultBridge, CafresoHQChain;
 const LS_KEY = 'cafresohq_client_v1';
 
 const ANTHROPIC_MODELS = [
+  'claude-opus-5-6',
+  'claude-sonnet-5-6',
   'claude-opus-5-5',
   'claude-sonnet-5-5',
   'claude-haiku-5-5',
@@ -191,22 +193,22 @@ const ANTHROPIC_MODELS = [
 ];
 
 const GEMINI_MODELS = [
+  'gemini-3.8-flash',
   'gemini-3.1-pro-preview',
+  'gemini-3.5-flash-lite',
+  // Google keeps these two only for people who already used them.
   'gemini-2.5-pro',
-  'gemini-1.5-pro',
-  'gemini-1.5-flash',
   'gemini-2.5-flash',
 ];
 
 /* Claude Code (Pro/Max subscription) — invoked via subprocess on the proxy.
    Models match what the `claude` CLI accepts via --model. */
 const CLAUDECODE_MODELS = [
+  'claude-opus-5-6',
+  'claude-sonnet-5-6',
   'claude-opus-5-5',
   'claude-sonnet-5-5',
   'claude-haiku-5-5',
-  'claude-sonnet-4-5',
-  'claude-opus-4-5',
-  'claude-haiku-4-5',
   'sonnet',  // CLI shorthand
   'opus',
   'haiku',
@@ -219,22 +221,27 @@ const CAFRESOHQ_MODELS = CLAUDECODE_MODELS;
 
 /* Gemini CLI elevated agent (drivers/gemini_cli.py) — one-shot
    `gemini --prompt` runs under the user's own Google sign-in.
-   Models are what the CLI accepts via --model. */
+   'default' names no model, so the CLI uses the one its maker picks. */
 const GEMINI_CLI_MODELS = [
+  'default',
+  'gemini-3.1-pro-preview',
+  'gemini-3.8-flash',
   'gemini-2.5-pro',
   'gemini-2.5-flash',
 ];
 
-/* Codex CLI elevated agent — talks directly to OpenAI (model_provider=openai)
-   via OPENAI_API_KEY (BYOK / operator env). Models are real OpenAI ids. */
-const CODEX_MODELS = [
-  'gpt-4.1',
-  'gpt-4.1-mini',
-  'gpt-4o',
-  'gpt-4o-mini',
-  'o3',
-  'o4-mini',
-];
+/* Codex CLI elevated agent. 'default' names no model, so Codex uses the one
+   the person's plan gives it. The rest are asked of Codex itself
+   (codexModels), because names written here go stale. */
+const CODEX_MODELS = ['default'];
+
+async function codexModels() {
+  try {
+    const r = await fetch(_API_BASE + '/agent/models?driver=codex');
+    const live = r.ok ? ((await r.json()).models || []) : [];
+    return CODEX_MODELS.concat(live.filter(m => !CODEX_MODELS.includes(m)));
+  } catch (_e) { return CODEX_MODELS; }
+}
 
 /* Hermes Agent (Nous Research) — one driver among peers (north-star §3.1;
    the park list's first row retires "Hermes-as-default"). It is still the
@@ -264,13 +271,13 @@ const DEFAULTS = {
      serve.py /hermes/openrouter-key. The browser copy is convenience only. */
   openrouterKey: '',
   anthropicKey: '',
-  anthropicModel: 'claude-haiku-4-5-20251001',
+  anthropicModel: 'claude-haiku-5-5',
   lmstudioUrl: '/lmstudio/v1',
   lmstudioModel: '',
   ollamaUrl: '/ollama/v1',
   ollamaModel: '',
   claudecodeModel: 'sonnet',
-  codexModel: 'gpt-4.1',
+  codexModel: 'default',
   googleModel: 'gemini-3.1-pro-preview',
   googleKey: '',
   maxTokens: 1024,
@@ -279,7 +286,7 @@ const DEFAULTS = {
   /* Sub-agent model selection (Phase 3+):
      - 'inherit' (default): transient sub-agents use the same model as the
        agent that spawned them (cheapest cognitive load — no model-mixing).
-     - any provider-prefixed id (e.g. 'anthropic:claude-haiku-4-5-20251001'):
+     - any provider-prefixed id (e.g. 'anthropic:claude-haiku-5-5'):
        all sub-agents use that pinned model regardless of spawner.
      A spawning agent can override per-spawn with [SPAWN_SUBAGENT: role | model:<id>]
      syntax — that always wins over this setting. */
@@ -600,7 +607,15 @@ async function streamAnthropic({ system, messages, model, temperature, maxTokens
     stream: true,
   };
   if (system) body.system = system;
-  if (typeof temperature === 'number') body.temperature = temperature;
+  /* Claude 4.7 and later refuse a temperature, and from 5 on they think first
+     and count it against the ceiling, so the answer's own length would go on
+     thinking. Older ones take the temperature and do not think unasked. */
+  if (/claude-3|-4-[0-6]\b|-4-20/.test(body.model)) {
+    if (typeof temperature === 'number') body.temperature = temperature;
+  } else {
+    body.output_config = { effort: 'low' };
+    body.max_tokens += 4096;
+  }
   const res = await fetchStreamHead('https://api.anthropic.com/v1/messages', {
     method: 'POST', signal,
     headers: {
@@ -1428,7 +1443,8 @@ async function streamGoogle({ system, messages, model, temperature, maxTokens, o
   if (system) body.systemInstruction = { parts: [{ text: system }] };
 
   const generationConfig = {};
-  generationConfig.maxOutputTokens = maxTokens || s.maxTokens || 1024;
+  /* Gemini thinks first and counts it against the ceiling: room for both. */
+  generationConfig.maxOutputTokens = (maxTokens || s.maxTokens || 1024) + 4096;
   if (typeof temperature === 'number') generationConfig.temperature = temperature;
   body.generationConfig = generationConfig;
 
@@ -1685,10 +1701,11 @@ async function probe() {
 async function localModelOptions() {
 
   // Tier Annotations
-  const EXPERTS = ['sonnet', 'opus', 'pro', 'gpt-4o', 'llama-3.3-70b'];
-  const FAST = ['haiku', 'flash', 'gpt-4o-mini', '8b'];
+  const EXPERTS = ['sonnet', 'opus', 'pro', 'gpt-oss-120b', 'llama-3.3-70b'];
+  const FAST = ['haiku', 'flash', '-mini', '8b'];
   const tagTier = (id, baseLabel) => {
     const s = id.toLowerCase();
+    if (s === 'default') return 'its own pick (recommended)';
     if (EXPERTS.some(t => s.includes(t))) return baseLabel + ' ⚡️ Expert';
     if (FAST.some(t => s.includes(t))) return baseLabel + ' 🚀 Fast';
     return baseLabel;
@@ -1724,7 +1741,7 @@ async function localModelOptions() {
       groups.push({
         label: 'Codex · file & shell access (OpenAI Codex CLI + tools)',
         provider: 'codex',
-        options: CODEX_MODELS.map(m => ({ id: 'codex:' + m, label: tagTier(m, m) })),
+        options: (await codexModels()).map(m => ({ id: 'codex:' + m, label: tagTier(m, m) })),
       });
     }
   } catch (_e) {}
@@ -1760,8 +1777,8 @@ async function localModelOptions() {
     };
     const CLOUD_DRIVER_DEFAULTS = {
       openrouter:   { label: 'OpenRouter',    model: 'openrouter/free' },
-      groq:         { label: 'Groq',          model: 'llama-3.3-70b-versatile' },
-      'gemini-api': { label: 'Google Gemini', model: 'gemini-2.5-flash' },
+      groq:         { label: 'Groq',          model: 'openai/gpt-oss-120b' },
+      'gemini-api': { label: 'Google Gemini', model: 'gemini-3.8-flash' },
     };
     for (const id of ['openrouter', 'groq', 'gemini-api']) {
       const det = cloudDriver(id);
@@ -2256,7 +2273,8 @@ async function exportPdf(path, content) {
 }
 
 /* Read media provider/model from settings (Settings -> Media). Falls back
-   to OpenAI/dall-e-3 for images. Video's default is 'fal', NOT 'openai':
+   to OpenAI for images; with no model named, exporters.py picks the
+   provider's current one. Video's default is 'fal', NOT 'openai':
    exporters.py's openai video branch is a hardcoded 501 ("Sora API is
    gated"), so defaulting an unset video provider to openai guaranteed
    failure for every boss who hadn't visited Settings -> Media yet. fal is
@@ -2264,7 +2282,7 @@ async function exportPdf(path, content) {
 function _mediaConfig(kind /* 'image' | 'video' */) {
   const s = (typeof getSettings === 'function') ? getSettings() : (CafresoHQClient && CafresoHQClient.getSettings ? CafresoHQClient.getSettings() : {});
   const provider = (kind === 'video' ? s.videoProvider : s.imageProvider) || (kind === 'video' ? 'fal' : 'openai');
-  const model = (kind === 'video' ? s.videoModel : s.imageModel) || (kind === 'video' ? '' : 'dall-e-3');
+  const model = (kind === 'video' ? s.videoModel : s.imageModel) || '';
   return { provider, model };
 }
 
@@ -3216,7 +3234,7 @@ const CafresoHQClient = {
   connectStatus, connectStart, agentsStatus, agentsInstall, agentDrivers, streamAgentContract,
   agentLogin, agentLoginStatus, agentLoginInput, agentLoginCancel, agentLogout,
   cafresohqStatus, codexStatus, toolExec, computerTools, computerAbout, computerCall, computerDesk, computerView, computerTakeBack, computerStop, computerPicture, cloneRepo, fsUpload, fsMkdir, fsRename, fsDelete, fsReadText, fsStat, fsCollect, publishSite, publishFile, fileSharePage, sharePage,
-  ANTHROPIC_MODELS, CLAUDECODE_MODELS, CAFRESOHQ_MODELS, CODEX_MODELS, GEMINI_MODELS, HERMES_MODELS,
+  ANTHROPIC_MODELS, CLAUDECODE_MODELS, CAFRESOHQ_MODELS, CODEX_MODELS, codexModels, GEMINI_MODELS, HERMES_MODELS,
 };
 
 export { CafresoHQClient, CafresoHQChain, VaultBridge };

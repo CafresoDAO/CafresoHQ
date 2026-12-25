@@ -20,7 +20,7 @@ import sys
 import threading
 
 from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error, explain_failure,
-                   ev_status, ev_token, probe_cli)
+                   ev_status, ev_token, probe_cli, said_on_stderr)
 
 # Gemini's plain-text stdout carries spinner/color escapes; strip them so a
 # chat bubble or a filed note never carries raw ANSI.
@@ -32,6 +32,14 @@ _ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]')
 # could read or change anything the person can. auto_edit lets it read and edit
 # files, which Gemini keeps to the working folder, and takes the shell away.
 APPROVAL = ('--approval-mode', 'auto_edit')
+
+
+def model_args(model):
+    """`--model` only for a model somebody chose. Left alone, Gemini picks one
+    the account can use; Google keeps 2.5 for people who already used it, and
+    1.5 is gone."""
+    model = (model or '').strip()
+    return [] if model in ('', 'default') or model.startswith('gemini-1.5') else ['--model', model]
 
 
 # What a folder's .gemini may hold and still do nothing by itself: the files of
@@ -72,7 +80,7 @@ class GeminiCliDriver(Driver):
                          'artifacts': True, 'workspaces': True},
         'costHint': 'subscription',
     }
-    DEFAULT_MODEL = 'gemini-2.5-pro'
+    DEFAULT_MODEL = ''   # Gemini picks: see model_args
 
     def __init__(self):
         self.binary_override = os.environ.get('CAFRESOHQ_GEMINI_BIN', '').strip()
@@ -161,7 +169,7 @@ class GeminiCliDriver(Driver):
         # The prompt goes in argv, not stdin — gemini reads --prompt and runs
         # once, printing the answer to stdout.
         cmd = [bin_, *APPROVAL, '--prompt', prompt]
-        cmd += ['--model', (task.get('model') or '').strip() or self.DEFAULT_MODEL]
+        cmd += model_args(task.get('model'))
 
         try:
             proc = subprocess.Popen(
@@ -185,7 +193,9 @@ class GeminiCliDriver(Driver):
                     stderr_buf.append(line)
             except Exception:
                 pass
-        threading.Thread(target=_drain, daemon=True).start()
+        reader = threading.Thread(target=_drain, daemon=True)
+        reader.start()
+        handle.private['stderrReader'] = reader
         handle.private['stderr'] = stderr_buf
         return handle
 
@@ -212,7 +222,7 @@ class GeminiCliDriver(Driver):
                     proc.kill()
                 except Exception:
                     pass
-        stderr_text = (''.join(handle.private.get('stderr') or [])).strip()
+        stderr_text = said_on_stderr(handle)
         rc = proc.returncode
         if rc and rc not in (0, None):
             why = explain_failure('Gemini', stderr_text, rc)

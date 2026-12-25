@@ -103,7 +103,7 @@ const recorder = (permission, hidden) => `
     r.offer = await p.locator('.home :text("Want to be told")').count();
     r.asked = await p.evaluate(() => window.__asked);
 
-    await p.click('.sh-dock [data-app=rooms]');
+    await p.click('.sh-dock [data-app=build]');
     await p.click('.sh-dock [data-app=work]');
     await p.waitForTimeout(400);
     r.windows = await p.locator('.sh-win:visible').count();
@@ -141,33 +141,43 @@ const recorder = (permission, hidden) => `
     const desk = await p.locator('.sh-desk').boundingBox();
     r.snapped = snapped.x < 12 && Math.abs(snapped.width - desk.width / 2) < 16 && snapped.height > desk.height - 24;
 
-    await p.dblclick('.sh-win[data-win=work] .sh-win-bar strong');
+    await p.dblclick('.sh-win[data-win=work] [data-tab=work]');
     await p.waitForTimeout(450);
     const full = await box(p, 'work');
     r.filled = Math.abs(full.width - desk.width) < 2 && Math.abs(full.height - desk.height) < 2;
-    await p.dblclick('.sh-win[data-win=work] .sh-win-bar strong');
+    await p.dblclick('.sh-win[data-win=work] [data-tab=work]');
 
-    await p.click('.sh-dock [data-app=trust]');
+    await p.click('.sh-dock [data-app=settings]');
     await p.click('.sh-top [aria-label^="Tile"]');
     await p.waitForTimeout(500);
     const tiles = [];
-    for (const id of ['work', 'rooms', 'trust']) tiles.push(await box(p, id));
+    for (const id of ['work', 'build', 'brains']) tiles.push(await box(p, id));
     const over = (m, n) => m.x < n.x + n.width - 1 && n.x < m.x + m.width - 1 && m.y < n.y + n.height - 1 && n.y < m.y + m.height - 1;
     r.tiled = !over(tiles[0], tiles[1]) && !over(tiles[0], tiles[2]) && !over(tiles[1], tiles[2]);
     r.tiledArea = Math.round(100 * tiles.reduce((s, t) => s + t.width * t.height, 0) / (desk.width * desk.height));
 
-    await p.click('.sh-win[data-win=trust] [aria-label^="Put"]');
+    await p.click('.sh-win[data-win=brains] [aria-label^="Put"]');
     await p.waitForTimeout(200);
-    r.away = await p.locator('.sh-win[data-win=trust]').isHidden() && await p.locator('.sh-dock [data-app=trust].away').count() === 1;
-    await p.click('.sh-dock [data-app=trust]');
+    r.away = await p.locator('.sh-win[data-win=brains]').isHidden() && await p.locator('.sh-dock [data-app=settings].away').count() === 1;
+    await p.click('.sh-dock [data-app=settings]');
     await p.waitForTimeout(200);
-    r.cameBack = await p.locator('.sh-win.front').getAttribute('data-win') === 'trust';
+    r.cameBack = await p.locator('.sh-win.front').getAttribute('data-win') === 'brains';
 
     await p.keyboard.down('Control'); await p.keyboard.press('Backquote');
     r.switcher = await p.locator('.sh-switch').count();
     await p.keyboard.up('Control');
     await p.waitForTimeout(200);
     r.switched = await p.locator('.sh-win.front').getAttribute('data-win');
+
+    /* A place holds several pages, and its window turns to the one that is picked. */
+    await p.click('.sh-dock [data-app=work]');
+    if (await p.locator('.sh-win.front').getAttribute('data-win') !== 'work') await p.click('.sh-dock [data-app=work]');
+    r.tabs = await p.locator('.sh-win.front .sh-place [role=tab]').allInnerTexts();
+    const before = await p.locator('.sh-win:visible').count();
+    await p.click('.sh-win.front .sh-place [data-tab=rooms]');
+    await p.waitForTimeout(300);
+    r.turned = await p.locator('.sh-win.front').getAttribute('data-win') === 'rooms' && await p.locator('.sh-win:visible').count() === before
+      && new URL(p.url()).hash === '#rooms' && await p.locator('.sh-dock [data-app=work].on').count() === 1;
 
     await p.keyboard.press('Control+k');
     await p.waitForSelector('.sh-bar input');
@@ -190,12 +200,27 @@ const recorder = (permission, hidden) => `
     r.desk = await p.locator('.sh-win:visible').count() === 0 && new URL(p.url()).hash === '#home';
     r.errors = errors.slice();
 
+    await p.click('.home-link:has-text("Hire a coworker")');
+    await p.click('.work-role:has-text("Reviewer")');
+    await p.locator('.c-sheet').getByLabel('Name').fill('Nora');
+    await p.locator('.c-sheet').getByRole('button', { name: 'Hire', exact: true }).click();
+    await p.locator('.work-name', { hasText: 'Nora' }).waitFor();
+    r.hired = await p.locator('.work-who', { hasText: 'Nora' }).innerText();
+
     await p.keyboard.press('Control+k');
     await p.keyboard.type('office as it was');
     await p.keyboard.press('Enter');
     const frame = p.frameLocator('.sh-win[data-win=classic] iframe');
     await frame.locator('#root').waitFor({ state: 'attached' });
     r.oldOffice = await p.locator('.sh-win[data-win=classic] iframe').getAttribute('src');
+    const door = async () => { const q = await c.newPage(); await q.goto(base + '/'); const at = new URL(q.url()).pathname; await q.close(); return at; };
+    r.doorNew = await door();
+    const saved = () => p.waitForResponse(x => x.url().endsWith('/cos/front') && x.request().method() === 'POST');
+    let done = saved(); await p.getByLabel('Open this one first').click(); await done;
+    r.doorOld = await door();
+    await p.waitForTimeout(500);
+    done = saved(); await p.getByLabel('Open this one first').click(); await done;
+    r.doorBack = await door();
     await c.close();
   }
 
@@ -351,7 +376,7 @@ const recorder = (permission, hidden) => `
     f.tabs = await p.locator('.sh-tabs button').allInnerTexts();
     f.sizes = await p.locator('.sh-tabs button').evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }));
     f.sideways = await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
-    await p.locator('.sh-tabs [data-app=rooms]').tap();
+    await p.locator('.sh-tabs [data-app=work]').tap();
     await p.waitForTimeout(300);
     f.oneApp = await p.locator('.sh-win:visible').count();
     f.homeHidden = await p.locator('.sh-home').isHidden();
@@ -438,7 +463,8 @@ def main():
     check('rooms and doors are explained in three short steps', len(r.get('how') or []) == 3 and 'room' in how and 'door' in how and 'your yes' in how, r.get('how'))
     check('with nothing waiting, Home says so calmly', 'Nothing is waiting' in (r.get('calm') or ''), r.get('calm'))
     check('with no card yet, nobody is asked about notifications', r.get('offer') == 0 and r.get('asked') == 0, (r.get('offer'), r.get('asked')))
-    check('the dock holds the apps', (r.get('dockApps') or 0) >= 8, r.get('dockApps'))
+    check('the dock holds five places, not every app', r.get('dockApps') == 5, r.get('dockApps'))
+    check('a place shows its pages as tabs, and turns to one in the same window', len(r.get('tabs') or []) >= 2 and r.get('turned'), (r.get('tabs'), r.get('turned')))
     check('apps open as windows, the newest in front', r.get('windows') == 2 and r.get('front') == 'work' and r.get('address') == '#work', (r.get('windows'), r.get('front'), r.get('address')))
     check('a window drags by its title bar and keeps its size', r.get('dragged') == [120, 60, 0], r.get('dragged'))
     check('a window resizes from its corner', r.get('resized') == [-100, -60, 100, 60], r.get('resized'))
@@ -447,10 +473,12 @@ def main():
     check('a double-click on the title bar fills the desk', r.get('filled'))
     check('Tile puts three windows side by side, none over another, using the whole desk', r.get('tiled') and (r.get('tiledArea') or 0) > 90, (r.get('tiled'), r.get('tiledArea')))
     check('a window goes away to the dock and comes back from it', r.get('away') and r.get('cameBack'), (r.get('away'), r.get('cameBack')))
-    check('Ctrl+` shows the windows and goes to the one behind', r.get('switcher') == 1 and r.get('switched') in ('work', 'rooms'), (r.get('switcher'), r.get('switched')))
+    check('Ctrl+` shows the windows and goes to the one behind', r.get('switcher') == 1 and r.get('switched') in ('work', 'build'), (r.get('switcher'), r.get('switched')))
     check('the command bar finds an app from a few letters and opens it', 'Open Library' in (r.get('found') or '') and r.get('ran') == 'library' and r.get('barShut'), (r.get('found'), r.get('ran')))
     check('notifications say nothing is waiting, and Esc closes them', 'Nothing is waiting for your yes' in (r.get('tray') or '') and r.get('escaped'), r.get('tray'))
     check('a window closes, and the brand shows the desk', r.get('closed') and r.get('desk'), (r.get('closed'), r.get('desk')))
+    check('someone is hired from Home, with a role', 'Reviewer' in (r.get('hired') or ''), r.get('hired'))
+    check('the office opens on the new desktop, and one switch makes the old office open first and back', [r.get('doorNew'), r.get('doorOld'), r.get('doorBack')] == ['/os', '/', '/os'], [r.get('doorNew'), r.get('doorOld'), r.get('doorBack')])
     check('the old office opens inside a window', r.get('oldOffice') == '/hq.html', r.get('oldOffice'))
 
     print(' the real office, with a job, two coworkers and a card put into what it answers')
@@ -489,7 +517,7 @@ def main():
     print(' the preview on a phone')
     check('nothing in the console', f.get('errors') == [], f.get('errors'))
     tabs = [t.split('\n')[-1].strip() for t in f.get('tabs') or []]
-    check('a tab bar of five apps and More replaces the dock', f.get('dock') == 0 and len(tabs) == 6 and tabs[0] == 'Home' and tabs[-1] == 'More', tabs)
+    check('a tab bar of four places and More replaces the dock', f.get('dock') == 0 and len(tabs) == 5 and tabs[0] == 'Home' and tabs[-1] == 'More', tabs)
     check('every tab is big enough for a thumb', bool(f.get('sizes')) and all(s[0] >= 44 and s[1] >= 44 for s in f.get('sizes')), f.get('sizes'))
     check('nothing scrolls sideways', f.get('sideways') is False, f.get('sideways'))
     check('one app at a time, edge to edge, with no window bar', f.get('oneApp') == 1 and f.get('homeHidden') and f.get('fills') and f.get('noBar') == 0, (f.get('oneApp'), f.get('homeHidden'), f.get('fills'), f.get('noBar')))

@@ -2101,6 +2101,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith('/bundle/'):
             return self._serve_bundle()
         _p0 = self.path.split('?', 1)[0]
+        if _p0 == '/' and self._desktop_first():
+            self.send_response(302)
+            self.send_header('Location', '/os' + self.path[1:])     # a ?query goes along
+            self.send_header('Content-Length', '0')
+            return self.end_headers()
         if _p0 in ('/', '/hq.html', '/index.html'):
             return self._serve_hq_html()
         if _p0 == '/favicon.ico':
@@ -2110,7 +2115,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._serve_cwd_file(os.path.join('assets', 'favicon-32.png'), 'image/png')
         if _p0 in ('/cos.html', '/os'):
             return self._serve_cwd_file('cos.html', 'text/html; charset=utf-8')
-        if _p0 in ('/cos-shell.js', '/cos-shell.css'):
+        if _p0 in ('/cos-shell.js', '/cos-shell.css', '/cos-terminal.js', '/cos-terminal.css'):
             return self._serve_dist_file(_p0[1:], ('application/javascript' if _p0.endswith('.js') else 'text/css')
                                          + '; charset=utf-8')
         if _p0 == '/graph-viewer.html':
@@ -2262,6 +2267,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         for js in m.get('app', []):
             parts.append('<script src="%s"></script>' % js)
         return '\n'.join(parts)
+
+    @staticmethod
+    def _desktop_first():
+        """The new desktop opens at the front door of an office on the person's own
+        computer, unless they chose the old one or it is not built. A hosted office
+        gets its screens from elsewhere, so its door stays as it was."""
+        return (_fleet_mode not in ('oci-fleet', 'fleet')
+                and os.path.exists(os.path.join(os.getcwd(), 'dist-ui', 'cos-shell.js')) and _cos.front() == 'desktop')
 
     def _serve_hq_html(self):
         try:
@@ -4018,7 +4031,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._send_json(400, {'error': 'agent and text are required'})
         with _LOGIN_JOBS_LOCK:
             proc, fd = _LOGIN_PROCS.get(agent, (None, None))
-        if proc is None or proc.poll() is not None:
+            # A cancelled sign-in is over at once, though its program can take
+            # a moment longer to exit.
+            waiting = (_LOGIN_JOBS.get(agent) or {}).get('status') == 'running'
+        if not waiting or proc is None or proc.poll() is not None:
             return self._send_json(404, {'error': 'no sign-in is waiting for input'})
         data = (text + '\n').encode('utf-8')
         try:
@@ -5955,12 +5971,12 @@ if __name__ == '__main__':
             except _PhoneDoorError as e:
                 print('  ⚠  paired phones cannot connect: %s' % e)
         lan = _local_ip()
-        print(f'CafresoHQ -> {_scheme}://localhost:{PORT}/hq.html')
+        print(f'CafresoHQ -> {_scheme}://localhost:{PORT}/')
         if _open_page:
             # The door is open but nobody answers until serve_forever below,
             # and some systems wait for the browser: so from a thread.
             threading.Thread(target=webbrowser.open, daemon=True,
-                             args=(f'{_scheme}://localhost:{PORT}/hq.html',)).start()
+                             args=(f'{_scheme}://localhost:{PORT}/',)).start()
         _stale = _ui_bundle_stale()
         if _stale:
             # flush: stdout is BLOCK-buffered whenever it is not a terminal —
@@ -5972,7 +5988,7 @@ if __name__ == '__main__':
             # appears on a tty is not a warning.
             print('  ⚠  ' + _ui_stale_sentence(_stale), flush=True)
         if lan and _bind_host not in ('127.0.0.1', 'localhost', '::1'):
-            print(f'  📱 Mobile / LAN  -> {_scheme}://{lan}:{PORT}/hq.html')
+            print(f'  📱 Mobile / LAN  -> {_scheme}://{lan}:{PORT}/')
         if _tls_on and _local_deploy:
             if _tls_trusted:
                 print('  ✅ Trusted HTTPS — this HQ can load embedded inside '

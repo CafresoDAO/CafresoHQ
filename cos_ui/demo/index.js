@@ -18,8 +18,9 @@ import kit from './kit.js';
 import chain from './chain.js';
 import trust from './trust.js';
 import machine from './machine.js';
+import build from './build.js';
 
-const parts = [kernel, work, rooms, watch, brains, kit, chain, trust, machine];
+const parts = [kernel, work, rooms, watch, brains, kit, chain, trust, machine, build];
 const routes = [];
 for (const p of parts) {
   for (const [key, fn] of Object.entries(p.routes || {})) {

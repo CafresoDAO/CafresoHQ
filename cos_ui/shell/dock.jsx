@@ -2,12 +2,13 @@
    working right now. The launcher behind its first button. On a phone, a tab
    bar for the thumb and a More sheet. */
 import { useEffect, useRef, useState } from 'react';
-import { dockApps, allApps, appById } from '../kernel/apps.js';
+import { allApps, appById, places, placeWith } from '../kernel/apps.js';
 import { Avatar, Label, STATE_WORDS } from '../design/ui.jsx';
-import { GridIcon, LetterIcon, MoreIcon, TileIcon, DeskIcon, SearchIcon, CloseIcon, BellIcon, SunIcon, MoonIcon, AutoIcon } from './icons.jsx';
+import { GridIcon, LetterIcon, MoreIcon, TileIcon, DeskIcon, SearchIcon, CloseIcon, BellIcon, SunIcon, MoonIcon, AutoIcon, GearIcon } from './icons.jsx';
 
 const badgeOf = (app, os) => { try { return app.badge ? app.badge(os) || 0 : 0; } catch { return 0; } };
-const AppIcon = ({ app }) => { const Icon = app.icon; return Icon ? <Icon /> : <LetterIcon name={app.name} />; };
+const badgeIn = (place, os) => place.apps.reduce((n, a) => n + badgeOf(a, os), 0);
+const AppIcon = ({ app }) => { if (app.id === 'settings') return <GearIcon size={24} />; const Icon = app.icon; return Icon ? <Icon /> : <LetterIcon name={app.name} />; };
 
 /* What a coworker is doing, as a sentence for a tip or a screen reader. */
 export function sayState(p) {
@@ -20,27 +21,30 @@ export function sayState(p) {
 
 export function Dock({ os, wm, onLauncher, launcherOpen }) {
   const frontId = wm.front ? wm.front.id : 'home';
-  const press = (a) => {
-    if (a.id === 'home') return os.open('home');
-    const w = wm.wins.find(x => x.id === a.id);
-    if (!w) return os.open(a.id);
-    if (wm.front === w) return wm.minimise(a.id);
-    return wm.focus(a.id);
+  const here = placeWith(frontId);
+  const inPlace = (p) => wm.wins.filter(w => p.apps.some(a => a.id === w.id));
+  /* A place opens where you last were in it. Pressed again, it steps aside. */
+  const press = (p) => {
+    if (p.id === 'home') return os.open('home');
+    const open = inPlace(p);
+    if (!open.length) return os.open(p.apps[0].id);
+    if (open.includes(wm.front)) return wm.minimise(wm.front.id);
+    return wm.focus((open.filter(w => !w.min).pop() || open[open.length - 1]).id);
   };
   /* Open apps that are kept out of the dock still need a place to come back from. */
-  const extra = wm.wins.map(w => appById(w.id)).filter(a => a && a.hidden);
+  const extra = wm.wins.map(w => appById(w.id)).filter(a => a && a.hidden).map(a => ({ ...a, apps: [a] }));
   const people = (os.people || []).slice(0, 6);
   return (
     <nav className="sh-dock" aria-label="Apps">
       <div className="sh-dock-in">
         <button className={'sh-app launch' + (launcherOpen ? ' on' : '')} onClick={onLauncher} aria-label="All apps" aria-expanded={launcherOpen} data-tip="All apps"><GridIcon size={24} /><span>Apps</span></button>
         <i className="sh-dock-sep" />
-        {dockApps().concat(extra).map(a => {
-          const n = badgeOf(a, os);
-          const w = wm.wins.find(x => x.id === a.id);
+        {places().concat(extra).map(a => {
+          const n = badgeIn(a, os);
+          const open = inPlace(a), w = open.length > 0;
           return (
             <button key={a.id} data-app={a.id} data-tip={a.name} aria-label={a.name + (n ? ', ' + n + ' waiting' : '') + (w ? ', open' : '')}
-                    className={'sh-app' + (frontId === a.id ? ' on' : '') + (w ? ' open' : '') + (w && w.min ? ' away' : '')} onClick={() => press(a)}>
+                    className={'sh-app' + ((here ? here.id : frontId) === a.id ? ' on' : '') + (w ? ' open' : '') + (w && open.every(x => x.min) ? ' away' : '')} onClick={() => press(a)}>
               <AppIcon app={a} /><span>{a.name}</span>{n ? <b>{n > 99 ? '99+' : n}</b> : null}
             </button>
           );
@@ -50,7 +54,7 @@ export function Dock({ os, wm, onLauncher, launcherOpen }) {
           <div className="sh-crew" role="group" aria-label="Coworkers">
             {people.map(p => (
               <button key={p.name} className={'sh-crew-one ' + (p.state || '')} data-tip={sayState(p)} aria-label={sayState(p)}
-                      onClick={() => (p.state === 'asks' && !p.job ? os.openTray() : appById('work') ? os.open('work', p.job) : os.openTray())}>
+                      onClick={() => (p.state === 'asks' && !p.job ? os.openTray() : appById('work') ? os.open('work', p.job || 'talk/' + p.name) : os.openTray())}>
                 <Avatar name={p.name} size={30} /><i aria-hidden="true" />
               </button>
             ))}
@@ -112,17 +116,32 @@ export function Switcher({ wm, at }) {
 }
 export const switchList = (wm) => wm.wins.filter(w => !w.min).map(w => w.id).reverse().concat(wm.wins.filter(w => w.min).map(w => w.id).reverse(), ['home']);
 
-/* A phone: five apps under the thumb and the rest behind More. */
+/* The tabs of a place, in the bar of its window. */
+export function PlaceTabs({ id, wm, os, rect }) {
+  const place = placeWith(id);
+  if (!place || place.apps.length < 2) return null;
+  return (
+    <div className="sh-place" role="tablist" aria-label={place.name}>
+      {place.apps.map(a => { const n = badgeOf(a, os); return (
+        <button key={a.id} role="tab" type="button" data-tab={a.id} aria-selected={a.id === id} onClick={() => { if (a.id !== id) wm.turn(id, a.id, rect); }}>{a.tab || a.name}{n ? <b>{n}</b> : null}</button>
+      ); })}
+    </div>
+  );
+}
+
+/* A phone: the places under the thumb, and Settings behind More. */
 export function PhoneTabs({ os, wm, onMore, moreOpen }) {
   const frontId = wm.front ? wm.front.id : 'home';
-  const tabs = dockApps().slice(0, 5);
-  const elsewhere = !tabs.some(a => a.id === frontId);
-  const rest = dockApps().slice(5).reduce((n, a) => n + badgeOf(a, os), 0);
+  const tabs = places().slice(0, 4);
+  const here = placeWith(frontId);
+  const elsewhere = !tabs.some(p => here && p.id === here.id);
+  const rest = places().slice(4).reduce((n, p) => n + badgeIn(p, os), 0);
+  const press = (p) => { const last = wm.wins.filter(w => p.apps.some(a => a.id === w.id)).pop(); os.open(!last || (here && here.id === p.id) ? p.apps[0].id : last.id, last && !(here && here.id === p.id) ? last.params : ''); };
   return (
     <nav className="sh-tabs" aria-label="Apps">
       {tabs.map(a => {
-        const n = badgeOf(a, os);
-        return <button key={a.id} data-app={a.id} className={frontId === a.id && !moreOpen ? 'on' : ''} aria-current={frontId === a.id ? 'page' : undefined} onClick={() => os.open(a.id)}><span className="sh-tab-ico"><AppIcon app={a} />{n ? <b>{n}</b> : null}</span><span>{a.name}</span></button>;
+        const n = badgeIn(a, os), on = !!here && here.id === a.id;
+        return <button key={a.id} data-app={a.id} className={on && !moreOpen ? 'on' : ''} aria-current={on ? 'page' : undefined} onClick={() => press(a)}><span className="sh-tab-ico"><AppIcon app={a} />{n ? <b>{n}</b> : null}</span><span>{a.name}</span></button>;
       })}
       <button className={moreOpen || elsewhere ? 'on' : ''} aria-expanded={moreOpen} onClick={onMore}><span className="sh-tab-ico"><MoreIcon size={24} />{rest ? <b>{rest}</b> : null}</span><span>More</span></button>
     </nav>
@@ -139,7 +158,7 @@ export function MoreSheet({ os, onClose, onBar }) {
       <div className="sh-more" role="dialog" aria-label="More apps" tabIndex={-1} ref={ref}>
         <div className="sh-more-head"><strong className="c-grow">More</strong><button className="sh-x" aria-label="Close" onClick={onClose}><CloseIcon /></button></div>
         <div className="sh-launch-grid">
-          {dockApps().slice(5).map(a => { const n = badgeOf(a, os); return <button key={a.id} data-app={a.id} className={'sh-tile' + (frontId === a.id ? ' open' : '')} onClick={() => { onClose(); os.open(a.id); }}><span className="sh-tile-ico"><AppIcon app={a} />{n ? <b>{n}</b> : null}</span><span>{a.name}</span></button>; })}
+          {places().slice(4).flatMap(p => p.apps).map(a => { const n = badgeOf(a, os); return <button key={a.id} data-app={a.id} className={'sh-tile' + (frontId === a.id ? ' open' : '')} onClick={() => { onClose(); os.open(a.id); }}><span className="sh-tile-ico"><AppIcon app={a} />{n ? <b>{n}</b> : null}</span><span>{a.tab || a.name}</span></button>; })}
         </div>
         <div className="sh-more-rows">
           <button onClick={() => { onClose(); onBar(); }}><SearchIcon /> Ask or search</button>

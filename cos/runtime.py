@@ -36,12 +36,14 @@ the old office keeps its run id.
 import json
 import os
 import pathlib
+import re
 import threading
 import time
 import uuid
 
 import cos
 from cos import runtime_words as words
+from cos.runtime_repeats import Repeats
 
 RETRIES = 1                 # times a job that did not work is tried again by itself
 HANDS_MAX = 3               # times one job moves to another AI by itself
@@ -49,6 +51,8 @@ PLAN_STEPS_MAX = 12
 KEEP_JOBS = 400
 KEEP_DAYS = 14
 TICK_S = 0.6
+TALK_KEEP = 200             # messages kept of a conversation with one coworker
+TALK_TOLD = 9000            # characters of it the coworker is reminded of
 OLD_RUN_S = 36 * 3600       # a run file untouched for longer is history, not read
 ORPHAN_S = 45               # a run nobody is running and nobody closed
 ACTIVE = ('waiting', 'working', 'asks', 'paused')
@@ -110,6 +114,8 @@ class Runtime(object):
         self._projects_cache = (0, [])
         self._wrapped = {}
         self.room_dirs = {j['cwd'] for j in self.doc['jobs'].values() if j.get('room') and j.get('cwd')}
+        self.room_dirs.add(self._talk_folder())
+        self.repeats = Repeats(self)
 
     # ── what the office lends ────────────────────────────────────────────────
     @property
@@ -151,7 +157,7 @@ class Runtime(object):
         if not isinstance(doc, dict):
             doc = {}
         for key, empty in (('jobs', {}), ('runs', {}), ('plans', {}), ('coworkers', []), ('hold', False),
-                           ('budget', {})):
+                           ('budget', {}), ('talks', {}), ('left', []), ('repeats', [])):
             if not isinstance(doc.get(key), type(empty)):
                 doc[key] = empty
         return doc
@@ -198,16 +204,98 @@ class Runtime(object):
         return self.k.emit(kind, text, coworker=job.get('coworker', ''), job=job.get('id', ''),
                            room=job.get('room', ''), **data)
 
+    # ── talking with a coworker ──────────────────────────────────────────────
+    # A message is a job that may only look. It never gets a room, and it is
+    # listed in the conversation instead of among the jobs.
+    def _talk_folder(self):
+        d = pathlib.Path(self.k.folder('runtime')) / 'talk'
+        d.mkdir(parents=True, exist_ok=True)
+        return str(d.resolve())
+
+    def say(self, name, text, project=''):
+        mate = next((c for c in self.roster() if c['name'].lower() == str(name or '').lower()), None)
+        if mate is None:
+            raise cos.Problem('Nobody here is called that.', 404)
+        key = mate['name'].lower()
+        with self.lock:
+            if any(j.get('talk') == key and j['state'] in ACTIVE for j in self.doc['jobs'].values()):
+                raise cos.Problem('%s is still answering. Wait a moment, or stop the answer first.' % mate['name'])
+            job = self.new_job(text, coworker=mate['name'], project=project, use_room=False, access='look', talk=key)
+            rows = self.doc['talks'].setdefault(key, [])
+            rows.append({'by': 'you', 'text': job['prompt'], 'at': job['at'], 'job': job['id'],
+                         'project': self._project_name(job['project'])})
+            del rows[:-TALK_KEEP]
+            self._save()
+        self.queue(job, quiet=True)
+        return job
+
+    def _talked(self, job):
+        """A message has its answer, or never will. Safe to call twice."""
+        if not job.get('talk') or job['state'] in ACTIVE:
+            return
+        rows = self.doc['talks'].setdefault(job['talk'], [])
+        if any(r['by'] == 'them' and r['job'] == job['id'] for r in rows):
+            return
+        good = job['state'] == 'done'
+        text = job.get('answer') or (job.get('summary') if good else '') or ''
+        if not good:
+            text = 'You stopped this answer.' if job['state'] == 'stopped' else job.get('error') or 'No answer came. Ask again.'
+        rows.append({'by': 'them', 'text': text or 'It had nothing to say.', 'at': job.get('ended') or _ms(), 'job': job['id'],
+                     'ok': good})
+        del rows[:-TALK_KEEP]
+        self._touch()
+
+    def _talk_so_far(self, job):
+        out, size = [], 0
+        with self.lock:
+            rows = [r for r in self.doc['talks'].get(job['talk']) or [] if r['job'] != job['id'] and r.get('ok', True)]
+        for r in reversed(rows):
+            line = '%s: %s' % ('The person' if r['by'] == 'you' else 'You', r['text'][:3000])
+            size += len(line)
+            if size > TALK_TOLD:
+                break
+            out.insert(0, line)
+        return ('You are talking with the person you work for. Answer what they say in a few plain sentences. You can look at '
+                'files here, but you cannot change anything in a conversation. If they want something done, say how you would do it, '
+                'and end with one line that starts with "Job:" and says the whole job in a sentence or two. They can start it with one press.'
+                + ('\n\nWhat was said before:\n\n' + '\n\n'.join(out) if out else '') + '\n\nWhat the person says now:')
+
+    def talk(self, name):
+        mate = next((c for c in self.roster() if c['name'].lower() == str(name or '').lower()), None)
+        if mate is None:
+            raise cos.Problem('Nobody here is called that.', 404)
+        key = mate['name'].lower()
+        with self.lock:
+            rows = [dict(r) for r in self.doc['talks'].get(key) or []]
+            now = next((j for j in self.doc['jobs'].values() if j.get('talk') == key and j['state'] in ACTIVE), None)
+        for r in rows:
+            r['suggests'] = ''
+            m = re.search(r'^\W*Job:\W*(\S.*)', r['text'], re.M | re.S) if r['by'] == 'them' and r.get('ok') else None
+            if m:
+                r['suggests'], r['text'] = m.group(1).strip(), r['text'][:m.start()].strip()
+        typing = ''
+        if now is not None and now['runs'] and self.bench is not None:
+            try:
+                typing = self.bench.partial(now['runs'][-1])[-4000:]
+            except Exception:                                       # noqa: BLE001
+                pass
+        return {'coworker': {k: mate.get(k, '') for k in ('name', 'role', 'how')}, 'messages': rows, 'typing': typing,
+                'answering': None if now is None else {'job': now['id'], 'state': now['state'], 'doing': now.get('doing', ''),
+                                                       'why': now.get('why', ''), 'ask': now.get('ask')},
+                'projects': [{'name': p['name'], 'path': p['path']} for p in self.projects()]}
+
     # ── the people ───────────────────────────────────────────────────────────
     def roster(self):
-        """Coworkers: the ones added here, the old office's own, and anyone who has a job."""
-        out, seen = [], set()
+        """Coworkers: the ones hired here, the old office's own, and anyone who has a job."""
+        out = []
         with self.lock:
             mine = [dict(c) for c in self.doc['coworkers']]
+            seen = set(self.doc.get('left') or [])          # let go here: they do not come back by themselves
         for c in mine:
             if c.get('name') and c['name'].lower() not in seen:
                 seen.add(c['name'].lower())
-                out.append({'name': c['name'], 'role': c.get('role', ''), 'brain': c.get('brain') or {}})
+                out.append({'name': c['name'], 'role': c.get('role', ''), 'how': c.get('how', ''),
+                            'brain': c.get('brain') or {}})
         try:
             with open(str(self.k.state.parent / 'memory' / 'agents.json'), 'r', encoding='utf-8') as f:
                 old = json.load(f)
@@ -521,13 +609,12 @@ class Runtime(object):
         return os.path.basename(str(path or '').rstrip('/\\')) if path else ''
 
     # ── making jobs ──────────────────────────────────────────────────────────
-    def new_job(self, prompt, coworker='', brain=None, project='', use_room=True, after=(), access='', plan='',
-                step='', title='', own_room=False):
-        prompt = str(prompt or '').strip()
-        if not prompt:
-            raise cos.Problem('Say what the job is.')
-        if len(prompt) > 20000:
-            raise cos.Problem('That job is too long. Say it in fewer words.')
+    @staticmethod
+    def new_id(kind):
+        return '%s_%s' % (kind, uuid.uuid4().hex[:12])
+
+    def a_project(self, project):
+        """A project by name or folder → its folder. Refuses one the office may not work in."""
         project = str(project or '').strip()
         if project:
             match = next((p['path'] for p in self.projects() if project in (p['name'], p['path'])), project)
@@ -535,19 +622,31 @@ class Runtime(object):
             if not os.path.isdir(match) or (ok is not None and not ok(match)):
                 raise cos.Problem('The office cannot work in that project. Open its folder to the office first.')
             project = match
+        return project
+
+    def new_job(self, prompt, coworker='', brain=None, project='', use_room=True, after=(), access='', plan='',
+                step='', title='', own_room=False, talk='', repeat='', until=0):
+        prompt = str(prompt or '').strip()
+        if not prompt:
+            raise cos.Problem('Say what the job is.')
+        if len(prompt) > 20000:
+            raise cos.Problem('That job is too long. Say it in fewer words.')
+        project = self.a_project(project)
         if access not in ('', 'look', 'ask', 'auto'):
             raise cos.Problem('A job can look only, ask before each change, or change files freely.')
         b = self.brain(brain) if brain else {}
         if brain and not b:
             raise cos.Problem('That AI is not one of yours. Pick another.')
-        job = {'id': 'job_' + uuid.uuid4().hex[:12], 'title': (str(title or '').strip() or words.title_of(prompt))[:80],
+        job = {'id': self.new_id('job'), 'title': (str(title or '').strip() or words.title_of(prompt))[:80],
                'prompt': prompt, 'coworker': str(coworker or '').strip()[:60], 'brain': b, 'project': project,
                'use_room': bool(use_room), 'own_room': bool(own_room), 'room': '', 'cwd': '', 'access': access,
                'after': list(after), 'plan': plan, 'step': step, 'runs': [], 'attempt': 1, 'tries': 0, 'handed': [],
                'tried': [], 'state': 'waiting', 'why': '', 'at': _ms(), 'started': 0, 'ended': 0, 'cost': 0.0,
                'run_cost': {}, 'charged': 0.0, 'cost_known': True, 'billing': '', 'tokens': 0, 'steps': 0,
                'doing': '', 'needs': '', 'ask': None, 'error': '', 'summary': '', 'changes': 0, 'origin': 'you',
-               'continue_from': ''}
+               'continue_from': '', 'talk': talk, 'repeat': repeat, 'until': until}
+        if talk and not project:
+            job['cwd'] = self._talk_folder()
         with self.lock:
             self.doc['jobs'][job['id']] = job
             self._save()
@@ -806,14 +905,22 @@ class Runtime(object):
     def _brief(self, job):
         """What the coworker is told: what it knows, what came before, the job."""
         parts = []
+        mate = next((c for c in self.roster() if c['name'].lower() == (job.get('coworker') or '').lower()), None)
+        if mate and (mate.get('role') or mate.get('how')):
+            parts.append('\n'.join(filter(None, ['You are %s%s.' % (mate['name'], ', ' + mate['role'] if mate.get('role') else ''),
+                                                 'How the person wants you to work: ' + mate['how'] if mate.get('how') else ''])))
         kit = self.piece('kit')
         if kit is not None and hasattr(kit, 'brief') and job.get('coworker'):
             try:
-                note = str(kit.brief(self.k, job['coworker']) or '').strip()
+                note = str(kit.brief(self.k, job['coworker'], job=job['id'], about='%s\n%s' % (job['title'], job['prompt'][:4000]),
+                                     project=self._project_name(job.get('project')), budget=6000) or '').strip()
                 if note:
-                    parts.append(note[:6000])
-            except Exception:                                       # noqa: BLE001
-                pass
+                    parts.append(note)
+                parts.append(kit.HOW_TO_KEEP)
+            except Exception as e:                                  # noqa: BLE001
+                print('[runtime] no brief for %s: %s: %s' % (job['id'], type(e).__name__, e), flush=True)
+        if job.get('talk'):
+            parts.append(self._talk_so_far(job))
         if job.get('continue_from'):
             parts.append('Carry on with this job from where it was left. Look at how things are now before doing a step again.')
         before = []
@@ -990,7 +1097,7 @@ class Runtime(object):
                 job['started'] = job.get('started') or e.get('at') or _ms()
                 if not job.get('billing'):
                     job['billing'] = e.get('billing') or ''
-            if not quiet:
+            if not quiet and not job.get('talk'):
                 again = len(job['runs']) > 1
                 self.emit('job.started', ('%s carried on with: %s' if again else '%s started: %s') % (who, job['title']), job,
                           brain=job['brain'].get('label', ''), plan=job.get('plan', ''), **at)
@@ -1010,6 +1117,8 @@ class Runtime(object):
             with self.lock:
                 if (e.get('text') or '').strip():
                     job['said'] = words.short(e['text'], 300)
+                    if job.get('talk'):
+                        job['answer'] = str(e['text']).strip()[:12000]
                 if e.get('cost') is None and e.get('tokens'):
                     job['cost_known'] = False
                 job['run_cost'][rid] = round(job['run_cost'].get(rid, 0) + (e.get('cost') or 0), 6)
@@ -1018,6 +1127,12 @@ class Runtime(object):
             if not quiet:
                 self._charge(job)
                 self._budget_watch()
+                kit = self.piece('kit')
+                if kit is not None and hasattr(kit, 'heard') and job.get('coworker'):
+                    try:
+                        kit.heard(self.k, job['coworker'], e.get('text'), job['id'])
+                    except Exception as err:                        # noqa: BLE001 - a note must never end a job
+                        print('[runtime] nothing kept from %s: %s' % (job['id'], err), flush=True)
         elif t == 'approval':
             needs = words.wants(e.get('name'), e.get('arg'))
             with self.lock:
@@ -1069,16 +1184,24 @@ class Runtime(object):
             state = {'done': 'done', 'cancelled': 'stopped', 'interrupted': 'interrupted'}.get(status, 'failed')
             with self.lock:
                 job.update(state=state, ended=e.get('at') or _ms(), error=error)
+                self._talked(job)
             return
         if moving:                              # stopped by us, to go on with another AI or coworker
             with self.lock:
                 job['brain'] = moving['brain']
                 job['billing'] = self._billing(job['brain'])
             return self._again(job, rid)
-        if status == 'done':
+        if status == 'done' or (status == 'out_of_turns' and job.get('until', 0) > _ms()):
+            if job.get('talk'):
+                self._end(job, 'done', '', at=e.get('at'))
+                self.emit('job.done', '%s answered you' % who, job, notify=True, app='work', place='talk/' + job['coworker'], **at)
+                return self._after_end(job)
             where = ' Its room is ready for you to keep or throw away.' if job.get('room') and not job.get('plan') else ''
             self._end(job, 'done', '', at=e.get('at'))
-            self.emit('job.done', '%s finished: %s.%s' % (who, job['title'], where), job, notify=True, app='work',
+            more = self.repeats.goes_on(job, status, _ms())
+            said = '%s finished a piece of: %s. It goes on until the time you set.' % (who, job['title']) if more else \
+                '%s finished: %s.%s' % (who, job['title'], where)
+            self.emit('job.done', said, job, notify=not more, app='work',
                       tone='good', changes=job['changes'], plan=job.get('plan', ''), **at)
         elif status == 'cancelled':
             why = 'It reached its spending limit, so the office stopped it.' if stopping == 'limit' else ''
@@ -1159,6 +1282,7 @@ class Runtime(object):
         with self.lock:
             job.update(state=state, ended=at or _ms(), error=error or '', why='', needs='', ask=None, doing='')
             job.pop('starting', None)
+            self._talked(job)
             self._save()
         if tell:
             who = job.get('coworker') or 'A coworker'
@@ -1388,8 +1512,11 @@ class Runtime(object):
                         got = rooms.run(self.k, room, cmd, timeout=secs, stop=job.get('stop'))
                         return 'exit code %s\n%s' % (got.get('code'), str(got.get('out') or '')[-12000:])
                     out['room_command'] = (ROOM_COMMAND, room_command)
+                kit = self.piece('kit')
+                if mine is not None and mine.get('coworker') and kit is not None and hasattr(kit, 'tools_for'):
+                    out.update(kit.tools_for(self.k, mine['coworker'], mine['id'], self._project_name(mine.get('project')), job.get('stop')))
             except Exception as e:                                  # noqa: BLE001
-                print('[runtime] room tools: %s' % e, flush=True)
+                print('[runtime] room and Library tools: %s' % e, flush=True)
             return out
         b.allowed, b.on_finish, b.more_tools = allowed_too, finished, tools
 
@@ -1484,6 +1611,7 @@ class Runtime(object):
                 if self.ready:
                     self._inbox()
                     self._hold_guard()
+                    self.repeats.tick(_ms())
                     self.scan()
                     self.pump()
                     with self.lock:
@@ -1523,7 +1651,7 @@ class Runtime(object):
                 'project': self._project_name(j.get('project')), 'plan': j.get('plan', ''),
                 'plan_title': plan['title'] if plan else '', 'step': j.get('step', ''), 'tries': j.get('tries', 0),
                 'handed': [{k: h.get(k, '') for k in ('at', 'from', 'to', 'why', 'to_coworker')} for h in j.get('handed') or []],
-                'changes': j.get('changes', 0), 'origin': j.get('origin', 'you'), 'can': can}
+                'changes': j.get('changes', 0), 'origin': j.get('origin', 'you'), 'talk': bool(j.get('talk')), 'can': can}
 
     def show_plan(self, plan):
         with self.lock:
@@ -1576,11 +1704,12 @@ class Runtime(object):
             now = next((j for j in mine if j['state'] == 'asks'), None) or next((j for j in mine if j['state'] == 'working'), None) \
                 or next((j for j in mine if j['state'] == 'waiting'), None)
             brain = self.brain(m['brain']).get('label', '') if m.get('brain') else ''
-            mates.append({'name': m['name'], 'role': m.get('role', ''), 'state': now['state'] if now else 'free',
+            mates.append({'name': m['name'], 'role': m.get('role', ''), 'how': m.get('how', ''), 'state': now['state'] if now else 'free',
                           'job': now['id'] if now else '', 'doing': (now.get('needs') or now.get('doing') or now['title']) if now else '',
                           'brain': (now or {}).get('brain') or brain,
                           'working': len([j for j in mine if j['state'] in ('working', 'asks')]),
                           'cost_today': _money(sum(_amount(j['cost']) for j in mine))})
+        jobs, waiting = [j for j in jobs if not j.get('talk')], [j for j in waiting if not j.get('talk')]
         shown = [self.show_plan(p) for p in plans if not p.get('ended') or p['ended'] >= start]
         shown.sort(key=lambda p: -p['made'])
         lim = self.limits()
@@ -1591,7 +1720,7 @@ class Runtime(object):
                            'reached': bool(_amount(lim['day']) and _amount(lim['spent_today']) >= _amount(lim['day']))},
                 'ais': [{'id': a['id'], 'label': a['label'], 'ready': bool(a.get('ready'))} for a in self.all_ais()],
                 'projects': [{'name': p['name'], 'path': p['path']} for p in self.projects()],
-                'rooms': self.piece('rooms') is not None, 'ready': self.ready and self.bench is not None}
+                'repeats': self.repeats.view(), 'rooms': self.piece('rooms') is not None, 'ready': self.ready and self.bench is not None}
 
     def feed(self, job):
         """A job's steps as they happened, in words, from its run files."""
@@ -1839,19 +1968,71 @@ def _coworker(req):
         rest = [c for c in rt.doc['coworkers'] if c.get('name', '').lower() != name.lower()]
         if len(rest) >= 40:
             raise cos.Problem('There are already 40 coworkers here. Let one go first.')
-        rest.append({'name': name, 'role': ' '.join(str(b.get('role') or '').split())[:80], 'brain': brain})
+        old = next((c for c in rt.roster() if c['name'].lower() == name.lower()), None)
+        if b.get('new') and old:
+            raise cos.Problem('%s already works here. Pick another name.' % old['name'])
+        rest.append({'name': old['name'] if old else name, 'role': ' '.join(str(b.get('role') or '').split())[:80],
+                     'how': str(b.get('how') or '').strip()[:2000],
+                     'brain': brain if 'brain' in b else (old or {}).get('brain') or {}})
         rt.doc['coworkers'] = rest
+        rt.doc['left'] = [n for n in rt.doc.get('left') or [] if n != name.lower()]
         rt._save()
+    if not old:
+        rt.k.emit('people.hired', '%s works here now' % name, coworker=name)
     return {'coworkers': rt.view()['coworkers']}
+
+
+def _repeat(req):
+    rt = _rt[0]
+    rt.repeats.save(req.body, _ms())
+    return {'repeats': rt.repeats.view()}
+
+
+def _repeat_act(req):
+    rt = _rt[0]
+    rt.repeats.act(req.params['id'], req.params['what'], _ms())
+    rt.news.set()
+    return {'repeats': rt.repeats.view()}
+
+
+def _talk(req):
+    return _rt[0].talk(req.params['name'])
+
+
+def _say(req):
+    _rt[0].say(req.params['name'], req.body.get('text'), req.body.get('project', ''))
+    return 202, _rt[0].talk(req.params['name'])
+
+
+def _forget_talk(req):
+    rt, key = _rt[0], req.params['name'].lower()
+    with rt.lock:
+        if any(j.get('talk') == key and j['state'] in ACTIVE for j in rt.doc['jobs'].values()):
+            raise cos.Problem('An answer is on its way. Wait for it, or stop it first.')
+        rt.doc['talks'].pop(key, None)
+        rt._save()
+    return rt.talk(req.params['name'])
 
 
 def _coworker_gone(req):
     rt = _rt[0]
     name = req.params['name']
     with rt.lock:
+        here = next((c['name'] for c in rt.roster() if c['name'].lower() == name.lower()), '')
+        if not here:
+            raise cos.Problem('Nobody here is called that.', 404)
+        if any(j['state'] in ACTIVE and (j.get('coworker') or '').lower() == name.lower() for j in rt.doc['jobs'].values()):
+            raise cos.Problem('%s still has work. Stop it or let it finish first.' % here)
         rt.doc['coworkers'] = [c for c in rt.doc['coworkers'] if c.get('name', '').lower() != name.lower()]
+        rt.doc['left'] = [n for n in rt.doc.get('left') or [] if n != name.lower()][-200:] + [name.lower()]
         rt._save()
+    rt.k.emit('people.left', '%s no longer works here. What it knew stays in the Library' % here, coworker=here)
     return {'coworkers': rt.view()['coworkers']}
+
+
+def people(kernel):
+    """[{name, role}] of everyone who works here."""
+    return [{'name': c['name'], 'role': c.get('role', '')} for c in _rt[0].roster()] if _rt else []
 
 
 # ── for other pieces ─────────────────────────────────────────────────────────
@@ -1866,6 +2047,12 @@ def jobs(kernel):
         return []
     v = _rt[0].view()
     return v['jobs'] + v['waiting']
+
+
+def title(kernel, jid):
+    """What a job is called, or ''."""
+    job = _rt[0].find(jid) if _rt[0] is not None else None
+    return job['title'] if job else ''
 
 
 def start(kernel, prompt, coworker='', brain=None, project='', room=True, after=''):
@@ -1896,6 +2083,11 @@ def mount(kernel):
             ('GET', '/cos/work/plans/<id>', _plan),
             ('POST', '/cos/work/plans/<id>/stop', _plan_stop),
             ('POST', '/cos/work/limits', _limits),
+            ('POST', '/cos/work/repeats', _repeat),
+            ('POST', '/cos/work/repeats/<id>/<what>', _repeat_act),
+            ('GET', '/cos/work/talk/<name>', _talk),
+            ('POST', '/cos/work/talk/<name>', _say),
+            ('POST', '/cos/work/talk/<name>/forget', _forget_talk),
             ('POST', '/cos/work/coworkers', _coworker),
             ('POST', '/cos/work/coworkers/<name>/remove', _coworker_gone)):
         kernel.route(method, path, fn)

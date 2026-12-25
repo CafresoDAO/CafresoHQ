@@ -6,6 +6,10 @@ import { useLoad, useAction, api } from '../kernel/os.jsx';
 import { Page, Card, Button, Pill, StatePill, Avatar, Stack, Row, Grow, Hint, Label, Field, Input, TextArea, Select, Toggle,
          Meter, Empty, Tabs, Sheet, Banner, Loaded, money, clock } from '../design/ui.jsx';
 import { DoorCard } from '../shell/shell.jsx';
+import { JobNotes } from './library_facts.jsx';
+import { Talk } from './work_talk.jsx';
+import { KeepSheet, keepRoom } from './rooms.jsx';
+import { Repeats, RepeatSheet } from './work_repeats.jsx';
 import './work.css';
 
 const OVER = ['done', 'failed', 'stopped', 'interrupted'];
@@ -40,13 +44,13 @@ function JobCard({ job, os, who = true }) {
   );
 }
 
-function Lanes({ data, os, onNew }) {
+function Lanes({ data, os, onNew, onHire, onChange }) {
   const active = [...data.jobs.filter(j => !OVER.includes(j.state)), ...data.waiting];
   const named = new Set(data.coworkers.map(c => c.name.toLowerCase()));
   const others = active.filter(j => !named.has((j.coworker || '').toLowerCase()));
   if (!data.coworkers.length && !others.length) {
-    return <Empty title="Nobody is at work yet" action={<Button kind="primary" onClick={onNew}>Give someone a job</Button>}>
-      Start a job and the coworker who takes it shows up here, with what they are doing and what it costs.</Empty>;
+    return <Empty title="Nobody is at work yet" action={<Row gap={2}><Button kind="primary" onClick={onHire}>Hire a coworker</Button><Button onClick={onNew}>Give someone a job</Button></Row>}>
+      Hire someone with a name and a way of working, or just start a job. Whoever takes it shows up here, with what they are doing and what it costs.</Empty>;
   }
   return (
     <div className="work-lanes">
@@ -57,10 +61,11 @@ function Lanes({ data, os, onNew }) {
             <div className="work-who">
               <Avatar name={c.name} size={40} />
               <Grow>
-                <strong>{c.name}</strong>
+                <button type="button" className="work-name" title={`Change ${c.name}`} onClick={() => onChange(c)}><strong>{c.name}</strong></button>
                 <Hint>{[c.role, c.brain].filter(Boolean).join(' · ')}</Hint>
                 <Row gap={2} style={{ marginTop: 4 }}>
                   {c.state === 'free' ? <Pill>Free</Pill> : <StatePill state={c.state} />}
+                  <Button small kind="ghost" onClick={() => os.open('work', 'talk/' + c.name)}>Talk</Button>
                   {c.cost_today.amount ? <Hint>{money(c.cost_today.amount)} today</Hint> : null}
                 </Row>
               </Grow>
@@ -79,6 +84,56 @@ function Lanes({ data, os, onNew }) {
         </div>
       ) : null}
     </div>
+  );
+}
+
+/* Hiring, and changing how someone works. What a coworker knows is kept under
+   its name in the Library, so a name is chosen once. */
+const JOBS = [
+  ['Web builder', 'Build pages that are simple, quick and readable on a phone. Look at the page in a browser before you say it is done.'],
+  ['Internet Computer builder', 'Build and change apps for the Internet Computer. Run the tests before you say it is done, and keep an eye on what the app will cost to run.'],
+  ['Researcher', 'Find things out. Say where each fact comes from, and say plainly what you could not find.'],
+  ['Reviewer', 'Read other people’s work closely, run the tests, and list what is wrong with the most serious first. Change nothing unless asked.'],
+  ['Writer', 'Write short, plain sentences. Check every name, number and date against the source.'],
+];
+const NAMES = ['Mara', 'Otto', 'Vera', 'Kai', 'Nora', 'Leo', 'Ines', 'Hugo', 'Tess', 'Milo', 'Ada', 'Finn'];
+export function Coworker({ mate, people, os, onClose }) {
+  const [run, busy] = useAction();
+  const [name, setName] = useState(mate ? mate.name : NAMES.find(n => !people.some(p => p.name.toLowerCase() === n.toLowerCase())) || '');
+  const [role, setRole] = useState(mate ? mate.role : '');
+  const [how, setHow] = useState(mate ? mate.how || '' : '');
+  const ais = useLoad(os.has('brains') || os.demo ? '/cos/brains' : '');
+  const list = ais.data ? ais.data.brains.filter(b => b.found !== false) : [];
+  const now = (mate && ais.data && (ais.data.coworkers.find(c => c.name === mate.name) || {}).brain) || '';
+  const [brain, setBrain] = useState(null);
+  const [sure, setSure] = useState(false);
+  const save = async () => {
+    const out = await run(async () => {
+      const r = await api.post('/cos/work/coworkers', { name, role, how, new: !mate });
+      if (brain !== null && brain !== now) await api.post('/cos/brains/coworkers/' + encodeURIComponent(name.trim()), { brain });
+      return r;
+    }, mate ? 'Saved' : `${name.trim()} works here now`);
+    if (out) onClose(out);
+  };
+  const letGo = () => run(() => api.post(`/cos/work/coworkers/${encodeURIComponent(mate.name)}/remove`), `${mate.name} no longer works here`).then(out => out && onClose(out));
+  return (
+    <Sheet title={mate ? `Change ${mate.name}` : 'Hire a coworker'} onClose={onClose} actions={<>
+      {mate ? <Button kind="danger" disabled={busy} onClick={() => (sure ? letGo() : setSure(true))}>{sure ? `Yes, let ${mate.name} go` : 'Let go'}</Button> : null}<Grow />
+      <Button onClick={() => onClose()}>Not now</Button>
+      <Button kind="primary" disabled={busy || !name.trim()} onClick={save}>{mate ? 'Save' : 'Hire'}</Button></>}>
+      {sure ? <Banner tone="info">What {mate.name} knows stays in the Library, and finished jobs stay in Work. Hire someone called {mate.name} again to pick it all up.</Banner> : null}
+      {mate ? null : <Field label="What for"><div className="work-roles">{JOBS.map(([r, h]) => (
+        <button key={r} type="button" className="work-role" aria-pressed={role === r} onClick={() => { setRole(r); setHow(h); }}>{r}</button>))}</div></Field>}
+      <div className="work-two">
+        {mate ? null : <Field label="Name"><Input value={name} maxLength={40} onChange={e => setName(e.target.value)} /></Field>}
+        <Field label="Role"><Input value={role} maxLength={80} onChange={e => setRole(e.target.value)} placeholder="Web builder" /></Field>
+      </div>
+      <Field label="How they should work" hint="Told before every job, on any AI."><TextArea rows={4} maxLength={2000} value={how} onChange={e => setHow(e.target.value)} placeholder="Keep it simple. Show me before you change anything I wrote myself." /></Field>
+      {list.length ? <Field label="Which AI they start on"><Select value={brain === null ? now : brain} onChange={e => setBrain(e.target.value)}>
+        <option value="">Follows your list</option>
+        {list.map(b => <option key={b.id} value={b.id}>{b.label}</option>)}
+      </Select></Field> : null}
+    </Sheet>
   );
 }
 
@@ -149,16 +204,23 @@ function PlanGraph({ plan, os }) {
   );
 }
 
+/* What the room holds is read when Keep is pressed, and that is what the yes is for. */
 function RoomButtons({ room, state, over, os, run, busy, what = 'job' }) {
+  const [ask, setAsk] = useState(null);         // the room and its changes, as GET /cos/rooms/<id> gave them
+  const [look, looking] = useAction();
+  const press = async () => { const out = await look(() => api.get('/cos/rooms/' + encodeURIComponent(room))); if (out) setAsk(out); };
+  const keep = async () => { await run(() => keepRoom(room, ask.changes), 'The changes are in your project'); setAsk(null); };
   if (!room || !os.has('rooms')) return null;
   if (state) return <Hint>{state === 'kept' ? 'You kept this room’s changes.' : 'This room was thrown away.'}</Hint>;
   return (
     <Row gap={2} wrap>
       <Button small onClick={() => os.open('rooms', room)}>Look inside the room</Button>
       {!over ? <Button small onClick={() => os.open('watch', room)}>Watch</Button> : null}
-      {over ? <Button small kind="primary" disabled={busy} onClick={() => run(() => api.post(`/cos/rooms/${room}/keep`), 'The changes are in your project')}>Keep the changes</Button> : null}
+      {over ? <Button small kind="primary" disabled={busy || looking} onClick={press}>Keep the changes</Button> : null}
       {over ? <Button small kind="danger" disabled={busy} onClick={() => run(() => api.post(`/cos/rooms/${room}/throw-away`), 'The room is gone')}>Throw this room away</Button> : null}
       {!over ? <Hint>You can keep or throw away the room when the {what} is over.</Hint> : null}
+      {ask ? <KeepSheet room={ask.room} changes={ask.changes} busy={busy} onClose={() => setAsk(null)} onKeep={keep}
+                        onLook={() => { setAsk(null); os.open('rooms', room); }} /> : null}
     </Row>
   );
 }
@@ -357,6 +419,7 @@ function JobPage({ id, os }) {
   if (load.error && !load.data) return <Page title="This job" actions={back}><Banner tone="bad">{load.error}</Banner></Page>;
   if (!load.data) return <Page title="This job" actions={back}><Loaded load={load} /></Page>;
   const { job, feed, typing, ask, plan } = load.data;
+  if (job.talk) return <Talk key={job.coworker} name={job.coworker} os={os} Change={Coworker} />;
   const over = OVER.includes(job.state);
   const doors = os.doors.filter(d => d.job === job.id);
   const answer = (yes) => run(() => (os.demo ? api.post(`/cos/work/jobs/${id}/answer`, { yes }) : os.answer({ id: ask.id, approval: ask.id }, yes)).then(load.reload), yes ? 'You said yes' : 'You said no');
@@ -403,6 +466,7 @@ function JobPage({ id, os }) {
         <Card flat><Row gap={3} wrap><Grow><strong>This job changed {plural(job.changes, 'file')} in the project itself</strong><Hint>It did not work in a room. You can put the files back as they were.</Hint></Grow>
           <Button disabled={busy} onClick={() => act('undo', 'The files are back as they were')}>Put the files back</Button></Row></Card>
       ) : null}
+      {os.has('kit') ? <JobNotes id={job.id} os={os} /> : null}
       <Stack gap={2}>
         <Label>What happened</Label>
         {feed.length ? <div className="work-feed">{feed.map((row, i) => <FeedRow key={i} row={row} />)}</div> : <Hint>{job.state === 'waiting' ? 'Nothing yet. It has not started.' : 'Nothing to show yet.'}</Hint>}
@@ -414,27 +478,29 @@ function JobPage({ id, os }) {
 }
 
 function WorkApp({ params, os }) {
-  const isJob = params && !['new', 'new-plan', 'plans', 'board', 'finished'].includes(params) && !params.startsWith('plan_');
+  const isJob = params && !['new', 'new-plan', 'hire', 'plans', 'board', 'finished', 'repeats'].includes(params) && !params.startsWith('plan_');
   if (!os.has('runtime') && os.about.version) {
     return <Page title="Work"><Empty title="Jobs cannot run right now">The part of the office that runs jobs did not start. Close CafresoHQ and open it again. Your coworkers and their rooms are safe.</Empty></Page>;
   }
+  if (params.startsWith('talk/')) return <Talk key={params} name={decodeURIComponent(params.slice(5))} os={os} Change={Coworker} />;
   return isJob ? <JobPage key={params} id={params} os={os} /> : <Everyone params={params} os={os} />;
 }
 
 function Everyone({ params, os }) {
-  const load = useLoad('/cos/work', { on: 'job.,budget.,room.,door.', every: 5000 });
+  const load = useLoad('/cos/work', { on: 'job.,budget.,room.,door.,people.', every: 5000 });
   const [run, busy] = useAction();
-  const [tab, setTab] = useState(params === 'board' ? 'board' : params === 'finished' ? 'finished' : params.startsWith('plan') ? 'plans' : 'lanes');
-  const [sheet, setSheet] = useState(params === 'new' ? { kind: 'job' } : params === 'new-plan' ? { kind: 'plan' } : null);
+  const [tab, setTab] = useState(params === 'board' ? 'board' : params === 'finished' || params === 'repeats' ? params : params.startsWith('plan') ? 'plans' : 'lanes');
+  const [sheet, setSheet] = useState(params === 'new' ? { kind: 'job' } : params === 'new-plan' ? { kind: 'plan' } : params === 'hire' ? { kind: 'hire' } : null);
   useEffect(() => {
     if (params === 'new') setSheet({ kind: 'job' });
     else if (params === 'new-plan') setSheet({ kind: 'plan' });
+    else if (params === 'hire') setSheet({ kind: 'hire' });
     else if (params.startsWith('plan')) setTab('plans');
-    else if (params === 'board' || params === 'finished') setTab(params);
+    else if (['board', 'finished', 'repeats'].includes(params)) setTab(params);
   }, [params]);
   const d = load.data;
   const act = (path, done, body) => run(() => api.post(path, body).then(load.reload), done);
-  const close = () => { setSheet(null); if (params === 'new' || params === 'new-plan') os.open('work', ''); load.reload(); };
+  const close = () => { setSheet(null); if (['new', 'new-plan', 'hire'].includes(params)) os.open('work', ''); load.reload(); };
   const working = d ? d.jobs.filter(j => j.state === 'working').length : 0;
   const asking = d ? d.jobs.filter(j => j.state === 'asks' || j.state === 'interrupted').length : 0;
   const anything = d ? working + asking + d.waiting.length : 0;
@@ -442,6 +508,7 @@ function Everyone({ params, os }) {
     <Page title="Work" sub="Everyone at work, what is waiting, and what it costs." actions={<>
       <Button kind="primary" onClick={() => setSheet({ kind: 'job' })}>New job</Button>
       <Button onClick={() => setSheet({ kind: 'plan' })}>New plan</Button>
+      <Button onClick={() => setSheet({ kind: 'hire' })}>Hire</Button>
       {d && !d.limits.hold ? <Button kind="danger" disabled={busy || !anything} onClick={() => act('/cos/work/stop-everything', 'Everything is stopped')}>Stop everything</Button> : null}
     </>}>
       <Loaded load={load}>{d ? <>
@@ -463,12 +530,15 @@ function Everyone({ params, os }) {
               <Hint>{d.limits.day.amount ? `of ${money(d.limits.day.amount, d.limits.day.currency)}` : 'No limit for the day is set'}</Hint></Row>
             {d.limits.day.amount ? <Meter value={d.limits.spent_today.amount} max={d.limits.day.amount} label="Spent of today's limit" /> : null}</div>
         </div>
-        <div className="work-tabs"><Tabs value={tab} onChange={setTab} tabs={[['lanes', 'By coworker'], ['board', 'Board'], ['plans', `Plans${d.plans.length ? ` (${d.plans.length})` : ''}`], ['finished', 'Finished today']]} /></div>
-        {tab === 'lanes' ? <Lanes data={d} os={os} onNew={(who) => setSheet({ kind: 'job', who: typeof who === 'string' ? who : '' })} /> : null}
+        <div className="work-tabs"><Tabs value={tab} onChange={setTab} tabs={[['lanes', 'By coworker'], ['board', 'Board'], ['plans', `Plans${d.plans.length ? ` (${d.plans.length})` : ''}`], ['repeats', `Repeating${(d.repeats || []).length ? ` (${d.repeats.length})` : ''}`], ['finished', 'Finished today']]} /></div>
+        {tab === 'lanes' ? <Lanes data={d} os={os} onNew={(who) => setSheet({ kind: 'job', who: typeof who === 'string' ? who : '' })} onHire={() => setSheet({ kind: 'hire' })} onChange={(mate) => setSheet({ kind: 'hire', mate })} /> : null}
         {tab === 'board' ? <Board data={d} os={os} /> : null}
         {tab === 'plans' ? <Plans data={d} os={os} onNew={() => setSheet({ kind: 'plan' })} focus={params} /> : null}
+        {tab === 'repeats' ? <Repeats data={d} os={os} reload={load.reload} onNew={() => setSheet({ kind: 'repeat' })} onChange={(was) => setSheet({ kind: 'repeat', was })} /> : null}
         {tab === 'finished' ? <Finished data={d} os={os} /> : null}
         {sheet && sheet.kind === 'job' ? <NewJob data={d} os={os} onClose={close} who={sheet.who} /> : null}
+        {sheet && sheet.kind === 'repeat' ? <RepeatSheet data={d} was={sheet.was} onClose={close} /> : null}
+        {sheet && sheet.kind === 'hire' ? <Coworker mate={sheet.mate} people={d.coworkers} os={os} onClose={close} /> : null}
         {sheet && sheet.kind === 'plan' ? <NewPlan data={d} os={os} onClose={close} /> : null}
       </> : null}</Loaded>
     </Page>
@@ -512,11 +582,14 @@ function needing(os) {
 }
 
 registerApp({
-  id: 'work', name: 'Work', icon: WorkIcon, order: 10, component: WorkApp, summary: WorkSummary, size: { w: 1080, h: 720 },
+  id: 'work', name: 'Work', tab: 'Jobs', icon: WorkIcon, order: 10, component: WorkApp, summary: WorkSummary, size: { w: 1080, h: 720 },
   badge: (os) => needing(os),
   commands: (os) => [
+    ...(os.people || []).map(p => ({ id: 'work:talk:' + p.name, title: 'Talk with ' + p.name, hint: 'Work', run: () => os.open('work', 'talk/' + p.name) })),
+    { id: 'work:repeats', title: 'Jobs that repeat', hint: 'Work', run: () => os.open('work', 'repeats') },
     { id: 'work:new', title: 'Start a new job', hint: 'Work', run: () => os.open('work', 'new') },
     { id: 'work:plan', title: 'Make a plan for several coworkers', hint: 'Work', run: () => os.open('work', 'new-plan') },
+    { id: 'work:hire', title: 'Hire a coworker', hint: 'Work', run: () => os.open('work', 'hire') },
     { id: 'work:who', title: 'See who is working', hint: 'Work', run: () => os.open('work', '') },
     { id: 'work:board', title: 'See all jobs on a board', hint: 'Work', run: () => os.open('work', 'board') },
     { id: 'work:plans', title: 'See today’s plans', hint: 'Work', run: () => os.open('work', 'plans') },

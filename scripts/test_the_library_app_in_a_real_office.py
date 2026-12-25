@@ -110,39 +110,62 @@ const step = (name, value) => { out.steps[name] = value; };
   const text = async () => p.evaluate(() => document.body.innerText);
   try {
     await p.goto(base + '/os#library');
-    await p.getByText('Whose memory?').or(p.getByText('What every coworker knows').first()).waitFor({ timeout: 15000 });
+    await p.getByText('Everything your office knows').waitFor({ timeout: 15000 });
     step('opened', true);
 
     // team notes, written in place
-    await p.locator('.library-who', { hasText: 'Team notes' }).last().click();
-    await p.getByRole('button', { name: 'Write', exact: true }).click();
-    await p.getByLabel('What every coworker knows').fill('- Anthony is in Lisbon. Write dates like 24 Dec 2026.');
+    await p.locator('.library-who', { hasText: 'Every coworker' }).last().click();
+    await p.getByRole('button', { name: 'Write a list', exact: true }).click();
+    await p.getByRole('textbox', { name: 'The whole list' }).fill('- Anthony is in Lisbon. Write dates like 24 Dec 2026.');
     await p.getByRole('button', { name: 'Save', exact: true }).click();
-    await p.locator('.library-text', { hasText: 'Anthony is in Lisbon' }).waitFor();
+    await p.locator('.library-fact-text', { hasText: 'Anthony is in Lisbon' }).waitFor();
     step('team note saved', true);
 
     // one press: what does Mara know?
     await p.locator('.library-who', { hasText: 'Mara' }).first().click();
-    await p.getByText('What Mara knows').waitFor();
+    await p.locator('.library-name', { hasText: 'What Mara knows' }).waitFor();
     const mara = await text();
     const maraLow = mara.toLowerCase();
-    step('mara in one press', maraLow.includes('whole euros') && maraLow.includes('what mara is told before a job') && maraLow.includes('notes, looked up when they matter'));
+    step('mara in one press', maraLow.includes('whole euros') && maraLow.includes('what would mara be told before a job') && maraLow.includes('told when a job is about it') && maraLow.includes('19 to 24 euros'));
+    await p.locator('.library-try summary').click();
     step('mara brief shows team note', (await p.locator('.library-pre').first().innerText()).includes('Anthony is in Lisbon'));
 
     // one command
-    await p.locator('.library-who', { hasText: 'Team notes' }).last().click();
+    await p.locator('.library-who', { hasText: 'Every coworker' }).last().click();
     await p.keyboard.press('Control+k');
     await p.getByRole('dialog', { name: 'Ask or search' }).getByRole('combobox').fill('what does kai');
     await p.keyboard.press('Enter');
-    await p.getByText('What Kai knows').waitFor();
+    await p.locator('.library-name', { hasText: 'What Kai knows' }).waitFor();
     step('kai in one command', true);
 
     // tell Mara something, in place
     await p.locator('.library-who', { hasText: 'Mara' }).first().click();
     await p.getByLabel('Something to remember').fill('Highlight the Team plan on the pricing page.');
     await p.getByRole('button', { name: 'Remember this' }).click();
-    await p.locator('.library-text', { hasText: 'Highlight the Team plan' }).waitFor();
+    await p.locator('.library-fact-text', { hasText: 'Highlight the Team plan' }).waitFor();
     step('told mara', true);
+
+    // one fact: where it came from, changing it, forgetting it, and bringing it back
+    const fact = p.locator('.library-fact', { hasText: 'whole euros' }).first();
+    await fact.locator('.library-fact-head').click();
+    step('old fact is honest', (await fact.innerText()).includes('Nobody noted who wrote it'));
+    await fact.getByRole('button', { name: 'Change', exact: true }).click();
+    await p.getByLabel('Say it differently').fill('Anthony likes prices in whole euros, with no cents.');
+    await p.getByRole('button', { name: 'Save', exact: true }).click();
+    await p.locator('.library-fact-text', { hasText: 'with no cents' }).waitFor();
+    step('fact changed', true);
+    const team = p.locator('.library-fact', { hasText: 'Highlight the Team plan' }).first();
+    await team.locator('.library-fact-head').click();
+    step('fact says you wrote it', (await team.innerText()).includes('You wrote this'));
+    await team.getByRole('button', { name: 'Forget this' }).click();
+    await team.waitFor({ state: 'detached' });
+    await p.getByRole('tab', { name: /History/ }).click();
+    const took = p.locator('.library-fact.change', { hasText: 'took out' }).first();
+    await took.getByRole('button', { name: 'Put it back' }).click();
+    await took.getByText('Put back', { exact: true }).first().waitFor();
+    await p.getByRole('tab', { name: /What they know/ }).click();
+    await p.locator('.library-fact-text', { hasText: 'Highlight the Team plan' }).first().waitFor();
+    step('forgotten and back', true);
 
     // a skill with hidden instructions
     await p.getByRole('tab', { name: /Skills/ }).click();
@@ -191,16 +214,16 @@ const step = (name, value) => { out.steps[name] = value; };
     const hit = await p.locator('.library-hit').first().innerText();
     step('search finds memory', hit.includes('Memory') && hit.includes('Mara'));
     await p.locator('.library-hit').first().click();
-    await p.getByText('What Mara knows').waitFor();
+    await p.locator('.library-name', { hasText: 'What Mara knows' }).waitFor();
     step('search goes there', true);
     await p.getByLabel('Search the Library').fill('create issue');
     await p.locator('.library-hit', { hasText: 'Tracker' }).waitFor();
     step('search finds connector', true);
     await p.getByLabel('Search the Library').fill('');
 
-    // words on screen, across the three tabs
+    // words on screen, across the four tabs
     let words = '';
-    for (const tab of [/Memory/, /Skills/, /Connectors/]) { await p.getByRole('tab', { name: tab }).click(); await p.waitForTimeout(300); words += '\n' + await p.locator('.c-page:has([aria-label="Search the Library"])').innerText(); }
+    for (const tab of [/What they know/, /Skills/, /Connectors/, /History/]) { await p.getByRole('tab', { name: tab }).click(); await p.waitForTimeout(300); words += '\n' + await p.locator('.c-page:has([aria-label="Search the Library"])').innerText(); }
     out.words = words;
     await p.screenshot({ path: process.argv[6] + '/real-office.png' });
 
@@ -213,7 +236,7 @@ const step = (name, value) => { out.steps[name] = value; };
     const q = await ph.newPage();
     q.on('pageerror', e => out.errors.push('phone: ' + e.message));
     await q.goto(base + '/os#library/knows/Mara');
-    await q.getByText('What Mara knows').waitFor();
+    await q.locator('.library-name', { hasText: 'What Mara knows' }).waitFor();
     const fits = async () => q.evaluate(() => [...document.querySelectorAll('.c-page *')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.right > window.innerWidth + 1; }).length);
     step('phone: mara fits', await fits() === 0);
     step('phone: dark', await q.evaluate(() => { const c = getComputedStyle(document.body).backgroundColor.match(/\d+/g).map(Number); return c[0] + c[1] + c[2] < 120; }));
@@ -225,11 +248,11 @@ const step = (name, value) => { out.steps[name] = value; };
     await q.screenshot({ path: process.argv[6] + '/real-office-phone.png' });
 
     // keyboard alone: tab to a coworker and press Enter
-    await p.goto(base + '/os#library'); await p.locator('.library-who', { hasText: 'Team notes' }).last().waitFor();
+    await p.goto(base + '/os#library'); await p.locator('.library-who', { hasText: 'Every coworker' }).last().waitFor();
     await p.getByLabel('Search the Library').focus();
     let reached = false;
     for (let i = 0; i < 40 && !reached; i++) { await p.keyboard.press('Tab'); reached = await p.evaluate(() => { const e = document.activeElement; return e.classList.contains('library-who') && (e.innerText || '').includes('Kai'); }); }
-    if (reached) { await p.keyboard.press('Enter'); await p.getByText('What Kai knows').waitFor(); }
+    if (reached) { await p.keyboard.press('Enter'); await p.locator('.library-name', { hasText: 'What Kai knows' }).waitFor(); }
     step('keyboard alone', reached);
 
     // the preview, with nothing behind it
@@ -238,8 +261,8 @@ const step = (name, value) => { out.steps[name] = value; };
     d.on('pageerror', e => demoErrors.push(e.message));
     let sent = 0;
     d.on('request', r => { if (r.url().includes('/cos/')) sent += 1; });
-    await d.goto(base + '/cos.html?demo#library'); await d.getByText('Team notes').first().waitFor();
-    await d.locator('.library-who', { hasText: 'Mara' }).first().click(); await d.getByText('What Mara knows').waitFor();
+    await d.goto(base + '/cos.html?demo#library'); await d.getByText('Every coworker').first().waitFor();
+    await d.locator('.library-who', { hasText: 'Mara' }).first().click(); await d.locator('.library-name', { hasText: 'What Mara knows' }).waitFor();
     await d.getByRole('tab', { name: /Skills/ }).click(); await d.locator('.library-grid .library-name', { hasText: 'seo-booster' }).click();
     await d.getByText('What the check found').waitFor();
     await d.getByRole('button', { name: 'Yes, coworkers may follow this' }).click();
@@ -342,6 +365,11 @@ def main():
         check('and one command away, from the bar', steps.get('kai in one command'))
         check('the person tells a coworker something to remember, and it is in her file',
               steps.get('told mara') and 'Highlight the Team plan' in open(os.path.join(lib, 'Agents', 'Mara', 'MEMORY.md')).read())
+        check('a fact from before says plainly that nobody noted who wrote it, and one you wrote says so',
+              steps.get('old fact is honest') and steps.get('fact says you wrote it'))
+        check('a fact is changed where it stands, and in the file',
+              steps.get('fact changed') and 'with no cents' in open(os.path.join(lib, 'Agents', 'Mara', 'MEMORY.md')).read())
+        check('a forgotten fact comes back from History', steps.get('forgotten and back'))
         check('a pasted skill is shown with the warning that a skill is instructions', steps.get('skill warning shown'))
         check('its hidden text is flagged in words', steps.get('skill hidden text flagged'))
         check('its request for keys is flagged', steps.get('skill keys flagged'))
