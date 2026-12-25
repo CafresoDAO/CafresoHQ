@@ -112,6 +112,8 @@ COPY hermes_import.py         ./hermes_import.py
 # client and worker loop. serve.py imports market_worker lazily, so a
 # missing copy would not fail the boot — it would 500 the Offer tab.
 COPY ic_agent.py market_worker.py ./
+# The door an Obsidian.Computer desktop knocks on; serve.py imports it at load.
+COPY desk.py ./
 COPY hq.html ./hq.html
 COPY graph-viewer.html        ./graph-viewer.html
 COPY styles.css               ./styles.css

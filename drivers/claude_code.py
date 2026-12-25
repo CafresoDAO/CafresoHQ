@@ -27,6 +27,14 @@ _ALL_TOOLS = ('Bash,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch,'
 # What the CLI can touch this machine with by itself.
 _OWN_HANDS = 'Bash,BashOutput,KillShell,Read,Glob,Grep,Edit,Write,MultiEdit,NotebookEdit,Task,Agent'
 
+# A task with `talkOnly` gets words and nothing else. _ALL_TOOLS is not enough
+# for that: it leaves Read, Glob, Grep and the member's own MCP servers, and
+# their CLAUDE.md goes along with every prompt. Measured with 2.1.357: with
+# these the request carries no tools, no memory and no settings of theirs.
+_TALK_ONLY = ('--tools', '', '--strict-mcp-config', '--disable-slash-commands',
+              '--setting-sources', '', '--no-session-persistence', '--include-partial-messages')
+_NOT_HELD = 'Claude Code on this computer could not be kept to talking only, so it was stopped.'
+
 # Pre-approving one of these by name approves it for the whole disk, sign-ins
 # and keys included. So they are never pre-approved: the permission mode lets
 # them work in the task's own folders, and the CLI refuses them anywhere else.
@@ -163,6 +171,27 @@ class ClaudeCodeDriver(Driver):
                 # not probed or probed clean -- never 'broken'.
                 'probeError': problem, 'probeDetail': pdetail}
 
+    def can_talk_only(self):
+        """Whether this claude knows every switch _TALK_ONLY needs."""
+        bin_ = self.resolve()
+        try:
+            which = bin_ and (bin_, os.stat(bin_).st_mtime)
+        except OSError:
+            return False
+        if not which:
+            return False
+        cached = getattr(self, '_talk_cache', None)
+        if cached and cached[0] == which:
+            return cached[1]
+        try:
+            out = subprocess.run([bin_, '--help'], capture_output=True, text=True, timeout=15,
+                                 stdin=subprocess.DEVNULL, env=dict(os.environ, TERM='dumb')).stdout or ''
+        except (OSError, subprocess.SubprocessError):
+            return False        # not remembered: a slow start is not an answer
+        ok = all(flag in out for flag in _TALK_ONLY if flag)
+        self._talk_cache = (which, ok)
+        return ok
+
     def configure(self, settings):
         path = str((settings or {}).get('binary') or '').strip()
         if path and not pathlib.Path(path).is_file():
@@ -197,16 +226,33 @@ class ClaudeCodeDriver(Driver):
         cmd = [bin_, '--print',
                '--output-format', 'stream-json',
                '--verbose',
-               '--input-format', 'text',
-               # A folder can carry its own Claude settings, and with --print
-               # their hooks run with nobody asked. Only the person's own count.
-               '--setting-sources', 'user']
-        kit = task.get('kit')
+               '--input-format', 'text']
+        kit = task.get('kit')          # the coworker's memory, skills and connectors
         ours = {**({'cafreso-computer': computer} if computer else {}), **({'cafreso-office': kit} if kit else {})}
+        kits = ['mcp__cafreso-office'] if kit else []
+        talk_only = bool(task.get('talkOnly'))
+        system = (task.get('system') or '').strip()
+        if talk_only:
+            if tools or kit or not self.can_talk_only():
+                raise DriverError(_NOT_HELD, status=503)
+            cmd += _TALK_ONLY
+            # A file, not an argument: it can be longer than a command line may
+            # be, and other accounts can read a command line.
+            note = os.path.join(task['cwd'], 'system.txt')
+            with open(note, 'x', encoding='utf-8') as f:
+                f.write(system or 'You are a helpful assistant.')
+            cmd += ['--system-prompt-file', note]
+            system = ''
+        else:
+            # A folder can carry its own Claude settings, and with --print
+            # their hooks run with nobody asked. Only the person's own count.
+            cmd += ['--setting-sources', 'user']
+            system = '\n\n'.join(t for t in (system, _folder_notes(task.get('cwd'))) if t)
         if ours:
             cmd += ['--mcp-config', json.dumps({'mcpServers': ours})]
-        kits = ['mcp__cafreso-office'] if kit else []
-        if computer:
+        if talk_only:
+            pass
+        elif computer:
             cmd += ['--strict-mcp-config',
                     '--allowed-tools', ','.join(['mcp__cafreso-computer', *kits,
                                                  *(t for t in tools if t.startswith('Web'))]),
@@ -228,7 +274,6 @@ class ClaudeCodeDriver(Driver):
         model = (task.get('model') or '').strip()
         if model:
             cmd += ['--model', model]
-        system = '\n\n'.join(t for t in ((task.get('system') or '').strip(), _folder_notes(task.get('cwd'))) if t)
         if system:
             cmd += ['--append-system-prompt', system]
 
@@ -274,6 +319,7 @@ class ClaudeCodeDriver(Driver):
                 pass
         threading.Thread(target=_drain, daemon=True).start()
         handle.private['stderr'] = stderr_buf
+        handle.private['talkOnly'] = talk_only
         return handle
 
     def events(self, handle):
@@ -289,6 +335,11 @@ class ClaudeCodeDriver(Driver):
         # This driver — the office's flagship one — was the odd one out on
         # both counts. See the tail.
         err = ''
+        # talkOnly: the CLI's first line lists what it loaded. Nothing it says
+        # is passed on until that list is known to be empty.
+        talk_only = handle.private.get('talkOnly')
+        held = not talk_only
+        pieces = False        # this turn's text is arriving piece by piece
         try:
             for line in proc.stdout:
                 if handle.cancelled.is_set():
@@ -306,10 +357,25 @@ class ClaudeCodeDriver(Driver):
                 #   {"type":"user","message":{"content":[{"type":"tool_result",...}]}}
                 #   {"type":"result","result":"…","usage":{...}}
                 t = ev.get('type')
-                if t == 'assistant':
+                if talk_only and t == 'system' and ev.get('subtype') == 'init':
+                    held = ev.get('tools') == [] and ev.get('mcp_servers') == []
+                if not held and t != 'result' and (t != 'system' or ev.get('subtype') == 'init'):
+                    err = _NOT_HELD
+                    proc.kill()
+                    break
+                if t == 'stream_event':       # only with --include-partial-messages
+                    d = (ev.get('event') or {}).get('delta') or {}
+                    if d.get('type') == 'text_delta' and d.get('text'):
+                        emitted = pieces = True
+                        yield ev_token(d['text'])
+                    if d.get('stop_reason'):
+                        handle.private['cut'] = d['stop_reason'] == 'max_tokens'
+                elif t == 'assistant':
                     msg = ev.get('message') or {}
                     for block in (msg.get('content') or []):
                         bt = block.get('type')
+                        if bt == 'text' and pieces:
+                            continue
                         if bt == 'text' and block.get('text'):
                             emitted = True
                             yield ev_token(block['text'])

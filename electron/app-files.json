@@ -18,6 +18,7 @@
     "night_runner.py",
     "runs.py",
     "phone.py",
+    "desk.py",
     "workbench.py",
     "job_state.py",
     "on_windows.py",

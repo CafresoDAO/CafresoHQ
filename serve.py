@@ -424,6 +424,7 @@ def _request_scheme(handler):
 # from /health and degrades gracefully rather than hard-failing across a
 # version-skewed deploy (UI on a canister, API in a slower-to-update container).
 API_VERSION = 1
+_OFFICE_VERSION = '1.1.0'
 
 # ── Client path translation (Windows path → WSL mount) ───────────────────────
 # The HQ UI may run on Windows and store project paths in Windows form
@@ -752,7 +753,7 @@ _KEY_PROTECTED_PREFIXES = (
 # and curl has never needed an ACAO header.
 _HOST_DATA_PREFIXES = (
     '/fs', '/vault', '/projects', '/export', '/tools', '/terminal', '/hq/',
-    '/brave', '/gap/', '/news/', '/marketplace/',
+    '/brave', '/gap/', '/news/', '/marketplace/', '/desk',
 ) + tuple(ROUTES) + tuple(p for p in _KEY_PROTECTED_PREFIXES
           if not p.startswith(('/fs', '/vault', '/projects', '/export',
                                '/tools', '/terminal', '/hq/', '/brave')))
@@ -1662,11 +1663,11 @@ def _work_home():
     return top if top == first_run.other_folder() else os.path.join(top, 'CafresoHQ')
 
 
-def _work_drop_approval(aid):
+def _work_drop_approval(aid, why='the job no longer needs an answer'):
     with _approvals_lock:
         e = _approvals_pending.pop(aid, None)
         if e and e['decision'] is None:
-            e['decision'], e['reason'] = 'deny', 'the job no longer needs an answer'
+            e['decision'], e['reason'] = 'deny', why
             _remember_resolution(e, expired=True)
 
 
@@ -1683,6 +1684,18 @@ _bench.machine = lambda agent='': '' if not _os_tools_live() else \
 import crew as _crew_mod
 _crew = _crew_mod.Crew(_hq_state_dir, _bench, _runs, lambda: list(_drivers.DRIVERS.values()), _runs_busy,
                        lambda kind, name, rid: _alerts.tell(kind, name, rid))
+
+
+# ── Obsidian.Computer (desk.py; docs/OBSIDIAN_DESK.md) ───────────────────────
+# A web page that may borrow this office's AI. Its addresses are kept apart
+# from _app_origins on purpose: an address in that list may open a terminal.
+import desk as _desk
+_desk_origins = _desk.origins(os.environ.get('CAFRESOHQ_DESK_ORIGINS', ''))
+_desk_on = os.environ.get('CAFRESOHQ_DESK', '').strip().lower() not in ('0', 'off', 'no', 'false')
+_desks = _desk.Desks(_hq_state_dir / 'desks.json', lambda payload: _new_approval(payload),
+                     lambda aid: _work_drop_approval(aid, 'the desktop stopped waiting for this'))
+_desk_talk = _desk.Talk(_drivers.get)
+_desk_apps = _desk.Apps(_work_home, _within_allowed_dirs)
 
 
 # ---- Ai Cafreso Search — network worker (EXTRACTED) -------------------------
@@ -3261,6 +3274,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
         # Disable caching for local-dev iteration so HTML/JSX edits land on
         # next reload without browser caching tripping us up.
+        if _desk.is_desk(self.path):
+            return self._desk_headers()
         self.send_header('Cache-Control', 'no-store, must-revalidate')
         self.send_header('Pragma', 'no-cache')
         self.send_header('Expires', '0')
@@ -3308,6 +3323,99 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header('Access-Control-Max-Age', '86400')
         self.send_header('Vary', 'Origin')
         super().end_headers()
+
+    # ---- Obsidian.Computer (desk.py) ---------------------------------------
+    def _desk_known(self):
+        """The desktop's own page, in a browser on this computer. A hosted
+        office is reached through its gateway and has no such caller."""
+        return (_fleet_mode not in ('oci-fleet', 'fleet')
+                and _desk.known(self.headers, self.client_address[0], _desk_origins))
+
+    def _desk_headers(self):
+        """/desk answers one list of pages, without cookies, and nobody else."""
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Vary', 'Origin')
+        if self._desk_known():
+            self.send_header('Access-Control-Allow-Origin', self.headers['Origin'])
+            if self.command == 'OPTIONS':
+                self.send_header('Access-Control-Allow-Methods', 'GET, POST, DELETE')
+                self.send_header('Access-Control-Allow-Headers', 'Content-Type, ' + _desk.HEADER)
+                self.send_header('Access-Control-Max-Age', '600')
+                if self.headers.get('Access-Control-Request-Private-Network') == 'true':
+                    self.send_header('Access-Control-Allow-Private-Network', 'true')
+        super().end_headers()
+
+    def _desk_route(self, method):
+        """/desk/*: everything a paired Obsidian.Computer may ask this office.
+
+        It has its own gate, not the office's key: the key is for people who
+        may use a terminal here, and this caller may not."""
+        path, _, query = self.path.partition('?')
+        origin = self.headers.get('Origin') or ''
+        if not self._desk_known():
+            return self._send_json(403, {'error': 'not allowed'})
+        if method == 'OPTIONS':
+            self.send_response(204)
+            self.send_header('Content-Length', '0')
+            return self.end_headers()
+        if not _desk_on:
+            return self._send_json(403, {'error': 'This office is set not to lend its AI to Obsidian.Computer.', 'code': 'off'})
+        try:
+            body = {}
+            if method == 'POST':
+                size = self.headers.get('Content-Length') or ''
+                most = _desk.APP_BODY if path == '/desk/apps' else _desk.CHAT_BODY
+                if not size.isdigit() or int(size) > most:
+                    raise _desk.DeskError(413, 'That is too long for the office.')
+                self.connection.settimeout(30)
+                try:
+                    body = json.loads(self.rfile.read(int(size)).decode('utf-8'))
+                except (ValueError, RecursionError):
+                    body = None
+                if not isinstance(body, dict):
+                    raise _desk.DeskError(400, 'The office could not read that.')
+            call = (method, path)
+            if call == ('POST', '/desk/pair'):
+                return self._send_json(200, {'id': _desks.ask(origin, body.get('code'))})
+            ask_id = urllib.parse.parse_qs(query).get('id', [''])[0]
+            if call == ('GET', '/desk/pair'):
+                return self._send_json(200, _desks.answer(ask_id, origin))
+            if call == ('DELETE', '/desk/pair') and ask_id:
+                _desks.withdraw(ask_id, origin)
+                return self._send_json(200, {'ok': True})
+            me = _desks.check(self.headers.get(_desk.HEADER), origin)
+            if call == ('GET', '/desk/hello'):
+                return self._send_json(200, {'office': True, 'name': 'CafresoHQ', 'version': _OFFICE_VERSION,
+                                             'desk': _desk.VERSION, 'paired': bool(me)})
+            if not me:
+                raise _desk.DeskError(401, 'This desktop is not connected to the office. Connect it again.')
+            if call == ('DELETE', '/desk/pair'):
+                _desks.remove(me['id'])
+                return self._send_json(200, {'ok': True})
+            if call == ('GET', '/desk/brains'):
+                return self._send_json(200, {'brains': _desk_talk.brains()})
+            if call == ('POST', '/desk/chat'):
+                return self._desk_chat(_desk_talk.chat(body))
+            if call == ('POST', '/desk/apps'):
+                return self._send_json(200, {'folder': _desk_apps.save(body)})
+            raise _desk.DeskError(404, 'not found')
+        except _desk.DeskError as e:
+            return self._send_json(e.status, {'error': str(e)})
+        except OSError:
+            self.close_connection = True      # the page went away mid-sentence
+
+    def _desk_chat(self, chat):
+        try:
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+            self.end_headers()
+            for ev in chat:
+                # The empty comment is how the office notices nobody is there.
+                self.wfile.write(b': \n\n' if ev is None else b'data: ' + json.dumps(ev).encode('utf-8') + b'\n\n')
+                self.wfile.flush()
+        finally:
+            chat.close()
 
     def _route(self):
         for prefix, target in ROUTES.items():
@@ -3392,6 +3500,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return peer in ('127.0.0.1', '::1', '::ffff:127.0.0.1')
 
     def do_GET(self):
+        if _desk.is_desk(self.path):
+            return self._desk_route('GET')
         if not self._api_key_ok():
             return self._send_json(401, {'error': 'API key required'})
         # /idle is the signal the fleet's reap-idle uses to stop idle containers
@@ -3819,6 +3929,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return self._send_json(200, {'slug': slug, 'snapshotUrl': snap_url, 'viewerUrl': view_url})
 
     def do_POST(self):
+        if _desk.is_desk(self.path):
+            return self._desk_route('POST')
         if not self._api_key_ok():
             return self._send_json(401, {'error': 'API key required'})
         # #321: the key gate above is not a gate at all on a default install —
@@ -3949,6 +4061,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_error(405)
 
     def do_DELETE(self):
+        if _desk.is_desk(self.path):
+            return self._desk_route('DELETE')
         if not self._api_key_ok():
             return self._send_json(401, {'error': 'API key required'})
         if not self._state_change_gate():
@@ -3964,6 +4078,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_error(405)
 
     def do_OPTIONS(self):
+        if _desk.is_desk(self.path):
+            return self._desk_route('OPTIONS')
         prefix, target = self._route()
         if target:
             return self._proxy('OPTIONS', prefix, target)
@@ -4035,7 +4151,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             }
         return self._send_json(200, {
             'status':           'ok',
-            'version':          '1.1.0',
+            'version':          _OFFICE_VERSION,
             # apiVersion: integer contract between the (canister-served) UI and
             # this API. Bump on a BREAKING endpoint change; the UI min-checks it
             # so a freshly-deployed UI degrades gracefully against an older
@@ -4707,13 +4823,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             pass      # whoever was reading has gone; the run carries on
 
     def _devices_route(self, method):
-        """The phones that may reach this office (phone.py).
+        """The phones that may reach this office (phone.py), and the
+        Obsidian.Computer desktops that may borrow its AI (desk.py).
 
-          GET    /devices        { devices: [{id, name, createdAt, lastSeen, alerts}], alerts }
+          GET    /devices        { devices: [{id, name, createdAt, lastSeen, alerts}], alerts, desktops }
           POST   /devices/pair   { link, code, expiresAt, addresses }; opens the phone door
           POST   /devices/push   { token, owner, sandbox }: where to send this phone's alerts
           DELETE /devices/push   { owner }: no more alerts for it
-          DELETE /devices/<id>   take a phone off the list
+          DELETE /devices/<id>   take a phone, or a desktop, off the list
         """
         name = self.path[len('/devices'):].strip('/')
         body = {}
@@ -4726,7 +4843,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if not isinstance(body, dict):
                 return self._send_json(400, {'error': 'bad json'})
         if method == 'GET' and not name:
-            return self._send_json(200, {'devices': _devices.list(), 'alerts': _alerts.on})
+            return self._send_json(200, {'devices': _devices.list(), 'alerts': _alerts.on, 'desktops': _desks.list()})
         if name == 'push':
             # A paired phone speaks only for itself. A hosted office's app names itself.
             owner = getattr(self, 'device', None)
@@ -4749,6 +4866,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._send_json(200, {
                 'link': _phone.link(addresses, code, fingerprint, socket.gethostname().split('.')[0]),
                 'code': code, 'expiresAt': until, 'addresses': addresses})
+        if method == 'DELETE' and name.startswith('desk_'):
+            if not _desks.remove(name):
+                return self._send_json(404, {'error': 'That desktop is not on the list.'})
+            return self._send_json(200, {'ok': True})
         if method == 'DELETE' and name:
             if not _devices.remove(name):
                 return self._send_json(404, {'error': 'That phone is not on the list.'})

@@ -423,6 +423,16 @@ def main():
         check('only our server is allowed, and by name', 'mcp__cafreso-office' in heard['argv'][heard['argv'].index('--allowed-tools') + 1], heard['argv'])
         check('no key is on its command line', 'tok-very' not in ' '.join(heard['argv']) and 'letmein' not in ' '.join(heard['argv']))
 
+        from drivers.claude_code import ClaudeCodeDriver
+        from drivers.base import DriverError
+        drv = ClaudeCodeDriver()
+        drv.binary_override, drv.can_talk_only = str(claude), lambda: True
+        try:
+            drv.start_task({'prompt': 'hi', 'talkOnly': True, 'tools': [], 'cwd': str(tmp), 'kit': {'command': 'x', 'args': [], 'env': {}}})
+            check('an AI lent out to talk is never given a coworker\'s things', False)
+        except DriverError:
+            check('an AI lent out to talk is never given a coworker\'s things', True)
+
         print('work that follows, comes back, or is handed on')
         SCRIPT[:], ASKED[:] = ['Ok.'], []
         first = rid
