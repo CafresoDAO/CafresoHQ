@@ -8,6 +8,11 @@ cloned where the disk can share blocks (APFS, btrfs, XFS) and copied where it
 cannot; they are never hard links to the room's own files, because a program
 that writes in place would then rewrite the restore point too.
 
+Something may be running in a room while the office reads its files, and it can
+swap a file or a folder for a link at any moment. So a room's files are opened
+one step at a time with no link followed, and only what was read and hashed is
+ever copied on.
+
 Standard library only; loads on Windows, Mac and Linux.
 """
 import difflib
@@ -18,6 +23,9 @@ import re
 import shutil
 import stat
 import sys
+import tempfile
+
+from workbench import _is_git
 
 # Folders that tools rebuild by themselves. They are copied into a room and
 # are part of its restore points, but they are not "changes" and are never
@@ -43,21 +51,60 @@ def is_secret(rel):
 
 
 def is_quiet(rel):
-    return any(part in QUIET_DIRS for part in rel.replace(os.sep, '/').split('/'))
+    return any(part in QUIET_DIRS or _is_git(part) for part in rel.replace(os.sep, '/').split('/'))
+
+
+_STEPS = os.open in os.supports_dir_fd and hasattr(os, 'O_NOFOLLOW')        # not on Windows
+
+
+def _folder_in(root, rel):
+    """An open folder below root. A link on the way there is an OSError."""
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    for part in rel.split('/') if rel else ():
+        try:
+            below = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+        finally:
+            os.close(fd)
+        fd = below
+    return fd
+
+
+def _file_at(folder, name, full):
+    """An ordinary file, open for reading, in the open folder. `full` is its
+    path, for Windows. Anything else in its place is an OSError."""
+    if folder is None:
+        if os.path.islink(full):
+            raise OSError('a link')
+        return open(full, 'rb')
+    f = os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder), 'rb')
+    if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+        f.close()
+        raise OSError('not a file')
+    return f
+
+
+def _open_in(root, rel):
+    folder, _, name = rel.rpartition('/')
+    fd = _folder_in(str(root), folder) if _STEPS else None
+    try:
+        return _file_at(fd, name, os.path.join(str(root), rel))
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 def _clone(src, dst):
-    """Share the blocks where the disk can; False when it cannot."""
+    """Share the blocks of the open file `src` where the disk can; False when it cannot."""
     try:
         if sys.platform == 'linux':
             import fcntl
-            with open(src, 'rb') as a, open(dst, 'wb') as b:
-                fcntl.ioctl(b.fileno(), 0x40049409, a.fileno())         # FICLONE
+            with open(dst, 'wb') as b:
+                fcntl.ioctl(b.fileno(), 0x40049409, src.fileno())       # FICLONE
             return True
         if sys.platform == 'darwin':
             import ctypes
             libc = ctypes.CDLL(None, use_errno=True)
-            return libc.clonefile(os.fsencode(src), os.fsencode(dst), 0) == 0
+            return libc.fclonefileat(src.fileno(), -2, os.fsencode(dst), 0) == 0       # -2: dst is a whole path
     except (OSError, AttributeError, ImportError):
         pass
     try:
@@ -67,15 +114,13 @@ def _clone(src, dst):
     return False
 
 
-def _hash_file(path):
+def _hash_of(f):
     h = hashlib.sha256()
-    with open(path, 'rb') as f:
-        while True:
-            chunk = f.read(_CHUNK)
-            if not chunk:
-                break
-            h.update(chunk)
-    return h.hexdigest()
+    while True:
+        chunk = f.read(_CHUNK)
+        if not chunk:
+            return h.hexdigest()
+        h.update(chunk)
 
 
 class Store(object):
@@ -88,15 +133,19 @@ class Store(object):
     def at(self, digest):
         return os.path.join(self.dir, digest[:2], digest[2:])
 
-    def put(self, path, digest=None):
-        digest = digest or _hash_file(path)
+    def put(self, f):
+        """Keep what the open file holds. → its hash, which is that of the copy:
+        the file itself may be written to while we read it."""
+        tmp = os.path.join(self.dir, 'new.part')
+        if not _clone(f, tmp):
+            f.seek(0)
+            with open(tmp, 'wb') as to:
+                shutil.copyfileobj(f, to, _CHUNK)
+        with open(tmp, 'rb') as copy:
+            digest = _hash_of(copy)
         to = self.at(digest)
-        if not os.path.exists(to):
-            os.makedirs(os.path.dirname(to), exist_ok=True)
-            tmp = to + '.part'
-            if not _clone(path, tmp):
-                shutil.copyfile(path, tmp)
-            os.replace(tmp, to)
+        os.makedirs(os.path.dirname(to), exist_ok=True)
+        os.replace(tmp, to)
         return digest
 
     def sweep(self, wanted):
@@ -127,38 +176,38 @@ def scan(root, known=None, skip=None, store=None):
     while stack:
         rel_dir = stack.pop()
         try:
-            entries = sorted(os.scandir(os.path.join(root, rel_dir)), key=lambda e: e.name)
+            here = _folder_in(root, rel_dir) if _STEPS else None
         except OSError:
             continue
-        for e in entries:
-            rel = (rel_dir + '/' + e.name) if rel_dir else e.name
-            if skip and skip(rel):
-                continue
-            try:
-                st = e.stat(follow_symlinks=False)
-            except OSError:
-                continue
-            mode = stat.S_IMODE(st.st_mode)
-            if stat.S_ISLNK(st.st_mode):
+        try:
+            for e in sorted(os.scandir(os.path.join(root, rel_dir) if here is None else here), key=lambda e: e.name):
+                rel = (rel_dir + '/' + e.name) if rel_dir else e.name
+                if skip and skip(rel):
+                    continue
+                full = os.path.join(root, rel)
                 try:
-                    out[rel] = ['l', 0o777, 0, 0, os.readlink(e.path), 0]
-                except OSError:
-                    pass
-            elif stat.S_ISDIR(st.st_mode):
-                out[rel] = ['d', mode, 0, 0, '', 0]
-                stack.append(rel)
-            elif stat.S_ISREG(st.st_mode):
-                old = known.get(rel)
-                digest = old[4] if old and old[0] == 'f' and old[2] == st.st_size and old[3] == _stamp(st) else ''
-                try:
-                    if store is not None:
-                        digest = store.put(e.path, digest or None) if not digest or not os.path.exists(store.at(digest)) else digest
-                    elif not digest:
-                        digest = _hash_file(e.path)
+                    st = e.stat(follow_symlinks=False)
+                    mode = stat.S_IMODE(st.st_mode) & 0o777     # never a program that runs as its owner
+                    if stat.S_ISLNK(st.st_mode):
+                        out[rel] = ['l', 0o777, 0, 0, os.readlink(full) if here is None else os.readlink(e.name, dir_fd=here), 0]
+                    elif stat.S_ISDIR(st.st_mode):
+                        out[rel] = ['d', mode, 0, 0, '', 0]
+                        stack.append(rel)
+                    elif stat.S_ISREG(st.st_mode):
+                        old = known.get(rel)
+                        digest = old[4] if old and old[0] == 'f' and old[2] == st.st_size and old[3] == _stamp(st) else ''
+                        if not digest or (store is not None and not os.path.exists(store.at(digest))):
+                            with _file_at(here, e.name, full) as f:
+                                digest = store.put(f) if store is not None else _hash_of(f)
+                        out[rel] = ['f', mode, st.st_size, _stamp(st), digest, st.st_mtime_ns]
+                    # sockets, pipes and devices are nobody's work: left out
                 except OSError:
                     continue
-                out[rel] = ['f', mode, st.st_size, _stamp(st), digest, st.st_mtime_ns]
-            # sockets, pipes and devices are nobody's work: left out
+        except OSError:
+            pass
+        finally:
+            if here is not None:
+                os.close(here)
     return out
 
 
@@ -233,11 +282,19 @@ def _own(path, owner):
 
 def _place(src, dst, mode, owner=None):
     """Put a copy of src at dst without ever leaving half a file there."""
-    tmp = dst + '.cafreso-part'
-    shutil.copyfile(src, tmp)
-    os.chmod(tmp, mode)
-    _own(tmp, owner)
-    os.replace(tmp, dst)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(dst), prefix='.cafreso-')        # new: never a link left there
+    try:
+        with open(src, 'rb') as a, os.fdopen(fd, 'wb') as b:
+            shutil.copyfileobj(a, b, _CHUNK)
+        os.chmod(tmp, mode)
+        _own(tmp, owner)
+        os.replace(tmp, dst)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def restore(root, listing, store, owner=None, skip=None):
@@ -324,13 +381,14 @@ def _tracked(rel):
     return not is_quiet(rel) and not is_secret(rel)
 
 
-def _text_of(path):
+def _text_of(opened):
+    """The text in the file that `opened()` opens, None when it is not text or too long."""
     try:
-        if os.path.getsize(path) > DIFF_ONE:
-            return None
-        with open(path, 'rb') as f:
-            data = f.read()
+        with opened() as f:
+            data = f.read(DIFF_ONE + 1)
     except OSError:
+        return None
+    if len(data) > DIFF_ONE:
         return None
     if b'\0' in data[:8192]:
         return None
@@ -373,8 +431,8 @@ def compare(base, room_root, real_root, room_known=None, real_known=None, with_d
             clashes.append(rel)
         if with_diff:
             old_path = store.at(was[4]) if was and was[0] == 'f' and store is not None else None
-            a = '' if not was or was[0] != 'f' else _text_of(old_path) if old_path else None
-            b = '' if not now or now[0] != 'f' else _text_of(os.path.join(room_root, rel))
+            a = '' if not was or was[0] != 'f' else _text_of(lambda: open(old_path, 'rb')) if old_path else None
+            b = '' if not now or now[0] != 'f' else _text_of(lambda: _open_in(room_root, rel))
             link = (was and was[0] == 'l') or (now and now[0] == 'l')
             if link:
                 text = 'Link %s: %s\n' % (rel, 'removed' if now is None else 'now points to ' + now[4])
@@ -405,6 +463,17 @@ class Outside(Exception):
     """A change would have landed outside the project. Nothing was written."""
 
 
+class Moved(Exception):
+    """The room changed while it was being kept. Nothing was written."""
+
+
+def seen(found):
+    """Stands for exactly these changes, so a yes can be for them and no others."""
+    rows = [[f['path'], f['kind']] + (found['room'].get(f['path']) or [])[:5:2] + (found['room'].get(f['path']) or [])[1:2]
+            for f in found['files']]
+    return hashlib.sha256(json.dumps(rows).encode('utf-8')).hexdigest()[:32]
+
+
 def _inside(real_root, rel):
     """The place rel has in the real folder, or Outside when a link in the
     real folder (or a made-up name) would carry it somewhere else."""
@@ -418,10 +487,11 @@ def _inside(real_root, rel):
     return os.path.join(parent, parts[-1])
 
 
-def bring_out(found, room_root, real_root):
+def bring_out(found, room_root, real_root, store):
     """Copy exactly the changes in `found` (from compare) into the real folder.
-    Every place is checked before the first write. Returns the paths written
-    or removed."""
+    Every place is checked, and every new content is in the store under the hash
+    it was found with, before the first write. Returns the paths written or
+    removed."""
     if found['clashes']:
         raise ValueError('clashes')
     top = os.path.realpath(real_root)
@@ -434,6 +504,15 @@ def bring_out(found, room_root, real_root):
                     if os.path.join(base, n) not in going:
                         found['clashes'].append(rel)
                         raise ValueError('clashes')
+    for rel, now, _ in todo:
+        if now is not None and now[0] == 'f' and not os.path.exists(store.at(now[4])):
+            try:
+                with _open_in(room_root, rel) as f:
+                    same_still = store.put(f) == now[4]
+            except OSError:
+                same_still = False
+            if not same_still:
+                raise Moved(rel)
     owner = None
     if hasattr(os, 'geteuid') and os.geteuid() == 0:        # an office run as root leaves the person's files theirs
         st = os.stat(real_root)
@@ -471,7 +550,7 @@ def bring_out(found, room_root, real_root):
             os.symlink(now[4], to)
             _own(to, owner)
         elif now[0] == 'f':
-            _place(os.path.join(room_root, rel), to, now[1], owner)
+            _place(store.at(now[4]), to, now[1], owner)
         done.append(rel)
     return done
 
