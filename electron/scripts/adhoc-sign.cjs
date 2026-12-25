@@ -1,6 +1,6 @@
 // Signs the Mac app with a local ("ad-hoc") signature when there is no Developer ID certificate.
 //
-// electron-builder 25 skips signing when it has no certificate, even with `identity: "-"`. The app
+// electron-builder skips signing when it has no certificate, even with `identity: "-"`. The app
 // is then left with Electron's own signature, which no longer matches its contents, and macOS calls
 // a downloaded copy "damaged" and offers only the Trash. With a whole signature it shows the
 // ordinary "could not verify" step, which System Settings > Privacy & Security can allow.

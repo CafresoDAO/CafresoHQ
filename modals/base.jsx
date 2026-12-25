@@ -184,6 +184,14 @@ function Modal({ open, onClose, title, subtitle, headerActions, footer, size = '
       triggerRef.current = null;
     }
   }, [open]);
+  /* Most callers take the dialog off the page instead of closing it, so the
+     branch above never ran for them and the keyboard was left nowhere. */
+  useEffectM(() => () => {
+    const from = triggerRef.current, here = document.activeElement;
+    if (!from || !from.isConnected || typeof from.focus !== 'function') return;
+    if (here && here !== document.body && here.isConnected && !(shellRef.current && shellRef.current.contains(here))) return;
+    from.focus();
+  }, []);
 
   /* Leaving. Every caller stops rendering its dialog the moment it closes,
      so there is nothing left to animate out and dialogs used to vanish in

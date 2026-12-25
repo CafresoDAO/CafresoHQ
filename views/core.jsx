@@ -828,7 +828,7 @@ function TeamView({ agents, activity = [], experience = [], onHire, onInspect, o
             borderRadius: 8,
             cursor: 'pointer',
             fontFamily: 'inherit', fontWeight: 600,
-            color: 'var(--brand-coffee)',
+            color: showInbox ? 'var(--brand-coffee)' : 'var(--ink)',
             marginRight: 8,
           }}
           title="Show what your coworkers have been doing"

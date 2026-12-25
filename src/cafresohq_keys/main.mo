@@ -10,7 +10,8 @@
 //
 // Two endpoints:
 //   • vault_public_key()                       query, free, returns BLS pubkey
-//   • vault_encrypted_key(transport_pubkey)    update, ~26B cycles
+//   • vault_encrypted_key(transport_pubkey)    update, ~26B cycles,
+//     at most UNLOCKS_PER_DAY per principal and never out of SIGN_IN_RESERVE
 //
 // Cost model: one vault_encrypted_key call per browser session (cached in
 // sessionStorage). Daily-active user ≈ $0.03/day, $1/month per user.
@@ -23,10 +24,12 @@ import Cycles "mo:base/ExperimentalCycles";
 import Error "mo:base/Error";
 import Time "mo:base/Time";
 import Int "mo:base/Int";
+import Nat "mo:base/Nat";
 import Nat8 "mo:base/Nat8";
 import Nat32 "mo:base/Nat32";
 import Char "mo:base/Char";
 import Buffer "mo:base/Buffer";
+import Array "mo:base/Array";
 import Sha256 "Sha256";
 
 actor CafresoHQKeys {
@@ -77,6 +80,24 @@ actor CafresoHQKeys {
     // vetkd_derive_encrypted_key cost on mainnet (subject to NNS proposals).
     let VETKD_CALL_CYCLES : Nat = 26_153_846_153;
 
+    // ── Vault unlock limits ────────────────────────────────────────────────
+    // On 2026-12-25 vault unlocks spent this canister down to 68 B cycles and
+    // mintHqSession began failing with IC0207, so nobody could sign in.
+    //
+    // The browser keeps the key in sessionStorage, so a member spends one
+    // unlock per new tab, not one per page.
+    let UNLOCKS_PER_DAY : Nat = 12;
+    let DAY_NS : Int = 86_400_000_000_000;
+
+    // Kept back for sign-ins. A new principal is free to make, so the
+    // per-member limit alone cannot protect the balance. Sign-in stops near
+    // 69 B (~29 B freezing reserve plus ~40 B set aside for each call).
+    let SIGN_IN_RESERVE : Nat = 100_000_000_000;
+
+    // Unlocks of the last day, for everyone. Each entry cost ~26 B cycles, so
+    // the balance bounds the length. Not stable: an upgrade clears it.
+    var unlocks : [(Principal, Int)] = [];
+
     // ── Public methods ─────────────────────────────────────────────────────
 
     /// Returns the canister's vetKD public key for the vault derivation path.
@@ -102,14 +123,51 @@ actor CafresoHQKeys {
         if (transport_public_key.size() == 0) {
             throw Error.reject("transport_public_key is required");
         };
+        let now : Int = Time.now();
+        unlocks := Array.filter<(Principal, Int)>(unlocks, func((_, at)) { now - at < DAY_NS });
+        // Oldest first, so the first of the caller's entries is the next to expire.
+        let mine = Array.filter<(Principal, Int)>(unlocks, func((p, _)) { p == caller });
+        if (mine.size() >= UNLOCKS_PER_DAY) {
+            let minutes = (mine[0].1 + DAY_NS - now) / 60_000_000_000 + 1;
+            throw Error.reject(
+                "You have opened your vault " # Nat.toText(UNLOCKS_PER_DAY) #
+                " times in the last 24 hours, which is the limit. Try again in " #
+                waitText(minutes) # ". Your files are safe."
+            );
+        };
+        if (Cycles.balance() < VETKD_CALL_CYCLES + SIGN_IN_RESERVE) {
+            throw Error.reject("The vault can't be opened right now. Your files are safe. Please try again later.");
+        };
+        // Counted before the await, so calls sent together cannot pass the limit.
+        unlocks := Array.append(unlocks, [(caller, now)]);
         Cycles.add<system>(VETKD_CALL_CYCLES);
-        let { encrypted_key } = await ic.vetkd_derive_key({
-            input = Principal.toBlob(caller);
-            context = VAULT_CONTEXT;
-            key_id = { curve = #bls12_381_g2; name = KEY_NAME };
-            transport_public_key = transport_public_key;
+        try {
+            let { encrypted_key } = await ic.vetkd_derive_key({
+                input = Principal.toBlob(caller);
+                context = VAULT_CONTEXT;
+                key_id = { curve = #bls12_381_g2; name = KEY_NAME };
+                transport_public_key = transport_public_key;
+            });
+            encrypted_key
+        } catch (e) {
+            // No key came back, so it does not use up one of the member's unlocks.
+            // Otherwise a vetKD outage would lock members out for a day after it.
+            forgetUnlock(caller, now);
+            throw e;
+        }
+    };
+
+    func waitText(minutes : Int) : Text {
+        if (minutes == 1) { "1 minute" }
+        else if (minutes < 120) { Int.toText(minutes) # " minutes" }
+        else { Int.toText((minutes + 59) / 60) # " hours" }
+    };
+
+    func forgetUnlock(who : Principal, at : Int) {
+        var dropped = false;
+        unlocks := Array.filter<(Principal, Int)>(unlocks, func((p, t)) {
+            if (not dropped and p == who and t == at) { dropped := true; false } else { true }
         });
-        encrypted_key
     };
 
     // ── HQ container session tokens ──────────────────────────────────────────

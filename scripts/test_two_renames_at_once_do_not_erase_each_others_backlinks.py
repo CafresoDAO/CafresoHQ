@@ -166,8 +166,7 @@ def structure_checks():
           '_vault_write_local(p, fresh_out)' in fn_body
           and 'p.write_text(out, encoding=\'utf-8\')' not in fn_body)
     check('the plain-write HTTP handler takes the same lock around its write',
-          'with _vault_write_lock:\n                        _vault_write_local(target, body)'
-          in src)
+          re.search(r'with _vault_write_lock:\n(?: {24}.*\n)* {24}_vault_write_local\(target, body\)', src))
     check('append still shares the one lock (no longer a separate '
           'append-only lock)',
           '_vault_append_lock' not in src and 'with _vault_write_lock:' in

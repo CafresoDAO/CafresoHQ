@@ -107,6 +107,7 @@ const idleTimer = { current: 3 };
    in the new one (measured there: `bufferAfterSwitch: "/old/slow.js"`). Not
    this test's subject; the lift just needs the name. */
 const openSeqRef = { current: 0 };
+const dropHeldEdit = () => {};
 const calls = {
   setOpenFile: [], setLedger: [], setAgentStatus: [], setPulse: [],
   setErr: [], setConflict: [], setSelectedId: [], confirmAsked: false,

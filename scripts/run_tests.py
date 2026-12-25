@@ -67,6 +67,8 @@ SUITE_OVERRIDES: list[tuple[str, int, bool]] = [
     ('scripts/test_an_owner_pays_the_factory_in_icp.py', 1200, True),
     # cf_factory projects with several canisters on port 4986: upgrade from the live version, then roles. ~4 min cold.
     ('scripts/test_a_project_holds_more_than_one_canister.py', 1200, True),
+    # Deploys cafresohq_keys to a local replica on port 4989 and spends a member's vault unlocks. ~2 min cold.
+    ('scripts/test_a_member_cannot_spend_the_cycles_sign_in_needs.py', 600, True),
     # The hall fee, direct deposits and #TooOld on port 4981, beside the mock ledger. ~3 min cold.
     ('scripts/test_the_hall_fee_and_direct_deposits_on_a_real_replica.py', 900, True),
     ('scripts/test_the_hall_writes_track_records_to_the_directory_on_a_real_replica.py', 900, True),
