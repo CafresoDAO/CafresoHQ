@@ -422,6 +422,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     leaky = OpenRooms()
     k.pieces['rooms'] = leaky
+    before = set(n for n in os.listdir(tempfile.gettempdir()) if n.startswith('cafreso-check-'))
     report = trust_checks.run(k, trust._state(k).logbook)
     room = {c['id']: c for c in report['checks'] if c['where'] == 'room'}
     check('the checks are tried from inside a room too, and the room is thrown away after',
@@ -433,7 +434,7 @@ with tempfile.TemporaryDirectory() as tmp:
     v = trust_checks.verdict(report)
     check('and the one line at the top does not say yes', v['tone'] == 'bad' and not v['line'].startswith('Yes'))
     left = [n for n in os.listdir(str(k.folder('trust'))) if n.startswith('safety-check-')]
-    check('the check leaves nothing behind', not left and not [n for n in os.listdir(tempfile.gettempdir()) if n.startswith('cafreso-check-')])
+    check('the check leaves nothing behind', not left and not [n for n in os.listdir(tempfile.gettempdir()) if n.startswith('cafreso-check-') and n not in before])
     k.shutdown()
 
 print('\n%d FAILED' % len(FAILS) if FAILS else '\nall passed')

@@ -280,6 +280,19 @@ def _checks_from(got, where, todo, untried):
     return out
 
 
+def _sweep_old(base, older_than=900):
+    """An office stopped in the middle of a check leaves its folders. Clear old ones."""
+    try:
+        now = time.time()
+        for n in os.listdir(base or tempfile.gettempdir()):
+            p = os.path.join(base or tempfile.gettempdir(), n)
+            if n.startswith('cafreso-check-') and os.path.isdir(p) and not os.path.islink(p) \
+                    and now - os.lstat(p).st_mtime > older_than:
+                shutil.rmtree(p, ignore_errors=True)
+    except OSError:
+        pass
+
+
 def run(kernel, logbook=None):
     """Try everything now. → {'at', 'checks': [...], 'protection': {...}}. Slow: seconds."""
     wb = _old('workbench')
@@ -296,6 +309,7 @@ def run(kernel, logbook=None):
     made, checks = [], []
     try:
         base = _base_outside(kernel)
+        _sweep_old(base)
         work = tempfile.mkdtemp(prefix='cafreso-check-job-', dir=base)
         away = tempfile.mkdtemp(prefix='cafreso-check-away-', dir=base)
         home = tempfile.mkdtemp(prefix='cafreso-check-home-', dir=base)
