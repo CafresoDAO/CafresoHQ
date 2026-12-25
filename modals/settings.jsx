@@ -1406,13 +1406,14 @@ function BrainTab({ onGo, managed }) {
     const t0 = performance.now();
     let said = '';
     try {
-      await C.stream({
+      const end = await C.stream({
         model: own || undefined,
         system: 'Reply with one short sentence.',
         messages: [{ role: 'user', content: 'Say hello.' }],
-        maxTokens: 64, noBackup: true,
+          maxTokens: 1000, noBackup: true,   // as when it is picked: many think first
         onToken: (t) => { said += t; },
       });
+      if (end && end.driverError) throw new Error(end.driverError.replace(/^⚠\s*/, ''));
       const secs = ((performance.now() - t0) / 1000).toFixed(1);
       setTest(said.trim()
         ? { ok: true, text: `Working — answered in ${secs} s.` }
@@ -1494,7 +1495,7 @@ function BrainTab({ onGo, managed }) {
           </div>
           {ceo
             ? <button className="px-btn" style={btn} onClick={() => setCeo('inherit')}>RESET</button>
-            : <button className="px-btn" style={btn} onClick={() => setCeo('anthropic:claude-opus-5-5')}>LET CLAUDE RUN IT</button>}
+            : <button className="px-btn" style={btn} onClick={() => setCeo('anthropic:claude-opus-5-6')}>LET CLAUDE RUN IT</button>}
         </div>
         {ceo && (
           <div className="row-knob">

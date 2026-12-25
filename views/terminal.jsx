@@ -438,6 +438,10 @@ function TerminalSession({ project, cli, sessionId, visible, ptySupported, spawn
   const [busy,      setBusy]      = useSV(false);
   const [err,       setErr]       = useSV(null);
   const [model,     setModel]     = useStoredV(sKey('model'), '');
+  const [codexList, setCodexList] = useSV([]);      // what this Codex offers
+  React.useEffect(() => {
+    if (cli === 'codex') CafresoHQClient.codexModels().then(setCodexList);
+  }, [cli]);
   // 'subscription' = CLI's own OAuth login, 'apikey' = BYOK API key. Claude and
   // Gemini default to their subscription/OAuth login; codex defaults to apikey.
   const [authMethod, setAuthMethod] = useStoredV(sKey('auth'), (cli === 'claude' || cli === 'gemini') ? 'subscription' : 'apikey');
@@ -655,26 +659,20 @@ function TerminalSession({ project, cli, sessionId, visible, ptySupported, spawn
               {cli === 'claude' ? (
                 <>
                   <option value="">model (default)</option>
-                  <option value="claude-sonnet-4-6">Sonnet 4.6</option>
-                  <option value="claude-opus-4-7">Opus 4.7</option>
-                  <option value="claude-haiku-4-5-20251001">Haiku 4.5</option>
-                  <option value="claude-sonnet-4-5-20250514">Sonnet 4.5</option>
+                  <option value="claude-sonnet-5-6">Sonnet 5.6</option>
+                  <option value="claude-opus-5-6">Opus 5.6</option>
+                  <option value="claude-haiku-5-5">Haiku 5.5</option>
                 </>
               ) : cli === 'gemini' ? (
                 <>
                   <option value="">model (default)</option>
-                  <option value="gemini-2.5-pro">Gemini 2.5 Pro</option>
-                  <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
-                  <option value="gemini-1.5-pro">Gemini 1.5 Pro</option>
-                  <option value="gemini-1.5-flash">Gemini 1.5 Flash</option>
+                  <option value="gemini-3.1-pro-preview">Gemini 3.1 Pro</option>
+                  <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
                 </>
               ) : (
                 <>
                   <option value="">model (default)</option>
-                  <option value="o3">o3</option>
-                  <option value="o4-mini">o4-mini</option>
-                  <option value="gpt-4.1">GPT-4.1</option>
-                  <option value="gpt-4.1-mini">GPT-4.1 Mini</option>
+                  {codexList.filter(m => m !== 'default').map(m => <option key={m} value={m}>{m}</option>)}
                 </>
               )}
             </select>

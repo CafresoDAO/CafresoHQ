@@ -33,7 +33,8 @@ function CodexPanel({ s, update }) {
       if (!draft) setDraft(st.override || '');
     } catch (_e) {}
   };
-  useEffectM(() => { refresh(); }, []);
+  const [models, setModels] = useStateM(CafresoHQClient.CODEX_MODELS);
+  useEffectM(() => { refresh(); CafresoHQClient.codexModels().then(setModels); }, []);
 
   const save = async () => {
     setBusy(true); setMsg(null);
@@ -49,9 +50,9 @@ function CodexPanel({ s, update }) {
     <div className="cb-panel">
       <h4>CODEX CLI</h4>
       <div className="hint" style={{marginBottom:10}}>
-        Routes calls through your locally-installed <code>codex</code> CLI using the profiles in
-        <code> ~/.codex/config.toml</code>. Pick a default profile-backed model below; agent-specific
-        pins still override it.
+        Routes calls through your locally-installed <code>codex</code> CLI using the settings in
+        <code> ~/.codex/config.toml</code>. Pick its model below. A coworker given
+        a model of their own keeps it.
       </div>
       <div className="row-knob">
         <div>
@@ -78,10 +79,10 @@ function CodexPanel({ s, update }) {
       <div className="row-knob">
         <div>
           <div className="lbl">Default model</div>
-          <div className="sub">maps to a profile in <code>~/.codex/config.toml</code></div>
+          <div className="sub">left alone, Codex uses the one your plan gives it</div>
         </div>
         <select value={s.codexModel} onChange={e=>update({codexModel: e.target.value})}>
-          {CafresoHQClient.CODEX_MODELS.map(m => <option key={m} value={m}>{m}</option>)}
+          {models.map(m => <option key={m} value={m}>{m === 'default' ? 'its own pick (recommended)' : m}</option>)}
         </select>
       </div>
       <div className="row-knob">
@@ -359,10 +360,10 @@ export function VaultTab() {
    instead, in plain settings — no secret involved, same shape as the
    LM Studio/Ollama URL fields above. */
 const IMAGE_PROVIDERS = [
-  { id: 'openai',  label: 'OpenAI (DALL·E)',        kind: 'key', keyId: 'openai',
-    modelPh: 'dall-e-3' },
+  { id: 'openai',  label: 'OpenAI (GPT Image)',        kind: 'key', keyId: 'openai',
+    modelPh: 'gpt-image-2.6-flare' },
   { id: 'google',  label: 'Google (Gemini/Imagen)',  kind: 'key', keyId: 'google',
-    modelPh: 'gemini-2.5-flash-image-preview' },
+    modelPh: 'gemini-nano-banana-2.1' },
   { id: 'fal',     label: 'fal.ai',                  kind: 'key', keyId: 'fal',
     modelPh: 'fal-ai/flux/schnell' },
   { id: 'a1111',   label: 'Automatic1111 (local)',   kind: 'url', urlField: 'a1111Url',

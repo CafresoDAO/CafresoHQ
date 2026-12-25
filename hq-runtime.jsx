@@ -38,9 +38,9 @@ const TOOLS_CATALOG = [
    The live ModelPicker (CafresoHQClient.localModelOptions) is the
    source of truth for new code; agents store provider-prefixed ids. */
 const MODELS = [
-  'anthropic:claude-opus-4-7',
-  'anthropic:claude-sonnet-4-6',
-  'anthropic:claude-haiku-4-5-20251001',
+  'anthropic:claude-opus-5-6',
+  'anthropic:claude-sonnet-5-6',
+  'anthropic:claude-haiku-5-5',
 ];
 
 /* No pre-seeded agents. New offices open with the CEO alone and a floor of

@@ -646,7 +646,9 @@ def _generate_image(self):
     if provider == 'openai':
         api_key = os.environ.get('OPENAI_API_KEY') or api_key
         if not api_key: return self._send_json(400, {'error': 'OPENAI_API_KEY required'})
-        payload = {'model': model or 'dall-e-3', 'prompt': prompt, 'size': size, 'n': 1, 'response_format': 'b64_json'}
+        payload = {'model': model or 'gpt-image-2.6-flare', 'prompt': prompt, 'size': size, 'n': 1}
+        if 'dall-e' in payload['model']:       # the newer models refuse this, and always answer so
+            payload['response_format'] = 'b64_json'
         try:
             req = urllib.request.Request('https://api.openai.com/v1/images/generations',
                 data=json.dumps(payload).encode('utf-8'),
@@ -663,7 +665,7 @@ def _generate_image(self):
     elif provider == 'google':
         api_key = os.environ.get('GOOGLE_API_KEY') or api_key
         if not api_key: return self._send_json(400, {'error': 'GOOGLE_API_KEY required'})
-        model_id = model or 'gemini-2.5-flash-image-preview'
+        model_id = model or 'gemini-nano-banana-2.1'
         # Two flavors of Google image gen:
         #  - Imagen (imagen-3.0-*, imagen-4-*) → :predict endpoint, predictions[].bytesBase64Encoded
         #  - Gemini Flash Image / "nano banana" (gemini-*-image-*) → :generateContent,

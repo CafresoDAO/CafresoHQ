@@ -67,12 +67,13 @@ export async function tryAI(model, { waitMs = 0, timeoutMs = LOCAL.test(model) ?
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
     try {
-      await CafresoHQClient.stream({
+      const end = await CafresoHQClient.stream({
         model, signal: ctl.signal, maxTokens: 1000, noBackup: true,
         system: 'You are checking a connection. Answer with one word.',
         messages: [{ role: 'user', content: 'Reply with the word: ready' }],
         onToken: (tk) => { text += tk; },
       });
+      failed = (end && end.driverError) || '';     // a command-line AI says it here
     } catch (e) { failed = (e && e.message) || 'no answer'; }
     clearTimeout(timer);
     if (!failed && text.trim() && !NOT_AN_ANSWER.test(text)) return { ok: true, reason: '' };
@@ -250,7 +251,7 @@ export function ConnectAI({ drivers, signinCtl, onLookAgain, onConnected, notice
   /* Claude Code and Codex: one press installs, opens the sign-in, and tries
      it. Each step starts the next; the boss only signs in. */
   const installCtl = useAgentInstall({ onInstalled: (id) => { onLookAgain(); signinCtl.start(id); } });
-  const CLI_MODEL = { 'claude-code': 'claudecode:sonnet', codex: 'codex:gpt-4.1' };
+  const CLI_MODEL = { 'claude-code': 'claudecode:sonnet', codex: 'codex:default' };
   const signedIn = setup && det(setup).installed && det(setup).authenticated;
   useEffect(() => {
     if (!signedIn || busy) return;

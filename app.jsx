@@ -550,6 +550,7 @@ function App() {
     if (tourSeen) return;
     if (!welcomeHere) return;
     let cancelled = false;
+    hireSeenRef.current = hireOpenRef.current;
     const t = setTimeout(async () => {
       const isNewOffice = await decideFirstRunWelcome({
         agentsCount: firstRunAgentsRef.current.length,
@@ -667,6 +668,7 @@ function App() {
   const [hireOpen, setHireOpen] = useStateA(false);
   /* They have been in the hire sheet: a welcome that comes late (a slow start)
      must not open over them, nor pop up again just after they closed it. */
+  const hireOpenRef = useRefA(false); hireOpenRef.current = hireOpen;
   const hireSeenRef = useRefA(false); if (hireOpen) hireSeenRef.current = true;
   /* The coworker being offered a first assignment (null = sheet closed).
      Set by onHire on a genuinely first hire — see OFFICE_AS_INTERFACE §3.4. */

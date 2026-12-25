@@ -312,6 +312,11 @@ class ClaudeCodeDriver(Driver):
         try:
             proc.stdin.write(prompt)
             proc.stdin.close()
+        except OSError:
+            # It quit without reading the question: not signed in, a switch it
+            # does not know. What it printed and how it exited say why, and
+            # stream() reports both; "stdin: Broken pipe" said nothing.
+            pass
         except Exception as e:
             self.cancel(handle)
             raise DriverError(f'stdin: {e}', status=500)
@@ -343,6 +348,11 @@ class ClaudeCodeDriver(Driver):
         # This driver — the office's flagship one — was the odd one out on
         # both counts. See the tail.
         err = ''
+        # What Claude Code itself said in place of the model: not signed in,
+        # out of usage. It comes dressed as the reply, and streamed as one it
+        # passed for an answer, so Settings called an AI nobody had signed in
+        # to "Working". Held here until the result says which it was.
+        own_words = ''
         # talkOnly: the CLI's first line lists what it loaded. Nothing it says
         # is passed on until that list is known to be empty.
         talk_only = handle.private.get('talkOnly')
@@ -382,6 +392,9 @@ class ClaudeCodeDriver(Driver):
                     msg = ev.get('message') or {}
                     for block in (msg.get('content') or []):
                         bt = block.get('type')
+                        if bt == 'text' and msg.get('model') == '<synthetic>':
+                            own_words = own_words or str(block.get('text') or '').strip()
+                            continue
                         if bt == 'text' and pieces:
                             continue
                         if bt == 'text' and block.get('text'):
@@ -452,6 +465,11 @@ class ClaudeCodeDriver(Driver):
         # however much text preceded it — codex.py and gemini_cli.py have
         # always said so; recoverable marks that the words already yielded
         # stand and this only says where the reply stops.
+        if own_words and not err and not emitted and not proc.returncode:
+            emitted = True
+            yield ev_token(own_words)
+        if own_words and err:
+            err = explain_failure('Claude Code', own_words) or err
         if err:
             yield ev_error(err[:600], recoverable=bool(emitted))
         elif proc.returncode:

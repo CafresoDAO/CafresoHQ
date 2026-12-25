@@ -4209,9 +4209,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._send_json(400, {'error': 'agent and text are required'})
         with _LOGIN_JOBS_LOCK:
             proc, fd = _LOGIN_PROCS.get(agent, (None, None))
-            # A cancelled CLI takes a moment to go; it is no longer waiting.
+            # A cancelled sign-in is over at once, though its program can take
+            # a moment longer to exit.
             waiting = (_LOGIN_JOBS.get(agent) or {}).get('status') == 'running'
-        if proc is None or not waiting or proc.poll() is not None:
+        if not waiting or proc is None or proc.poll() is not None:
             return self._send_json(404, {'error': 'no sign-in is waiting for input'})
         data = (text + '\n').encode('utf-8')
         try:
