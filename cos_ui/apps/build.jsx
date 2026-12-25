@@ -7,6 +7,7 @@ import { useLoad, useAction, api } from '../kernel/os.jsx';
 import { Page, Card, Button, Pill, Avatar, Stack, Row, Grow, Hint, Label, Field, Input, TextArea, Select, Empty, Tabs, Sheet, Spinner, Banner, Loaded, StatePill, ago } from '../design/ui.jsx';
 import { AppCard } from './online.jsx';
 import { KnownBy } from './library_facts.jsx';
+import { Terminal } from './build_terminal.jsx';
 import './build.css';
 
 const enc = encodeURIComponent;
@@ -74,6 +75,7 @@ function Project({ id, place, os }) {
   const load = useLoad('/cos/build/' + enc(id), { on: 'room.kept,project.saved,app.' });
   const online = useLoad(os.has('chain') ? '/cos/chain/online' : '', { on: 'app.,door.' });
   const lib = useLoad(os.has('kit') ? '/cos/kit' : '', { on: 'kit.' });
+  const [want, setWant] = useState('');
   const d = load.data;
   const back = <Button kind="ghost" onClick={() => os.open('build', '')}>All projects</Button>;
   if (!d) return <Page title="Build" actions={back}><Loaded load={load} /></Page>;
@@ -81,7 +83,7 @@ function Project({ id, place, os }) {
   const app = ((online.data || REFUSED).apps || []).find(a => a.id === p.app);
   const tab = place || (d.preview ? 'look' : 'files');
   const go = (t) => os.open('build', id + '/' + t);
-  const tabs = [...(d.preview ? [['look', 'How it looks']] : []), ['files', `Files · ${d.files.length}${d.more ? '+' : ''}`],
+  const tabs = [...(d.preview ? [['look', 'How it looks']] : []), ['files', `Files · ${d.files.length}${d.more ? '+' : ''}`], ['terminal', 'Terminal'],
                 ...(lib.data ? [['knows', 'What coworkers know']] : []), ...(app ? [['online', 'Online']] : [])];
   return (
     <Page title={p.name} sub={p.kind + (app && app.address ? ' · ' + app.address.replace(/^https?:\/\//, '') : '')} actions={<>{back}
@@ -91,11 +93,12 @@ function Project({ id, place, os }) {
           <Tabs value={tab} onChange={go} tabs={tabs} />
           {tab === 'look' && d.preview ? <Look src={d.preview} os={os} /> : null}
           {tab === 'files' ? <Files id={id} files={d.files} more={d.more} os={os} reload={load.reload} /> : null}
+          {tab === 'terminal' ? <Terminal p={p} os={os} onAsk={os.has('runtime') ? setWant : null} /> : null}
           {tab === 'knows' && lib.data ? <KnownBy who={'project:' + p.name} d={lib.data} os={os} note={''} onNote={() => os.open('library', 'memory/project:' + p.name)}
             placeholder="Tell whoever works on this something" empty="Nothing yet. What you write here is told to every coworker who works on this project." /> : null}
           {tab === 'online' && app ? <AppCard app={app} os={os} reload={online.reload} /> : null}
         </div>
-        <Beside p={p} os={os} />
+        <Beside p={p} os={os} want={want} setWant={setWant} />
       </div>
     </Page>
   );
@@ -204,10 +207,9 @@ function Editor({ path, text, onChange, onSave }) {
 }
 
 /* ---- the coworkers' side ---- */
-function Beside({ p, os }) {
+function Beside({ p, os, want, setWant }) {
   const work = useLoad(os.has('runtime') ? '/cos/work' : '', { on: 'job.,door.', every: 5000 });
   const rooms = useLoad(os.has('rooms') ? '/cos/rooms' : '', { on: 'room.' });
-  const [want, setWant] = useState('');
   const [who, setWho] = useState('');
   const [run, busy] = useAction();
   if (!os.has('runtime')) return null;
