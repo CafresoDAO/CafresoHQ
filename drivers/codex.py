@@ -125,6 +125,10 @@ def server_args(name, computer, required=True):
 _MORE_HANDS = ('apps', 'plugins', 'browser_use', 'computer_use', 'in_app_browser', 'image_generation',
                'hooks', 'multi_agent', 'code_mode', 'js_repl')
 
+# From here on Codex takes the two settings below; an older one will not start
+# with them.
+_NEW_SETTINGS = (0, 145, 0)
+
 
 def hands_args(bin_, hands):
     """For a job where a person approves every change and command: the office's
@@ -143,8 +147,17 @@ def hands_args(bin_, hands):
                        'required = true', 'startup_timeout_sec = 30',
                        'tool_timeout_sec = %d' % (HANDS_WAIT_MS // 1000),
                        'default_tools_approval_mode = %s' % q('approve')])
-    off = [x for f in _MORE_HANDS for x in ('-c', f'features.{f}=false')]
-    return ['--ignore-user-config', '--ignore-rules', *_sign_in_place(q), *NO_HANDS, *off,
+    off = {'features.' + f: 'false' for f in _MORE_HANDS}
+    if version and version >= _NEW_SETTINGS:
+        # OpenAI's list of models decides over the switches above, and its newer
+        # models get agents of their own, and call tools from a script that comes
+        # back every few seconds while a tool runs. Each time costs a turn, and
+        # here a tool can wait hours for a person, so ours are called directly.
+        off['agents.enabled'] = 'false'
+        off['features.code_mode'] = '{enabled = false, direct_only_tool_namespaces = [%s]}' % q(
+            'mcp__' + HANDS.replace('-', '_'))
+    return ['--ignore-user-config', '--ignore-rules', *_sign_in_place(q), *NO_HANDS,
+            *[x for k, v in off.items() for x in ('-c', f'{k}={v}')],
             '-c', 'mcp_servers.%s = {%s}' % (HANDS, table)]
 
 
