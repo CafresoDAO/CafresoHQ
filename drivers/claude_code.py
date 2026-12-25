@@ -293,6 +293,11 @@ class ClaudeCodeDriver(Driver):
         try:
             proc.stdin.write(prompt)
             proc.stdin.close()
+        except OSError:
+            # It quit without reading the question: not signed in, a switch it
+            # does not know. What it printed and how it exited say why, and
+            # stream() reports both; "stdin: Broken pipe" said nothing.
+            pass
         except Exception as e:
             self.cancel(handle)
             raise DriverError(f'stdin: {e}', status=500)

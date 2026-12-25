@@ -219,6 +219,16 @@ const parseSSE = async () => {};
         check('a real answer still arrives', [e['text'] for e in of(evs, 'token')] == ['hello'], evs)
         evs = run(words('No response requested.'), {'type': 'result', 'subtype': 'success', 'result': ''})
         check('a notice with no error behind it is still shown', of(evs, 'token') and not of(evs, 'error'), evs)
+        # More than a pipe holds, to a program that never reads it: the question cannot be handed over.
+        fake.write_text('#!/bin/sh\necho "Not logged in. Please run /login" >&2\nexit 1\n')
+        d = claude_code.ClaudeCodeDriver()
+        d.binary_override = str(fake)
+        try:
+            evs = list(d.events(d.start_task({'prompt': 'x' * 300000, 'cwd': tmp})))
+        except Exception as e:      # noqa: BLE001
+            evs = [{'event': 'error', 'message': str(e)}]
+        check('one that quits before reading the question still says why',
+              'not signed in' in json.dumps(of(evs, 'error')), evs)
 
     said = explain_failure('Gemini', 'Please set an Auth method in your /home/me/.gemini/settings.json', 41)
     check('gemini not signed in says so, not which file to edit',
