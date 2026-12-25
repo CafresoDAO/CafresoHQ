@@ -638,11 +638,14 @@ try:
     b = kit.brief_report(k, 'Mara', about='rebuild the pricing table on the Website', budget=6000)
     check('and the brief still fits its budget', b['size'] <= 6000)
 
-    print('\nBeside the "Skills and tools" branch (coworker_kit.py)')
+    print('\nBeside the office's own memory and skills (coworker_kit.py)')
     if coworker_kit is None:
         print('  (not in this checkout)')
     else:
-        class Lib(object):                      # the folder arm of serve.py's _KitLibrary on that branch
+        class Lib(object):                      # the folder arm of serve.py's _KitLibrary
+            def near(self):
+                return True
+
             def paths(self):
                 out = {}
                 for top in ('Agents', 'Skills'):
