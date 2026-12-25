@@ -200,14 +200,16 @@ class Runtime(object):
 
     # ── the people ───────────────────────────────────────────────────────────
     def roster(self):
-        """Coworkers: the ones added here, the old office's own, and anyone who has a job."""
-        out, seen = [], set()
+        """Coworkers: the ones hired here, the old office's own, and anyone who has a job."""
+        out = []
         with self.lock:
             mine = [dict(c) for c in self.doc['coworkers']]
+            seen = set(self.doc.get('left') or [])          # let go here: they do not come back by themselves
         for c in mine:
             if c.get('name') and c['name'].lower() not in seen:
                 seen.add(c['name'].lower())
-                out.append({'name': c['name'], 'role': c.get('role', ''), 'brain': c.get('brain') or {}})
+                out.append({'name': c['name'], 'role': c.get('role', ''), 'how': c.get('how', ''),
+                            'brain': c.get('brain') or {}})
         try:
             with open(str(self.k.state.parent / 'memory' / 'agents.json'), 'r', encoding='utf-8') as f:
                 old = json.load(f)
@@ -806,6 +808,10 @@ class Runtime(object):
     def _brief(self, job):
         """What the coworker is told: what it knows, what came before, the job."""
         parts = []
+        mate = next((c for c in self.roster() if c['name'].lower() == (job.get('coworker') or '').lower()), None)
+        if mate and (mate.get('role') or mate.get('how')):
+            parts.append('\n'.join(filter(None, ['You are %s%s.' % (mate['name'], ', ' + mate['role'] if mate.get('role') else ''),
+                                                 'How the person wants you to work: ' + mate['how'] if mate.get('how') else ''])))
         kit = self.piece('kit')
         if kit is not None and hasattr(kit, 'brief') and job.get('coworker'):
             try:
@@ -1587,7 +1593,7 @@ class Runtime(object):
             now = next((j for j in mine if j['state'] == 'asks'), None) or next((j for j in mine if j['state'] == 'working'), None) \
                 or next((j for j in mine if j['state'] == 'waiting'), None)
             brain = self.brain(m['brain']).get('label', '') if m.get('brain') else ''
-            mates.append({'name': m['name'], 'role': m.get('role', ''), 'state': now['state'] if now else 'free',
+            mates.append({'name': m['name'], 'role': m.get('role', ''), 'how': m.get('how', ''), 'state': now['state'] if now else 'free',
                           'job': now['id'] if now else '', 'doing': (now.get('needs') or now.get('doing') or now['title']) if now else '',
                           'brain': (now or {}).get('brain') or brain,
                           'working': len([j for j in mine if j['state'] in ('working', 'asks')]),
@@ -1850,9 +1856,17 @@ def _coworker(req):
         rest = [c for c in rt.doc['coworkers'] if c.get('name', '').lower() != name.lower()]
         if len(rest) >= 40:
             raise cos.Problem('There are already 40 coworkers here. Let one go first.')
-        rest.append({'name': name, 'role': ' '.join(str(b.get('role') or '').split())[:80], 'brain': brain})
+        old = next((c for c in rt.roster() if c['name'].lower() == name.lower()), None)
+        if b.get('new') and old:
+            raise cos.Problem('%s already works here. Pick another name.' % old['name'])
+        rest.append({'name': old['name'] if old else name, 'role': ' '.join(str(b.get('role') or '').split())[:80],
+                     'how': str(b.get('how') or '').strip()[:2000],
+                     'brain': brain if 'brain' in b else (old or {}).get('brain') or {}})
         rt.doc['coworkers'] = rest
+        rt.doc['left'] = [n for n in rt.doc.get('left') or [] if n != name.lower()]
         rt._save()
+    if not old:
+        rt.k.emit('people.hired', '%s works here now' % name, coworker=name)
     return {'coworkers': rt.view()['coworkers']}
 
 
@@ -1860,9 +1874,21 @@ def _coworker_gone(req):
     rt = _rt[0]
     name = req.params['name']
     with rt.lock:
+        here = next((c['name'] for c in rt.roster() if c['name'].lower() == name.lower()), '')
+        if not here:
+            raise cos.Problem('Nobody here is called that.', 404)
+        if any(j['state'] in ACTIVE and (j.get('coworker') or '').lower() == name.lower() for j in rt.doc['jobs'].values()):
+            raise cos.Problem('%s still has work. Stop it or let it finish first.' % here)
         rt.doc['coworkers'] = [c for c in rt.doc['coworkers'] if c.get('name', '').lower() != name.lower()]
+        rt.doc['left'] = [n for n in rt.doc.get('left') or [] if n != name.lower()][-200:] + [name.lower()]
         rt._save()
+    rt.k.emit('people.left', '%s no longer works here. What it knew stays in the Library' % here, coworker=here)
     return {'coworkers': rt.view()['coworkers']}
+
+
+def people(kernel):
+    """[{name, role}] of everyone who works here."""
+    return [{'name': c['name'], 'role': c.get('role', '')} for c in _rt[0].roster()] if _rt else []
 
 
 # ── for other pieces ─────────────────────────────────────────────────────────

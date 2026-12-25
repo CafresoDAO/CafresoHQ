@@ -79,3 +79,11 @@
   .work-after label { min-height: 44px; }
   .work-tabs .c-tabs button { min-height: 44px; }
 }
+
+/* Hiring */
+.work-name { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.work-name:hover { text-decoration: underline; }
+.work-roles { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.work-role { min-height: 36px; padding: 0 var(--s-3); border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--paper-3); color: var(--ink); font: 500 var(--t-sm)/1 var(--font); cursor: pointer; }
+.work-role[aria-pressed="true"] { border-color: var(--accent, var(--ink)); background: var(--quiet-soft); }
+.sh.phone .work-role { min-height: 44px; }

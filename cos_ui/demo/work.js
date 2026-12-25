@@ -134,7 +134,7 @@ function view() {
   const coworkers = cast.map(c => {
     const mine = [...listed, ...waiting].filter(j => j.coworker === c.name);
     const at = mine.find(j => j.state === 'asks') || mine.find(j => j.state === 'working') || mine.find(j => j.state === 'waiting');
-    return { name: c.name, role: c.role, state: at ? at.state : 'free', job: at ? at.id : '', doing: at ? (at.needs || at.doing || at.title) : '',
+    return { name: c.name, role: c.role, how: c.how || '', state: at ? at.state : 'free', job: at ? at.id : '', doing: at ? (at.needs || at.doing || at.title) : '',
              brain: at ? at.brain : c.brain, working: mine.filter(j => ['working', 'asks'].includes(j.state)).length,
              cost_today: usd(mine.reduce((a, j) => a + j.cost.amount, 0)) };
   });
@@ -285,7 +285,8 @@ export default {
       if (!name) return refuse('Give the coworker a name.');
       const ai = ais.find(a => a.id === body.brain);
       const at = cast.findIndex(c => c.name.toLowerCase() === name.toLowerCase());
-      const mate = { name, role: String(body.role || '').trim(), brain: ai ? ai.label : 'Claude Code' };
+      if (body.new && at >= 0) return refuse(`${cast[at].name} already works here. Pick another name.`);
+      const mate = { name, role: String(body.role || '').trim(), how: String(body.how || ''), brain: ai ? ai.label : at >= 0 ? cast[at].brain : 'Claude Code' };
       if (at >= 0) cast[at] = mate; else cast.push(mate);
       return { coworkers: view().coworkers };
     },

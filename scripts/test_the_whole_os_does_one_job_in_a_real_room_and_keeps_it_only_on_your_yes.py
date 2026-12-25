@@ -129,6 +129,22 @@ def main():
         told = [f['text'] for f in ((p.get('/cos/kit/jobs/' + jid4).get('told') or {}).get('facts') or [])]
         check('and the Library says that job was told it', told == ['Prices are in whole euros.'], told)
 
+        # Hiring: a name, a role and a way of working, told before every job.
+        code, r = p.call('/cos/work/coworkers', {'name': 'Nora', 'role': 'Reviewer', 'how': 'List the most serious problem first.', 'new': True})
+        check('someone is hired', code == 200 and 'Nora' in [c['name'] for c in r['coworkers']], r)
+        check('and is in the Library at once', 'Nora' in [c['name'] for c in p.get('/cos/kit')['coworkers']])
+        code, r = p.call('/cos/work/coworkers', {'name': 'nora', 'new': True})
+        check('two people cannot have one name', code == 400 and 'already works here' in r['error'], r)
+        jid5 = p.job('write nora.txt', coworker='Nora')
+        p.wait(jid5, secs=90)
+        asked = [a['all'] for ai in p.brains.values() for a in ai.asked if 'nora.txt' in a['task']]
+        check('its AI is told who it is and how to work', bool(asked) and 'You are Nora, Reviewer.' in asked[0] and 'most serious problem first' in asked[0], asked[:1])
+        p.call('/cos/work/coworkers', {'name': 'Nora', 'role': 'Editor', 'how': 'Short sentences.'})
+        check('a change is kept', [(c['role'], c['how']) for c in p.get('/cos/work')['coworkers'] if c['name'] == 'Nora'] == [('Editor', 'Short sentences.')])
+        code, r = p.call('/cos/work/coworkers/Nora/remove', {})
+        check('letting someone go works, and their old jobs do not bring them back',
+              code == 200 and 'Nora' not in [c['name'] for c in p.get('/cos/work')['coworkers']], r)
+
         code, r = p.call('/cos/work/stop-everything', {})
         check('stop everything answers', code in (200, 202), (code, r))
     finally:
