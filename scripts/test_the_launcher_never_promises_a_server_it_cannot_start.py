@@ -123,7 +123,7 @@ def main():
           'a first-run failure a tester cannot act on is the bug: %r'
           % (out[-400:],))
     check('it never claims to be serving',
-          'serving CafresoHQ on' not in out,
+          'opening your office' not in out,
           'the script announced a running office and then failed to start '
           'one — measured verbatim before this entry: %r' % (out[-400:],))
 

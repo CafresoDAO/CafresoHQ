@@ -254,6 +254,38 @@ def main():
         check('the block is not shown as its words', all('```' not in e['text'] for e in r['events'] if e['type'] == 'reply'))
         check('tools are not offered again', 'tools' not in ASKED[-1])
 
+        print('a small model that writes its calls bare')
+        serve = '{"name": "serve", "parameters": {"path": "index.html"}}'
+        rid = job([[('write_file', {'path': 'bare.txt', 'content': 'x'})], serve, 'I wrote bare.txt.'])
+        r = wait(rid)
+        check('a call to a made-up tool is not shown as the answer',
+              r['run']['status'] == 'done' and r['run']['summary'] == 'I wrote bare.txt.', r['run'])
+        check('it is told which tools there are', any('no tool called serve' in t and 'write_file' in t for t in results(r)), results(r))
+        rid = job(['Now the file.\n{"name": "write_file", "parameters": {"path": "bare2.txt", "content": "y"}}', 'Written.'])
+        r = wait(rid)
+        check('a bare call to a real tool is done', (proj / 'bare2.txt').read_text() == 'y' and r['run']['status'] == 'done', r)
+        rid = job([[('write_file', {'path': 'bare3.txt', 'content': 'z'})]] + [serve] * 3)
+        r = wait(rid)
+        check('files with no summary: done, and it says to check them', r['run']['status'] == 'done'
+              and 'Check the files' in r['run'].get('warning', '') and 'serve' not in r['run']['summary'], r['run'])
+        r = wait(job([serve] * 3))
+        check('nothing done and only made-up tools is not done', r['run']['status'] == 'error', r['run'])
+        def page(html, **files):
+            steps = [('write_file', {'path': 'p.html', 'content': html})]
+            steps += [('write_file', {'path': n.replace('_', '.'), 'content': 'x'}) for n in files]
+            (proj / 'p.html').unlink(missing_ok=True)
+            return wait(job([steps, 'Made it.']))['run'].get('warning', '')
+        check('a page with no HTML in it is said', 'no HTML' in page('Changed index.html.'))
+        check('a page whose stylesheet was never made is said', 'gone.css' in page('<link rel="stylesheet" href="gone.css"><p>hi'))
+        check('a page that is fine is left alone', page(
+            '<link rel="stylesheet" href="here.css?v=1"><script src="https://x.example/a.js"></script>'
+            '<img src="/logo.png"><img src="{{ pic }}"><img src="data:image/gif;base64,AA"><p>hi', here_css=1) == '')
+        for said in ('{"name": "Ana", "age": 3}', '{"name": "x", "parameters": {}, "description": "a schema"}',
+                     'Use this:\n{"name": "serve", "parameters": {}}\nin your config.'):
+            r = wait(job([said]))
+            check('an answer that is JSON stays an answer: ' + said[:30], r['run']['status'] == 'done'
+                  and r['run']['summary'] == said, r['run'])
+
         print('asking first')
         rid = job([[('write_file', {'path': 'b.txt', 'content': 'no'})], [('run_command', {'command': 'env; echo ran >> c.txt'})],
                    [('run_command', {'command': 'env; echo ran >> c.txt'})], 'Done.'], access='ask')

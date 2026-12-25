@@ -58,6 +58,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 
 import job_state
 import os_sandbox
@@ -706,7 +707,9 @@ class Toolbox(object):
             with self.checkpoint.anything() if self.checkpoint else contextlib.nullcontext():
                 return self.extra[name](args)
         if name not in {t['function']['name'] for t in tools_for(self.access)}:
-            raise Refused('There is no tool called %s here.' % (name or '(unnamed)'))
+            have = [t['function']['name'] for t in tools_for(self.access)] + list(self.extra)
+            raise Refused('There is no tool called %s here. There are: %s. If the job is finished, say in plain '
+                          'words what you did.' % (name or '(unnamed)', ', '.join(have)))
         return getattr(self, '_' + name)(args)
 
     def _list_files(self, a):
@@ -1088,12 +1091,36 @@ def text_protocol(tools):
 _BLOCK = re.compile(r'```(?:tool|tool_call|json)?\s*(?=\{\s*"(?:tool|name)")|<tool_call>\s*(?=\{)|<\|tool_call\|>\s*(?=\{)')
 
 
+_BARE = re.compile(r'^[ \t]*(?=\{\s*")', re.M)
+
+
+def _bare_call(text):
+    """A small model's call with no fence or tag around it, as the last thing it
+    wrote: {"name": "serve", "parameters": {"path": "index.html"}}. Llama 3.1 8B
+    ended a member's first job that way, and it was shown as the answer. Only
+    an object that is a call and nothing else counts, so an answer that is
+    JSON stays an answer."""
+    for m in _BARE.finditer(text):
+        try:
+            doc, end = json.JSONDecoder(strict=False).raw_decode(text[m.end():])
+        except ValueError:
+            continue
+        if text[m.end() + end:].strip(' \t\r\n;`'):
+            continue
+        name = doc.get('tool') or doc.get('name')
+        args = [doc[k] for k in ('args', 'arguments', 'parameters') if k in doc]
+        if isinstance(name, str) and len(args) == 1 and isinstance(args[0], dict) \
+                and not set(doc) - {'tool', 'name', 'args', 'arguments', 'parameters', 'type', 'id'}:
+            return [(name, args[0])], text[:m.start()]
+    return [], text
+
+
 def calls_in_text(text):
     """A tool call written out as text: our own block, or the <tool_call> tag
     several open models fall back to. → ([(name, args)], the words before it)"""
     m = _BLOCK.search(text or '')
     if not m:
-        return [], text
+        return _bare_call(text or '')
     try:
         doc, _end = json.JSONDecoder(strict=False).raw_decode(text[m.end():])
     except ValueError:
@@ -1106,6 +1133,38 @@ def calls_in_text(text):
         except ValueError:
             args = None
     return [(str(name), args)], text[:m.start()]
+
+
+_LINKED = re.compile(r'<(?:link|script|img)\b[^>]*?\s(?:href|src)\s*=\s*["\']([^"\'<>{}]+)["\']', re.I)
+
+
+def page_fault(cwd, changes):
+    """One sentence when a web page this job made will not look right, else ''.
+    A small model wrote "Changed index.html." over its own page, and named a
+    stylesheet it never made; both jobs ended as Done. Only certain faults are
+    named: links to other sites, from the site's root or in a template are not
+    looked at."""
+    root = os.path.realpath(cwd)
+    pages = [c['path'] for c in changes if c['status'] != 'deleted' and c['path'].lower().endswith(('.html', '.htm'))]
+    for rel in pages[:20]:
+        full = os.path.realpath(os.path.join(root, rel))
+        if not full.startswith(root + os.sep):
+            continue
+        try:
+            with open(full, encoding='utf-8', errors='replace') as f:
+                text = f.read(1 << 20)
+        except OSError:
+            continue
+        if not re.search(r'<[a-zA-Z!]', text):
+            return '%s is not a web page: it has no HTML in it. Continue the job and ask for it again.' % rel
+        for link in _LINKED.findall(text):
+            path = urllib.parse.unquote(link.strip().split('#')[0].split('?')[0])
+            if not path or path.startswith('/') or re.match(r'[a-zA-Z][\w+.-]*:', path):
+                continue
+            other = os.path.realpath(os.path.join(os.path.dirname(full), path))
+            if other.startswith(root + os.sep) and not os.path.exists(other):
+                return '%s uses %s, which does not exist, so the page may look wrong.' % (rel, path[:120])
+    return ''
 
 
 # ── The bench ────────────────────────────────────────────────────────────────
@@ -1588,6 +1647,9 @@ class Bench(object):
             except Exception as e:                                  # noqa: BLE001
                 print('[workbench] could not compare the folder: %s' % e)
                 end['warning'] = 'The office could not work out which files changed.'
+            fault = page_fault(job['cwd'], changes) if end['status'] == 'done' else ''
+            if fault:
+                end['warning'] = ('%s %s' % (end['warning'], fault)).strip()
             new = [k for k, v in git_runs(job['cwd']).items() if checkpoint.git.get(k) != v]
             if new:
                 end['warning'] = (end['warning'] + ' This job set up something git runs by itself in this folder (.git/%s). '
@@ -1740,7 +1802,7 @@ class Bench(object):
             msgs.append(msg)
             record.say(m=msg, **more)
         budget = 60000 if drv.MANIFEST.get('costHint') == 'free-local' else 400000
-        repeats, silent, broken = {}, 0, 0
+        repeats, silent, broken, made_up, wrote = {}, 0, 0, 0, False
         while end['turns'] < MAX_TURNS:
             if job['stop'].is_set():
                 return
@@ -1772,6 +1834,15 @@ class Bench(object):
             if not calls:
                 found, words = calls_in_text(r['text'])
                 calls = [(None, n, a) for n, a in found]
+                # A small model can go on asking for tools nobody has. When the
+                # files are written, that is a job without a summary, not a failure.
+                known = {t['function']['name'] for t in tools}
+                made_up = made_up + 1 if calls and calls[0][1] and calls[0][1] not in known else 0
+                if made_up > 2:
+                    if not wrote:
+                        raise DriverError('It kept asking for tools that do not exist. Try another AI.')
+                    calls, words = [], 'The files are written, but the AI did not say what it did.'
+                    end['warning'] = 'The AI did not finish with a summary. Check the files before you use them.'
             job['partial'] = []          # before the log has it, so nobody hears it twice (follow)
             self.store.append(rid, 'reply', turn=end['turns'], text=words.strip(), tokens=used,
                               inTokens=r['inTokens'], outTokens=r['outTokens'], cost=cost)
@@ -1810,6 +1881,7 @@ class Bench(object):
                 else:
                     broken = 0
                     text, ok = self._step(rid, end['turns'], tname, args, lambda: box.run(tname, args), n)
+                    wrote = wrote or (ok and tname in ('write_file', 'edit_file'))
                     # The same step failing the same way is a brain going in circles.
                     key = '' if ok else tname + json.dumps(args, sort_keys=True)
                     if key:
