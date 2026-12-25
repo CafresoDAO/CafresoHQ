@@ -1,5 +1,5 @@
 # Temporary: how often does a freshly built Windows installer crash (0xC0000005), and where?
-name: tmp installer stress
+name: tmp installer stress (fixed)
 on:
   push:
     paths: ['.github/workflows/tmp-installer-stress.yml']
