@@ -909,7 +909,9 @@ class Agent:
             resp = cbor_decode(body)
             if isinstance(resp, dict) and resp.get('status') == 'replied' and 'certificate' in resp:
                 return self._reply_from_certificate(bytes(resp['certificate']), rid, method)
-            if isinstance(resp, dict) and resp.get('status') == 'non_replicated_rejection':
+            # Refused at the door, so there is no request to poll for. v2 answers
+            # with the reject fields alone; the newer endpoints add this status.
+            if isinstance(resp, dict) and (resp.get('status') == 'non_replicated_rejection' or 'reject_code' in resp):
                 raise CanisterReject(resp.get('reject_code'), resp.get('reject_message'), resp.get('error_code'))
         elif status != 202:
             raise AgentError(f'call {method}: HTTP {status}: {body[:300]!r}')
