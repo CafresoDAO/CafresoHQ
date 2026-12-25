@@ -176,7 +176,7 @@ def main():
         check('a second start points at the running office', again.returncode == 0 and 'already running' in said
               and str(port) in said and 'Traceback' not in said, said[-300:])
         named, _, said = office(home, tmp / 'third', {'PORT': str(port)}, wait=False)
-        check('a port asked for and taken is one sentence', named.returncode == 1 and 'Port %d is in use' % port in said
+        check('a port asked for and taken is one sentence', named.returncode == 1 and 'port %d is in use' % port in said
               and 'Traceback' not in said, said[-300:])
         other, obase, _ = office(home, tmp / 'other')
         running.append(other)

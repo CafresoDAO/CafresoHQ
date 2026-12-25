@@ -183,8 +183,10 @@ _APP_FOLDERS = ('/usr/local/share/applications', '/usr/share/applications')
 _FOR_APPS = re.compile(r'(HOME|USER|LOGNAME|PATH|SHELL|LANG|LC_\w+|TZ|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|'
                        r'DBUS_SESSION_BUS_ADDRESS|XDG_\w+|PULSE_\w+|DESKTOP_SESSION|RUSTUP_HOME)')
 # Worth telling a coworker about when they are here.
-_KITS = (('Languages and build tools', ('python3', 'node', 'npm', 'rustc', 'cargo', 'gcc', 'make', 'go', 'java')),
-         ('Everyday tools', ('git', 'jq', 'rg', 'curl', 'ffmpeg', 'sqlite3', 'pandoc')),
+_KITS = (('Languages and build tools', ('python3', 'uv', 'node', 'npm', 'rustc', 'cargo', 'gcc', 'make', 'cmake',
+                                       'go', 'java', 'mvn', 'mise', 'gdb', 'shellcheck')),
+         ('Everyday tools', ('git', 'gh', 'jq', 'rg', 'fd', 'curl', 'ffmpeg', 'sqlite3', 'psql', 'zip', '7z',
+                            'pandoc')),
          ('Internet Computer', ('cafreso', 'dfx', 'icp', 'mops', 'ic-wasm')),
          ('Ethereum and Bitcoin', ('forge', 'cast', 'anvil', 'bitcoind')))
 _RUST = '/opt/rust/rustup'      # where Cafreso Linux keeps the compiler every account shares
@@ -844,7 +846,7 @@ class OsTools:
     def _run_caged(self, ws, command, timeout, hosts=None, online=False, env=None):
         own = self._own_home()
         full = {'HOME': str(own), 'LANG': 'C.UTF-8', 'TERM': 'dumb', 'USER': 'coworker',
-                'PATH': ':'.join([f'{own}/.npm-global/bin', f'{own}/.local/bin',
+                'PATH': ':'.join([f'{own}/.npm-global/bin', f'{own}/.local/bin', f'{own}/go/bin', f'{own}/.cargo/bin',
                                   *_command_path()]),
                 'GIT_AUTHOR_NAME': 'CafresoHQ coworker', 'GIT_AUTHOR_EMAIL': 'coworker@localhost',
                 'GIT_COMMITTER_NAME': 'CafresoHQ coworker', 'GIT_COMMITTER_EMAIL': 'coworker@localhost',
@@ -1068,15 +1070,40 @@ class OsTools:
         return Plan(run, 'may lose unsaved work', f'Quit {name}',
                     {'program': name, 'number': pid, 'memory': _size(mem)})
 
+    @staticmethod
+    def _share(root='/sys/fs/cgroup'):
+        """What this desktop may use of the machine under it: (cores, memory, in
+        use), None where there is no limit. /proc shows the whole machine, so a
+        coworker planned builds for 16 cores and 8 GB on a desktop with 2 and 3."""
+        def read(name):
+            try:
+                return pathlib.Path(root, name).read_text('ascii').split()
+            except (OSError, ValueError):
+                return []
+        cpu, top, used = read('cpu.max'), read('memory.max'), read('memory.current')
+        cores = int(cpu[0]) / int(cpu[1]) if len(cpu) == 2 and cpu[0].isdigit() else None
+        if not (top and top[0].isdigit() and used):
+            return cores, None, None
+        # Files kept in memory are given back when something needs the room.
+        stat = read('memory.stat')
+        kept = int(stat[stat.index('inactive_file') + 1]) if 'inactive_file' in stat else 0
+        return cores, int(top[0]), max(0, int(used[0]) - kept)
+
     def _do_system_info(self, ws):
         def run():
             info = {'System': machine()}
             with open('/proc/meminfo') as f:
                 mem = {k: int(v.split()[0]) * 1024 for k, v in (ln.split(':') for ln in f)}
             disk = shutil.disk_usage(ws)
+            total, free, cores = mem['MemTotal'], mem['MemAvailable'], os.cpu_count()
+            share, top, used = self._share()
+            if share:
+                cores = min(cores, max(1, round(share)))
+            if top and top < total:
+                total, free = top, min(free, max(0, top - used))
             info.update({
-                'Kernel': os.uname().release, 'Processor': f'{os.uname().machine}, {os.cpu_count()} cores',
-                'Memory': f'{_size(mem["MemAvailable"])} free of {_size(mem["MemTotal"])}',
+                'Kernel': os.uname().release, 'Processor': f'{os.uname().machine}, {cores} cores',
+                'Memory': f'{_size(free)} free of {_size(total)}',
                 'Disk': f'{_size(disk.free)} free of {_size(disk.total)}',
                 'Account': os.environ.get('USER') or str(os.geteuid()),
                 'Working folder': self._tilde(ws),

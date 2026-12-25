@@ -136,11 +136,13 @@ def remember_port(state_dir, port):
 
 
 def port_taken_line(port, err):
-    if isinstance(err, PermissionError):
+    # Windows says "not permitted" of a port another program holds.
+    taken = getattr(err, 'errno', None) == errno.EADDRINUSE or (os.name == 'nt' and isinstance(err, PermissionError))
+    if isinstance(err, PermissionError) and not taken:
         return 'This computer does not let CafresoHQ use port %d. Start it without PORT and it finds one itself.' % port
-    if getattr(err, 'errno', None) != errno.EADDRINUSE:
+    if not taken:
         return 'The office could not open port %d, so it did not start. The computer said: %s' % (port, err)
-    return ('Port %d is in use by another program, so the office did not start. '
+    return ('The office did not start: port %d is in use by another program. '
             'Start it without PORT and it finds a free one itself.' % port)
 
 
