@@ -13,6 +13,7 @@ root directory. Root set via CAFRESOHQ_VAULT env or POST /vault/configure.
 """
 import base64
 import bisect
+import errno
 import hashlib
 import http.client
 import http.server
@@ -42,6 +43,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+
+import on_windows
+on_windows.settle()
 
 # Load local .env if present
 _env_path = pathlib.Path(__file__).resolve().parent / '.env'
@@ -3094,7 +3098,7 @@ _PAGE_FETCH_CAUSES = (
     (('nodename nor servname', 'name or service not known', 'getaddrinfo failed',
       'temporary failure in name resolution', 'no address associated'),
      'there is no site at that address; check the spelling of the domain'),
-    (('connection refused',),
+    (('connection refused', 'actively refused'),        # the second is how Windows says it
      'nothing answered at that address, so the site may be down or that port '
      'may not be the right one'),
     (('certificate verify failed', 'certificate has expired', 'ssl:',
@@ -3103,7 +3107,8 @@ _PAGE_FETCH_CAUSES = (
      'rather than trust it'),
     (('timed out', 'timeout'),
      'that page took too long to answer, so I stopped waiting'),
-    (('network is unreachable', 'no route to host', 'connection reset'),
+    (('network is unreachable', 'no route to host', 'connection reset',
+      'unreachable network', 'unreachable host', 'forcibly closed'),
      'the office could not reach the network to get there; check the '
      'connection and try again'),
 )
@@ -6432,7 +6437,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 # memory read (#142) — likewise guard against a non-list body.
                 return self._send_json(200, None)
             try:
-                data = filepath.read_text(encoding='utf-8')
+                data = on_windows.read_text(filepath)
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')
                 self.end_headers()
@@ -7165,7 +7170,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                         same = False
                 if not same:
                     return self._send_json(409, {'error': 'target already exists'})
-            if s_path.is_dir() and (d_path == s_path
+                # Windows resolves a name to the spelling on disk, so the new
+                # capitals were gone before the move. Put them back.
+                typed = pathlib.PurePosixPath(dst.replace('\\', '/').strip('/')).name
+                for name in (typed, typed + '.md'):
+                    if name.lower() == d_path.name.lower():
+                        d_path = d_path.with_name(name)
+            # As text: to Windows "drawer" and "Drawer" are the same path.
+            if s_path.is_dir() and (str(d_path) == str(s_path)
                                     or s_path in d_path.parents):
                 # refuse before mkdir plants the target INSIDE the source
                 # and os.replace fails halfway
@@ -7173,7 +7185,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     400, {'error': 'cannot move a folder into itself'})
             try:
                 d_path.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(str(s_path), str(d_path))
+                # On Windows only rename can move a folder to its own name.
+                (os.rename if s_path.is_dir() else os.replace)(str(s_path), str(d_path))
             except Exception as e:
                 sys.stderr.write('[vault] POST /vault/rename %s: %s\n' % (src, e))
                 return self._send_json(500, {'error': 'that note could not be moved — '
@@ -8190,6 +8203,10 @@ class ThreadedServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
             return _loopback_peer_uid(client_address) == os.getuid()
         return True
 
+    def server_bind(self):
+        on_windows.own_the_port(self)
+        super().server_bind()
+
     allow_reuse_address = True
     daemon_threads = True
     # #419: TCPServer's stdlib default is a 5-connection accept backlog — fine
@@ -8652,7 +8669,14 @@ if __name__ == '__main__':
                          name='hq-restore', daemon=True).start()
     else:
         _hq_restore_done.set()
-    with ThreadedServer((_bind_host, PORT), Handler) as httpd:
+    try:
+        _server = ThreadedServer((_bind_host, PORT), Handler)
+    except OSError as e:
+        if e.errno not in (errno.EADDRINUSE, 10048, 10013):     # the last two are Windows' own
+            raise
+        sys.exit(f'CafresoHQ did not start: port {PORT} is in use, perhaps by an office that is already '
+                 f'open. Open http://localhost:{PORT}/hq.html, or set PORT to another number.')
+    with _server as httpd:
         if _tls_on:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.load_cert_chain(_tls_cert, _tls_key)

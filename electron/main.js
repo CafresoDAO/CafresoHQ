@@ -25,7 +25,7 @@ const {
   shell, dialog, clipboard, ipcMain,
 } = require('electron');
 const os = require('os');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const launcher = require('./launcher');
@@ -411,6 +411,15 @@ async function stopOffice() {
   clearTimeout(hard);
 }
 
+/** Quitting, now. Elsewhere the office ends its own helpers when asked to leave;
+ * on Windows it is not asked, only stopped, so they are stopped with it. */
+function endOffice(proc) {
+  try {
+    if (process.platform === 'win32') spawnSync('taskkill', ['/F', '/T', '/PID', String(proc.pid)], { windowsHide: true, stdio: 'ignore', timeout: 5000 });
+    else proc.kill();
+  } catch (_) { /* gone */ }
+}
+
 /** Open again after quitting. An AppImage's own files are gone by then, so it
  * has to be started from the AppImage itself. */
 function relaunch() {
@@ -530,6 +539,6 @@ if (!gotLock) {
   app.on('before-quit', () => {
     app.isQuitting = true;
     if (brain) brain.stop();
-    if (serverProc) { try { serverProc.kill(); } catch (_) { /* gone */ } serverProc = null; }
+    if (serverProc) { endOffice(serverProc); serverProc = null; }
   });
 }
