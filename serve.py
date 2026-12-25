@@ -500,6 +500,9 @@ _KEY_PROTECTED_PREFIXES = (
     '/icp/',
     # /crew is what starts by itself: the queue, repeating jobs, the limits.
     '/crew',
+    # /cos is the OS the new HQ runs on (cos/): rooms, doors, coworkers'
+    # computers, wallets. Everything in it is the person's alone.
+    '/cos/',
     # /devices makes and removes the keys phones use to reach this office.
     '/devices',
     # /import reads a member's own Hermes folder: its memory and skills.
@@ -1469,6 +1472,18 @@ def _computer_for_cli(agent, cwd):
                     'CAFRESOHQ_AGENT': agent, 'CAFRESOHQ_CWD': cwd or ''}}
 
 
+# ---- CafresoHQ OS (cos/, docs/os/CONTRACTS.md) ---------------------------------
+# The OS pieces never import this file. What they may use is lent to them here.
+import cos as _cos_mod
+_cos = _cos_mod.Kernel(_hq_state_dir, _cos_mod.Office(
+    bench=_bench, crew=_crew, runs=_runs, drivers=_drivers,
+    new_approval=lambda payload: _new_approval(payload), drop_approval=_withdraw_approval,
+    tell=lambda kind, name, rid='': _alerts.tell(kind, name, rid),
+    allowed_dirs=lambda: list(_cafresohq_allowed_dirs), within_allowed=_within_allowed_dirs,
+    os_tools=lambda: _os_tools_live(), port=lambda: PORT,
+    root=os.path.dirname(os.path.abspath(__file__)))).load()
+
+
 def _computer_guard(agent, computer):
     """What the office tells a command-line brain about its hands, before the
     coworker's own brief."""
@@ -1890,6 +1905,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # activity (they'd keep a container "busy" forever).
         if self.path == '/idle':
             import time as _t
+            # A room or an OS job at work is activity too (cos/machine.py), so a
+            # desktop is not put to sleep under a coworker.
+            _m = _cos.piece('machine')
+            if _m is not None:
+                try:
+                    if (_m.busy(_cos) or {}).get('busy'):
+                        return self._send_json(200, {'idle_seconds': 0})
+                except Exception:
+                    pass
             return self._send_json(200, {'idle_seconds': int(_t.time() - _LAST_ACTIVITY[0])})
         _touch_activity(self.path)
         # Track REAL browser traffic separately (the night runner self-calls
@@ -1919,6 +1943,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._icp_route('GET')
         if self.path.split('?')[0] == '/crew':
             return self._crew_route('GET')
+        if self.path.startswith('/cos/'):
+            return _cos.handle(self, 'GET')
         if self.path.split('?', 1)[0] == '/wrist':
             return self._wrist()
         if self.path == '/devices':
@@ -2041,6 +2067,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # rel=icon> declares — without a route it 404'd on every boot
             # (log noise + a console error in devtools).
             return self._serve_cwd_file(os.path.join('assets', 'favicon-32.png'), 'image/png')
+        if _p0 in ('/cos.html', '/os'):
+            return self._serve_cwd_file('cos.html', 'text/html; charset=utf-8')
+        if _p0 in ('/cos-shell.js', '/cos-shell.css'):
+            return self._serve_dist_file(_p0[1:], ('application/javascript' if _p0.endswith('.js') else 'text/css')
+                                         + '; charset=utf-8')
         if _p0 == '/graph-viewer.html':
             return self._serve_cwd_file('graph-viewer.html', 'text/html; charset=utf-8')
         if _p0 == '/graph-viewer.js':
@@ -2365,6 +2396,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._icp_route('POST')
         if self.path.startswith('/crew/'):
             return self._crew_route('POST')
+        if self.path.startswith('/cos/'):
+            return _cos.handle(self, 'POST')
         if self.path.startswith('/devices/'):
             return self._devices_route('POST')
         if self.path == '/tools/exec':
@@ -2429,6 +2462,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._missions_delete()
         if self.path.startswith('/crew/'):
             return self._crew_route('DELETE')
+        if self.path.startswith('/cos/'):
+            return _cos.handle(self, 'DELETE')
         if self.path.startswith('/devices/'):
             return self._devices_route('DELETE')
         self.send_error(405)
@@ -5928,5 +5963,10 @@ if __name__ == '__main__':
             httpd.serve_forever()
         except (SystemExit, KeyboardInterrupt):
             _bench.shutdown()
+            # The new desktop's pieces end what they started (rooms, a check
+            # half way), so nothing of theirs is left writing after the office.
+            _leaving = threading.Thread(target=_cos.shutdown, daemon=True)
+            _leaving.start()
+            _leaving.join(5)
             sys.stdout.flush()
             os._exit(0)      # as before: no waiting on whatever else was going

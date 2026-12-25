@@ -948,8 +948,9 @@ def run_shell(cmd, cwd, secs, stop, own_home, record=None):
     return result
 
 
-def _run_caged(kind, cmd, cwd, secs, stop, env, own_home, record=None):
-    """→ (why it was ended, exit code, output, bytes of output)"""
+def _run_caged(kind, cmd, cwd, secs, stop, env, own_home, record=None, also=()):
+    """→ (why it was ended, exit code, output, bytes of output)
+    `also`: more folders the command may change (Linux only), beside its own."""
     home = pathlib.Path.home()
     reads = home_tools(home)
     for d in map(pathlib.Path, env.get('PATH', '').split(os.pathsep)):
@@ -972,7 +973,7 @@ def _run_caged(kind, cmd, cwd, secs, stop, env, own_home, record=None):
     def run(port=None):
         if kind == 'mac':
             return _run_seatbelt(argv, cwd, reads, own_home, port, secs, stop, env, record)
-        r = os_sandbox.run(argv, cwd, ro=reads, rw=[cwd, own_home], env=env, timeout=secs,
+        r = os_sandbox.run(argv, cwd, ro=reads, rw=[cwd, own_home, *also], env=env, timeout=secs,
                            limit=limit, stop=stop, port=port, record=record)
         note = '' if not r['timedOut'] else 'stopped' if stop.is_set() else _TOO_LONG % secs
         return note, r['rc'], r['out'], len(r['out'])
