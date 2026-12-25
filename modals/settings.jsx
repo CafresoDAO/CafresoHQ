@@ -1,4 +1,5 @@
 import { CafresoHQChain, CafresoHQClient } from '../claude-client.jsx';
+import { HermesOffer } from './hermes-import.jsx';
 import { HQ } from '../hq-runtime.jsx';
 import { Sprite } from '../sprites.jsx';
 import { Modal, ModelPicker } from './base.jsx';
@@ -1325,6 +1326,7 @@ function SettingsModal({ open, onClose, agents, onDismiss, onUpdateAgent, scanli
               <div className="cb-panel">
                 <h4>AGENTS</h4>
                 <div className="stack">
+                  <HermesOffer agents={agents} />
                   {agents.length === 0 && <div className="muted">No coworkers hired.</div>}
                   {agents.map(a => (
                     <div key={a.id} className={`row`} style={{
@@ -1392,10 +1394,15 @@ function SettingsModal({ open, onClose, agents, onDismiss, onUpdateAgent, scanli
                       <div>
                         <div className="lbl" style={{color: sel.elevated ? '#c44' : 'inherit'}}>🛡 File &amp; shell access</div>
                         <div className="sub" style={{maxWidth:240,marginTop:2}}>
-                          Has file and shell access. Reachable by teammate DMs (noted in Team), missions opt-in, every action logged.
+                          {sel.elevated
+                            ? 'Has file and shell access. Reachable by teammate DMs (noted in Team), missions opt-in, every action logged.'
+                            : `Off. ${sel.name} can't open files or run commands on this computer.`}
                         </div>
                       </div>
-                      <div className={`pxswitch ${sel.elevated?'on':''}`} onClick={async ()=>{
+                      <div className={`pxswitch ${sel.elevated?'on':''}`} role="switch" tabIndex={0}
+                           aria-checked={!!sel.elevated} aria-label="File and shell access"
+                           onKeyDown={e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); e.currentTarget.click(); } }}
+                           onClick={async ()=>{
                         if (!sel.elevated) {
                           if (!(await window.hqConfirm(
                             `Grant ${sel.name} COMPUTER ACCESS?\n\n` +

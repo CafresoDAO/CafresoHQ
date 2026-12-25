@@ -24,7 +24,7 @@ import { ChatWindow, MSG_STATES, WindowFrame, _chatAnchor, _railRight } from './
 
 const { useState: useStateA, useEffect: useEffectA, useMemo: useMemoA, useRef: useRefA, useCallback: useCallbackA } = React;
 const { Rail, OfficeView, Ticker, ChatPanel, AgentCards, Ico, InspectPanel, CEOPanel, TokenHUD, TopbarMenu, ShortcutHud, Toast, NAV_ITEMS, Btn, ToastProvider, CommandPaletteProvider, useCommands, NotificationBell, NotificationCenter, OnboardingTour, OnboardingKeyStep, GettingStarted, gsCollapsedSeed, gsCollapsedStore, VocabCtx, getVocab, PaletteFab } = CafresoHQUI;
-const { HireModal, SettingsModal, WorkflowModal, MeetingRoomModal, InboxModal, FurnishModal,
+const { HireModal, HermesImport, SettingsModal, WorkflowModal, MeetingRoomModal, InboxModal, FurnishModal,
         StarterTasksModal, DeliverySheet } = CafresoHQModals;
 const { TaskBoard, MeetingRoom, MeetingPicker, FocusMode, ApprovalTray, ReceiptTray, ReceiptsModal, MorningReportModal, StandupModal, SEED_TASKS, SEED_MEMORY } = CafresoHQV2;
 const { MissionsModal, useMissionRunner } = CafresoHQMissions;
@@ -6715,6 +6715,9 @@ ${d.text}` : d.text,
                  via ref: this effect mounts once and agents would be stale. */
               const owner = agentsRef.current.find(
                 a => a.name.toLowerCase() === String(p.agent || '').trim().toLowerCase());
+              /* Obsidian.Computer asking to borrow the office's AI (desk.py):
+                 not a tool call, and it gets no files or shell. */
+              const desk = p.agent === 'Obsidian.Computer';
               return {
                 id: HQ.uid('apx'),
                 externalId: p.id,
@@ -6726,8 +6729,8 @@ ${d.text}` : d.text,
                    copies into the audit trail, so it outlives the row. */
                 title: approvalTitle(p.tool, p.summary, p.input),
                 by: p.agent || 'claude-code',
-                kind: p.tool === 'This computer' ? 'this computer' : p.agent === 'claude-code' ? 'claude-code · tool use' : 'a job on Home',
-                elevated: true,           // red border + "agent waiting" treatment
+                kind: desk ? 'connect a desktop' : p.tool === 'This computer' ? 'this computer' : p.agent === 'claude-code' ? 'claude-code · tool use' : 'a job on Home',
+                elevated: !desk,          // red border + "agent waiting" treatment
                 external: true,
                 cwd: p.cwd,
                 job: /^run_/.test(p.sessionId || '') ? p.sessionId : undefined,
@@ -7464,7 +7467,7 @@ ${d.text}` : d.text,
   const renderViewBody = (view) => {
     switch (view) {
       case 'home':
-        return <HomeView projects={projects} />;
+        return <HomeView projects={projects} agents={agents} />;
       case 'chat':
         // Mobile primary view — chat panel fills the whole view area.
         return (
@@ -8870,6 +8873,8 @@ ${d.text}` : d.text,
            is standing, instead of sending them to find Settings → Agents. */
         onUpdateAgent={onUpdateAgent}
         onStart={onStartMission} onStop={onStopMission} onResume={onResumeMission} onClear={onClearMission}/>
+      {/* After the other windows: it opens from inside Settings and Hire. */}
+      <HermesImport agents={agents} onHire={onHire}/>
       <MeetingRoomModal
         open={chatMeetingModalOpen}
         onClose={() => setChatMeetingModalOpen(false)}

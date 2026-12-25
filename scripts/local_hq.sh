@@ -50,6 +50,9 @@ PY
 }
 if [ -z "${PORT:-}" ]; then
   PORT="$(installed_port)"
+  PORT_ASKED=""
+else
+  PORT_ASKED=1
 fi
 PORT="${PORT:-8787}"
 STATE_DIR="${CAFRESOHQ_HQ_STATE_DIR:-$ROOT/hq-state}"
@@ -79,10 +82,10 @@ port_in_use_by_other() {
 
 connect_hint() {
   echo "Next: sign in at https://ai.cafreso.com → HQ → 💻 Local machine."
-  if [ "$PORT" = 8787 ] || [ "$PORT" = 8788 ]; then
+  if [ "$PORT" = 8787 ]; then
     echo "      It finds the office on its own → Connect."
   else
-    echo "      Type  $PORT  in the \"custom port\" field once → Connect (the shell remembers it)."
+    echo "      It finds the office on its own. If not, type  $PORT  in the \"custom port\" field once → Connect."
   fi
   echo "      Chrome/Brave/Edge ask once for \"Local network access\" — Allow, then Re-check."
 }
@@ -148,6 +151,13 @@ PL
 case "${1:-}" in
   install)
     [ -n "$PY" ] || { echo "local_hq.sh: no python3 on PATH" >&2; exit 1; }
+    # Nobody asked for a port by name: step over the taken ones.
+    if [ -z "$PORT_ASKED" ]; then
+      for p in "$PORT" 8787 8788 8789 8790 8791 8792 8793 8794 8795 8796; do
+        PORT="$p"
+        port_in_use_by_other || break
+      done
+    fi
     if port_in_use_by_other; then
       echo "local_hq.sh: port $PORT is already taken by another program (Docker forwards it for a container on this Mac?)." >&2
       echo "  pick another: PORT=8789 $0 install   — then type 8789 in the shell's custom port field once." >&2

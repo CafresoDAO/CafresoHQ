@@ -418,6 +418,7 @@ function LibraryFolders({ files, folder, onPick, expanded, setExpanded, onMove }
   return <div className="lib-folders" role="tree" aria-label="Library folders">{row('', 0)}</div>;
 }
 
+const LIB_PAGE = 200;
 function LibraryFiles({ files, folder, openPath, onOpen, onPickFolder, draggable }) {
   const dirs = useMV(() => _folderIndex(files), [files]);
   const d = dirs.get(folder) || dirs.get('');
@@ -427,6 +428,10 @@ function LibraryFiles({ files, folder, openPath, onOpen, onPickFolder, draggable
   const list = [...here].sort((a, b) => _msOf(b.mtime) - _msOf(a.mtime));
   const subs = folder === '' ? [] : [...(d ? d.kids : [])].sort();
   const crumbs = folder ? folder.split('/') : [];
+  /* A big Library lists in pages: drawing thousands of rows at once is what
+     makes it slow, and nobody reads past the first few screens. */
+  const [shown, setShown] = useSV(LIB_PAGE);
+  React.useEffect(() => { setShown(LIB_PAGE); }, [folder]);
   return (
     <div className="lib-files">
       <div className="lib-files-head">
@@ -450,7 +455,7 @@ function LibraryFiles({ files, folder, openPath, onOpen, onPickFolder, draggable
             <span className="lib-file-meta">{(dirs.get(s) || {}).count || 0} inside</span>
           </div>
         ))}
-        {list.map(f => {
+        {list.slice(0, shown).map(f => {
           const name = f.path.split('/').pop();
           const ext = (name.match(/\.([A-Za-z0-9]+)$/) || [])[1] || '';
           const title = f.title || name.replace(/\.md$/i, '');
@@ -466,12 +471,23 @@ function LibraryFiles({ files, folder, openPath, onOpen, onPickFolder, draggable
             </div>
           );
         })}
+        {list.length > shown && (
+          <button className="px-btn ghost lib-more" onClick={() => setShown(n => n + LIB_PAGE)}>
+            Show more ({(list.length - shown).toLocaleString()} left)
+          </button>
+        )}
         {!list.length && !subs.length && <div className="lib-files-empty">Nothing in this folder yet.</div>}
       </div>
     </div>
   );
 }
 const _isFreshMs = (mt) => { const ms = _msOf(mt); return !!ms && Date.now() - ms < 86400000; };
+
+/* How many search results the Library lists; the line above them says how many matched. */
+const HIT_LIMIT = 50;
+const _hitCount = (hits) => hits.total > hits.length
+  ? `Best ${hits.length} of ${hits.total.toLocaleString()} matches`
+  : `${hits.length} match${hits.length === 1 ? '' : 'es'}`;
 
 function VaultView({ agents = null, onOpenSettings } = {}) {
   const [status, setStatus] = useSV(null);
@@ -659,7 +675,7 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
   const _refreshHits = async () => {
     if (hits === null || !hitQ) return;
     try {
-      setHits(_bridge ? await bridgeSearch(hitQ) : await CafresoHQClient.vaultSearch(hitQ));
+      setHits(_bridge ? await bridgeSearch(hitQ) : await CafresoHQClient.vaultSearch(hitQ, { limit: HIT_LIMIT }));
     } catch (_e) { /* keep the hits we have */ }
   };
 
@@ -851,25 +867,39 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
       // the same result, not two hits that share a score but disagree
       // about which sentence to show.
       let score = 0, snipIdx = -1, snipLen = 0;
+      const top = /^---\r?\n[\s\S]*?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+      const body = top ? Math.max(0, tmap.findIndex(i => i >= top[0].length)) : 0;
+      const later = (a, b) => (a < body) !== (b < body) ? a < body : a > b;
       for (const fq of tokens) {
         const titleHit = ftitle.includes(fq);
         const count = ftext.split(fq).length - 1;
         if (!titleHit && !count) return null;   // AND: every word has to show up somewhere
         score += (titleHit ? 3 : 0) + count;
         if (count) {
-          const idx = ftext.indexOf(fq);
-          if (snipIdx === -1 || idx < snipIdx) { snipIdx = idx; snipLen = fq.length; }
+          let idx = ftext.indexOf(fq, body);
+          if (idx < 0) idx = ftext.indexOf(fq);
+          if (snipIdx === -1 || later(snipIdx, idx)) { snipIdx = idx; snipLen = fq.length; }
         }
       }
       let snippet = '';
       if (snipIdx >= 0) {
         const oStart = tmap[snipIdx], oEnd = tmap[snipIdx + snipLen - 1] + 1;
-        const s = Math.max(0, oStart - 60), e = Math.min(text.length, oEnd + 60);
+        const s = Math.max(top && snipIdx >= body ? top[0].length : 0, oStart - 60), e = Math.min(text.length, oEnd + 60);
         snippet = (s > 0 ? '…' : '') + text.slice(s, e).replace(/\n/g, ' ').trim() + (e < text.length ? '…' : '');
       }
       return { path: f.path, title: f.title, score, snippet };
     }));
-    return results.filter(Boolean).sort((a, b) => b.score - a.score).slice(0, 10);
+    /* Same order as serve.py's _vault_rank: a note named what was typed first. */
+    const phrase = tokens.join(' ');
+    const near = (h) => {
+      const name = _foldAccents(h.title)[0];
+      return name === phrase ? 0 : name.includes(phrase) ? 1 : tokens.every(w => name.includes(w)) ? 2 : 3;
+    };
+    const found = results.filter(Boolean)
+      .sort((a, b) => near(a) - near(b) || b.score - a.score || (a.path < b.path ? -1 : 1));
+    const hits = found.slice(0, HIT_LIMIT);
+    hits.total = found.length;
+    return hits;
   };
 
   const search = async () => {
@@ -881,7 +911,7 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
        comment) for the same reason: a scoped failure must not evict
        everything the boss can still see and use. */
     try {
-      setHits(_bridge ? await bridgeSearch(q.trim()) : await CafresoHQClient.vaultSearch(q.trim()));
+      setHits(_bridge ? await bridgeSearch(q.trim()) : await CafresoHQClient.vaultSearch(q.trim(), { limit: HIT_LIMIT }));
       setHitQ(q.trim());
     }
     catch (e) { snag('Search failed', e); setHits(null); }
@@ -1923,7 +1953,7 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
               {searchState === 'found' ? (
                 <div style={{overflowY:'auto',flex:1}}>
                   <div style={{padding:'4px 8px',fontSize:9,display:'flex',justifyContent:'space-between',alignItems:'center'}}>
-                    {hits.length} result(s)
+                    {_hitCount(hits)}
                     <button className="px-btn ghost" style={{fontSize:9}} onClick={clearSearch}>{'✕'}</button>
                   </div>
                   {hits.map(h => hitRow(h, mobileOpenByPath))}
@@ -2008,7 +2038,7 @@ function VaultView({ agents = null, onOpenSettings } = {}) {
         {searchState === 'found' ? (
           <div style={{overflowY:'auto',flex:1}}>
             <div style={{padding:'4px 8px',fontSize:9,display:'flex',justifyContent:'space-between',alignItems:'center'}}>
-              {hits.length} result(s)
+              {_hitCount(hits)}
               <button className="px-btn ghost" style={{fontSize:9}} onClick={clearSearch}>✕</button>
             </div>
             {hits.map(h => hitRow(h, openByPath))}
