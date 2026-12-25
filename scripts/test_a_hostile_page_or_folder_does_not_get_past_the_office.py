@@ -24,6 +24,7 @@ import http.server
 import json
 import os
 import pathlib
+import shutil
 import socket
 import subprocess
 import sys
@@ -234,6 +235,40 @@ def the_question(tmp):
         why = refused(b.run, 'write_file', {'path': 'sub/x', 'content': 'x'})
         check('a folder swapped for a link meanwhile leads nowhere', why and not (tmp / 'outside/x').exists(), why)
         (root / 'sub').unlink()
+
+        # A program a command left running does the same just after the look at the path.
+        (tmp / 'outside/x').write_text('NOT YOURS')
+        looked = wb.Folder.resolve
+        for tool, args in (('read_file', {}), ('write_file', {'content': 'new'}), ('edit_file', {'old': 'mine', 'new': 'new'}),
+                           ('search_files', {'pattern': 'NOT|mine'})):
+            for what in ('folder', 'file'):
+                (root / 'sub').mkdir()
+                (root / 'sub/x').write_text('mine')
+                b, _cp, _k = box(access='auto')
+
+                def late(*a, **kw):
+                    found = looked(*a, **kw)
+                    if (root / 'sub').is_symlink() or (root / 'sub/x').is_symlink():
+                        return found
+                    (root / 'sub/x').unlink()
+                    if what == 'folder':
+                        swap()
+                    else:
+                        (root / 'sub/x').symlink_to(tmp / 'outside/x')
+                    return found
+                wb.Folder.resolve = late
+                try:
+                    out = b.run(tool, dict(args, path='sub/x'))
+                except (OSError, wb.Refused) as e:
+                    out = str(e)
+                finally:
+                    wb.Folder.resolve = looked
+                check('%s follows no %s swapped for a link' % (tool, what), 'NOT YOURS' not in out
+                      and (tmp / 'outside/x').read_text() == 'NOT YOURS', out)
+                if (root / 'sub').is_symlink():
+                    (root / 'sub').unlink()
+                else:
+                    shutil.rmtree(root / 'sub')
     b, _cp, _k = box(access='auto')
     for name in ('.git/hooks/x', '.GIT/hooks/x', '.Git/config', '.git./config', 'GIT~1/config', '.g\u200cit/config', 'a/.gIt/config'):
         check(f'{ascii(name)} cannot be written', refused(b.run, 'write_file', {'path': name, 'content': 'x'}))

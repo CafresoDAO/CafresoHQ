@@ -25,7 +25,7 @@ import stat
 import sys
 import tempfile
 
-from workbench import _is_git
+from workbench import _STEPS, _is_git, file_at, folder_in, open_in
 
 # Folders that tools rebuild by themselves. They are copied into a room and
 # are part of its restore points, but they are not "changes" and are never
@@ -52,45 +52,6 @@ def is_secret(rel):
 
 def is_quiet(rel):
     return any(part in QUIET_DIRS or _is_git(part) for part in rel.replace(os.sep, '/').split('/'))
-
-
-_STEPS = os.open in os.supports_dir_fd and hasattr(os, 'O_NOFOLLOW')        # not on Windows
-
-
-def _folder_in(root, rel):
-    """An open folder below root. A link on the way there is an OSError."""
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-    for part in rel.split('/') if rel else ():
-        try:
-            below = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-        finally:
-            os.close(fd)
-        fd = below
-    return fd
-
-
-def _file_at(folder, name, full):
-    """An ordinary file, open for reading, in the open folder. `full` is its
-    path, for Windows. Anything else in its place is an OSError."""
-    if folder is None:
-        if os.path.islink(full):
-            raise OSError('a link')
-        return open(full, 'rb')
-    f = os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder), 'rb')
-    if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-        f.close()
-        raise OSError('not a file')
-    return f
-
-
-def _open_in(root, rel):
-    folder, _, name = rel.rpartition('/')
-    fd = _folder_in(str(root), folder) if _STEPS else None
-    try:
-        return _file_at(fd, name, os.path.join(str(root), rel))
-    finally:
-        if fd is not None:
-            os.close(fd)
 
 
 def _clone(src, dst):
@@ -176,7 +137,7 @@ def scan(root, known=None, skip=None, store=None):
     while stack:
         rel_dir = stack.pop()
         try:
-            here = _folder_in(root, rel_dir) if _STEPS else None
+            here = folder_in(root, rel_dir) if _STEPS else None
         except OSError:
             continue
         try:
@@ -197,7 +158,7 @@ def scan(root, known=None, skip=None, store=None):
                         old = known.get(rel)
                         digest = old[4] if old and old[0] == 'f' and old[2] == st.st_size and old[3] == _stamp(st) else ''
                         if not digest or (store is not None and not os.path.exists(store.at(digest))):
-                            with _file_at(here, e.name, full) as f:
+                            with file_at(here, e.name, full) as f:
                                 digest = store.put(f) if store is not None else _hash_of(f)
                         out[rel] = ['f', mode, st.st_size, _stamp(st), digest, st.st_mtime_ns]
                     # sockets, pipes and devices are nobody's work: left out
@@ -432,7 +393,7 @@ def compare(base, room_root, real_root, room_known=None, real_known=None, with_d
         if with_diff:
             old_path = store.at(was[4]) if was and was[0] == 'f' and store is not None else None
             a = '' if not was or was[0] != 'f' else _text_of(lambda: open(old_path, 'rb')) if old_path else None
-            b = '' if not now or now[0] != 'f' else _text_of(lambda: _open_in(room_root, rel))
+            b = '' if not now or now[0] != 'f' else _text_of(lambda: open_in(room_root, rel))
             link = (was and was[0] == 'l') or (now and now[0] == 'l')
             if link:
                 text = 'Link %s: %s\n' % (rel, 'removed' if now is None else 'now points to ' + now[4])
@@ -507,7 +468,7 @@ def bring_out(found, room_root, real_root, store):
     for rel, now, _ in todo:
         if now is not None and now[0] == 'f' and not os.path.exists(store.at(now[4])):
             try:
-                with _open_in(room_root, rel) as f:
+                with open_in(room_root, rel) as f:
                     same_still = store.put(f) == now[4]
             except OSError:
                 same_still = False

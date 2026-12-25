@@ -276,7 +276,7 @@ def suite(kit, kind):
     check('nothing behind a link is read for a restore point', not any(
         rel.startswith('way/') for rel in rooms_files.scan(copy, store=rooms_files.Store(os.path.join(here, 'store')))))
     try:
-        rooms_files._open_in(copy, 'way/in.txt').close()
+        rooms_files.open_in(copy, 'way/in.txt').close()
         check('or for the changes on the screen', False)
     except OSError:
         check('or for the changes on the screen', True)

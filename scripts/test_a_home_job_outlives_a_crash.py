@@ -480,9 +480,9 @@ def small_things(p):
     (d / '.git' / 'hooks').mkdir(parents=True)
     (d / '.git' / 'hooks' / 'pre-push').write_text('theirs')
     c = workbench.Checkpoint(workbench.Folder(d), keep)
-    c.remember('a.txt', d / 'a.txt')
+    c.remember('a.txt')
     (d / 'a.txt').write_text('a')
-    c.remember('a.txt', d / 'a.txt')          # the second write of a new file
+    c.remember('a.txt')          # the second write of a new file
     (d / 'a.txt').write_text('b')
     (d / 'index.html').write_text('changed')
     with open(str(keep / 'before.jsonl'), 'a') as f:
