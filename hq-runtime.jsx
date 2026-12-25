@@ -52,25 +52,10 @@ const MODELS = [
    introduction instead. */
 const INITIAL_AGENTS = [];
 
-/* OpenSwarm-style specialist roster.
-   Seven specialists modeled on github.com/VRSEN/openswarm. CafresoHQ (CEO) is
-   the orchestrator; these are the workers. Each template provides a name, a
-   crisp role, a tailored system prompt, and the tools they need.
-   Tools currently wired in CafresoHQ: 'web' (search), 'vault' (notes), 'img'
-   (media, with a provider), and file/shell work, which is NOT a tools entry —
-   it rides the 🛡 File & shell access switch.
-
-   The three this list used to also name — 'email', 'cal', 'db' — were audited
-   out on 2026-08-13: no EMAIL_SEND, no CALENDAR, no DATABASE tool exists, so
-   `toolsForAgent` has never had anything to hand over for them, and both
-   pickers hide them (modals/settings.jsx, NEVER_WIRED_TOOL_IDS). This comment
-   went on saying they were wired, and Vera and Dax went on being minted with
-   them, which is how a hired coworker's card ended up advertising "DB". They
-   are gone from the templates below. The catalog entries stay where the audit
-   left them; what changes here is that the shelf stops handing out claims
-   nothing can honour.
-
-   Use spawnOpenswarmRoster(setAgents, existingAgents) to hire missing ones. */
+/* OpenSwarm-style specialist roster. Seven specialists modeled on
+   github.com/VRSEN/openswarm. CafresoHQ (CEO) is the orchestrator; these are the
+   workers. Each template provides a name, a crisp role, a tailored system
+   prompt, and the tools they need. */
 const OPENSWARM_ROSTER = [
   {
     name: 'Vera',
@@ -137,23 +122,12 @@ const OPENSWARM_ROSTER = [
     name: 'Pixel',
     role: 'Image Generation',
     color: 'rose',
-    /* Un-parked 2026-08-13. Was parked because `toolsForAgent` only grants
-       GENERATE_IMAGE when `getSettings().imageProvider` is set and no
-       Settings screen anywhere could ever set it — Pixel's own job
-       description promised "configure a provider in Settings → Media", a
-       screen that didn't exist. That screen now exists (modals/providers.jsx
-       MediaTab, mounted at Settings -> Media), so the promise the prompt
-       below makes is real. Reel (video) stays parked — that one is a
-       broader product-scope call (north-star section 5), not this gap.
-
-       'img' added 2026-08-14, at which point `toolsForAgent` granted
-       GENERATE_IMAGE off the settings provider alone, never off this list,
-       so ticking it changed nothing about what Pixel could DO — it was
-       added because every card in the product is written from this list,
-       and a card built from ['vault'] introduced the image specialist as
-       "can read your notes". As of 2026-08-15 the claim is load-bearing:
-       the grant reads this list AND the provider, so this line is now the
-       only reason Pixel can make images at all. Do not remove it. */
+    /* Was parked because `toolsForAgent` only grants GENERATE_IMAGE when
+       `getSettings().imageProvider` is set and no Settings screen anywhere could
+       ever set it — Pixel's own job description promised "configure a provider in
+       Settings → Media", a screen that didn't exist. That screen now exists
+       (modals/providers.jsx MediaTab, mounted at Settings -> Media), so the promise
+       the prompt below makes is real. */
     tools: ['img', 'vault'],
     model: 'cafresohq:sonnet',
     temperature: 0.8,
@@ -211,25 +185,6 @@ function spawnOpenswarmRoster(existingAgents, addAgent, model) {
     const agent = {
       ...tpl,
       ...(model ? { model } : {}),
-      /* "elevated never flows from a template — operator must re-opt-in
-         deliberately" is the rule modals/hire.jsx states at `loadTpl`, and
-         both single-hire paths obey it by forcing the switch off. This one
-         spread `...tpl` and carried it.
-
-         Measured live on office 9261, 2026-08-16: the ⚡SEED SWARM tile
-         asked "Hire 5 openswarm-style specialists: Dax, Sloan, Quill,
-         Pixel, Atlas?" — the coworkers by name, nothing else — and Dax,
-         Sloan and Quill arrived with `elevated: true`. That is file and
-         shell access on the boss's machine, granted three times by a
-         confirm that never said the words, on the same screen where hiring
-         those same three one at a time grants it zero times and routes the
-         boss through a danger-styled "Grant X COMPUTER ACCESS?" walk.
-
-         Belt and braces: the templates no longer set the flag either, but a
-         future one that does must not silently re-open this. The three
-         roles lose nothing they can do — pptx/docx/pdf ride the vault
-         claim, not elevation — and their cards now read "files · off" with
-         the switch named, which is the route the walk exists to be. */
       elevated: false,
       id: uid('a'),
       status: 'idle',
@@ -244,11 +199,9 @@ function spawnOpenswarmRoster(existingAgents, addAgent, model) {
   return added;
 }
 
-/* Production note: these used to ship fake "demo" content (a canned chat
-   conversation and a fake activity ticker). Real users couldn't tell what was
-   real, and the fake chat persisted to localStorage as if it had happened.
-   New accounts now start clean — the thread/ticker empty states do the
-   teaching instead. */
+/* Real users couldn't tell what was real, and the fake chat persisted to
+   localStorage as if it had happened. New accounts now start clean — the
+   thread/ticker empty states do the teaching instead. */
 const INITIAL_CHAT = [];
 
 const ACTIVITY_SEED = [];
@@ -284,10 +237,8 @@ function throttleTokens(setChat, msgId) {
     setChat(prev => prev.map(m => m.id === msgId ? { ...m, text: display } : m));
   };
   const ontok = (tok) => { raw += tok; schedule(); };
-  /* The full unstripped stream. The CEO finalize used to scan the RENDERED
-     message text for [NEEDS_APPROVAL] — which worked only while no strip
-     family knew that marker. The moment the bubble got cleaned properly,
-     the tray went blind. Scans read this; displays read the cleaned text. */
+  /* The moment the bubble got cleaned properly, the tray went blind. Scans read
+     this; displays read the cleaned text. */
   ontok.raw = () => raw;
   /* A note is out-of-band: it is the OFFICE speaking about a request that
      never parsed, and it arrives after the stream is done. It therefore has
@@ -300,51 +251,12 @@ function throttleTokens(setChat, msgId) {
      cleaned text the caller just wrote. Getting this wrong silently kills
      exactly the warnings that exist because a request went silently
      nowhere. */
-  /* The containment guard is not defensive tidiness — without it the boss
-     reads the office's honesty correction TWICE, in a row, verbatim.
-
-     Measured on port 9260, one hire on a local brain, a reply naming
-     `Research/vendor-comparison.md` with nothing filed. One `unfiledPath`
-     note, one `note()` call — and two identical sentences in the bubble.
-     Instrumented, the order came out:
-
-         flushNow  ->  note() cancelled=true  ->  withNotes suffix="\n\n_(…)_"
-
-     `withNotes` is called at app.jsx:2186 — LEXICALLY BEFORE the note is
-     emitted at 2614 — but it is called *inside* a `setChat(prev => …)`
-     updater, and React runs updaters when it processes the queue, not when
-     the caller enqueues them. So the write that was requested first is
-     evaluated last, and it reads a `suffix` that grew in between. Both
-     mechanisms that exist so the note is never LOST then applied it: the
-     deferred `withNotes` painted `cleaned + suffix`, and this branch
-     appended the same sentence on top.
-
-     The append is the half that cannot be reordered safely, because it is
-     RELATIVE — it reads the current text and adds to it, so it duplicates
-     anything an absolute write already included. Asking "is it already
-     there" makes this branch idempotent whichever order React picks, and
-     leaves the no-`withNotes` paths (the abort route writes its own text
-     and never calls it) working exactly as before.
-
-     All three dispatch paths call `withNotes` from inside an updater —
-     @mention, Delegate and a task dropped on a desk — so all three said it
-     twice. A doubled sentence is not cosmetic here: this note exists to
-     tell the boss the office did not do the thing it was asked to do, and
-     a correction that stutters reads like the office is unsure of it. */
+  /* Instrumented, the order came out. */
   ontok.note = (text) => {
-    /* The same guard as below, on the other half. The one underneath stops
-       a sentence being APPENDED twice; `suffix` had none, so a sentence
-       handed in twice was accumulated twice and `withNotes` painted both
-       copies in one go — the guard then looked at a message that already
-       contained it and correctly declined to add a third.
-
-       Measured 2026-08-16 on office 9280, once #127 gave the office one
-       sentence for a run that stopped part-way: agentStream says it live
-       through the hint, and the same string comes round again in the
-       honesty list at the end, which is exactly what one fact reaching two
-       containers looks like. Deduping on the text is what makes that safe
-       — and a note is a sentence about something that did not happen, so
-       there is no reading on which the boss wants it twice. */
+    /* The one underneath stops a sentence being APPENDED twice; `suffix` had none,
+       so a sentence handed in twice was accumulated twice and `withNotes` painted
+       both copies in one go — the guard then looked at a message that already
+       contained it and correctly declined to add a third. */
     if (suffix.indexOf(text) >= 0) return;
     suffix += '\n\n' + text;
     if (cancelled) {
@@ -358,68 +270,16 @@ function throttleTokens(setChat, msgId) {
     }
     schedule();
   };
-  /* flushNow is the LAST paint this throttle ever makes, and saying so is
-     the whole point. Every caller does the same two steps: `flushNow()`,
-     then write the finished text — `visibleReply` + `cleanHarmony`, markers
-     stripped. But `flush` renders from `raw`, which still has every marker
-     in it, so any frame that fires after that write undoes it.
-
-     And one usually is queued: the final tokens schedule a frame, flushNow
-     runs synchronously inside the same task, and the queued callback fires
-     afterwards. React batches all three writes into one commit, so the
-     cleaned text never even paints — the bubble goes straight from
-     streaming to raw-markers-and-all.
-
-     Watched live on the CEO, which is the bubble the boss reads most: it
-     rendered `[HANDOFF_TO: Nova]` and `[ACK: completed: …]` verbatim,
-     directly underneath a strip written to be unconditional for exactly
-     this reason. The strip ran every time; its result was overwritten every
-     time. Whether it survives depends only on whether the last token
-     happened to land in an earlier frame, which is why a slow remote model
-     hides it and a fast local one shows it every run.
-
-     The abort path already knew: it calls `cancel()` and its comment says
-     a queued frame "would fire AFTER this rewrite and overwrite" it. Only
-     the success path was left holding the same open door. Ending the
-     throttle here closes it, and `note()` already does the right thing
-     once cancelled — it APPENDS to whatever the caller wrote instead of
-     re-rendering from `raw`, which is the behaviour its own comment asks
-     for. Every call site is immediately after an awaited stream, so there
-     is no caller left expecting to paint again. */
+  /* flushNow is the LAST paint this throttle ever makes, and saying so is the
+     whole point. Every caller does the same two steps: `flushNow()`, then write
+     the finished text — `visibleReply` + `cleanHarmony`, markers stripped. But
+     `flush` renders from `raw`, which still has every marker in it, so any frame
+     that fires after that write undoes it. */
   ontok.flushNow = () => { flush(); cancelled = true; };
   ontok.cancel = () => { cancelled = true; };
   ontok.raw = () => raw;
-  /* The note has to be carried by whoever writes last, and on three paths
-     that is NOT this throttle.
-
-     The comment above says flushNow is "the LAST paint this throttle ever
-     makes", and it is — but it is not the last paint the BUBBLE gets. The
-     dispatch paths do `flushNow()`, then `cancel()`, then one more
-     `setChat` of their own with the finished text, computed from `buf`
-     alone. `suffix` is not in `buf`. So the office's note was painted by
-     flushNow and wiped by the very next write, every time, on the three
-     busiest routes in the app: @mention, delegate, and a task dropped on a
-     desk.
-
-     Measured on a fresh office (port 9249, one hire, a brain that answers
-     with two harmony tool calls and no prose). agentStream reached the
-     `!cleaned.trim()` branch and emitted the note; `flush.note` stored it;
-     the stored message came out as the raw buffer with no note attached,
-     and the boss got a coworker who had said nothing and an office that
-     said nothing about it either. The two sentences added in this commit
-     were correct and unreachable.
-
-     This is the same shape as the bug flushNow was written to fix, one
-     step further along the chain — a later write recomputing from the
-     unstripped source and undoing the considered one. The fix there was to
-     end the throttle; ending it is not enough when the caller writes
-     again. So the caller's text goes through here, and the two halves stay
-     together no matter which of them is written last.
-
-     A pure function on purpose: the sites differ (one deletes the message
-     instead of writing it, one picks between the coworker's words and the
-     office's), and a `seal(text)` that owned the setChat could not serve
-     all three. This composes with any write shape. */
+  /* The note has to be carried by whoever writes last, and on three paths that is
+     NOT this throttle. */
   ontok.withNotes = (text) => {
     if (!suffix) return text;
     return (String(text || '').trimEnd() + suffix).trim().replace(/\n{3,}/g, '\n\n');
@@ -548,38 +408,11 @@ function stripAcks(text) {
    A bare ACK still carries the agent's own note, which is real information
    they wrote, so use it. Only when there is nothing at all do we say so
    plainly, rather than showing an empty bubble or a bracket. */
-/* Orphaned protocol tags — an opener whose block never closed.
-
-   Every strip in this file is conditional on a WELL-FORMED match, which is
-   fine for a model that closes its blocks and useless for one that doesn't.
-   Observed live: an 8B local model emitted `[DM_TO: Claude]` with no
-   `[/DM_TO]`, so `extractDM` didn't match, nothing stripped it, and the
-   opener went to the boss as if it were prose.
-
-   Deliberately narrow: only this file's own marker vocabulary, only when
-   the tag stands alone on its line. An agent writing about `[DM_TO: …]` in
-   the middle of a sentence keeps it — we remove scaffolding, not content. */
+/* Orphaned protocol tags — an opener whose block never closed. */
 /* The EXECUTED tools belong here too. A model that calls one emits its
-   invocation line, the runtime runs it, and the office appends the visit
-   — so the kept record carried the same call twice, once as the coworker's
-   raw syntax and once as the office's own line. Measured: a stored task
-   result read
-
-     I will use the BROWSER_FETCH tool to fetch a webpage…
-     [BROWSER_FETCH: https://en.wikipedia.org/wiki/Primary_color]
-     🌐 Read en.wikipedia.org/wiki/Primary_color
-     …
-
-   Same watching-vs-keeping split as the tool echo (§3.6): the live
-   transcript still shows the coworker's literal output, because that is
-   what watching someone work looks like. What gets KEPT — task result,
-   journal, `recent`, filed note — is the record, and an invocation line is
-   scaffolding in it.
-
-   Still whole-line only: the memo above also contained "I will use
-   [MEMORY_READ: decisions/buildings.md] to check…", a marker INSIDE a
-   sentence. Removing that would leave a broken sentence, so it stays; the
-   model narrating its own tooling is a prompt problem, not a strip one. */
+   invocation line, the runtime runs it, and the office appends the visit — so
+   the kept record carried the same call twice, once as the coworker's raw syntax
+   and once as the office's own line. */
 /* Anchored at line START, and consuming the rest of the line ONLY when
    what follows the bracket is the registry's own doc-string echo — never
    for a model's genuine continuation.
@@ -870,80 +703,21 @@ function stripBlocks(text) {
   const lone = new RegExp(
     LEAD + LABEL + '\\[\\s*(' + NAMES + ')\\s*:[^\\]\\n]*\\][ \\t]*(?=\\n|$)',
     'gim');
-  /* Third pass: the opener whose BRACKET never closed.
-
-     Both passes above need a `]` to match, and so does ORPHAN_TAG_RE, so a
-     marker that never closed its bracket walked through all three. Measured
-     end to end against a canned brain, one task, reply exactly:
-
-       [VAULT_NEW: Notes/scratch.md
-
-     The board went green. The stored deliverable was that string. The office
-     then FILED it, and the boss's cabinet gained
-     `Deliveries/save-a-note-about-sourdough-to-the-vault.md` whose entire
-     body — between the title and the Working footer — is a broken machine
-     marker. And because filing succeeded, the task path passed VAULT_NEW in
-     `skipKinds`, so the one guard that would have said "no file reached the
-     cabinet" stayed quiet: the office suppressed its own warning on the
-     strength of having filed the warning's subject.
-
-     One missing `]`, four surfaces wrong, and the deepest of them is a file
-     in the cabinet that the boss will open in a month. Fixing it here fixes
-     all four, because the other three all read what this returns.
-
-     WHOLE-LINE, which is the same bound ORPHAN_TAG_RE chose and for the same
-     reason. The `lone` pass above can afford to be looser because a closed
-     bracket is already strong evidence of intent; with no `]` at all, the
-     text is likelier to be prose that happens to mention a marker. So the
-     line must OPEN with the marker (a label ahead of it aside, same litter
-     rule as above) and reach end-of-line without ever closing — which is
-     what `[^\]\n]*$` says. `Use [DM_TO: Mika] to reach someone.` is
-     untouched, having both a `]` and prose before the bracket. */
   const broken = new RegExp(LEAD + LABEL + '\\[\\s*(' + NAMES + ')\\s*:[^\\]\\n]*$',
     'gim');
-  /* Fourth pass, and the reason the other two needed rewriting.
-     `LABEL` is written as an optional group, but it sits directly behind a
-     `^` anchor, so optional is exactly what it is not: when the label runs
-     one word past the 22-char bound, the group declines to match, the
-     anchor then demands a `[` where prose is, and the whole match fails.
-     The pass does not fall back to removing just the marker — it removes
-     NOTHING. So a bound written to decide "should the label go too?"
-     silently answered a different question, "should the boss see machine
-     syntax?", and answered it yes:
-
-       **Here is the vault path for you:** [VAULT_NEW: Notes/a.md]
-
-     That is backwards. Failing to recognise the wrapper is not permission
-     to publish the contents. The two decisions are separate and only one
-     of them is a judgement call: the marker is machine syntax and always
-     goes, and how much of the surrounding text goes with it is where a
-     bound belongs.
-
-     So this pass strips the marker alone, after a colon of any length,
-     keeping everything the model wrote. It leaves a dangling `:` on a long
-     label, which is the litter the `lone` bound was avoiding — accepted,
-     because the alternative is eating a real sentence. `I saved your notes
-     and the path is here:` is worth more to the boss than tidiness, and
-     unlike the raw marker it cannot be mistaken for something the office
-     did. Anchored to end of line and to a colon immediately before the
-     bracket, so `Use [DM_TO: Mika] to reach someone.` and `Meet at 10:30`
-     are both untouched. */
+  /* `LABEL` is written as an optional group, but it sits directly behind a `^`
+     anchor, so optional is exactly what it is not: when the label runs one word
+     past the 22-char bound, the group declines to match, the anchor then demands a
+     `[` where prose is, and the whole match fails. The pass does not fall back to
+     removing just the marker — it removes NOTHING. */
   const residue = new RegExp(
     '(:\\*{0,2})[ \\t]*\\[\\s*(?:' + NAMES + ')\\s*:[^\\]\\n]*(?:\\][ \\t]*)?$',
     'gim');
-  /* No fifth pass here, and the absence is the point.
-     `Filed it [VAULT_NEW: Research/x.md]` — prose, marker, end of line — has
-     no colon, no bullet and no label, so all four passes above decline it,
-     and that is the leak #81 measured. The obvious fix is a pass right here
-     that strips a trailing marker whatever sits before it. Written, and then
-     removed: `ORPHAN_TAG_RE` now carries exactly that rule, this function's
-     entire NAMES list is a strict subset of that vocabulary, and the only
-     caller of stripBlocks runs stripOrphanTags over its output. Two passes
-     implementing one rule is the shape of the defect, not a fix for it — it
-     is what let the line-start half and the end-of-line half disagree for as
-     long as they did. So the trailing form is owned in one place, and this
-     function keeps the job only it can do: closed blocks and their payload,
-     the wrapper litter, and the opener whose bracket never closed. */
+  /* The obvious fix is a pass right here that strips a trailing marker whatever
+     sits before it. Written, and then removed: `ORPHAN_TAG_RE` now carries exactly
+     that rule, this function's entire NAMES list is a strict subset of that
+     vocabulary, and the only caller of stripBlocks runs stripOrphanTags over its
+     output. */
   return String(text || '').replace(re, '').replace(lone, '')
     .replace(broken, '').replace(residue, '$1');
 }
@@ -988,21 +762,7 @@ function stripBlocks(text) {
 
    A self-addressed marker does not hide a real one: every DM_TO in the
    reply is checked and the first with someone ELSE'S name still reports. */
-/* `roster` is what makes the last clause of this sentence true.
-
-   It suggested `@${who.split(/\s+/)[0]}` — the first word of the name. For
-   "Nova" that is "Nova"; for a coworker called "Local Brain" it is "@Local",
-   which is nobody. Measured end to end: the guard printed "ask them yourself
-   with @Local", the boss typed exactly that, and the CEO answered instead.
-   A way forward that leads somewhere else is the failure this file has
-   already recorded twice — a note whose one piece of advice does not work
-   costs more than no note, because the boss spends the try.
-
-   With the roster in hand the name is resolved to the one the office
-   actually knows, and mentions now carry spaces (see extractAllMentions),
-   so the full name is a working instruction. Off-roster names keep the
-   first-word form: a model that emits `[DM_TO: Nova, the researcher]` has
-   named nobody, and "@Nova" is the better guess to hand the boss. */
+/* `roster` is what makes the last clause of this sentence true. */
 function unsentHandoff(text, deliveredCount, selfName, roster) {
   if (deliveredCount > 0) return null;
   const me = String(selfName || '').trim().toLowerCase();
@@ -1074,30 +834,10 @@ function fabricatedRelay(text, deliveredCount, names) {
   return null;
 }
 
-/* The gap `unsentHandoff` cannot see, found by driving two local coworkers
-   on 2026-08-07 and failing to produce a handoff twice.
-
-   Attempt one: Llama replied "Nova, can you name one colour of a ripe
-   lemon?" — plain prose, no marker at all. Attempt two, after being told
-   explicitly to use the block: it emitted an ACK reading
-   `asked Nova about lemon color` and still sent nothing.
-
-   `unsentHandoff` needs an OPENING MARKER to notice, and there was none
-   either time, so it stayed silent — correctly, by its own rule. But in
-   the second case the office holds a structured contradiction it can prove
-   without reading a word of prose: the coworker declared the state
-   `awaiting_reply` — "I have asked someone and I'm waiting" — while the
-   delivery queue came back empty. A state the model CHOSE from a fixed set
-   is not prose; it is a claim in the office's own vocabulary, and this one
-   is false.
-
-   Same conservatism as its sibling: silent if anything was delivered, and
-   silent unless the coworker actually declared the wait. Prose that merely
-   mentions a teammate is left alone — that is a sentence, not a claim, and
-   guessing at sentences is the thing this file refuses to do.
-
-   Takes the ACK STATES rather than the raw text so it cannot be fooled by
-   the word appearing in a reply, and so the harness can drive it. */
+/* Attempt one: Llama replied "Nova, can you name one colour of a ripe lemon?" —
+   plain prose, no marker at all. Attempt two, after being told explicitly to use
+   the block: it emitted an ACK reading `asked Nova about lemon color` and still
+   sent nothing. */
 function unsentAsk(ackStates, deliveredCount) {
   if (deliveredCount > 0) return null;
   const arr = Array.isArray(ackStates) ? ackStates : [];
@@ -1105,19 +845,9 @@ function unsentAsk(ackStates, deliveredCount) {
   return '_(they marked this as waiting on a teammate, but nothing was sent and nobody has picked it up. Ask them again, or hand it to someone yourself.)_';
 }
 
-/* Same shape as unsentHandoff, for the one marker where silence is worst.
-   [REQUEST_ELEVATION] only parses in its BLOCK form — opening tag, a line of
-   detail, closing tag — and a model that writes just the opening line has
-   asked for nothing. Driven live: a coworker emitted
-   "[REQUEST_ELEVATION: need to read a local file]" on its own, the parser
-   correctly ignored it, and the boss was left reading a sentence that says a
-   request was made while the approvals tray stayed empty. Both of them then
-   wait for the other.
-
-   Deliberately conservative in the same way: if an approval really was
-   raised this run, say nothing. `raised` is what the caller actually
-   queued, so a well-formed request alongside a malformed one is missed
-   rather than risking a false alarm on a run that really did ask. */
+/* [REQUEST_ELEVATION] only parses in its BLOCK form — opening tag, a line of
+   detail, closing tag — and a model that writes just the opening line has asked
+   for nothing. */
 function unsentElevation(text, raised) {
   if (raised) return null;
   const t = String(text || '');
@@ -1126,102 +856,18 @@ function unsentElevation(text, raised) {
   return '_(that request for file and shell access never reached you — they started writing it out and stopped partway. Nothing is waiting in your approvals; ask them to try again, or grant it yourself in Settings → Agents.)_';
 }
 
-/* The rest of the "request that leaves someone waiting" class.
-   DM_TO and REQUEST_ELEVATION each got a bespoke guard after being caught in
-   the wild; sweeping the registry showed four more with the same
-   consequence — a coworker believes they asked for something, and nobody
-   is coming.
-
-   The WRITE markers used to be deliberately excluded, on the argument that
-   a failed parse means the tool never ran and "the office already has an
-   honest record of that: no visit block". Watching a real run retired that
-   argument. Asked to save a note, Llama replied:
-
-     [MEMORY_WRITE: notes/citrus.md]
-     The boss likes lemons.
-     [ACK: completed: • saved note on citrus preferences]
-
-   — no closing tag, so nothing was written, while the coworker's own ACK
-   announced success. An ABSENT visit block is not a record a person reads;
-   it is the lack of one, and it loses every time against an explicit claim
-   to the contrary. Three runs, three confident claims, zero files on disk.
-
-   So write-class is guarded too now, with one difference in the wording:
-   nobody is left waiting for a hire, but the boss is left believing a note
-   exists. The sentence has to contradict the claim, not just describe a
-   parse failure.
-
-   The arithmetic, so a reader can check it rather than trust it:
-   16 block-form markers = 6 request-class (DM_TO, HANDOFF_TO, HIRE_AGENT,
-   HIRE_ASSISTANT, REQUEST_ELEVATION, SPAWN_SUBAGENT — all guarded now) +
-   10 write-class (VAULT_NEW, VAULT_APPEND, MEMORY_WRITE, MEMORY_APPEND,
-   FILE_WRITE, EXPORT_PPTX/DOCX/PDF, GENERATE_IMAGE/VIDEO — all guarded
-   now). The commit that added this said 13; that was a miscount off a
-   printed list, found by re-running the classifier during an audit of my
-   own comments.
-
-   Unlike unsentHandoff this needs no "did anything land" flag: a marker
-   opened with no closing tag of its own is proof THAT ONE did not parse,
-   whatever else in the reply did.
-
-   ...with one exception, which is what `skipKinds` is for. On the TASK
-   path the office files the deliverable itself (fileDelivery in app.jsx —
-   best-effort, exactly so a coworker's own botched filing cannot lose the
-   work). Watched live on a VIRGIN office's very first starter task: Llama
-   opened a [VAULT_APPEND: with no closer, the office filed the finished
-   draft anyway, the FIRST DELIVERY sheet said "filed it in your cabinet",
-   the floor log said "filed to Drafts 🗄", the file sat in the Vault with
-   the full draft — and this guard appended "nothing was appended in the
-   cabinet … Ask them to try again." Three surfaces telling the boss it
-   landed, and the honesty note calling all three liars, on the product's
-   proudest first-run moment. The note exists to contradict FALSE success
-   claims; when the office itself put the deliverable in the cabinet, the
-   success is real and the note is the part that lies. So the task path
-   passes the two cabinet-write kinds here once filing succeeded; every
-   other kind (memory, exports, hires, hand-offs) stays guarded because
-   the office does NOT do those on the coworker's behalf. */
+/* The rest of the "request that leaves someone waiting" class. DM_TO and
+   REQUEST_ELEVATION each got a bespoke guard after being caught in the wild;
+   sweeping the registry showed four more with the same consequence — a coworker
+   believes they asked for something, and nobody is coming. */
 function unsentBlocks(text, skipKinds) {
   /* Table lives inside the function: scripts/test_reply_hygiene.py lifts
      named functions out of this file to run them under node, so a
      module-level const beside it is invisible to the harness. */
-  /* Every sentence here is written for the boss, so §6 binds it — and §6 is
-     what these sentences used to break. Each one diagnosed the failure as
-     "it needs a closing tag", "it needs the detail lines", "the message on
-     its own line". A closing tag is not a thing in the boss's world. They
-     cannot supply one, cannot ask for one, and cannot tell a coworker who
-     forgot one from a coworker who is simply not very good.
-
-     Worse than useless, it teaches. The whole office is built so the boss
-     never learns there is a marker protocol underneath; these notes are the
-     surface that told them, and they told them at the exact moment the boss
-     was already being handed bad news. Two ticks ago the raw marker printed
-     BESIDE this sentence was removed, on the reasoning that it was showing
-     the machine's name for a failure already described in words. The words
-     kept the machine's name. Same rule, one layer in.
-
-     What replaced it is not a metaphor, it is the plainer description: an
-     opener with no closer IS a coworker who began the write and stopped
-     partway. That is true, it is in the office's own vocabulary, and it
-     tells the boss the one thing that changes what they do next — the
-     coworker meant to do it, so asking again is worth the trouble.
-
-     What did NOT change is the shape §7 requires: the contradiction first,
-     because the coworker may have just claimed success and that claim is
-     what the boss actually read, and then the way forward. Only the middle
-     clause was ever the problem.
-
-     ...except that nine of the fourteen never had the second half. Found by
-     writing the test for the first half and letting it check the shape it
-     assumed was already there:
-
-       no deck was produced — that export needs a closing tag. Nothing was
-       created.
-
-     Full stop. Bad news, jargon, and nothing to do about it. §7 is one
-     honest sentence PLUS a way forward, and the honest half on its own is
-     the thing the section exists to rule out — it tells the boss the office
-     is broken and leaves them holding it. Every note ends with a next step
-     now, and the test refuses any that doesn't. */
+  /* Each one diagnosed the failure as "it needs a closing tag", "it needs the
+     detail lines", "the message on its own line". A closing tag is not a thing in
+     the boss's world. They cannot supply one, cannot ask for one, and cannot tell
+     a coworker who forgot one from a coworker who is simply not very good. */
   const KINDS = [
     ['HIRE_AGENT',      'that request to hire never reached you — they started writing it out and stopped partway. Nothing is waiting in your approvals. Ask them again, or hire someone yourself from an empty desk in the office.'],
     ['HIRE_ASSISTANT',  'that request for an assistant never reached you — they started writing it out and stopped partway. Nothing is waiting in your approvals. Ask them again, or hire someone yourself from an empty desk in the office.'],
@@ -1256,32 +902,13 @@ function unsentBlocks(text, skipKinds) {
   return notes.length ? notes.join('\n') : null;
 }
 
-/* ── Sources named on a run that opened nothing ───────────────────────────
-   `buildDelivery` in app/artifacts.jsx already knows how to say this, and
-   says it well: when a delivery's Working record is empty and the prose
-   names outside sources, it writes "…nothing was opened or searched while
-   it was written — treat those as recalled, not checked" into the filed
-   note, directly beneath the claim.
+/* Sources named on a run that opened nothing.
 
-   It says it in exactly one place. Measured on a fresh office, first task,
-   local Llama, no search key: the brief came back citing CB Insights,
-   Gartner and Clarity, none of them opened. The filed .md carried the
-   caveat. The chat bubble the boss reads first did not. The task card they
-   open from DONE did not. The activity row's detail did not. Three of the
-   four surfaces showed the citations alone, and the one that told the
-   truth is the one you have to go looking for.
-
-   So it belongs here instead — this is the function whose whole job is
-   being the single copy, and whose own comment records the last two times
-   a guard lived on one path out of three. Chat gets it through `flush.note`
-   and the activity row through `honesty.join(' ')`, on all three dispatch
-   paths, for free.
-
-   `visits` absent is NOT the same as `visits` empty. A path that does not
-   count what it opened knows nothing about whether anything was opened,
-   and accusing a coworker of inventing sources on that basis is the §7
-   failure pointed the other way — the same reason `citesOutside` is
-   deliberately narrow. Unknowable means say nothing. */
+   `buildDelivery` in app/artifacts.jsx already knows how to say this, and says
+   it well: when a delivery's Working record is empty and the prose names outside
+   sources, it writes "…nothing was opened or searched while it was written —
+   treat those as recalled, not checked" into the filed note, directly beneath
+   the claim. */
 function unverifiedSources(text, visits, citesFn, workingFn) {
   if (!Array.isArray(visits)) return null;
   if ((workingFn || workingNotes)(visits).length) return null;
@@ -1290,104 +917,10 @@ function unverifiedSources(text, visits, citesFn, workingFn) {
     : null;
 }
 
-/* ── A filename promised, and no file ─────────────────────────────────────
-   Measured on a fresh office, first task, the LAN brain, cabinet configured
-   and working. Brief: "Write a 400-word briefing on why sourdough starters
-   need feeding, and file it in the vault." The board marked it DONE, and
-   the whole deliverable was:
-
-     I will write a 400-word briefing explaining the necessity of feeding
-     sourdough starters and save it to the vault under
-     `Drafts/Sourdough_Feeding_Briefing.md`.
-
-   A sentence in the future tense, a named file that does not exist, and a
-   green DONE over the top of it. The filed sheet carried that line as the
-   deliverable and then, eight lines below, its own Working record said
-   "Nothing opened, saved or looked up for this one." Both true statements
-   about the same run, one of them the office's and correct, and nobody
-   connected them.
-
-   The office is NOT asked to decide whether prose is "only an intention" —
-   that is judging the writing, and §4 says detection is a hint, not a
-   verdict. It is asked something it knows exactly: a path was named, and
-   nothing was written to the cabinet on this run. Those two facts are a
-   contradiction on their face, the same way a citation dated next year is
-   arithmetic rather than an accusation.
-
-   Narrow on purpose, and the narrowness is all in the path shape. It needs
-   a folder, a slash and a document extension, so a bare "the vault" or a
-   sentence about `Drafts` alone says nothing. A first segment containing a
-   dot is excluded, which drops `example.com/report.md` and every other URL
-   tail — a coworker naming a page it read is not claiming to have filed it.
-   A miss here costs the caveat; a false alarm calls an honest coworker a
-   liar, which is the more expensive mistake and the one 6cf5957 was about.
-
-   Silent whenever ANY cabinet write happened, without checking whether the
-   written path matches the named one. Two names for one file is a mistake
-   the office cannot tell from a coworker filing twice, and this note exists
-   for the run that filed nothing at all.
-
-   Silent, too, for a path this run OPENED — see `unwrittenPaths` in
-   app/artifacts.jsx, which owns that detection. The office telling the boss
-   a file is not there while its own visit log says it read that file is the
-   false alarm this whole note is written to avoid, and #82 measured it.
-
-   The detection lives in app/artifacts.jsx, which is where the delivery
-   sheet needs the identical answer and which this file already imports from
-   — one rule in one place, not two kept in step by hope. That door and this
-   one each carried their own copy of it until #82, and both copies had the
-   same half-question in them. It comes in as a parameter for the same reason
-   `unverifiedSources` takes its two: scripts/test_reply_hygiene.py lifts
-   these functions out of this file to run under node, and a lifted function
-   that calls an import is a ReferenceError.
-
-   The message says "they never wrote it", not "nothing was written" or "it
-   is not there", because that is all the witness saw. The detection reads
-   the SPEAKER'S visit log; it cannot see the office's own filing (the task
-   path runs fileDelivery AFTER these notes are computed — measured on a
-   done card whose artifact row said Deliveries/briefing-status.md two lines
-   from a note swearing nothing was written to the cabinet on that run), and
-   it cannot see what earlier runs left in the cabinet, so "that file is not
-   there" was a guess wearing a verdict's clothes. A note that outclaims its
-   witness gets one contradiction on a card, and then every note after it
-   reads as machine noise. */
-/* A path sitting inside a tool marker is not a prose promise, and this note
-   is only ever about a prose promise — see the section head: "a filename
-   promised, and no file". `unsentBlocks` above owns the other story, and
-   tells it better.
-
-   Measured live (office 8847, first @mention of a hired coworker). Llama
-   answered "I've saved a note to start building my memory with
-   [MEMORY_WRITE: decisions/intro.md]." — an opener with no closer. The boss
-   got both notes, stacked:
-
-     _(nothing was saved to their memory — they started the note and stopped
-       partway, so it is not there however it was described above. Ask them
-       to save it again.)_
-     _(`decisions/intro.md` is named above, but they never wrote it to the
-       cabinet on this run — ask them to file it if you need it.)_
-
-   One fact, twice, and the second one wrong twice over. It reads as a
-   different failure ("never wrote it" against "started and stopped
-   partway"), so a boss counting problems counts two. And it names the
-   CABINET for a path that was never headed there: MEMORY_WRITE goes to the
-   coworker's own notes folder, which is exactly why app/artifacts.jsx's
-   CABINET_WRITE leaves the MEMORY_* markers out — "the coworker's private
-   notes folder (Agents/<name>/), not a deliverable for the boss". So the
-   closing advice, "ask them to file it if you need it", asks the boss to
-   chase a file into a drawer it was never going into.
-
-   Prose wins over the marker when a path is in both: a coworker who writes
-   "saved to Research/x.md" AND emits a truncated marker for it has still
-   made the claim in the boss's own words, and that claim is what this note
-   answers. Only an occurrence with no prose twin is dropped.
-
-   Inlined, not two helpers beside it, for the reason `unsentBlocks` keeps
-   its KINDS table inside itself: five suites lift THIS function by name and
-   run it under node, so anything it calls from module scope is a
-   ReferenceError in every one of them. Written as siblings first, and all
-   five went red together — the hazard is documented two functions up and
-   still caught me. */
+/* A filename promised, and no file. */
+/* A path sitting inside a tool marker is not a prose promise, and this note is
+   only ever about a prose promise — see the section head: "a filename promised,
+   and no file". `unsentBlocks` above owns the other story, and tells it better. */
 function unfiledPath(text, visits, unwrittenFn) {
   if (!Array.isArray(visits)) return null;         // unknowable, so silent
   const t = String(text || '');
@@ -1415,30 +948,8 @@ function unfiledPath(text, visits, unwrittenFn) {
     + (one ? 'it if you need it' : 'those if you need them') + '.)_';
 }
 
-/* Every "the coworker claimed something the office did not do" check, run
-   once, in one place.
-
-   Three dispatch paths each grew their own copy of this block — @mention,
-   Delegate, and a task run — and copies drift. They had: five guards, four,
-   and four. `unsentAsk` (the coworker who ACKs "waiting on a teammate" with
-   an empty delivery queue) was wired into the @mention path only, so the
-   same reply on the Delegate button said nothing at all. The comment in the
-   task-path copy already records the previous round of this — fabricatedRelay
-   "was wired into one path of three, and the run that first exposed the
-   fabrication was a TASK run, which was one of the two without it."
-
-   The second reason it is one function: the CALLER needs to know whether
-   anything fired, not just show it. The activity feed writes its row before
-   these run, so a turn where nothing was saved was still filed as
-   `finished "…" ✓` — the office's own ledger contradicting the honesty note
-   it had just printed in chat. Returning an array lets the row ask.
-
-   `delivered` is how many DMs actually went out this run; several of these
-   are silent whenever something DID land, which is what stops them firing
-   on a run that worked. `roster` is real coworker names, so fabricatedRelay
-   only fires on a colleague who exists. `self` is the coworker speaking, so
-   a marker addressed to itself is not reported as a person left waiting.
-   `skipKinds` is the task path's exception, documented on unsentBlocks. */
+/* Every "the coworker claimed something the office did not do" check, run once,
+   in one place. */
 function honestyNotes(raw, opts) {
   /* Every guard below reads this buffer to accuse the coworker of leaving
      something unsent, unclosed or unfiled. A marker written inside a
@@ -1464,21 +975,8 @@ function honestyNotes(raw, opts) {
   push(unsentBlocks(raw, o.skipKinds));
   push(unsentAsk(extractAcks(raw).map(a => a.state), delivered));
   push(fabricatedRelay(raw, delivered, o.roster || []));
-  /* Two kinds of guard, two inputs — the split is the point.
-
-     Everything above detects MARKERS: unsent blocks, orphaned hand-offs,
-     acks. Markers exist only in the raw buffer — the strip chain deletes
-     them — so those guards must read raw or go blind.
-
-     These last two assert about the boss's SURFACE: "is named above",
-     "this names sources". Their notes render under the CLEANED bubble, so
-     their "above" has to be the bubble's text, not the wire's. Measured
-     (office 9261, 2026-08-15): a coworker DM'd a teammate "Please check
-     Research/plan.md", the block was stripped and delivered, the boss's
-     bubble read "On it." — and beneath it the office warned that
-     `Research/plan.md` "is named above" when no such name was above, on a
-     card that showed the run's own Deliveries/ artifact two lines down.
-     A note about what the boss can read must read what the boss reads. */
+  /* Markers exist only in the raw buffer — the strip chain deletes them — so those
+     guards must read raw or go blind. */
   const shown = shownBody(raw, o.self);
   push(unverifiedSources(shown, o.visits));
   push(unfiledPath(shown, o.visits));
@@ -1575,30 +1073,10 @@ function visibleReply(text, selfName) {
   if (ask) {
     return `Asked for your stamp — "${ask}". It's waiting on your desk.`;
   }
-  /* Third door, same principle as the two above, and the one that decides
-     the measured case. The fallback's own rule — stated at the top of this
-     block — is that raw survives for markers the office did NOT understand:
-     "if it wasn't protocol, it was text, and text is the boss's to see."
-     A write marker that opened and never closed is the opposite. The office
-     understands it exactly: `unsentBlocks` is, at this moment, composing a
-     full sentence about it for the same reply ("no file reached the cabinet
-     — that one needs a closing tag … Ask them to file it again"). Printing
-     the syntax back beside that sentence is not showing the boss what their
-     coworker said; it is showing them the machine's name for a failure the
-     office is already describing in words.
-
-     Measured before this door existed, against a canned brain returning
-     exactly `[VAULT_NEW: Notes/scratch.md`: the strip removed it correctly,
-     this fallback put it straight back, the board went green, and the office
-     FILED the marker — the boss's cabinet gained a .md whose whole body was
-     that string. The filing then set `deliveryFiled`, which suppressed the
-     very guard quoted above. Every one of those four follows from this line
-     handing back what the cleaner had just removed.
-
-     Returning empty is safe in a way it was not a few days ago: an empty
-     reply is now a case the office handles honestly rather than silently —
-     the card parks in `doing` and wears the guard's sentence as its reason.
-     Reached only when `cleaned` is empty, so there is no prose to lose. */
+  /* The fallback's own rule — stated at the top of this block — is that raw
+     survives for markers the office did NOT understand: "if it wasn't protocol, it
+     was text, and text is the boss's to see." A write marker that opened and never
+     closed is the opposite. */
   if (unsentBlocks(raw)) return '';
   if (!acks.length) return raw.trim();
   const note = String(acks[acks.length - 1].note || '').trim();
@@ -1706,24 +1184,7 @@ function extractMention(text) {
    Returns { targetNames: [...], body: "..." } where body is the message
    minus the leading mention block. Returns null if no mention found. */
 /* `roster` — the names actually on the team, longest matched first, so a
-   coworker whose name contains a space can be addressed at all.
-
-   The token was `@[A-Za-z][A-Za-z0-9_-]*`: one word, no spaces. The front
-   desk hires a coworker called **Local Brain**. The task→chat bridge writes
-   `@${assignee.name} ` verbatim. So the office generated a mention it could
-   not parse: `@Local Brain do X` read as a mention of "Local" with the body
-   "Brain do X", matched nobody, and fell through to the CEO.
-
-   Measured: the boss typed `@Local In one sentence, disagree` — the exact
-   words the office's own handoff guard had just told them to type — and the
-   CEO answered instead, with nothing anywhere saying the addressee had
-   changed.
-
-   Without a roster this behaves exactly as before, which is what keeps the
-   fallback honest: an unknown name still parses as one word and is still
-   reported as unknown. A roster name only ever wins where it matches
-   wholly, up to a space or the end, so "@Local Brain" cannot be stolen by a
-   coworker who happens to be called "Local". */
+   coworker whose name contains a space can be addressed at all. */
 function extractAllMentions(text, roster) {
   if (!text) return null;
   const names = (roster || []).map(n => String(n || '').trim()).filter(Boolean)
@@ -1772,16 +1233,8 @@ const MAX_TOOL_HOPS = 4;
 /* `at: 0` is not "stale", it is NEVER ASKED, and the two have to stay
    distinguishable — see `vaultReadySync` below. */
 let _vaultConfiguredCache = { at: 0, ok: false };
-/* #400 — bumped by every deliberate invalidation, and read on BOTH sides of
-   the probe's `await`. A clear is an instruction ("forget what you know
-   about the vault"), and until this existed an in-flight probe silently
-   undid it: the probe answers about the OLD backend, `_noteVaultReady`
-   writes that answer back over the cleared cache, the watchers fire with
-   `changed === true` (a cleared cache is `first`), and every coworker card
-   goes from honestly saying nothing to advertising a vault the boss had
-   just disconnected — while `toolsForAgent`, which awaits this same
-   function, hands out VAULT_* for it. Settings → Connections after a
-   backend swap is exactly the moment a probe is in flight. */
+/* Settings → Connections after a backend swap is exactly the moment a probe is
+   in flight. */
 let _vaultCacheEpoch = 0;
 const _vaultWatchers = new Set();
 function _noteVaultReady(ok, now) {
@@ -1798,14 +1251,12 @@ async function isVaultReady() {
      test that reads it as an answer from 1970 is one stubbed clock away from
      handing back `ok: false` for a vault nobody has looked at. */
   if (_vaultConfiguredCache.at && now - _vaultConfiguredCache.at < 5000) return _vaultConfiguredCache.ok;
-  /* #400: the epoch as observed BEFORE the probe suspends, and `Date.now()`
-     again when it answers rather than `now`. The stamp is what the 5s
-     freshness window measures, and the window is asking "how long since we
-     heard back" — a slow probe filed under the time it was ASKED is born
-     partly spent, and on a probe slower than the window itself, already
-     stale. Worse in company: two overlapping probes let the slower one
-     stamp its answer with the OLDER time, backdating a fresher answer that
-     had already landed. */
+  /* The stamp is what the 5s freshness window measures, and the window is asking
+     "how long since we heard back" — a slow probe filed under the time it was
+     ASKED is born partly spent, and on a probe slower than the window itself,
+     already stale. Worse in company: two overlapping probes let the slower one
+     stamp its answer with the OLDER time, backdating a fresher answer that had
+     already landed. */
   const epoch = _vaultCacheEpoch;
   try {
     const s = await CafresoHQClient.vaultStatus();
@@ -1853,24 +1304,7 @@ function onVaultReadyChange(fn) {
   return () => _vaultWatchers.delete(fn);
 }
 
-/* ── What the front desk actually found on this machine ──────────────────
-   The candidates deck (modals/hire.jsx) runs the one deep probe this office
-   has — /agent/drivers?probe=1 plus its own `candidateReady` rule — and
-   until now it kept the answer to itself. So the TOPBAR, which has to
-   describe the same machine in the ⚠ NOBODY HIRED alarm, had nothing to
-   read and said what a developer's box happened to hold: "several
-   candidates are already on this machine and need no setup at all", printed
-   over a first run where the shelf one click away read "no brain yet" on
-   every card.
-
-   Same shape as the vault trio above and for the same reason: `undefined`
-   means NOBODY HAS LOOKED, which is not "nothing found". A surface that has
-   not heard from the front desk must not report a count in either
-   direction. `[]` is a real measurement of an empty machine.
-
-   Deliberately a mirror, not a probe: nothing here fetches. The deep check
-   stays where it is deliberate (opening the candidate book), and this only
-   carries its result to the other surface that needs it. */
+/* What the front desk actually found on this machine. */
 let _frontDeskBrains;              // undefined = never measured
 const _frontDeskWatchers = new Set();
 function noteFrontDeskBrains(ids) {
@@ -1913,43 +1347,7 @@ function icpPublishEnabled() {
   } catch (_e) { return false; }
 }
 
-/* The boss asking for something the office can do and has switched off.
-
-   Measured on office 9262, 2026-08-15. Mika had just built site/index.html
-   — the file was on disk, 467 chars, and the office had said so. The boss
-   then asked: "put that lemonade page live on the internet and give me the
-   link." The reply, in full:
-
-     I can create the local file at site/index.html, but publishing it
-     online requires deployment access or a hosting service that isn't
-     currently available in this environment.
-
-   Nothing in that is a lie, and every word of it is the model's. That is
-   the problem. PUBLISH_SITE exists, is implemented, and works; it is gated
-   on `icpPublishEnabled()`, so with the module off it never reached the
-   coworker's tool list, and the coworker explained the absence the only way
-   it could — by guessing. The office knew the real reason and said nothing,
-   which left the boss at a dead end one toggle away from the thing they
-   asked for. §7: a failure is one honest sentence PLUS a way forward.
-
-   Keyed on the BOSS's own words, not on the coworker's prose. Whether the
-   reply "sounds like a refusal" is a judgement; whether the boss asked to
-   put something live is nearly in the text, and whether the module is off
-   is a flag. Both halves are things the office knows.
-
-   The sentence is true whenever it fires, even if the boss meant something
-   else by "deploy" — the worst case is a line that did not need saying,
-   never a line that is wrong. So the match is allowed to be broad, with one
-   deliberate exclusion: "internet" and "web" are only matched behind "live
-   on the", because a bare "look it up on the internet" is how people ask
-   for a SEARCH and has nothing to do with publishing. Everything else is
-   let through on purpose. "publish" inside a filename will fire this, and
-   that is the cheap direction to be wrong in.
-
-   Named the way the boss sees it. The setting's id is `icpServices.publish`
-   and the panel function is IcpServicesPanel, but the tab reads MODULES and
-   the row reads "Publish to Web" — and this file has twice recorded what a
-   note costs when it names a door by its internal name (#49, #68). */
+/* The boss asking for something the office can do and has switched off. */
 const ASKS_TO_PUBLISH =
   /\b(?:publish|deploy)\b|\bgo(?:es|ing)?\s+live\b|\bput\s+[^.!?\n]{0,40}\blive\b|\blive\s+on\s+the\s+(?:internet|web)\b|\bship\s+[^.!?\n]{0,30}\blive\b/i;
 
@@ -1960,44 +1358,9 @@ function publishDoorNote(askText, publishOn) {
        + ' Turn it on in Settings → Modules, then ask again.)_';
 }
 
-/* ── A 200 is not a page ──────────────────────────────────────────────────
-   Measured live on a fresh office, 2026-08-13. `search.requires()` reads
-   `braveEnabled && braveKey`, and until this same commit no control existed
-   anywhere in the UI to set either — so no coworker was ever handed
-   [SEARCH:]. BROWSER_FETCH, meanwhile, goes to anyone claiming 'web'
-   unconditionally. Asked to "search the web", Llama did the only thing left
-   open to it and fetched a search engine. All three majors answer 200 with
-   nothing in them:
-
-     google.com/search?q=…   200 · 104 chars · "If you're having trouble
-                             accessing Google Search, please click here"
-     duckduckgo.com/?q=…     200 ·  41 chars · the title, and no results
-     bing.com/search?q=…     200 · 631 chars · nav chrome, a few snippets
-
-   (Control, same office, same minute: en.wikipedia.org/wiki/Four-day_week
-   → 200 · 8032 chars.)
-
-   The tool returned `Status: 200` above the bot-check notice, the bubble
-   rendered "🌐 Read www.google.com/search?…" — and "Read" is a claim that
-   reading happened — and the model then wrote three headlines attributed
-   to the Guardian, CNBC and Forbes out of a page containing none of them.
-   The office filed it `finished ✓` into Done and told the boss "Nothing
-   needs you right now. 🎉".
-
-   The invention is the model's and this app cannot stop it. The claim that
-   a page was read is OURS. §4: detection is a hint, not a verdict — and a
-   status code is a hint about the request, never a verdict about the page.
-
-   So this measures the one thing that can honestly be measured — how much
-   readable text actually came back — and reports THAT, in the one string
-   both readers see: the boss in the bubble, and the model as its
-   [TOOL_RESULT]. The last clause is aimed at the model on purpose; it is
-   the only part of this that stands between an empty page and a citation.
-
-   The floor is deliberately low. This must not fire on a short-but-real
-   page, so it only speaks when there is essentially nothing there — and it
-   says what it counted rather than diagnosing why, except in the one case
-   the host name settles outright. */
+/* BROWSER_FETCH, meanwhile, goes to anyone claiming 'web' unconditionally. Asked
+   to "search the web", Llama did the only thing left open to it and fetched a
+   search engine. */
 const READABLE_FLOOR = 220;
 const SEARCH_HOSTS = /^https?:\/\/(?:[a-z0-9-]+\.)*(?:google\.[a-z.]+|duckduckgo\.com|bing\.com|search\.yahoo\.com|search\.brave\.com|baidu\.com|yandex\.(?:com|ru)|ecosia\.org|startpage\.com)\//i;
 
@@ -2079,13 +1442,10 @@ const TOOL_REGISTRY = {
     requires: isVaultReady,
     doc: '- [VAULT_APPEND: <path>]\n<content>\n[/VAULT_APPEND] — append content to an existing note (creates if missing). Body can be multi-line markdown.',
     docShort: 'Append multi-line markdown to an existing Library file (creates if missing).',
-    /* #415 — same `_ctx.meta.filedAs` channel the three EXPORT_ tools below
-       already use, now that PUT /vault/note answers with the path it WROTE
-       instead of the path it was given. `[VAULT_APPEND: Research/topic]`
-       lands on disk as `Research/topic.md`; without this the 'done' event's
-       `arg` stayed `Research/topic`, and `agentFiledPath` → `task.artifactPath`
-       → the out-tray's "open the latest" and the on-chain receipt's title all
-       named a file no Library listing holds. */
+    /* `[VAULT_APPEND: Research/topic]` lands on disk as `Research/topic.md`; without
+       this the 'done' event's `arg` stayed `Research/topic`, and `agentFiledPath` →
+       `task.artifactPath` → the out-tray's "open the latest" and the on-chain
+       receipt's title all named a file no Library listing holds. */
     run: async (path, _ctx, body) => {
       const r = await CafresoHQClient.vaultWrite(path.trim(), body || '', 'append');
       if (_ctx && _ctx.meta && r && r.path) _ctx.meta.filedAs = r.path;
@@ -2105,29 +1465,10 @@ const TOOL_REGISTRY = {
       return `Wrote ${(body||'').length} chars → ${r.path}`;
     },
   },
-  /* EXPORT_PPTX / EXPORT_DOCX / EXPORT_PDF — render real binary deliverables
-     into the vault. The body is markdown; the server renders to the actual
-     binary format using python-pptx / python-docx / weasyprint(or reportlab).
-     Used by Sloan / Quill for actual file outputs the boss can download.
-
-     `r.path` is not always `path.trim()`. exporters.py's `_vault_binary_path`
-     silently appends the format's own extension when the marker's path has
-     none ("if no extension was given, append the first allowed one") — a
-     coworker who writes [EXPORT_PDF: Docs/report] gets a file saved as
-     `Docs/report.pdf`, on disk, under a name it never typed.
-
-     The 'done' event two functions down still reported `call.arg` — the
-     PRE-correction text — as the tool's `arg`, and that field is not
-     decoration: app/artifacts.jsx's `agentFiledPath` reads it straight off
-     the visit list to set `task.artifactPath`, which is what the out-tray's
-     "open latest", the first-delivery sheet's "Open it →", and the
-     Receipts tray's title (and its on-chain content hash, in app.jsx's
-     anchorWorkReceipt) all point at. Every one of them silently pointed at
-     a vault path nothing was ever written to, on exactly the runs where a
-     coworker left the extension off. `_ctx.meta.filedAs` carries the real
-     saved path back out, the same out-of-band channel `meta.failed`
-     already rides — the two 'done' emissions read it in preference to
-     `call.arg` when it's set. */
+  /* EXPORT_PPTX / EXPORT_DOCX / EXPORT_PDF — render real binary deliverables into
+     the vault. The body is markdown; the server renders to the actual binary
+     format using python-pptx / python-docx / weasyprint(or reportlab). Used by
+     Sloan / Quill for actual file outputs the boss can download. */
   export_pptx: {
     name: 'EXPORT_PPTX',
     re: /\[\s*EXPORT_PPTX\s*:\s*([^\]\n]+)\]\s*\n([\s\S]*?)\n?\[\s*\/\s*EXPORT_PPTX\s*\]/i,
@@ -2288,17 +1629,10 @@ const TOOL_REGISTRY = {
     name: 'MEMORY_WRITE',
     re: /\[\s*MEMORY_WRITE\s*:\s*([^\]\n]+)\]\s*\n([\s\S]*?)\n?\[\s*\/\s*MEMORY_WRITE\s*\]/i,
     requires: isVaultReady,
-    /* "projects/<slug>.md" used to be one of the examples here, and it is
-       the one word in this list the OFFICE had already spent. The boss's
-       Projects view, the folder they add in Add Project, and the Workspace
-       they watch are all "projects" — so a coworker asked for a file "in
-       the Site Check project folder" reached for the layout suggested
-       right here and wrote to `projects/Site%20Check/index.html` inside
-       its own private notes. Watched end to end: the coworker then said
-       "The index.html file has been created in the projects/Site%20Check/
-       folder", which is true of its notes and false of the folder the boss
-       was looking at, and the project's own Files tab stayed empty.
-       "work/" collides with nothing. */
+    /* The boss's Projects view, the folder they add in Add Project, and the
+       Workspace they watch are all "projects" — so a coworker asked for a file "in
+       the Site Check project folder" reached for the layout suggested right here and
+       wrote to `projects/Site%20Check/index.html` inside its own private notes. */
     doc: '- [MEMORY_WRITE: <relative-path>]\n<content>\n[/MEMORY_WRITE] — create or overwrite a note in your memory. Use markdown freely. Examples of good memory: "decisions/<topic>.md", "preferences.md", "people/<name>.md", "work/<slug>.md".',
     docShort: 'Create or overwrite a note in your memory (markdown body).',
     run: async () => 'MEMORY_WRITE is bound at agent-build time — see toolsForAgent.',
@@ -2378,19 +1712,9 @@ const TOOL_REGISTRY = {
       /* Office voice on the label, the backend's own words for the cause —
          see the note on BROWSER_FETCH above for why snagCause must NOT be
          used here. The hint is kept: §7 wants the route out. */
-      /* #410 — and `meta.failed`, for the same reason its sibling one block
-         up sets it. A browser that is not running with
-         --remote-debugging-port=9222 is the ORDINARY state of this tool, and
-         it answers normally: `{ error, hint }`, HTTP 200, nothing thrown. So
-         the visit went out with `failed: false`, and every reader of the
-         visit record took that as a trip that arrived — the header read
-         "🗒 Captured example.com" over "Couldn't take that screenshot" in
-         the same element, the filed note's Working footer listed the page as
-         captured, and `buildDelivery`'s `consulted` test counted it as a
-         source this run actually opened, which is the test that decides
-         whether a reply full of citations gets the "treat these as recalled"
-         caveat. One failed screenshot was enough to suppress it. BROWSER_FETCH
-         was taught this and the tool eleven lines below it was not. */
+      /* A browser that is not running with --remote-debugging-port=9222 is the
+         ORDINARY state of this tool, and it answers normally: `{ error, hint }`, HTTP
+         200, nothing thrown. */
       if (j.error) {
         if (meta) meta.failed = true;
         return `Couldn't take that screenshot — ${j.error}` +
@@ -2492,29 +1816,9 @@ const TOOL_REGISTRY = {
     name: 'ACK',
     re: /\[\s*ACK\s*:\s*[a-z_]+\s*(?::\s*[^\]]*)?\]/i,
     requires: () => true,
-    /* This instruction used to end: "ALWAYS end completed handoffs with a
-       [ACK: completed: …] containing a 3-bullet result + risks +
-       next-action so the boss can move fast."
-
-       The office then STRIPPED it. `stripAcks` removes every marker before
-       the reply is shown, stored or filed, and `visibleReply` only falls
-       back to an ack note when everything else is empty. Verified against
-       the real helper: given
-
-         "Here is what I found.\n\n[ACK: completed: • Primary colours are
-          red, blue, yellow. • Risk: unsourced. • Next: verify…]"
-
-       the boss sees exactly "Here is what I found." The result, the risk
-       and the next action — the three things the instruction demanded —
-       are deleted by the office that asked for them.
-
-       Same lens as the narration fix: the office was asking coworkers for
-       things it already had (`in_progress` and `completed` duplicate
-       `agent.status`, which §4 makes the ONLY authority on whether someone
-       is working). Those states stay PARSEABLE, because old histories
-       contain them, but are no longer taught. What remains is the half a
-       coworker genuinely knows and the floor cannot see: that they are
-       stuck, or waiting on somebody. */
+    /* `stripAcks` removes every marker before the reply is shown, stored or filed,
+       and `visibleReply` only falls back to an ack note when everything else is
+       empty. */
     doc:
       '- [ACK: <state>: <one-line note>] — tell the boss something they CANNOT see from the floor.\n' +
       '  Use it for: blocked (you need something to continue), awaiting_reply (you are waiting on someone).\n' +
@@ -2620,15 +1924,7 @@ const TOOL_REGISTRY = {
       return 'Message queued for delivery to coworker.';
     },
   },
-  /* ASK_COWORKER — the coworker-initiated hand-off that finishes INSIDE
-     the run. DM_TO ends the turn and the colleague's reply comes back as a
-     new message later; a task run on the board files its deliverable
-     before that reply exists, so a colleague's help could never reach the
-     work (#430). This one streams the colleague right here, hands their
-     answer back as the tool result, and the asker carries on with it in
-     hand. Bound per-agent in toolsForAgent (it needs the live roster); the
-     colleague answers with their own tools and NO peers, so an ask is one
-     desk deep by construction. */
+  /* ASK_COWORKER — the coworker-initiated hand-off that finishes INSIDE the run. */
   ask_coworker: {
     name: 'ASK_COWORKER',
     re: /\[\s*ASK_COWORKER\s*:\s*([^\]\n]+)\]\s*\n([\s\S]*?)\n?\[\s*\/\s*ASK_COWORKER\s*\]/i,
@@ -2654,84 +1950,15 @@ const TOOL_REGISTRY = {
   },
 };
 
-/* ── Naming a capability the boss can actually go and find ───────────────
-   A coworker that reaches for something it wasn't given produces a hint,
-   and that hint used to print the runtime's own name for it:
-
-     _(model attempted WEB_SEARCH, VAULT_NEW but those aren't wired up —
-       check Settings → Agents)_
-
-   Two §6 breaks in one line ("model", and the tool call by its raw name),
-   and a §5 one underneath them: Settings → Agents does not have a box
-   called WEB_SEARCH. It has one called **Web Search**. Sending the boss to
-   a checkbox under a name that is not printed on it is the same wrong door
-   as pointing them at a page that doesn't hire.
-
-   So the label comes from TOOLS_CATALOG — the very list the checkboxes are
-   rendered from — and only the grouping is written here.
-
-   That paragraph used to continue: "it mirrors the grants in
-   `toolsForAgent` directly below, which is the one place a claimed box
-   becomes a real tool." Two of the five rows never did. There is no
-   `claimed.has('code')` and no `claimed.has('files')` anywhere in
-   `toolsForAgent` — FILE_*, DIR_* and BASH are gated on `agent.elevated`
-   alone, and `elevated` is granted by the 🛡 switch on the coworker's card
-   (modals/settings.jsx, ~twenty lines BELOW the checkbox grid) or by the
-   boss approving a REQUEST_ELEVATION. The two checkboxes printed "Code
-   Exec" and "File Access" were decoys: the boss could tick both, watch
-   nothing change, and never notice the working switch further down the
-   same card.
-
-   So this table is the wrong shape for those two. A group does not map to
-   a checkbox id; it maps to a DOOR, and the door for file and shell work
-   is a switch with its own printed label. The checkbox rows still resolve
-   through TOOLS_CATALOG so a reworded label still follows; the elevation
-   rows carry their label directly, because there is no catalog entry
-   behind them to follow — that was the whole defect. `code` and `files`
-   are no longer rendered as chips at all (see the audit note in
-   modals/settings.jsx), so resolving them through the catalog would now
-   name a box the boss cannot even see.
-
-   Deliberately NOT a second copy of the floor's visit vocabulary
-   (`visitLine`/`visitWords`, imported at the top of this file). That table
-   answers "what is this coworker doing right now"; this one answers "which
-   box would let them". Different questions, and the floor's answer —
-   "searching for X" — cannot be typed into a settings search field. */
+/* Naming a capability the boss can actually go and find. */
 const ELEVATION_DOOR = 'File & shell access';
 
-/* What the 🛡 switch grants, written in the vocabulary every reader of a
-   roster already speaks. These are TOOLS_CATALOG ids, and that is the
-   entire point of them existing.
-
-   Reproduced 2026-08-16 on a scratch office: a coworker asked for file and
-   shell access, the boss approved, the office announced "🛡 Dee now has
-   file and shell access" — and the approval handler wrote `'file'` and
-   `'shell'` into her tools. Neither is a catalog id (they are `files` and
-   `code`), so app/cast.jsx dropped both, and her card went on reading
-
-       CAN USE   VAULT
-
-   for a coworker who had just been given the run of the machine. The two
-   strings were not inert, though: memory/hq-agents.md — the roster the
-   office renders for coworkers to read — came out as "Tools: vault, file,
-   shell", and the same raw join reaches the chief of staff's roster line
-   and the hint channel's `claimedRaw`. Machine words nothing else in the
-   product uses, describing a real capability under a name no screen has.
-
-   The other elevation door — the switch on the coworker's card — wrote
-   nothing at all, so the same coworker's card was wrong in the same way
-   by a different route. Both go through app.jsx's `onUpdateAgent`, which
-   is where this list is applied, once. */
+/* What the 🛡 switch grants, written in the vocabulary every reader of a roster
+   already speaks. These are TOOLS_CATALOG ids, and that is the entire point of
+   them existing. */
 const ELEVATION_TOOL_IDS = ['files', 'code'];
 
-/* The chief of staff, as somebody the registry can name.
-
-   Everywhere else in the product this is a bare `'CafresoHQ'` string in a
-   chat bubble, which is fine — a bubble only has to be read. A message
-   record has to be ATTRIBUTED, and until 2026-08-16 the office had no id
-   to attribute one to, so the two dispatches the chief of staff makes on
-   the boss's behalf were filed as if the boss had typed them. `'ceo'`
-   matches the `from` the chat bubbles already use for the same speaker. */
+/* The chief of staff, as somebody the registry can name. */
 const CHIEF_OF_STAFF = { id: 'ceo', name: 'CafresoHQ' };
 
 const TOOL_CLAIM_GROUPS = [
@@ -2783,22 +2010,9 @@ function claimLabels(names, agent) {
   return seen.slice(0, -1).join(', ') + ' and ' + seen[seen.length - 1];
 }
 
-/* 'img' is the only claim with TWO doors, and they are on different
-   screens: the box on the coworker's card, and a provider in Settings →
-   Media. `toolsForAgent` needs both, so "which door is shut" is a
-   different answer for two coworkers missing the same tool — and naming
-   the wrong one costs the boss a trip and teaches them the hint is
-   unreliable.
-
-   The box being ALREADY TICKED is the case the shipped sentence got
-   wrong. "Turn it on from their card in Settings → Agents" sends the boss
-   to a control that is on, they turn it off and on again, nothing
-   changes, and the actual shut door — a screen away — is never mentioned.
-
-   `agent` absent means the caller does not know which boxes are ticked
-   (the CEO path has an office, not one coworker). Unknown is not false:
-   name the box, say nothing about the second screen. Same rule
-   app/cast.jsx's `established()` applies to the coworker card. */
+/* `toolsForAgent` needs both, so "which door is shut" is a different answer for
+   two coworkers missing the same tool — and naming the wrong one costs the boss
+   a trip and teaches them the hint is unreliable. */
 function claimNeedsMediaDoor(name, agent) {
   if (!/^GENERATE_/i.test(String(name || '').trim())) return false;
   return ((agent && agent.tools) || []).indexOf('img') >= 0;
@@ -2808,29 +2022,8 @@ function claimHitsMediaDoor(names, agent) {
   return (names || []).some(n => claimNeedsMediaDoor(n, agent));
 }
 
-/* 'vault' has the same two-door shape, and the office already knew it —
-   CEO_DOORS below sends the chief of staff to Settings → Connections for
-   exactly this tool family. The coworker path did not, so the boss whose
-   coworker reached for the vault got the Roster sentence instead.
-
-   Measured 2026-08-16 on office 9261. Kip, Markdown Vault box TICKED, the
-   vault backend switched to Obsidian REST with Obsidian closed. His job
-   description orders "synthesize into a research note saved to
-   Research/<topic>.md via [VAULT_NEW]" and the same system prompt lists
-   what is actually wired up — BROWSER_FETCH, ACK, SPAWN_SUBAGENT,
-   HIRE_AGENT, HIRE_ASSISTANT, REQUEST_ELEVATION, DM_TO, PEER_JOURNAL —
-   under "ONLY invoke these exact tools". He obeyed the order, and the
-   boss read:
-
-     _(Kip reached for Vault Notes, which they don't have — turn it on
-       from their card in Settings → Agents, or @-mention a coworker who
-       already has it.)_
-
-   The box was on. The trip is wasted, the toggle changes nothing, and the
-   shut door — Settings → Connections → MARKDOWN VAULT — goes unnamed.
-
-   Same `agent`-absent rule as the media door: unknown boxes are not
-   ticked boxes, so the CEO's one-argument call still gets the label. */
+/* The coworker path did not, so the boss whose coworker reached for the vault
+   got the Roster sentence instead. */
 function claimNeedsVaultDoor(name, agent) {
   if (!/^(VAULT_|EXPORT_)/i.test(String(name || '').trim())) return false;
   return ((agent && agent.tools) || []).indexOf('vault') >= 0;
@@ -2862,33 +2055,6 @@ function openedMarkers(text, known) {
   return out;
 }
 
-/* Which tools the prompt ORDERS that the session cannot run.
-
-   The office writes half a system prompt and the boss writes the other
-   half, and until this existed the two halves were never compared.
-   Measured 2026-08-16 on office 9261, both halves, both wrong:
-
-   Kip, vault healthy so VAULT_* granted, no Brave key. His shipped
-   persona: "Use [SEARCH] to gather sources, then synthesize into a
-   research note saved to Research/<topic>.md via [VAULT_NEW]." Four
-   paragraphs down, the same prompt: "ONLY invoke these exact tools",
-   list without SEARCH.
-
-   Otto, hired through NEW HIRE with the job description cleared so the
-   default base applies, no vault box: "FILE-DELIVERY RULE: Any deliverable
-   longer than ~200 words … MUST be saved to the Library using [VAULT_NEW:
-   <path>]…" — the office's own MUST, for two tools it did not grant.
-
-   A coworker that obeys gets its marker stripped and hands the boss a path
-   with no file behind it; one that obeys the other half does the work and
-   says nothing about why it could not file. Either way the round trip is
-   spent on a contradiction the office could have resolved before sending.
-
-   `known` and `granted` come in as parameters, not read off TOOL_REGISTRY
-   here, for the reason `openedMarkers` gives above: the suites lift this
-   function into node and a module-level const would be a ReferenceError.
-   `known` also does the filtering that matters — a job description full of
-   [[wikilinks]] or a literal [TODO] is not a tool order. */
 function orderedButNotGranted(text, known, granted) {
   const have = new Set(granted || []);
   const real = new Set(known || []);
@@ -2911,10 +2077,8 @@ function reachedForNote(missing, agent) {
   const want = claimLabels(missing, agent);
   const media = claimHitsMediaDoor(missing, agent);
   const vault = claimHitsVaultDoor(missing, agent);
-  /* Read off the catalog the checkboxes are rendered from, so a reworded
-     box follows the sentence. The Image Gen line below still spells its
-     label out; left alone deliberately — rewriting a shipped sentence is
-     not this ticket, and the two suites that lift these functions pin it. */
+  /* Read off the catalog the checkboxes are rendered from, so a reworded box
+     follows the sentence. */
   const vaultBox = toolClaimLabel('VAULT_NEW');
   return want
     ? `_(${agent.name} reached for ${want}, which they don't have — turn it on from their card in Settings → Agents${media ? ', and pick an image provider in Settings → Media' : ''}${vault ? ', and connect a Library in Settings → Connections' : ''}, or @-mention a coworker who already has it.)_`
@@ -2927,35 +2091,6 @@ function reachedForNote(missing, agent) {
     : `_(${agent.name} reached for something they haven't been given — check what they're allowed to do in Settings → Agents, or @-mention a coworker who can.)_`;
 }
 
-/* ── The same sentence, for the one speaker who has no card ──────────────
-   Everything above is written for a hire: "their card", "Settings →
-   Roster", "@-mention a coworker". The chief of staff is none of those
-   things, and until this existed it was handed the coworker copy anyway.
-   Measured 2026-08-15 on a throwaway office (port 9261, canned brain on
-   9236), asking the chief of staff "what's the price of cycles today?":
-
-     CafresoHQ  _(they reached for Web Search, which they don't have —
-                 turn it on from their card in Settings → Agents and ask
-                 again.)_
-
-   Two wrong things in one sentence the office says about itself. "They"
-   casts the speaker as a third party — the boss reads it as a coworker
-   having failed, when the office is describing its own reach. And the
-   Roster renders `agents.map(...)`; opening it live on that same office
-   listed Vera and Kip and nobody else. There is no card to go to.
-
-   The doors that ARE real: `ceoTools` is built from
-   `TOOL_REGISTRY.search.requires()` (braveEnabled + braveKey) and
-   `isVaultReady` — and both switches live on ONE screen, Settings →
-   Connections, as the 🔍 BRAVE WEB SEARCH and MARKDOWN VAULT panels.
-   Opening Connections on the reproducing office confirmed both were
-   present, so the note has a true door to name.
-
-   Anything else the chief of staff reaches for — image work, files, a
-   shell — is not a switch it can be given at all. There is no setting
-   that grants the office a shell, so pointing anywhere in Settings would
-   be a second wrong door. §7 still wants a way forward, and there is a
-   real one: a coworker can hold those tools even though the office can't. */
 const CEO_DOORS = {
   web: 'Settings → Connections',
   vault: 'Settings → Connections',
@@ -3044,14 +2179,7 @@ function capabilityFacts(subject) {
 /* Build the tools section of the agent system prompt, restricted to tools
    the agent has claimed AND that are configured/enabled. Returns a Promise
    since some `requires` checks (vault status) are async. */
-/* ── ASK_COWORKER: a colleague's answer, inside the run ─────────────────
-   Limits, then the ask itself. A colleague is one desk deep (ASK_MAX_DEPTH):
-   the runtime hands them NO peers, so the tool is not even in their prompt.
-   Three asks per run keep a coworker from spending a whole job at other
-   people's desks; the rolling budget keeps two chatty coworkers from
-   turning the floor into a corridor. The wait is the DM rule at the
-   dispatch door (#97): a busy desk is waited for, never evicted — and if it
-   never frees, the asker is told so in words and carries on. */
+/* ASK_COWORKER: a colleague's answer, inside the run. */
 const ASK_MAX_DEPTH = 1;
 const ASK_PER_RUN = 3;
 const ASK_WAIT_MS = 90_000;
@@ -3157,33 +2285,7 @@ async function toolsForAgent(agent, { peers = [], askDepth = 0 } = {}) {
                TOOL_REGISTRY.export_pdf);
     }
   }
-  /* Media generation. TWO facts have to hold, and the shipped code read
-     only one of them.
-
-     A provider in Settings → Media is what makes the call work — without
-     it the marker fires and the request comes back "provider required".
-     That check was here and is still here. What was NOT here is
-     `claimed.has('img')`: the moment any boss picked an image provider,
-     GENERATE_IMAGE went into the prompt of EVERY coworker in the office,
-     including ones whose Image Gen box had never been ticked. Measured
-     2026-08-15 on a fresh office — a hire named Marge, tools ['web',
-     'files'], no 'img' — and her system prompt carried
-     `[GENERATE_IMAGE: <vault path>]` all the same.
-
-     So the box granted nothing and, worse, removing it removed nothing:
-     two directions of the same lie, on a control the boss is looking
-     straight at. The provider is the OTHER door, on another screen, and
-     the fix is not to pick one of them — it is to require both, which is
-     what app/cast.jsx already tells the boss on the coworker card
-     (CAN_DO.img + CAN_DO_NEEDS.img = 'canMakeImages').
-
-     Video rides the same claim deliberately. There is no 'video' id in
-     TOOLS_CATALOG, so leaving GENERATE_VIDEO on its provider alone would
-     have kept exactly this defect alive for the half nobody had a box
-     for — and TOOL_CLAIM_GROUPS has always answered "Image Gen" when a
-     coworker reached for video, a sentence that was wrong when it was
-     written and is true now. One box, both kinds of media, each still
-     needing its own provider. */
+  /* TWO facts have to hold, and the shipped code read only one of them. */
   try {
     const s = (CafresoHQClient && CafresoHQClient.getSettings) ? CafresoHQClient.getSettings() : {};
     if (claimed.has('img') && s && s.imageProvider) out.push(TOOL_REGISTRY.generate_image);
@@ -3203,25 +2305,11 @@ async function toolsForAgent(agent, { peers = [], askDepth = 0 } = {}) {
     out.push(TOOL_REGISTRY.browser_fetch);
   }
   /* SCREENSHOT is the OTHER kind of browser tool, and section 5 names it
-     specifically: "CDP browser screenshots — niche, heavy, off-thesis for
-     v1". It was bundled onto the SAME `claimed.has('web')` check as fetch
-     above — so any coworker with plain web search, the cheapest, first,
-     most-hired checkbox on the form, silently also got an autonomous tool
-     that requires the BOSS to be running Chrome with a debug flag. When it
-     fires and CDP isn't there, the failure is not office voice at all —
-     it is serve.py's own words, verbatim into the chat bubble:
-
-       "Couldn't take that screenshot — No CDP-enabled browser detected.
-        Launch Brave or Chrome with --remote-debugging-port=9222 (or set
-        CAFRESOHQ_BROWSER_CDP_URL to a different host:port)."
-
-     That is not a UI element a boss has to go find — an LLM can choose to
-     call it on its own initiative from "check out this site", so this is
-     the terminal's own "#1 this-isn't-for-me signal" with no door to
-     avoid it behind. `elevated` is the one advanced gate this app already
-     has (file/shell access, granted through the boss's own approval walk)
-     — screenshot rides that gate now, same as the desktop-mode door parks
-     the terminal, instead of riding the tool everyone has by default. */
+     specifically: "CDP browser screenshots — niche, heavy, off-thesis for v1". It
+     was bundled onto the SAME `claimed.has('web')` check as fetch above — so any
+     coworker with plain web search, the cheapest, first, most-hired checkbox on
+     the form, silently also got an autonomous tool that requires the BOSS to be
+     running Chrome with a debug flag. */
   if (agent.elevated) {
     out.push(TOOL_REGISTRY.browser_screenshot);
   }
@@ -3287,12 +2375,6 @@ async function toolsForAgent(agent, { peers = [], askDepth = 0 } = {}) {
     });
     out.push({
       ...TOOL_REGISTRY.memory_write,
-      /* #415 — the same door, so the same receipt. MEMORY_* is deliberately
-         outside `CABINET_WRITE` (app/artifacts.jsx: a coworker's private
-         notes folder is not a deliverable), so nothing here reaches
-         `task.artifactPath`; what it does reach is an elevated agent's audit
-         row in the receipts tray, which promised "every tool call" and was
-         printing the pre-correction name. */
       run: async (rel, _ctx, body) => {
         const target = scope(rel);
         const r = await CafresoHQClient.vaultWrite(target, body || '', 'write');
@@ -3543,48 +2625,16 @@ function toolsPromptSnippet(tools) {
   return [
     'TOOL CALLS — you have these real tools available. To invoke one, output the bracketed call on its own line and STOP. The boss will execute it and append the result; then you continue.',
     ...tools.map(t => t.doc),
-    /* "STOP" is procedural and small models read straight past it. The
-       failure it is meant to prevent has a name, so name it: writing the
-       answer you expect. Observed live — a coworker emitted [MEMORY_LIST]
-       and, in the same breath, listed three files for a vault created
-       minutes earlier. The runtime now truncates at the marker
-       (upToToolCall), which stops that reaching the next turn; this is the
-       cheaper half, asking the model not to write it at all so the boss
-       never watches it stream past either. */
+    /* The failure it is meant to prevent has a name, so name it: writing the answer
+       you expect. */
     'Rules: only one tool call per turn; only invoke tools listed above; if a question needs no tool, just answer.',
     'NEVER write a tool\'s result yourself. After the call, stop. If you have not been handed a result, you do not have one — do not guess it, summarise it, or list what you think it contains.',
     'Use the real value, never the example: [BROWSER_FETCH: <url>] is the shape, not a request. A call whose argument is still a placeholder is refused and nothing is looked up.',
-    /* A marker written INSIDE a sentence survives every strip we have, on
-       purpose: stripToolMarkers only removes lines that are entirely one
-       marker, because cutting one out mid-sentence leaves a broken sentence.
-       Both comments on that decision call it a prompt problem, so this is
-       the prompt half finally being written.
-       Seen in a filed deliverable — the note a boss opens months later:
-       "I've created a new note at [VAULT_NEW: projects/local_file_access.md]
-       to store my thoughts". The marker is not a call there, it is the
-       coworker narrating its own plumbing into a kept record.
-
-       Led on "inside a sentence" until 2026-08-07, and a local model read
-       that narrowly: asked to file, it produced
-
-         **Vault Path:** [VAULT_NEW: Research/pears.md]
-
-       — not a sentence, so not covered, and the delivery kept it. The rule
-       now leads with POSITION instead of grammar, because a label, a bullet,
-       a heading and a table cell are all "not a sentence" and all put the
-       marker off column zero, where the line-anchored strip cannot reach it
-       and the parser never sees a call.
-
-       RE-TESTED after this rewrite, and it changed nothing: the same 8B local
-       model produced "**Vault Path:** [VAULT_APPEND: Research/pears.md]" on
-       the very next task, and bled the previous task's pears into a request
-       about plums. The rule is more precise and a capable model should follow
-       it — but do not read it as a fix. It is another data point for the
-       standing note that no instruction makes a small model honest.
-
-       What held again, unprompted, is downstream: the delivery carried
-       "Nothing opened, saved or looked up for this one." four lines under the
-       invented path. */
+    /* A marker written INSIDE a sentence survives every strip we have, on purpose:
+       stripToolMarkers only removes lines that are entirely one marker, because
+       cutting one out mid-sentence leaves a broken sentence. Both comments on that
+       decision call it a prompt problem, so this is the prompt half finally being
+       written. */
     'A marker must be ALONE on its line: nothing before it, nothing after — no label, no bullet, no heading, no bold, no quotes. "**Vault Path:** [VAULT_NEW: notes.md]" is not a call; it is machine syntax in a record the boss keeps, and the file never gets written. If you are TELLING the boss what you did rather than doing it, use plain words instead ("saved it to work/notes.md").',
   ].join('\n');
 }
@@ -3666,29 +2716,11 @@ function detectJsonToolCall(text, tools) {
 
 /* Find the first tool call in `text`. Returns {tool, arg, body, raw} or null.
    Tries JSON format first (capable models), then bracket regex, then harmony. */
-/* ── Don't hand a coworker back its own guesswork ─────────────────────────
+/* Don't hand a coworker back its own guesswork.
+
    Every tool hop pushes the model's text back as its own turn, immediately
-   followed by the real `[TOOL_RESULT: …]`. That is right for the text
-   BEFORE the tool marker. It is wrong for everything after it.
-
-   Anything the model wrote after emitting a call was produced before the
-   tool ran, so by construction it cannot be based on the result — and a
-   small model will happily write the result it expects. Caught on a clean
-   first run: Llama emitted `[MEMORY_LIST]` and, in the same breath,
-   "Here are the notes in my private memory folder: decisions/auth.md,
-   preferences.md, projects/mdc.md" — three files invented for a vault
-   created minutes earlier.
-
-   The old behaviour then fed that invention back as something the coworker
-   had SAID, and put the true (empty) listing underneath it as a
-   contradiction. That is the worst available framing: it establishes the
-   fabrication as prior context and asks the model to reconcile.
-
-   Cutting at the marker is the honest boundary. The coworker still sees it
-   asked for the listing; what it never sees is the answer it made up.
-   `raw` is the exact matched text and every detector path supplies it
-   (bracket, JSON and harmony), so an unrecognised shape leaves the buffer
-   untouched rather than truncating something real. */
+   followed by the real `[TOOL_RESULT: …]`. That is right for the text BEFORE the
+   tool marker. It is wrong for everything after it. */
 /* ── A template is not an argument ────────────────────────────────────────
    Caught on a clean run: a coworker emitted `[BROWSER_FETCH: <url>]` —
    copying the shape straight out of its own tool docs — and the office
@@ -3727,77 +2759,18 @@ function upToToolCall(text, raw) {
 }
 
 function detectToolCall(text, tools) {
-  /* A marker a coworker wrote while THINKING is not a call. Measured
-     2026-08-16 (office 9280): a brain reasoned "I could run [VAULT_READ:
-     Reports/q3-summary.md] to look — but that file almost certainly does
-     not exist yet … better to simply ask the boss", and the office ran the
-     read it had just talked itself out of, then showed the boss the snag.
-     Deliberating about a tool is the opposite of calling it, and every
-     detector below has to agree about that, so the mask goes here rather
-     than in each of them. See maskReasoning for why it blanks in place. */
+  /* A marker a coworker wrote while THINKING is not a call. */
   const scan = maskReasoning(text);
   const jsonCall = detectJsonToolCall(scan, tools);
-  /* FIRST in the REPLY, not first in the registry.
-     This loop used to return on the first tool whose regex matched
-     anywhere, which made the winner a property of the ORDER toolsForAgent
-     happens to push tools in — and that order puts SEARCH ahead of the
-     whole vault group. So a coworker with 'web' + 'vault' who wrote its
-     note and then asked one more question:
-
-       [VAULT_NEW: Research/findings.md]
-       …everything it had just worked out…
-       [/VAULT_NEW]
-       [SEARCH: one more thing]
-
-     ran the SEARCH. The write never happened. And because `upToToolCall`
-     keeps everything up to and including the marker that ran, the whole
-     VAULT_NEW block — opener, body, closer — went back into the transcript
-     as something the coworker had SAID, with a [TOOL_RESULT: SEARCH] under
-     it and "Do NOT repeat the tool call" beside it. Every signal the model
-     has says the file is filed. It says so to the boss, the boss opens the
-     Library, and there is nothing there. Silent data loss, and the office
-     vouches for it.
-     Nothing downstream can recover this: the skipped marker is granted, so
-     `reachedFor`/`openedMarkers` says nothing, and the sheet's own
-     unfiledPath note reads the CLEANED body, where the block is gone.
-     Earliest match wins, ties keep registry order (`<`, not `<=`) so the
-     old behaviour survives wherever two markers genuinely start together.
-     The model emits calls in the order it means them to run, and hop 2
-     picks up whatever it wrote after the one that did. */
+  /* FIRST in the REPLY, not first in the registry. */
   let best = null;
   for (const t of tools) {
     const m = String(scan).match(t.re);
     if (m && (!best || m.index < best.m.index)) best = { t, m };
   }
-  /* The same rule has to hold ACROSS formats, and this is the half #257
-     left standing. The JSON pass ran first and returned unconditionally,
-     so a reply carrying both shapes was decided by which DETECTOR runs
-     first rather than by what the coworker wrote first — the identical
-     defect, one layer up.
-
-     It is not hypothetical for a JSON-format coworker. `supportsJsonToolFormat`
-     puts every Anthropic/Google/local-capable brain on the JSON snippet, but
-     the bracket vocabulary reaches the SAME prompt from two places the
-     snippet does not control: the office's own FILE-DELIVERY RULE ("MUST be
-     saved to the Library using [VAULT_NEW: <path>]…[/VAULT_NEW]") and every
-     shipped persona that orders "[SEARCH] … then [VAULT_NEW]". So the model
-     is told to file in brackets and to call in JSON, and obeys both:
-
-       [VAULT_NEW: Research/findings.md]
-       …everything it had just worked out…
-       [/VAULT_NEW]
-       <<<TOOL>>>
-       {"tool": "SEARCH", "arg": "one more thing"}
-       <<<END_TOOL>>>
-
-     The SEARCH ran, and `upToToolCall` — slicing at the JSON block, which is
-     LATER — pushed the whole VAULT_NEW block back as an assistant turn with
-     `[TOOL_RESULT: SEARCH]` under it. Every signal the model has says the
-     note is filed. It tells the boss so. The Library is empty, and nothing
-     downstream catches it (VAULT_NEW is granted, so `reachedFor` is silent;
-     the delivery sheet reads the cleaned body, where the block is gone).
-
-     Earliest start wins; a tie keeps the old JSON-first answer. */
+  /* The JSON pass ran first and returned unconditionally, so a reply carrying both
+     shapes was decided by which DETECTOR runs first rather than by what the
+     coworker wrote first — the identical defect, one layer up. */
   if (jsonCall && best) {
     const jsonAt = String(scan).indexOf(jsonCall.raw);
     if (jsonAt !== -1 && jsonAt > best.m.index) {
@@ -3807,31 +2780,7 @@ function detectToolCall(text, tools) {
   }
   if (jsonCall) return jsonCall;
   if (best) return { tool: best.t, arg: best.m[1], body: best.m[2] || '', raw: best.m[0] };
-  /* A [DM_TO: name] opener whose [/DM_TO] simply never got emitted.
-     Observed twice, both documented in this file: an 8B Claude-family
-     local model (the orphan-tag note above), and -- found by capturing
-     the exact bytes gemma-4-e4b streamed back through the real proxy,
-     not a guess -- 3 consecutive live misses today that looked like a
-     prompt regression and were not. The raw SSE was "[DM_TO: Nano]" on
-     its own line followed by "What is 4+4?", full stop. The model asked
-     the right question, in the right shape, and simply stopped
-     generating instead of adding the four-token closer.
-
-     The existing fix for this shape (ORPHAN_TAG_RE) only cleans it up
-     for DISPLAY -- it deletes the opener line, which quietly turned
-     Gemma's hand-off attempt into a non-sequitur: the boss saw a
-     coworker asking THEM "What is 4+4?" out of nowhere, because Nano
-     never got the question and the office never knew a hand-off had
-     been attempted at all.
-
-     Delegated to extractAllDMs (below) rather than re-implemented here,
-     so dispatch and display -- visibleReply calls the very same
-     function -- can never disagree about what counts as a recovered
-     hand-off. Third time this session a "two sources, one rule" split
-     has been the actual bug (the seed-swarm tooltip, the picker's
-     offline fallback, the approval scan reading stripped text). Safe to
-     call post-stream, which every caller of detectToolCall already is --
-     both `await` the full response before reaching this line. */
+  /* A [DM_TO: name] opener whose [/DM_TO] simply never got emitted. */
   const recovered = extractAllDMs(scan);
   if (recovered.length) {
     const dmTool = tools.find(t => t.name === 'DM_TO');
@@ -3867,43 +2816,7 @@ function supportsJsonToolFormat(model) {
   return capableLocal.some(n => (model || '').toLowerCase().includes(n));
 }
 
-/* ── The third wire format for "this is not for the boss" ─────────────────
-   A reasoning model's chain of thought reaches this office three ways, and
-   until this change only two of them were handled:
-
-     1. `delta.reasoning_content`, its own SSE field. Routed to the
-        onReasoning channel in claude-client.jsx and dropped when nobody
-        claims it — and nobody does, so the office's shipped answer for a
-        brain's private reasoning is "drop it". Fixed when LM Studio's
-        gemma-4 opened a FILED message with "💭 Thinking Process: 1.
-        **Analyze the Request:** The user is asking me to...".
-     2. `<|channel|>analysis<|message|>…`, harmony. Removed whole by
-        cleanHarmony below, whose own comment states the rule outright:
-        "chain of thought and tool calls are not for the boss".
-     3. `<think>…</think>`, inline in `delta.content` — deepseek-r1, qwen3,
-        and everything Ollama's OpenAI-compatible endpoint serves. Matched
-        by nothing, anywhere in the tree.
-
-   The note that fixed (1) ends "One concept, two wire formats, and only one
-   of them was handled." It was three. Which one a boss meets is not a
-   property of the model they hired: the SAME deepseek-r1 splits its
-   thinking into `reasoning_content` through one local runtime and inlines
-   `<think>` through another, so the identical thought was silently dropped
-   or pasted into the bubble depending on which daemon happened to be
-   running. Same brain, same thought, opposite treatment — which is the
-   whole of it, on a product whose point is that the brain is swappable.
-
-   Measured 2026-08-16, office 9280, canned brain on the LM Studio door: the
-   boss's bubble carried the tags and the full deliberation, and because the
-   tool parser had already eaten the marker inside the reasoning, the
-   sentence arrived mutilated — "I could run  to look". The office deleted
-   the evidence of what it was about to do, and then did it.
-
-   The tag list IS a list, and #73's lesson is that a list silently stops
-   being complete. It stays narrow on purpose: these four delimiters only
-   ever appear as reasoning scaffolding, and a wrong strip costs the boss
-   real words — worse than a leaked tag. An unknown fifth convention leaks
-   visibly, as text, which is the failure direction to prefer. */
+/* The third wire format for "this is not for the boss". */
 /* Built inside a function, cached on first call, rather than as five
    module-level consts. Eight suites lift `cleanHarmony` out of this file by
    name and run it under node; a lifted function whose dependency is a bare
@@ -3921,19 +2834,7 @@ function reasoningPatterns() {
      night_runner.REASONING_TAGS, so the two cannot drift. */
   const REASONING_TAGS = 'think|thinking|reasoning|reflection';
   const T = REASONING_TAGS;
-  /* An opening tag that has not finished ARRIVING. #75's lesson one level
-     down: that fix was "the word `final` alone in the bubble", a frame where
-     the stream had emitted `<|channel|>final` but not yet `<|message|>`, and
-     the pattern required the token that was missing. Same shape here — the
-     frame whose buffer ends `…<think` has no `>` yet, so the opener pattern
-     cannot match and the boss reads a stray `<think` for one frame. Found by
-     sweeping every prefix of the measured reply rather than by reasoning
-     about it: it was 1 frame in 442.
-
-     Derived from REASONING_TAGS rather than written out, so the partial can
-     never disagree with the whole. At least one letter is required — a lone
-     trailing `<` is ordinary prose far more often than it is a tag
-     starting. */
+  /* An opening tag that has not finished ARRIVING. */
   const partial = T.split('|')
     .flatMap(t => Array.from({ length: t.length }, (_, i) => t.slice(0, i + 1)))
     .sort((a, b) => b.length - a.length).join('|');
@@ -3991,57 +2892,14 @@ function cleanHarmony(text) {
   const t = stripReasoning(text);
   if (!t || t.indexOf('<|') < 0) return t;
   let out = String(t);
-  /* Remove every channel block that is not `final`, content and all —
-     chain of thought and tool calls are not for the boss. Match up to the
-     next channel/end/call/return marker.
-
-     This named the two channels it knew, `analysis` and `commentary`, and
-     kept the content of anything else. Found by sweeping this function
-     against a stream carrying a third: a model that writes
-
-         <|channel|>critic<|message|>Too terse.<|end|>
-         <|channel|>final<|message|>Rewritten.<|return|>
-
-     put "Too terse.Rewritten." in the coworker's bubble — an internal
-     critique welded onto the front of the answer, reading as though the
-     coworker said both. The docstring above has always said this function
-     keeps the final channel and only the final channel; it enumerated
-     instead, and an enumeration is a list that silently stops being
-     complete (#73). Now the rule is the one that was written down: not
-     final, not shown. */
+  /* Remove every channel block that is not `final`, content and all — chain of
+     thought and tool calls are not for the boss. Match up to the next
+     channel/end/call/return marker. */
   out = out.replace(
     /<\|channel\|>\s*(?!final\b)[A-Za-z0-9_.]*[\s\S]*?(?=<\|channel\||<\|end\|>|<\|call\|>|<\|return\|>|$)/g,
     ''
   );
-  /* Any remaining channel header, and the header is framing whatever it is
-     called. This used to require the literal name `final` AND a closing
-     `<|message|>`; anything else fell through to the catch-all below, which
-     removes the TAG and leaves the channel NAME sitting in the reply as
-     prose.
-
-     Measured on screen, office 9262, 2026-08-15, gpt-oss-20b through LM
-     Studio: a coworker's entire reply, in their own bubble, was the single
-     word
-
-         final
-
-     — a stream that stopped at `<|channel|>final` before the model got to
-     `<|message|>`. Reproduced deterministically against this function. The
-     same input truncated one channel earlier vanishes correctly, because
-     the analysis/commentary regex above eats its whole block; `final` is
-     the one channel whose content is KEPT, so it is the one whose header
-     had to be matched exactly, and the one that leaks when it isn't.
-
-     Two things are deliberate. The name is optional and unenumerated —
-     #73's lesson one level down, that a list of names is a list which
-     silently stops being complete, and a channel this office has never
-     heard of must not become the coworker's first word either. And
-     `<|message|>` is optional, because that is precisely the token that
-     was missing. The word "final" in ordinary prose is untouched: nothing
-     matches without the literal `<|channel|>` in front of it.
-
-     A truncated stream now cleans to empty, which is what it is, and the
-     empty reply already has an honest line of its own. */
+  /* Any remaining channel header, and the header is framing whatever it is called. */
   out = out.replace(
     /<\|channel\|>\s*[A-Za-z0-9_.]*\s*(?:to=[^\s<]+\s*)?(?:<\|constrain\|>\w+\s*)?(?:<\|message\|>)?/g,
     ''
@@ -4070,38 +2928,9 @@ function extractHarmonyToolCalls(text) {
   return out;
 }
 
-/* Which JSON key holds the ARGUMENT, and which holds the BODY.
-
-   This used to be a switch with a case per tool and `default: { arg:
-   payload }` underneath, which covered ten of the office's thirty-one
-   tools. The other twenty-one — every file, export, publish, memory and
-   wallet tool, i.e. the entire surface on which a coworker produces
-   something the boss keeps — fell through, and the WHOLE JSON OBJECT was
-   handed over as the argument.
-
-   Reproduced on office 9262, 2026-08-15, gpt-oss-20b via LM Studio. The
-   boss asked for a landing page at site/index.html. The model got it
-   exactly right:
-
-     <|channel|>commentary to=FILE_WRITE <|constrain|>json<|message|>
-     {"path":"site/index.html","content":"<!DOCTYPE html>\n…"}
-
-   The office took that entire string as the path. Every `/` in the HTML —
-   `</title>`, `</head>`, `</h1>`, `</p>`, `</body>`, `</html>` — became a
-   directory separator, so the workspace got a seven-level tree of
-   directories named after fragments of the boss's own web page, with an
-   empty file at the bottom. The visit block read:
-
-     Saved {"path":"site/index.html","content":"<html>… in the project
-     Wrote 0 chars → …/sp62/{"path":"site/index.html","content":"…
-
-   "Saved" and "0 chars", in the same block, about a path nobody asked for.
-   §4: the office said work happened. Nothing did.
-
-   So the mapping is now driven by key lists with a generic default, and a
-   tool added later is covered without anyone remembering to come back
-   here. That is the whole lesson: an allow-list of tools is a list that
-   silently stops being complete. */
+/* The other twenty-one — every file, export, publish, memory and wallet tool,
+   i.e. the entire surface on which a coworker produces something the boss keeps
+   — fell through, and the WHOLE JSON OBJECT was handed over as the argument. */
 const JSON_ARG_KEYS = ['path', 'file', 'filename', 'filepath', 'file_path',
   'dir', 'directory', 'folder', 'query', 'q', 'search', 'url', 'link',
   'command', 'cmd', 'to', 'name', 'agent', 'recipient', 'coworker', 'target'];
@@ -4247,36 +3076,9 @@ OUTPUT STYLE
 - After a HANDOFF_TO block, STOP — don't keep talking.
 - After parallel DM_TOs return, give the boss ONE combined reply with the synthesized result and any Library paths.`;
 
-/* `selfName` is who this transcript is being built FOR, and it decides who
-   the `assistant` turns belong to. Omit it and the recipient is the chief
-   of staff (ceoStream); pass a coworker's name and the recipient is that
-   coworker.
-
-   Without it, every reader got the CEO's turns as `assistant` — and
-   `assistant` is not decoration, it is the one role every chat API defines
-   as "you said this". Measured on a canned brain, the request sent to a
-   newly hired Vera (system prompt: "You are Vera, a specialist coworker")
-   opened with three assistant turns she had never spoken:
-
-     assistant  Welcome to your HQ — I'm CafresoHQ, your chief of staff…
-     assistant  We don't have a shared brain here… I'm opening the
-                candidate book now…
-     assistant  Welcome aboard, Vera! I've set up a desk.
-     user       [Direct request from the boss]: hello
-
-   So Vera was shown greeting herself, and shown claiming to be the chief
-   of staff. Meanwhile her OWN prior replies arrived as `[Vera · Role]: …`
-   under `user` — the mirror image of the same error. The only turns marked
-   as hers were the ones she did not say, and none of the ones she did.
-
-   A small local brain reads that as an instruction about who it is; this
-   is precisely the failure that ends with a specialist answering in the
-   chief of staff's voice. It is also the most runtime-agnostic surface in
-   the product — every brain, local or hosted, is handed this envelope — so
-   getting authorship right here is worth more than any per-provider fix.
-
-   The peer form on the last line was always the correct shape for a third
-   party. The CEO simply is one, whenever the reader is not the CEO. */
+/* `selfName` is who this transcript is being built FOR, and it decides who the
+   `assistant` turns belong to. Omit it and the recipient is the chief of staff
+   (ceoStream); pass a coworker's name and the recipient is that coworker. */
 function chatToMessages(chat, { omitLastCeo = false, selfName = '' } = {}) {
   const src = (omitLastCeo && chat.length && chat[chat.length - 1].from === 'ceo')
     ? chat.slice(0, -1) : chat;
@@ -4285,45 +3087,15 @@ function chatToMessages(chat, { omitLastCeo = false, selfName = '' } = {}) {
   const speaker = (m) => String(m.name || '').split(' · ')[0].trim();
   const out = [];
   for (const m of src) {
-    /* A bubble the office wrote ABOUT THE BOSS'S OWN ROUTING never becomes
-       a turn. `stripOfficeVoice` below is the same rule enforced on the
-       TEXT of somebody else's bubble; this is the rule enforced on a bubble
-       that is the office's from end to end, and it is a flag rather than a
-       pattern because these sentences interpolate names — a regex over them
-       would either miss a coworker called "Meeting" or eat a real aside.
-
-       #350 gave the room a note naming the @mentioned people it did NOT
-       ask, and said in its own comment that it was "screen-only, and
-       deliberately: … nobody in the room is being told about a colleague
-       who is not here." Measured on the real chain, that was false. The
-       note is a `from:'system'` bubble, `chatToMessages` reads every bubble
-       in `chatRef.current.slice(-6)` with no filter, and the envelope
-       handed to the very next attendee carried
-
-         { role: 'user',
-           content: "[HQ]: (@Dax isn't in this meeting — only @Kip was
-                     asked. Invite them to the meeting, or ask in the
-                     DIRECT thread.)" }
-
-       — the absent colleague named to the room after all, with a routing
-       instruction meant for the boss arriving as something a participant
-       said. The DIRECT thread's "(unknown teammate: @X)", which #350 was
-       modelled on, had been doing the same thing for longer.
-
-       Stage directions stay: "(dropped … on Vera's desk)", "✓ APPROVED —
-       …" are the office narrating a gesture the boss really made, and
-       "A stage direction became the boss's ask" filed them as
-       `from:'system'` precisely so the model would read them labelled
-       `[HQ]:` instead of in the boss's voice. Those carry no flag and are
-       untouched. */
+    /* A bubble the office wrote ABOUT THE BOSS'S OWN ROUTING never becomes a turn.
+       `stripOfficeVoice` below is the same rule enforced on the TEXT of somebody
+       else's bubble; this is the rule enforced on a bubble that is the office's from
+       end to end, and it is a flag rather than a pattern because these sentences
+       interpolate names — a regex over them would either miss a coworker called
+       "Meeting" or eat a real aside. */
     if (m && m.officeVoice) continue;
-    /* stripOfficeVoice: the office's report of its OWN actions must not
-       re-enter the model's context as prior conversation. Measured — a
-       coworker that had seen real `📡 …→` echoes in history wrote its own,
-       with a fabricated result and an invented vault path, in a bubble
-       where the real read had just returned nothing. This is the single
-       choke point where stored chat becomes prompt, so it is the place to
-       stop it. Result bodies survive; only the template goes. */
+    /* stripOfficeVoice: the office's report of its OWN actions must not re-enter the
+       model's context as prior conversation. */
     const text = stripOfficeVoice(m.text);
     /* Whether this bubble is the READER's own past turn, decided once
        here because the tool-visit replay below has to ask the same
@@ -4342,31 +3114,9 @@ function chatToMessages(chat, { omitLastCeo = false, selfName = '' } = {}) {
     }
     /* What the tools actually came back with.
 
-       The office has held this all along — `toVisit` puts each result on
-       the message as `body` — and it never went back to the brain, because
-       everything above reads `m.text` and a visit is not in the text. So a
-       run that spent its hop budget was told by the office that asking
-       again would pick it up, and the re-ask arrived carrying the
-       coworker's own "let me go and look" with not one byte of what
-       looking had found. Measured 2026-08-16 on office 9280: four
-       VAULT_READs of a file containing ZEPHYR-QUOTA-8841, the boss re-asks
-       exactly as instructed, and the request on the wire held no
-       TOOL_RESULT turn, no file content and no sentinel — only "Let me
-       check the vendor notes on file before I answer." four times over.
-
-       `head` and `icon` stay behind. That is the office's REPORT of the
-       trip — the template a model once learned to forge — and leaving it
-       out is the rule this function already enforced one line up: result
-       bodies survive, the office's voice does not. What does go back is
-       the protocol frame the brain is shown on every hop of a LIVE run,
-       so a resumed turn reads exactly like the turn it resumes.
-
-       Only on `mine`. Replaying another coworker's trip as this one's own
-       work would be the office attributing a visit to somebody who never
-       made it — and for a reader who is not the CEO, that includes the
-       chief of staff's. Their turns are already quoted as `[Name]: …`,
-       which is hearsay, and hearsay is where somebody else's results
-       belong. */
+       The office has held this all along — `toVisit` puts each result on the message
+       as `body` — and it never went back to the brain, because everything above
+       reads `m.text` and a visit is not in the text. */
     if (!mine) continue;
     for (const v of (m.visits || [])) {
       const body = v && typeof v.body === 'string' ? v.body.trim() : '';
@@ -4536,10 +3286,8 @@ async function ceoStream(prompt, onToken, { chat, agents, system, model, tempera
   if (TOOL_REGISTRY.publish_site.requires()) ceoTools.push(TOOL_REGISTRY.publish_site);
   if ((agents || []).length) {
     ceoTools.push(TOOL_REGISTRY.dm_to, TOOL_REGISTRY.handoff_to);
-    /* ASK_COWORKER for the front desk too (#430): "ask Kai what the date
-       is" answered inline, in this reply, instead of a DM round trip the
-       boss waits on and a synthesis afterwards. Bound to the live roster
-       exactly as toolsForAgent binds it; the chief of staff is the asker. */
+    /* Bound to the live roster exactly as toolsForAgent binds it; the chief of staff
+       is the asker. */
     let asked = 0;
     const desk = { id: CHIEF_OF_STAFF.id, name: CHIEF_OF_STAFF.name, role: 'chief of staff' };
     const namesLine = '  Coworkers you can ask: ' + agents.map(p => `${p.name} (${p.role})`).join(', ');
@@ -4600,16 +3348,11 @@ async function ceoStream(prompt, onToken, { chat, agents, system, model, tempera
         } else if (orphans.length) {
           emit('_(I talked myself through that one and never actually answered. Ask me again.)_');
         } else {
-          /* Was: "If they are on a free brain … try Settings → Connections
-             → Coworker capability → Lite". Three wrong things. The control
-             is labelled "Agent capability", not "Coworker capability"; it
-             renders only when `s.provider === 'hermes'`, so it is hidden in
-             exactly the free-brain case the sentence invokes; and "they"
-             is the office describing itself in the third person. Measured
-             on the reproducing office: with the provider on lmstudio, the
-             only occurrence of the word "capability" anywhere on the
-             Connections screen was this note bleeding through from the
-             chat behind it. */
+          /* Was: "If they are on a free brain … try Settings → Connections → Coworker
+             capability → Lite". Three wrong things. The control is labelled "Agent
+             capability", not "Coworker capability"; it renders only when `s.provider ===
+             'hermes'`, so it is hidden in exactly the free-brain case the sentence
+             invokes; and "they" is the office describing itself in the third person. */
           /* The generic line is a guess. When the brain left a reason
              (Hermes's log, or the model server saying what it has loaded),
              say that instead: on 2026-11-18 the guess stood for hours over
@@ -4620,11 +3363,8 @@ async function ceoStream(prompt, onToken, { chat, agents, system, model, tempera
             : '_(nothing came back from me that time — the brain running this office may be offline or busy. Ask me again in a moment, or check Settings → Connections.)_');
         }
       } else if (reachedFor.size) {
-        /* The reply is not empty, so the boss has prose — and the marker
-           inside it was stripped before they saw it. Reproduced on port
-           9261: "Sure — let me pull the current figure for you." arrived
-           on its own, with no figure behind it and no note. Silence there
-           is the office endorsing a promise it knows was not kept (§4). */
+        /* The reply is not empty, so the boss has prose — and the marker inside it was
+           stripped before they saw it. */
         const note = ceoReachedForNote([...reachedFor]);
         if (note) emit(note);
       }
@@ -4652,14 +3392,8 @@ async function ceoStream(prompt, onToken, { chat, agents, system, model, tempera
       return;
     }
 
-    /* Refuse a template before it becomes a visit — same guard agentStream
-       runs below (see placeholderRefusal and its comment). The CEO reads
-       its own tool docs same as any specialist, and a doc string is full of
-       `<query>`/`<path>` examples: writing one back verbatim used to run
-       for real here — a live VAULT_READ against the literal text "<path>"
-       — while the exact same reply from a specialist agent was caught and
-       corrected without spending a hop. No start/done events, so the floor
-       never plays a trip that didn't happen. */
+    /* Refuse a template before it becomes a visit — same guard agentStream runs
+       below (see placeholderRefusal and its comment). */
     const ceoRefusal = placeholderRefusal(call.tool.name, call.arg);
     if (ceoRefusal) {
       messages.push({ role: 'assistant', content: upToToolCall(buf, call.raw) });
@@ -4689,17 +3423,10 @@ async function ceoStream(prompt, onToken, { chat, agents, system, model, tempera
     toolsExecuted++;
     /* The visit does NOT go into the token stream any more.
 
-       Everything in the text channel is forgeable, and a local model
-       proved it: having seen real visits in its history it wrote its own,
-       office format and all, with an invented result and an invented vault
-       path, in a bubble where the real read had returned nothing. Stripping
-       the office's voice out of the model's CONTEXT removed the incentive;
-       this removes the possibility. A visit is now structured data on the
-       `done` event, the UI renders it as its own element, and no sentence
-       the coworker can type will ever render as the office speaking.
-
-       `echo` stays on the event: histories written before this change still
-       carry the banner inline, and filing removes it by exact match. */
+       Everything in the text channel is forgeable, and a local model proved it:
+       having seen real visits in its history it wrote its own, office format and
+       all, with an invented result and an invented vault path, in a bubble where the
+       real read had returned nothing. */
     if (onTool) {
       /* `meta.filedAs || call.arg`, not `call.arg` alone — see the long
          comment above export_pptx/docx/pdf in TOOLS. Those three set
@@ -4731,31 +3458,9 @@ async function agentStream(agent, prompt, onToken, { chat, signal, onUsage, onTo
   const enabledTools = await toolsForAgent(agent, { peers, askDepth });
   const enabledNames = enabledTools.map(t => t.name).join(', ') || 'none';
 
-  /* Identity is not the job description, and `||` used to conflate them.
-
-     The NEW HIRE form asks for NAME and ROLE / TITLE in their own fields,
-     then pre-fills JOB DESCRIPTION with a generic line ("You are a helpful
-     coworker. Be concise and warm."). So EVERY hire made through that form
-     arrives carrying a systemPrompt — and a systemPrompt used to replace
-     the one sentence in the entire prompt that says who they are.
-
-     Measured in the meeting room, two coworkers, same question. Llama
-     (front desk, no systemPrompt, fell through to the default below):
-     "I'm Llama, Generalist." Nova (NEW HIRE form, ROLE / TITLE set to
-     "Head of Inbox Wrangling", job description left at the pre-filled
-     default): "I'm Nova, Web Specialist." The meeting had asked it to
-     answer "from your role's perspective". It was not being evasive —
-     nothing in its prompt had ever told it what its role was, so it made
-     one up, and the boss reads an invented job title in a room they are
-     moderating.
-
-     The office collected the name and the role in two dedicated fields
-     and then wrote a prompt that mentioned neither. So state identity
-     ALWAYS and let systemPrompt be what the form calls it: the job
-     description. Every OPENSWARM_ROSTER persona already opens with "You
-     are <Name>, the <Role>", so for the cast this restates rather than
-     contradicts; for the transient helper (app.jsx) and the assistant
-     hire it fills in a name they never had. */
+  /* The NEW HIRE form asks for NAME and ROLE / TITLE in their own fields, then
+     pre-fills JOB DESCRIPTION with a generic line ("You are a helpful coworker. Be
+     concise and warm."). */
   const identity = `You are ${agent.name}, a specialist coworker at CafresoHQ. Role: ${agent.role}.`;
   /* The office's own MUST, and the one instruction here it can check
      before issuing. A coworker with no VAULT_NEW who is ordered to file
@@ -4778,11 +3483,7 @@ FILE-DELIVERY RULE: There is no Library wired up this session, so there is nowhe
   const base = agent.systemPrompt
     ? `${identity}\n\n${agent.systemPrompt}`
     : `${identity} Be concise (2-4 sentences), report progress honestly, and flag anything that needs the boss's decision.${fileDelivery}`;
-  /* The boss's half of the prompt, reconciled against what was granted.
-     Computed from the assembled text rather than by editing the four
-     shipped personas, because JOB DESCRIPTION is a field the boss types
-     into — a fix that only knew about Kip's sentence would not survive
-     the first custom hire. */
+  /* The boss's half of the prompt, reconciled against what was granted. */
   const ordered = orderedButNotGranted(
     base, Object.values(TOOL_REGISTRY).map(t => t.name), enabledTools.map(t => t.name));
   const plural = ordered.length > 1;
@@ -4936,25 +3637,7 @@ FILE-DELIVERY RULE: There is no Library wired up this session, so there is nowhe
         const enabledSet = new Set(enabledTools.map(t => t.name));
         const missing = [...new Set([...orphans.map(o => o.tool), ...reachedFor]
           .filter(n => !enabledSet.has(n)))];
-        /* §6 again, and this branch was the worst of it. It used to read
-           "Try a stronger model — sonnet/opus or claudecode:sonnet — for
-           the synthesis step, or lower temperature", which is three
-           breaches stacked: `model` as a selector, a raw routing id at the
-           boss, and `temperature`, which the table says is hidden
-           outright. The sibling below said "raise max_tokens".
-
-           I first wrote here that none of those dials exist. Half wrong,
-           and worth keeping the correction: there IS no max_tokens field,
-           but there IS a slider in Settings → Agents — which the table
-           says should never have been called Temperature, and which is
-           renamed Creativity in the same commit as this. So the reason
-           these sentences go is not that the dial is missing. It is that
-           "lower temperature" asks a boss with no expertise to make a
-           judgement they have no way to make, about a control the product
-           deliberately keeps at the back.
-
-           What they CAN judge is whether to ask again or give the job to
-           someone else, and that is what these now say. */
+        /* §6 again, and this branch was the worst of it. */
         if (toolsExecuted > 0) {
           emit(`_(${agent.name} did the legwork but never wrote it up. Ask them to summarise what they found, or hand the job to a coworker on a stronger brain.)_`);
         } else if (missing.length) {
@@ -4976,31 +3659,9 @@ FILE-DELIVERY RULE: There is no Library wired up this session, so there is nowhe
             : '_(nothing came back from them this time — your office may be offline, or their brain may be busy. Ask them again in a moment.)_');
         }
       } else if (reachedFor.size) {
-        /* The reply is not empty — and until this branch existed, that was
-           enough to say nothing at all. Everything above answers "nothing
-           came back"; a coworker who reaches for a door they don't have and
-           then writes a confident paragraph around it fell through all of
-           it.
-
-           Measured on a canned brain: Vera (web, email, cal, vault — no
-           file access) answered "write the vendor brief" with a well-formed
-           [FILE_WRITE: brief.md] block and the sentence "Done — the brief is
-           saved as brief.md." `stripBlocks` removed the block, correctly,
-           so the boss never saw the attempt. Nothing was written. The
-           office printed the claim with no correction, and the one note
-           that exists for precisely this was sitting behind `!cleaned`.
-
-           That is the worst arrangement of the three: silent when the reply
-           is empty is merely unhelpful, but silent when the reply CLAIMS
-           SUCCESS is the office backing the claim.
-
-           Only doors that can be named are reported. A marker with no
-           Roster door behind it (DM_TO, HANDOFF_TO, HIRE_AGENT, the memory
-           pair) belongs to `unsentHandoff`/`unsentBlocks`, which run on the
-           same raw buffer — reporting it here would be a second note about
-           one event, and the generic "something they haven't been given"
-           would be a caveat the boss cannot act on. Silence is right when
-           there is no door to point at. */
+        /* `stripBlocks` removed the block, correctly, so the boss never saw the attempt.
+           Nothing was written. The office printed the claim with no correction, and the
+           one note that exists for precisely this was sitting behind `!cleaned`. */
         const missing = [...reachedFor];
         if (claimLabels(missing, agent) || claimHitsMediaDoor(missing, agent)
             || claimHitsVaultDoor(missing, agent)) {
@@ -5109,17 +3770,10 @@ FILE-DELIVERY RULE: There is no Library wired up this session, so there is nowhe
        (and eventually mis-derived) by the code that has to undo it. */
     /* The visit does NOT go into the token stream any more.
 
-       Everything in the text channel is forgeable, and a local model
-       proved it: having seen real visits in its history it wrote its own,
-       office format and all, with an invented result and an invented vault
-       path, in a bubble where the real read had returned nothing. Stripping
-       the office's voice out of the model's CONTEXT removed the incentive;
-       this removes the possibility. A visit is now structured data on the
-       `done` event, the UI renders it as its own element, and no sentence
-       the coworker can type will ever render as the office speaking.
-
-       `echo` stays on the event: histories written before this change still
-       carry the banner inline, and filing removes it by exact match. */
+       Everything in the text channel is forgeable, and a local model proved it:
+       having seen real visits in its history it wrote its own, office format and
+       all, with an invented result and an invented vault path, in a bubble where the
+       real read had returned nothing. */
     if (onTool) {
       /* `meta.filedAs || call.arg` — see the note on the sibling emission
          above (and the comment above export_pptx/docx/pdf in TOOLS). */
@@ -5133,34 +3787,10 @@ FILE-DELIVERY RULE: There is no Library wired up this session, so there is nowhe
     messages.push({ role: 'assistant', content: upToToolCall(buf, call.raw) });
     messages.push({ role: 'user', content: `[TOOL_RESULT: ${call.tool.name}]\n${result}\n\nContinue from where you stopped. Now write a concise answer for the user using these results. Do NOT repeat the tool call. Do NOT emit any more bracketed markers or harmony commentary unless you genuinely need another search/lookup.` });
   }
-  /* Hop budget exhausted. Two things leave here now.
-
-     The hint stays out-of-band, so it doesn't end up in the agent's journal
-     or in user-visible chat as if it were the model speaking. But prose
-     aimed at the boss is not a fact the CALLER can act on, and the caller
-     is the one holding the task card. The board read the buffer, found four
-     paragraphs of ordinary sentences, and filed a run that never reached
-     its answer as DONE — cabinet file, ✓ in the feed, a completion in the
-     XP ledger. Nothing it read was wrong; the one thing that would have
-     told it was only ever said out loud. So the ending is also returned.
-
-     Every other exit from this function is the model stopping on its own or
-     the host taking the turn over, which is why they stay `return;`:
-     nothing back means "not cut short", and that is the right default for a
-     caller that never looks.
-
-     The sentence splits on `chat` because its second half is a promise
-     about history. Ask-again holds for the conversational callers — they
-     pass the last few turns, and #126 taught that transcript to carry the
-     tool results back with them. It is empty for the board, which passes
-     none on purpose: a card run is its brief and nothing else.
-
-     It rides back on the return as well as going out through the hint, so
-     the caller can put it on a card without writing a second sentence
-     about the same fact. Two sentences saying one thing in different words
-     is #64 with two authors — and one string means `flush.note`, which
-     drops a note the bubble already contains, keeps the boss reading it
-     exactly once. */
+  /* The hint stays out-of-band, so it doesn't end up in the agent's journal or in
+     user-visible chat as if it were the model speaking. But prose aimed at the
+     boss is not a fact the CALLER can act on, and the caller is the one holding
+     the task card. */
   const stopNote = chat
     ? '_(they did as much as they can in one go and stopped there. If this is part of a running project it will carry on by itself; otherwise ask again and they will pick it up.)_'
     : '_(they did as much as they can in one go and stopped there. Running it again starts from the brief and carries nothing over, so a narrower brief gets further.)_';
@@ -5168,33 +3798,7 @@ FILE-DELIVERY RULE: There is no Library wired up this session, so there is nowhe
   return { ranOutOfHops: true, note: stopNote };
 }
 
-/* Whether handing `taskId` to this coworker would displace real work.
-
-   The board's ▶ START warns the boss before it buries a run — "X is
-   working on Y … whatever they had done on it so far is lost" — and the
-   evidence for "working on" used to be card status alone: any card
-   sitting in `doing`. But a card whose run came back empty PARKS in
-   `doing` with a `blockedReason` by design (the board has no blocked
-   column), so the office asked leave to bin work that had already come
-   back empty. Measured 2026-08-15: Vera idle at her desk, her only
-   `doing` card stamped "Nothing came back from this run — no answer and
-   no file", and ▶ START on a fresh task raised the danger dialog
-   claiming she was working on it and that what she had done would be
-   lost. Both halves false — the run had ended, and there was nothing in
-   flight to lose.
-
-   Two conditions, each enough on its own to kill that lie, both kept:
-
-   `running` — the caller passes the office's own in-flight check (the
-   aborter registry holds an entry exactly while a stream is open; the
-   run's `finally` and every abort path clear it). The confirm exists to
-   warn about beginAgentRun's ABORT, so it is gated on the abort's own
-   truth: no live run, nothing can be killed, nothing can be lost.
-
-   `!blockedReason` — a blocked card is definitionally a card whose run
-   ENDED (only the run-end path stamps it). Even while this coworker IS
-   mid-run on something else, a parked snag is never the run in flight,
-   so it is never the work a new start would destroy. */
+/* Whether handing `taskId` to this coworker would displace real work. */
 function displacedTask(tasks, agentId, taskId, running) {
   if (!running) return null;
   return (tasks || []).find(t => t && t.id !== taskId && t.assignedTo === agentId

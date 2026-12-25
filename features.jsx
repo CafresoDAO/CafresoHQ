@@ -10,7 +10,7 @@ import { cardNote, finishedLabel, worklogLine } from './app/worklog.jsx';
    Tasks board, memory shelf, meeting room, focus mode, approval stamps
    ========================================================================== */
 
-const { useState: useSF, useEffect: useEF, useRef: useRF, useMemo: useMF } = React;
+const { useState: useSF, useEffect: useEF, useRef: useRF } = React;
 
 /* Pulled from CafresoHQModals so the modals defined in this file can use the
    shared <Modal> shell (focus trap, scroll lock, animated entry). */
@@ -70,11 +70,9 @@ function AssigneeSelect({ value, agents, onChange, compact = false }) {
   );
 }
 
-/* `tasks` here is the FILTERED list (TasksView applies search + the
-   show-completed toggle), so it must never be used to decide whether the
-   office is new. `totalCount` is the unfiltered figure and is the only
-   thing allowed to trigger onboarding — otherwise a search matching
-   nothing would greet an established boss with "No tasks yet". */
+/* `totalCount` is the unfiltered figure and is the only thing allowed to trigger
+   onboarding — otherwise a search matching nothing would greet an established
+   boss with "No tasks yet". */
 function FilteredEmpty({ n }) {
   return <div className="tb-empty">Nothing matches — {n} hidden by the filters above.</div>;
 }
@@ -239,21 +237,11 @@ function TaskBoard({ tasks, agents, onAssign, onAdd, onMove, onDelete, onCyclePr
                         {blocked ? '✋' : idle ? '⏸' : '⚡'} {line}
                       </div>;
                     })()}
-                    {/* The reason the coworker gave, which until now existed
-                        only on the record and in a toast that was gone in
-                        seconds. Same treatment as `stalledNote` above: the
-                        card is the surface that does not scroll away.
-
-                        `!== 'done'`, the same gate `stalledNote` uses, and
-                        deliberately not `=== 'doing'`. The reload scrub sends
-                        every `doing` task back to `inbox` without touching
-                        this field, so a doing-only gate would have hidden a
-                        password-protected spreadsheet the moment the boss
-                        refreshed — and "start it again" is bad advice for a
-                        job that will hit the same wall. Nothing goes stale
-                        by staying: the three paths that move a task on from
-                        a block — a progress note, a completion, a fresh
-                        START — all clear it. */}
+                    {/* `!== 'done'`, the same gate `stalledNote` uses, and deliberately not `===
+                       'doing'`. The reload scrub sends every `doing` task back to `inbox` without
+                       touching this field, so a doing-only gate would have hidden a
+                       password-protected spreadsheet the moment the boss refreshed — and "start it
+                       again" is bad advice for a job that will hit the same wall. */}
                     {t.blockedReason && t.status !== 'done' && (
                       <div className="tc-stalled"
                            title={'What the coworker said they were stuck on:\n\n' + String(t.blockedReason)}>
@@ -296,30 +284,12 @@ function TaskBoard({ tasks, agents, onAssign, onAdd, onMove, onDelete, onCyclePr
                         </div>
                       );
                     })()}
-                    {/* What actually came back.
-
-                        `result` is the deliverable — the text the coworker
-                        produced — and it was written to the record, spoken
-                        once into a chat bubble that scrolls away, and never
-                        shown again. The only code that read it was the
-                        delete confirmation, which warned the boss they were
-                        about to lose work the office had never let them see.
-                        A DONE column that cannot show what was done is not
-                        an operating business.
-
-                        `tc-detail` is reused deliberately rather than given
-                        its own class: it clamps to three lines and un-clamps
-                        under `.task-card.expanded`, which is exactly the
-                        behaviour this needs — and it gives the card's click
-                        something to do. Before this, clicking a card toggled
-                        `expanded` and nothing on screen changed unless the
-                        title happened to run past two lines. Measured: same
-                        height, same text, both sides of the click.
-
-                        The name comes from `completedBy`, not from the
-                        assignee, and falls back to no name at all rather
-                        than crediting whoever holds the card now — §4's rule
-                        that the office reports what it knows. */}
+                    {/* `result` is the deliverable — the text the coworker produced — and it was
+                       written to the record, spoken once into a chat bubble that scrolls away, and
+                       never shown again. The only code that read it was the delete confirmation,
+                       which warned the boss they were about to lose work the office had never let
+                       them see. A DONE column that cannot show what was done is not an operating
+                       business. */}
                     {t.result && (() => {
                       const by = agents.find(x => x.id === t.completedBy) || null;
                       const when = finishedLabel(t);
@@ -418,14 +388,6 @@ function TaskBoard({ tasks, agents, onAssign, onAdd, onMove, onDelete, onCyclePr
                       }} />
                       <span className="tb-empty-hint">Or hit <strong>+ NEW</strong> above. Drag any card onto a coworker's desk to delegate.</span>
                     </div>
-                    /* "Nothing waiting" is a claim about the OFFICE, and it
-                       was being made about the search box. Measured live:
-                       a query matching nothing left an inbox holding real
-                       work reading "Nothing waiting — hit + NEW to add
-                       one." — a false statement followed by advice that
-                       made it worse, since the task that advice produced
-                       was hidden by the same filter the moment it existed.
-                       Say which of the two it is. */
                     : hidden[key] > 0
                       ? <FilteredEmpty n={hidden[key]} />
                       : <div className="tb-empty">Nothing waiting — hit <strong>+ NEW</strong> to add one.</div>)
@@ -445,17 +407,9 @@ function TaskBoard({ tasks, agents, onAssign, onAdd, onMove, onDelete, onCyclePr
 }
 
 /* ---------------- Meeting Room ---------------- */
-/* Meeting door picker — the office-floor MEETING ROOM used to seat whoever
-   `agents.slice(0, 2)` picked with zero boss input, and the CEO panel's
-   mini-office door opened it with whatever `meetingParticipants` happened
-   to be left over from the last time (including empty, on a fresh
-   session — a "meeting" of nobody but CafresoHQ). Both doors now go
-   through this picker instead. Reuses the exact `.meeting-attendee-grid`
-   markup the standalone "NEW MEETING ROOM" chat-thread modal
-   (modals/collab.jsx) already uses, so seating a team looks the same
-   everywhere in the app. Preselects the first two agents so a boss who
-   just wants the old one-click behavior can still hit Start Meeting
-   immediately without picking anyone. */
+/* Reuses the exact `.meeting-attendee-grid` markup the standalone "NEW MEETING
+   ROOM" chat-thread modal (modals/collab.jsx) already uses, so seating a team
+   looks the same everywhere in the app. */
 function MeetingPicker({ open, agents, onClose, onStart }) {
   const [selectedIds, setSelectedIds] = useSF([]);
   useEF(() => { if (open) setSelectedIds(agents.slice(0, 2).map(a => a.id)); }, [open]);
@@ -505,23 +459,8 @@ function MeetingRoom({ participants, agents, onClose, onRemove, onAdd, onUpdateA
   const [input, setInput] = useSF('');
   const [streaming, setStreaming] = useSF(false);
   const [addOpen, setAddOpen] = useSF(false);
-  /* The "+ Seat someone" popover reuses .meeting-attendee-grid at a fixed
-     240px width (styles.css), anchored `left: 0` off the seat-add tile.
-     That tile's own column flips between the grid's left and right slot
-     as attendee count changes (`repeat(auto-fill, minmax(140px, 1fr))`
-     packs 2 columns on a narrow modal) — with an ODD number already
-     seated it lands in the right column, and a 240px popover glued to
-     that tile's left edge runs 40-60px past the modal's right edge.
-     Measured live at 375px: .modal-body's scrollWidth (437) exceeded its
-     clientWidth (375), i.e. the fixed-width popover forced the whole
-     Meeting Room modal into unwanted horizontal scroll — same shape as
-     the add-session menu clamp in views/terminal.jsx's ProjectTerminal,
-     just never applied here. A static CSS anchor can't fix this: which
-     column the tile lands in depends on the runtime seat count, so the
-     side that needs clamping flips too. Measuring the tile's own rect at
-     open time (same technique terminal.jsx uses) and flipping the
-     anchor only when there isn't 240px of room to its right keeps the
-     popover inside the modal from either column. */
+  /* The "+ Seat someone" popover reuses .meeting-attendee-grid at a fixed 240px
+     width (styles.css), anchored `left: 0` off the seat-add tile. */
   const seatAddRef = useRF(null);
   const [addAlignRight, setAddAlignRight] = useSF(false);
   const toggleAdd = () => {
@@ -570,20 +509,10 @@ function MeetingRoom({ participants, agents, onClose, onRemove, onAdd, onUpdateA
      controller). Same shape as the StandupModal leak just above. */
   useEF(() => () => { if (abortRef.current) abortRef.current.abort(); }, []);
 
-  /* This room's one-live-round lock. `streaming` (React state) is what the
-     round below checks and what swaps SEND for ■ STOP, but a state value
-     only tells the truth about the round on the NEXT render — `moderate`
-     closes over THIS render's `streaming`, `input` and `msgs`, and the SEND
-     button carries no `disabled` and no debounce. A second call landing
-     before React commits `setStreaming(true)` (a fast double-click, or a
-     duplicate synthetic click off a double-tap — the exact shape `## 388`
-     fixed for the approval stamps, `## 389` for ↻ RE-SEND and `## 390` for
-     ▶ START on a task card) reads the same stale `streaming: false` and
-     runs the WHOLE round again: one `HQ.agentStream` per seat plus a
-     closing `HQ.ceoStream`, all of it real model spend, on top of a
-     clobbered `abortRef.current` that leaves ■ STOP able to reach only the
-     second controller. A ref is the only thing in this component that is
-     true the instant the round starts, so the claim lives here. */
+  /* `streaming` (React state) is what the round below checks and what swaps SEND
+     for ■ STOP, but a state value only tells the truth about the round on the NEXT
+     render — `moderate` closes over THIS render's `streaming`, `input` and `msgs`,
+     and the SEND button carries no `disabled` and no debounce. */
   const roundRunningRef = useRF(false);
 
   const moderate = async () => {
@@ -603,13 +532,9 @@ function MeetingRoom({ participants, agents, onClose, onRemove, onAdd, onUpdateA
     setStreaming(true);
 
     const youMsg = { id: newId(), who: 'You', color: null, text: you };
-    /* `let`, not `const` — this is a LIVE round, and each participant needs
-       to hear whoever just spoke before them, same as the CEO's synthesis
-       needs to hear everyone. A frozen snapshot here means the second
-       coworker in a three-person room answers deaf to the first — verified
-       live: asked to name who spoke before them, the second coworker
-       insisted they were first, because their prompt still held the
-       pre-round transcript. Appended after each turn below. */
+    /* `let`, not `const` — this is a LIVE round, and each participant needs to hear
+       whoever just spoke before them, same as the CEO's synthesis needs to hear
+       everyone. */
     let transcript = msgs.map(m => `${m.who}: ${m.text}`).join('\n') + `\nYou: ${you}`;
     const placeholders = liveParticipants.map(a => ({
       id: newId(), who: a.name, color: a.color, text: '', streaming: true, agentRef: a,
@@ -623,15 +548,9 @@ function MeetingRoom({ participants, agents, onClose, onRemove, onAdd, onUpdateA
     const controller = new AbortController();
     abortRef.current = controller;
 
-    /* Local rAF throttle — same idea as HQ.throttleTokens but the meeting
-       view writes via updateById(text=buf) rather than appending, so we
-       just gate the update calls themselves to once per frame.
-
-       `.cancel()`: the same missing half of the fix as the stand-up's
-       identical gate above (see its comment) — without it, the pending rAF
-       scheduled by the stream's last raw token fires a frame after the
-       "clean the final text" write just below and overwrites it right back
-       with the unstripped buffer. */
+    /* Local rAF throttle — same idea as HQ.throttleTokens but the meeting view
+       writes via updateById(text=buf) rather than appending, so we just gate the
+       update calls themselves to once per frame. */
     const makeRafGate = (id) => {
       let scheduled = false;
       let cancelled = false;
@@ -663,11 +582,8 @@ function MeetingRoom({ participants, agents, onClose, onRemove, onAdd, onUpdateA
         await HQ.agentStream(
           ph.agentRef,
           `Meeting transcript so far:\n${transcript}\n\nRespond briefly (1-2 sentences) from your role's perspective.`,
-          /* A stand-up is real work, and the office used to show none of it:
-             participants stood in the meeting room while the building's LIVE
-             lamp stayed dark for the whole round. The screen event is exactly
-             the "this coworker is streaming" signal, so the floor lights up
-             for the turn that is actually happening. */
+          /* The screen event is exactly the "this coworker is streaming" signal, so the
+             floor lights up for the turn that is actually happening. */
           tok => { buf += tok; update(buf);
                    floorEmit('screen', { agentId: ph.agentRef.id, tail: buf.slice(-240), phase: 'stream' }); },
           { signal: controller.signal }
@@ -859,25 +775,8 @@ function FocusMode({ active, onClose, chat, setChat, agents = [] }) {
     const flush = HQ.throttleTokens(setChat, ceoId);
     /* The roster, which THIS call site alone never sent.
 
-       `ceoStream` builds its system prompt with `buildCeoSystem(agents || [])`,
-       and `rosterSummary([])` is the flat sentence "No coworkers hired yet."
-       Every other caller passes a roster — ui/chat.jsx sends `agents`, the
-       meeting room sends `participants`, the stand-up sends `agents` — and
-       FocusMode's separately-written send() sent none, so the ONE screen
-       titled "1:1 WITH CAFRESOHQ" is the one conversation where the chief of
-       staff is told the office is empty. Ask "who should take this?" or
-       "what is Vera on?" in the quiet room and the answer comes from a CEO
-       that has been informed, in its own system prompt, that the boss has
-       hired nobody — it either denies a team the boss can see two feet away
-       or invents one. §4: the office reports what it knows, and it knew.
-
-       `onTool` rides along because the roster is also what unlocks
-       `dm_to`/`handoff_to` in ceoStream — and once those markers are
-       granted, ceoStream stops streaming and hands the block to the HOST to
-       deliver. The quiet room has no dispatcher (that is what the Chat tab
-       is for), so without this the fix would trade a lie for a silent drop:
-       a truncated reply, nobody messaged, nothing said. Collect what was
-       routed and say so. */
+       `ceoStream` builds its system prompt with `buildCeoSystem(agents || [])`, and
+       `rosterSummary([])` is the flat sentence "No coworkers hired yet." */
     const routed = [];
     try {
       await HQ.ceoStream(text, flush,
@@ -894,14 +793,11 @@ function FocusMode({ active, onClose, chat, setChat, agents = [] }) {
         flush.note(`_(nothing was actually sent to ${who || 'them'} — this is a 1:1 room and it has nobody to hand work to. Ask again from the Chat tab and it will really go out.)_`);
       }
     } catch (err) {
-      /* Kill any rAF flush scheduled just before the abort — same fix
-         ui/chat.jsx already carries on this exact catch block: without it,
-         a frame queued a moment earlier fires AFTER this rewrite and
-         overwrites the "…(stopped)" marker with the raw, still-streaming
-         buffer (`flush`'s own comment names this as "the bug flushNow was
-         written to fix, one step further along the chain"). This catch
-         never had it — FocusMode's send() was written separately from the
-         Direct-chat send() and did not inherit the fix. */
+      /* Kill any rAF flush scheduled just before the abort — same fix ui/chat.jsx
+         already carries on this exact catch block: without it, a frame queued a moment
+         earlier fires AFTER this rewrite and overwrites the "…(stopped)" marker with
+         the raw, still-streaming buffer (`flush`'s own comment names this as "the bug
+         flushNow was written to fix, one step further along the chain"). */
       flush.cancel();
       const stopped = err.name === 'AbortError';
       setChat(p => p.map(m => m.id===ceoId
@@ -1032,21 +928,9 @@ function StandupModal({ open, onClose, agents, onArchive, onHire }) {
   const isLocal = (a) => /^(lmstudio|ollama):/.test(a.model || '');
   const localCount = participating.filter(isLocal).length;
 
-  /* This modal's one-live-stand-up lock. `phase` is React state, and the
-     `phase === 'running' || phase === 'summarizing'` line below reads THIS
-     render's copy of it — `setPhase('running')` further down only tells the
-     truth on the NEXT render. Neither ▶ START (`{phase === 'idle' && …}`)
-     nor RE-RUN (`{phase === 'done' && …}`) carries a `disabled` for the run
-     or any debounce, so a second call landing before React commits sees the
-     same stale `phase` and runs the ENTIRE stand-up a second time: one
-     `HQ.agentStream` per participating coworker plus the closing
-     `HQ.ceoStream`, every one of them real model spend, for a boss who
-     clicked once. It also clobbers `abortRef.current`, so ■ STOP reaches
-     only the second run and the first keeps burning up to
-     STANDUP_TIMEOUT_MS per agent invisibly — the very leak the `open`
-     effect above exists to prevent. Same shape as `## 388`'s stamps,
-     `## 389`'s ↻ RE-SEND and `## 390`'s ▶ START on a task card; a ref is
-     the only thing here that is true the instant the run begins. */
+  /* `phase` is React state, and the `phase === 'running' || phase ===
+     'summarizing'` line below reads THIS render's copy of it —
+     `setPhase('running')` further down only tells the truth on the NEXT render. */
 
   const start = async () => {
     /* Claim SYNCHRONOUSLY, before `phase` or `participating` are read —
@@ -1074,24 +958,7 @@ function StandupModal({ open, onClose, agents, onArchive, onHire }) {
 
     const finished = [];
     /* rAF gate to batch setReports per-frame — same reason as the chat panel:
-       per-token state churn pegs CPU when reports list grows.
-
-       `.cancel()` exists because the LAST raw token of a stream schedules a
-       pending rAF write moments before the loop's own "final, cleaned" write
-       runs synchronously right after. requestAnimationFrame fires on the
-       NEXT paint, after this function returns — so that stale pending
-       callback lands AFTER the clean write and overwrites it with the raw
-       buffer. Watched live: a real stand-up's checked-in report read "TODAY:
-       Saved first note to private memory folder using [MEMORY_WRITE:
-       decisions/auth.md]…[/MEMORY_WRITE]." — the exact machine syntax
-       `HQ.visibleReply()` two lines below is supposed to strip, verified by
-       running that same string through `stripBlocks`'s regex directly: it
-       strips cleanly in isolation, so the raw text on screen could only be
-       the gate's own late write, not a stripping failure. `HQ.throttleTokens`
-       (the chat/task path's equivalent gate) already learned this lesson —
-       callers there call `flush.cancel()` before writing final state; this
-       local reimplementation, and the meeting room's identical one below,
-       never got that half of the fix. */
+       per-token state churn pegs CPU when reports list grows. */
     const makeReportGate = (agentId) => {
       let scheduled = false;
       let cancelled = false;
@@ -1121,14 +988,9 @@ function StandupModal({ open, onClose, agents, onArchive, onHire }) {
           tok => { buf += tok; updateReport(buf); },
           { signal: perAgent.signal, maxTokens: STANDUP_MAX_TOKENS }
         );
-        /* Final non-throttled flush, cleaned. This ran `text: buf` — the raw
-           stream — on the one ritual the comment below calls "the whole team
-           checking in", so a coworker who emitted a marker checked in with
-           machine syntax. The archive gets the same text as the screen;
-           they used to be the same only because neither was cleaned.
-           `.cancel()` first — see the gate's own comment above — or this
-           write wins the race with the stream's last token and then loses
-           it to the gate's pending rAF a frame later. */
+        /* Final non-throttled flush, cleaned. This ran `text: buf` — the raw stream — on
+           the one ritual the comment below calls "the whole team checking in", so a
+           coworker who emitted a marker checked in with machine syntax. */
         updateReport.cancel();
         const said = HQ.visibleReply(buf, a && a.name);
         setReports(prev => prev.map(r => r.agentId === a.id ? { ...r, text: said } : r));
@@ -1260,25 +1122,9 @@ function StandupModal({ open, onClose, agents, onArchive, onHire }) {
       lines.push(r.text || '(no report)');
       lines.push('');
     });
-    /* The heading names an ACT, so it may only be written over an act that
-       happened. This read `## Synthesis (CafresoHQ)` over whatever `summary`
-       held — and when the CEO brain was unreachable, `summary` held the snag
-       sentence. Filed on a real stand-up, 2026-08-18:
-
-         ## Synthesis (CafresoHQ)
-         ⚠ hit a snag — couldn't reach that brain — it looks offline from here
-
-       A heading swearing CafresoHQ read the day, over a sentence saying it
-       never did (§5 — and #89, the cabinet note that swore to more than its
-       witness saw, is this same shape one surface over). The report is the
-       part of a stand-up that outlives the modal: read a week later, the
-       heading is what a boss remembers and the small print is what they
-       skim.
-
-       So the section says which of the three things happened, and when the
-       synthesis is missing it also says what the record IS — the reports,
-       whole and unsummarised — because "not written" alone leaves a boss
-       wondering whether the rest is trustworthy either. */
+    /* The heading names an ACT, so it may only be written over an act that happened.
+       This read `## Synthesis (CafresoHQ)` over whatever `summary` held — and when
+       the CEO brain was unreachable, `summary` held the snag sentence. */
     if (summaryFail === 'stopped') {
       lines.push('## Synthesis — stopped part-way');
       lines.push(summary
@@ -1350,24 +1196,9 @@ function StandupModal({ open, onClose, agents, onArchive, onHire }) {
       size="lg"
       footer={
         <>
-          {/* "Docs" was a destination the code never wrote to. `archive()`
-              builds a DONE TASK carrying the full report and hands it to
-              `onArchiveStandup`, which does `setTasks(...)` — nothing goes
-              near the vault. Verified on a real stand-up: the modal said
-              "✓ archived to Docs" and the cabinet had no `Docs/` folder at
-              all. The archive is genuine and the report is readable; only
-              the signpost pointed somewhere that doesn't exist.
-
-              Whether an end-of-day report *should* live in the cabinet
-              rather than the task board is a product decision, noted in the
-              doc rather than made silently here. */}
-          {/* The one line under a finished stand-up. It used to offer the
-              archive and nothing else, whatever had happened upstairs — so
-              a run whose closing summary never got written invited the boss
-              to file it with no hint that the thing they opened the modal
-              FOR was missing. §7: state it, and name the door. RE-RUN is
-              that door and it is already in this footer, so the sentence
-              points at it rather than inventing a second one. */}
+          {/* `archive()` builds a DONE TASK carrying the full report and hands it to
+             `onArchiveStandup`, which does `setTasks(...)` — nothing goes near the vault. */}
+          {/* The one line under a finished stand-up. */}
           <div className="hint" style={{marginRight: 'auto'}}>{
             copied === true ? '✓ copied'
             : copied === false ? 'copy blocked — check browser permission'
@@ -1531,25 +1362,12 @@ function MorningReportModal({ report, onClose, onGoToOffice }) {
     if (onGoToOffice) onGoToOffice();
     onClose();
     const evs = report.activity.slice(0, 24).reverse();
-    /* §4: an animation must never claim work that is not happening. This
-       re-enactment drives the SAME desk lights and visit lines as a live
-       run, and until now it did so with nothing on screen to say so — a
-       boss who clicked REPLAY watched their coworkers appear to work on
-       jobs that finished hours ago. The floor now shows a band for the
-       duration; `end` is scheduled past the last event's own 450ms
-       tail so the band outlives the last light. */
+    /* §4: an animation must never claim work that is not happening. */
     const REPLAY_MS = evs.length * 600 + 700;
-    /* MOUNT_MS, and the first cut did not have it. `onGoToOffice()` and
-       `onClose()` are React state updates, so the office view is not on
-       screen yet when this function continues — dispatching the band's
-       start event synchronously fired it into a floor whose listener had
-       not mounted, and the band never appeared. Measured: navigation
-       landed on OFFICE correctly, band false at 1200ms.
-
-       The same beat matters for the re-enactment itself: the first
-       synthetic tool events go out at i * 600, so i = 0 would have been
-       swallowed by the same unmounted floor. Delaying the whole sequence
-       fixes both. */
+    /* MOUNT_MS, and the first cut did not have it. `onGoToOffice()` and `onClose()`
+       are React state updates, so the office view is not on screen yet when this
+       function continues — dispatching the band's start event synchronously fired it
+       into a floor whose listener had not mounted, and the band never appeared. */
     const MOUNT_MS = 350;
     setTimeout(() => {
       try {
@@ -1607,21 +1425,7 @@ function MorningReportModal({ report, onClose, onGoToOffice }) {
                     signed in yet — add it in Settings, or give" loses the route
                     out, which is the half §7 exists for. A display cap below the
                     producer's cap is a silent editor. */}
-                {/* The error goes FIRST, and it is no longer an else-branch of
-                    the summary. `run_mission` only refreshes `summary` on a
-                    clean round, so a night that worked for five rounds and
-                    fabricated on the sixth carries BOTH — and this line used
-                    to print the good round's sentence and drop the office's
-                    correction entirely. Measured on a seeded run: the boss
-                    read "Wrote 1. Next iteration could explore refinery
-                    margins…" while `lastError` said "said it saved a note, but
-                    nothing reached the vault". One ⚠ was the only difference
-                    between that row and the row below it, which was real.
-                    The two sibling surfaces that show the same runs — the
-                    Night Shift panel and the terminal's `night` listing —
-                    have always rendered lastError unconditionally. The
-                    Gazette was the one that suppressed it, on the one screen
-                    that exists BECAUSE nobody was watching. */}
+                {/* The error goes FIRST, and it is no longer an else-branch of the summary. */}
                 {r.lastError ? ` — ${String(r.lastError).slice(0, 90)}`
                   : r.summary ? ` — ${String(r.summary).slice(0, 80)}` : ''}
               </div>
@@ -1650,21 +1454,8 @@ function MorningReportModal({ report, onClose, onGoToOffice }) {
             <div className="tiny">showing the {report.activity.length} most recent below</div>
           )}
         </div>
-        {/* DELIVERABLES counted `report.receipts.length` — RECEIPTS, which
-            are approval and tool records, not things filed to the cabinet.
-            Measured on a real night: six notes landed in `Deliveries/`, the
-            activity log held six `artifact` rows, and this tile read **0**.
-            The one screen whose whole job is "what did my business produce
-            while I was away" reported that it produced nothing.
-
-            Deliveries are `action: 'artifact'`, logged only when
-            `fileDelivery` really returned a path. (This comment used to
-            claim the Situation Wall's 📦 counter reads the same events. It
-            does not — it counts tasks carrying an `artifactPath`. Two
-            different sources over two different windows, so the numbers
-            are not expected to agree.) The anchored sub-line
-            stays on receipts, because that one genuinely is about
-            receipts. */}
+        {/* DELIVERABLES counted `report.receipts.length` — RECEIPTS, which are approval
+           and tool records, not things filed to the cabinet. */}
         <div className="cb-panel" style={{ flex: 1, minWidth: 120 }}>
           <div className="lbl">DELIVERABLES</div>
           <div style={{ fontSize: 22 }}>{report.artifactTotal ?? report.activity.filter(a => a.action === 'artifact').length}</div>
@@ -1747,20 +1538,14 @@ function ReceiptsModal({ open, onClose, receipts, onPin, onClear }) {
             <div className="rc-stamp">{stampFor(r)}</div>
             <div className="rc-body">
               <div className="rc-title">{r.elevated && r.kind !== 'tool-execution' ? '🛡 ' : ''}{r.title}</div>
-              {/* What was actually authorised. The title above is the
-                  REQUESTER's summary of its own request — an audit trail
-                  that keeps only that records the asker's words, not the
-                  act. Receipts written before this shipped have no detail
-                  and simply omit the box; nothing is invented for them. */}
+              {/* The title above is the REQUESTER's summary of its own request — an audit trail
+                 that keeps only that records the asker's words, not the act. */}
               {r.detail && <pre className="ap-detail rc-detail">{r.detail}</pre>}
-              {/* What the stamp DID. For `publish` the stamp is also the act,
-                  and the act has three endings — shipped, preview only,
-                  didn't make it out — which the row above cannot tell apart:
-                  it says the boss approved, which stays true in all three.
-                  The stamp column is left alone for the same reason (it is
-                  the boss's ✓, and it was given). Receipts stamped before
-                  this shipped carry no outcome and simply omit the line;
-                  nothing is guessed for them, same rule as r.detail. */}
+              {/* For `publish` the stamp is also the act, and the act has three endings —
+                 shipped, preview only, didn't make it out — which the row above cannot tell
+                 apart: it says the boss approved, which stays true in all three. The stamp
+                 column is left alone for the same reason (it is the boss's ✓, and it was
+                 given). */}
               {r.outcomeText && (
                 <div className="rc-outcome tiny" style={{
                   margin: '3px 0 4px',
@@ -1825,16 +1610,7 @@ function ApprovalTray({ pending, onApprove, onReject }) {
                 {p.detail}
               </pre>
             )}
-            {/* Who is actually asking for file and shell access.
-
-                Every fact below was already collected at request time under
-                a comment reading "Snapshot context for the boss to review",
-                and none of it was ever shown. It matters most in the case
-                the boss cannot otherwise detect: a TRANSIENT helper — one
-                coworker spawned by another, never hired, gone at the end of
-                the run — asking for the run of the filesystem. On the old
-                card that request was indistinguishable from one made by
-                somebody the boss hired themselves. */}
+            {/* Who is actually asking for file and shell access. */}
             {p.kind === 'grant-elevation' && p.elevationRequest && (() => {
               const er = p.elevationRequest;
               const tools = (er.currentTools || []).filter(Boolean);

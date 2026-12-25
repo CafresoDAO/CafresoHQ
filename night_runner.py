@@ -59,14 +59,10 @@ TOOL_RES = {k: re.compile(v, re.IGNORECASE) for k, v in _TOOL_RE_SRC.items()}
 BLOCK_TOOLS = {'VAULT_APPEND', 'VAULT_NEW'}
 MAX_TOOL_HOPS = 4          # parity with missions.jsx maxToolHops
 MAX_ITER_TOKENS = 2048     # parity with missions.jsx maxTokens
-# parity with missions.jsx's "(m.errors || 0) >= 3" auto-pause. Named, not
-# left inline where run_mission uses it, so scripts/test_night_grammar.py
-# can check it against the browser source the same way it already checks
-# _TOOL_RE_SRC -- a comment claiming parity is not parity, it is a promise
-# nothing verifies. See that file's section on why this matters: the
-# harmony-parsing gap and the dotted-tool-naming gap were both found by
-# actually running the code, not by reading a "mirrors X" comment and
-# trusting it.
+# parity with missions.jsx's "(m.errors || 0) >= 3" auto-pause. Named, not left
+# inline where run_mission uses it, so scripts/test_night_grammar.py can check
+# it against the browser source the same way it already checks _TOOL_RE_SRC -- a
+# comment claiming parity is not parity, it is a promise nothing verifies.
 ERROR_STREAK_AUTO_PAUSE = 3
 
 # Every surface that shows a night error SLICES it, and they disagree:
@@ -233,22 +229,7 @@ def may_write_to_vault(agent_tools):
     The daytime office already answers this question and has for a long time:
     hq-runtime.jsx's `toolsForAgent` puts VAULT_APPEND and VAULT_NEW in a
     coworker's prompt only inside `if (claimed.has('vault'))`. The night shift
-    never asked. Every scheduled mission could file into the Library
-    regardless of what its coworker was hired with — measured on this machine,
-    where all three hired coworkers (`files, shell` / `web` / `web, files,
-    code`) have no 'vault' grant between them and every one of them could
-    write to it after dark.
-
-    Absent is not empty, and here that cuts toward refusing rather than
-    allowing. Elsewhere in this codebase "we did not look" must never render
-    as "they have nothing" — but that rule is about DESCRIBING a coworker to
-    the boss, and this is an authorization decision, where the same unknown
-    has to be spent the safe way. The concrete unknowns are a roster that
-    cannot be read and an agentId matching nobody on it; the second is a
-    coworker who was fired since the schedule was made, and letting a fired
-    coworker's night mission keep filing is the exact leak this gate exists
-    to stop. Both are named at the door (see run_mission) rather than
-    discovered three iterations deep.
+    never asked.
     """
     if agent_tools is None:
         return False
@@ -351,12 +332,7 @@ def find_unsupported_tool(text):
 
 
 def strip_unsupported_markers(text):
-    """Drop out-of-subset markers from text headed for the morning report.
-
-    The reach is reported as an error, in office words. The raw marker is
-    wire format — §6 — and in the reproduced case it also carried the
-    absolute path of a folder on the boss's machine into a summary line.
-    """
+    """Drop out-of-subset markers from text headed for the morning report."""
     def _drop(m):
         return '' if m.group(1).upper() in NIGHT_CANNOT else m.group(0)
     out = re.sub(r'\[\s*([A-Za-z_]{3,})\s*:[^\]\n]*\]', _drop, strip_reasoning(text))
@@ -513,16 +489,6 @@ def _read_env_key(hermes_home, env_var, env=None):
 def resolve_backend(hermes_home, model_override='', env=None):
     """The one place that answers "how do I call the operator's chosen brain
     DIRECTLY?" — i.e. without the hermes agent gateway.
-
-    Returns a Backend, or None when no direct path exists and the caller must
-    fall back to the gateway. Never raises.
-
-    Why direct at all: the gateway is an AGENT runtime. It layers a ~13k-token
-    system prompt onto every call and — verified against hermes-agent 0.15.1 —
-    silently DROPS max_tokens/response_format and IGNORES `model` (it echoes the
-    requested name back while running whatever config.yaml says). For a plain
-    summarisation call that is pure cost, and the echo makes provenance lie.
-    Agent work still belongs on the gateway; this is for everything that isn't.
     """
     cfg = read_model_config(hermes_home)
     base_url = cfg['base_url']
@@ -762,19 +728,7 @@ def run_tool(ctx, name, arg, body):
                 i + 1, r.get('title', ''), r.get('url', ''), r.get('description', ''))
                 for i, r in enumerate(results))
         if name in ('VAULT_SEARCH', 'VAULT_READ'):
-            # The same grant VAULT_APPEND/VAULT_NEW check below, live, and
-            # for the same reason (see NightContext.current_agent_tools()
-            # and ## 371.): a mission dispatched while "read your Library"
-            # was ticked kept reading AND SEARCHING the vault for the rest
-            # of a 4-hour run after a mid-mission revoke, because only the
-            # write branch ever asked. may_write_to_vault's own docstring
-            # asks "Was this coworker granted the Library?" — not "...to
-            # write to it" — and the Roster checkbox it answers for is
-            # literally worded "read your Library" (vault_not_granted_-
-            # sentence, below). A grant that stops a write mid-mission but
-            # not a read is the write half of #371 fixed and the read half
-            # of the same door left open. Checked once, ahead of both
-            # branches, so neither has to duplicate it.
+            # Checked once, ahead of both branches, so neither has to duplicate it.
             live_tools = ctx.current_agent_tools()
             if not may_write_to_vault(live_tools):
                 return 'Vault %s failed (%d): %s' % (
@@ -844,18 +798,6 @@ def run_tool(ctx, name, arg, body):
                     urllib.parse.quote(arg), mode), body=(body or ''),
                     headers={'Content-Type': 'text/markdown'})
             except Exception as e:
-                # A PUT that never got an answer (serve.py gone, socket
-                # timeout — _self_call only converts HTTPError; a URLError
-                # propagates) used to fall to the generic handler below and come
-                # back as 'Tool VAULT_NEW failed: …'. vault_write_status has
-                # no status to read out of that shape, returns None, and
-                # run_iteration counted the write as a LANDED NOTE — writes:
-                # [path], error: None, a morning report asserting a note the
-                # vault never saw (and the phantom even cleared an earlier
-                # genuine `refused`). Same wire, same words: 503 is already
-                # the "vault is not reachable" door (see vault_can_take_a_note),
-                # so the boss reads one sentence whether the vault refused or
-                # never picked up.
                 return '%s (503): %s' % (_VAULT_FAIL_PREFIX, e)
             if s != 200:
                 return '%s (%d): %s' % (_VAULT_FAIL_PREFIX, s,
@@ -890,53 +832,16 @@ _HARMONY_RE = re.compile(
     r'(?=<\|channel\||<\|end\|>|<\|call\|>|<\|return\|>|$)',
     re.IGNORECASE | re.DOTALL)
 
-# The prompt's own closing rule (build_prompt) demands a status line shaped
-# like "Wrote X. Next iteration could explore Y." — X is a bare count, not
-# necessarily the word "note" ("Wrote 1. Next iteration..." was the exact
-# live-observed fabrication, and it never says "note" at all). Two shapes,
-# either one trips the honesty check in run_iteration:
-#   - the prompt's own literal format: "Wrote" + a number
-#   - a paraphrase naming what got written: wrote/saved/added/created a
-#     note/vault entry/file
+# The prompt's own closing rule (build_prompt) demands a status line shaped like
+# "Wrote X. Next iteration could explore Y." — X is a bare count, not
+# necessarily the word "note" ("Wrote 1.
 _CLAIMS_A_WRITE_RE = re.compile(
     r'\bwrote\b\s*\d+'
     r'|\b(?:wrote|saved|added|created)\b[^.\n]{0,40}\b(?:note|vault|file)\b',
     re.IGNORECASE)
 
 # A write claim at least describes something the night shift CAN do, so the
-# check above compares it against the writes ledger. A PUBLISH claim has no
-# ledger to check because there is no tool behind it at night at all — and
-# measured 2026-08-15 against a canned brain, a reply with no marker and no
-# write ("Reviewed the vendor copy… I published the updated site —
-# cafreso.com is live with the new vendor page.") sailed through both
-# checks: writes [], error None, errors 0 — and run_iteration's
-# `summary = strip_unsupported_markers(reply)[-300:]` made the fabricated
-# claim ITSELF the morning summary of a clean night. The boss wakes up to
-# a Gazette asserting their site changed overnight.
-#
-# Two shapes, both anchored, because §4's cost analysis cuts the other way
-# here — the night shift is a RESEARCH agent and its notes legitimately
-# discuss other people publishing things ("the vendor published a report in
-# 2024" must never trip this):
-#   - a sentence that OPENS with the bare verb — the same status-line shape
-#     as "Wrote 1" above; third-party mentions carry a subject before the
-#     verb, so they cannot sit at sentence start. This branch also demands
-#     a site/page/live/update object so a heading like "Published figures
-#     show…" (verb as adjective) stays quiet.
-#   - first person + verb, with at most one auxiliary from a fixed list
-#     between them ("I published", "we've deployed", "I just launched") —
-#     an open [^.\n]{0,N} gap here would match "we noticed they published
-#     a fix", which is reporting, not claiming.
-# Three verbs, deliberately: published/deployed/launched are the publish
-# surface's own vocabulary. Claims of other undoable deeds (sent money,
-# emailed someone, ran a shell command) are NOT covered — that is a
-# judgment-call taxonomy with no registry to sweep, and each shape added
-# is another chance to call an honest coworker a liar. Also uncovered, as
-# a known recall hole: the coordinated form ("Saved the note and
-# published the site update") — a regex cannot tell a subjectless
-# coordination from a subject three words back ("the vendor rebranded
-# and launched a new page"), and the false alarm is the expensive error.
-# Both prices pinned in scripts/test_a_publish_claimed_at_night.py.
+# check above compares it against the writes ledger.
 _CLAIMS_A_PUBLISH_RE = re.compile(
     r'(?:^|(?<=[.!?]\s))(?:published|deployed|launched)\b'
     r'[^.\n]{0,60}\b(?:site|page|live|update)'
@@ -975,22 +880,9 @@ def _harmony_args_for(name, payload):
 
 
 def find_first_tool(text):
-    """Earliest bracket-marker match → (name, arg, body, span) or None.
-    Mirrors the browser runtime: one tool per hop, first match wins.
-
-    Bracket format only, until a live run proved that half a promise: an
-    Ollama llama3.1 mission ran clean -- iterations: 1, errors: 0 -- and
-    wrote NOTHING, because its reply was harmony syntax
-    ("<|channel|>commentary to=browser_fetch...") that this function had
-    no regex for. `hit` came back None, the hop loop's `if not hit: break`
-    fired on the very first turn, and the run reported SUCCESS having done
-    nothing at all -- worse than an honest error, because a quiet night and
-    a broken tool-call format are indistinguishable to the boss reading
-    the morning report. The browser side already carries this exact fix
-    (extractHarmonyToolCalls / harmonyArgsFor) for "gpt-oss-20b, qwen-3,
-    and other OSS models" -- both of which this machine's own LM Studio
-    catalog actually offers, so this is not a hypothetical, it is the
-    other half of a fix that only shipped to chat."""
+    """Earliest bracket-marker match → (name, arg, body, span) or None. Mirrors the
+    browser runtime: one tool per hop, first match wins.
+    """
     text = mask_reasoning(text)   # see mask_reasoning: thinking is not calling
     best = None
     for name, rx in TOOL_RES.items():
@@ -1003,13 +895,9 @@ def find_first_tool(text):
     hm = _HARMONY_RE.search(text or '')
     if not hm:
         return None
-    # Two live-observed namings for the same tool, in two different runs of
-    # the SAME model: "browser_fetch" (underscore) and "browser.fetch"
-    # (dotted, plus an extra unrelated "id" field neither JS nor this
-    # function cares about). Strip an optional "functions." namespace
-    # prefix, then fold any remaining dots to underscores before matching
-    # TOOL_RES -- one normalization step, not a second special case bolted
-    # onto the first.
+    # Strip an optional "functions." namespace prefix, then fold any remaining dots
+    # to underscores before matching TOOL_RES -- one normalization step, not a
+    # second special case bolted onto the first.
     name = re.sub(r'^functions\.', '', hm.group(1)).replace('.', '_').upper()
     if name not in TOOL_RES:
         return None   # a tool night shift doesn't support (e.g. DM_TO) — not ours to run
@@ -1029,22 +917,11 @@ MEMORY_PROMPT_CAP = 24
 
 
 def memory_summary(ctx):
-    """The boss's long-term memory, byte-identical to what hq-runtime's
-    memorySummary folds into every browser job's system prompt — same
-    header, same `  [TAG] text` rows, same newest-MEMORY_PROMPT_CAP slice,
-    read from the same file the browser persists (/hq/memory/context,
-    newest-first).
-
-    The Memory panel promises entries are "carried into every job CafresoHQ
-    and the team pick up". The browser keeps that promise in agentStream for
-    every job it dispatches; this is the night half — until it existed,
-    every night-shift job went out cold and the panel's "every" was false
-    from dusk to dawn (#142).
-
-    Best-effort by design: the read is a localhost call to our own serve.py
-    (a missing file comes back 200 + null), and memory is context for the
-    work, not the work — a run that cannot load it should still research
-    and file notes, not die at the door."""
+    """The boss's long-term memory, byte-identical to what hq-runtime's memorySummary
+    folds into every browser job's system prompt — same header, same ` [TAG] text`
+    rows, same newest-MEMORY_PROMPT_CAP slice, read from the same file the browser
+    persists (/hq/memory/context, newest-first).
+    """
     try:
         s, raw = _self_call(ctx, 'GET', '/hq/memory/context', timeout=20)
         if s != 200:
@@ -1199,16 +1076,9 @@ def run_iteration(ctx, sched, iteration, total_iters):
     all_replies = mask_reasoning('\n'.join(replies))
     reached = find_unsupported_tool(all_replies)
     if refused is not None:
-        # First, and ahead of the reach check that used to hold this spot,
-        # because this is the only branch here resting on an observed HTTP
-        # status rather than on reading the reply's prose — and because the
-        # two claim checks below describe its consequences rather than its
-        # cause. A coworker ordered to file, who filed, and was refused has
-        # said nothing untrue; 'said it saved a note' would be the office
-        # blaming them for its own shut door. Reproduced 2026-08-16 with the
-        # vault pointed at a closed Obsidian REST: writes [], error 'said it
-        # saved a note, nothing reached the vault', and a real [VAULT_NEW]
-        # in the transcript that the vault answered 502 to.
+        # A coworker ordered to file, who filed, and was refused has said nothing
+        # untrue; 'said it saved a note' would be the office blaming them for its own
+        # shut door.
         error = vault_refused_sentence(refused)
     elif reached:
         # Ahead of the claim checks below on purpose. All three can describe
@@ -1225,43 +1095,11 @@ def run_iteration(ctx, sched, iteration, total_iters):
         # equally absent from a final status line.
         error = 'said it published, but nothing went live'
     elif not writes and _CLAIMS_A_WRITE_RE.search(all_replies):
-        # Every hop's reply, not just the last — the same scope the reach
-        # scan and the publish check above already use, and for the same
-        # reason they give: a hop that lied is as absent from a final
-        # status line as a hop that reached. This check alone read only
-        # `reply`, so a coworker that said "I saved the note to
-        # Research/Night/pricing.md" in the hop that carried a
-        # [VAULT_SEARCH] marker, and then closed the next hop with a
-        # blameless "Next iteration could explore…", was recorded as a
-        # clean night: writes [], errors 0, lastError ''. Reproduced
-        # against the real run_iteration; the identical transcript with
-        # "I published the pricing page update" in place of the write
-        # sentence WAS caught, one branch up, because that branch reads
-        # all_replies. The ledger gate is what makes the wider scope safe:
-        # `not writes` means a hop that claimed early and genuinely wrote
-        # later still passes silently.
-        # The prompt's own closing rule demands a status line like "Wrote
-        # X." -- and a model that skips the actual VAULT_NEW/VAULT_APPEND
-        # call but still produces that sentence has written a LIE, not a
-        # note. Watched live: iterations: 1, errors: 0, writes: [], and a
-        # reply ending "Wrote 1. Next iteration could explore..." with no
-        # tool call anywhere in the transcript -- a run that reported
-        # success while the vault gained nothing. A quiet, honest night
-        # (no claim, no write) is not an error; THIS -- a claim with
-        # nothing behind it -- is exactly what fabricatedRelay() catches
-        # on the chat side, and the morning report deserves the same
-        # honesty: better to say the claim didn't match reality than to
-        # let "Wrote 1" stand unexamined next to an empty writes list.
-        # Office words, and SHORT. This lands verbatim in the morning
-        # Gazette, which slices lastError for display — at 60 chars the
-        # old wording ('…never called VAULT_NEW/VAULT_APPEND — nothing
-        # landed in the vault', 90 chars) was cut precisely at the end of
-        # the protocol tokens, so the boss read two wire-format names and
-        # LOST the clause that says what it means. §6 bans those names on
-        # a human surface; the truncation made it jargon-only.
-        # 51 characters, and the CLI night report slices at 50 — so this
-        # carefully-shortened sentence has been arriving as "…reached the
-        # vaul". One word out; see NIGHT_ERROR_MAX, which is now checked.
+        # The ledger gate is what makes the wider scope safe: `not writes` means a hop
+        # that claimed early and genuinely wrote later still passes silently. The
+        # prompt's own closing rule demands a status line like "Wrote X." -- and a model
+        # that skips the actual VAULT_NEW/VAULT_APPEND call but still produces that
+        # sentence has written a LIE, not a note.
         error = 'said it saved a note, nothing reached the vault'
     return {'writes': writes, 'tokens': tokens_used, 'summary': summary, 'error': error}
 
@@ -1319,23 +1157,11 @@ def run_mission(ctx, sched, on_progress=None, should_abort=None):
     error_streak = 0
     while int(time.time() * 1000) < deadline:
         if should_abort and should_abort():
-            # This word reaches the boss. `should_abort` is only ever true
-            # because the boss deleted the schedule (serve.py's
-            # _missions_delete is the sole writer of _night_abort), so the
-            # honest sentence names them as the cause and says what it cost
-            # -- and 'aborted' is a wire word, which §6 bans on a human
-            # surface. Nothing reads this field as a sentinel; all three
-            # surfaces that show it print it as prose. It was easy to miss
-            # because the Gazette used to bury it behind `summary`.
-            # A flag for the XP ledger, set BEFORE the prose so nothing comes
-            # between that assignment and the break (a sibling test reads the
-            # sentence out of exactly that shape). The browser used to have to
-            # infer this ending from `errors` -- 0 on a stop, so a cancelled
-            # night was filed as a finished one and paid for -- or from
-            # `lastError`, which is set here and would have docked it as a
-            # snag instead. Neither is true; the boss stopped it, and §5 says
-            # that is on neither side of the ledger. Nothing compares against
-            # the sentence itself; that stays free to be reworded.
+            # `should_abort` is only ever true because the boss deleted the schedule
+            # (serve.py's _missions_delete is the sole writer of _night_abort), so the
+            # honest sentence names them as the cause and says what it cost -- and 'aborted'
+            # is a wire word, which §6 bans on a human surface. Nothing reads this field as
+            # a sentinel; all three surfaces that show it print it as prose.
             run['stoppedByBoss'] = True
             run['lastError'] = 'you stopped this one — the rest of the night did not run'
             break

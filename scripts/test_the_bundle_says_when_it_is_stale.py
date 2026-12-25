@@ -46,9 +46,9 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
-SERVE = ROOT / 'serve.py'
 BUILDER = ROOT / 'scripts' / 'build_ui_bundle.mjs'
 FAILS = []
 
@@ -94,7 +94,7 @@ def load_helpers():
     rather than restated, so a rewrite is measured here instead of
     quietly diverging.
     """
-    src = SERVE.read_text(encoding='utf-8')
+    src = server_source()
     ns = {'os': os}
     for fn in ('_ui_sources', '_ui_bundle_stale', '_ui_stale_sentence'):
         m = re.search(r'^def %s\(.*?(?=\n\ndef |\n\nclass )' % fn, src,
@@ -181,7 +181,7 @@ def main():
     # to a comment in another and deleted ~100KB of live code, including
     # the very lines under test. The check then reported the feature
     # missing. An AST walk cannot be fooled by a comment OR by a string.
-    serve_src = SERVE.read_text(encoding='utf-8')
+    serve_src = server_source()
     tree = ast.parse(serve_src)
 
     def fn_named(name):

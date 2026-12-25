@@ -34,6 +34,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 _SPEC = importlib.util.spec_from_file_location(
@@ -121,7 +122,7 @@ def wait_job(base, agent, seconds=30):
 def tables_agree():
     print('the command the row names is the command the office runs')
     ui = (ROOT / 'ui' / 'install.jsx').read_text(encoding='utf-8')
-    srv = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    srv = server_source()
     shown = dict(re.findall(r"'([a-z-]+)':\s*'npm install -g (\S+)'", ui))
     block = srv[srv.index('AGENT_NPM = {'):srv.index('AGENT_PIP = {')]
     runs = dict(re.findall(r"'([a-z-]+)':\s*'(\S+)'", block))

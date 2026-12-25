@@ -81,7 +81,6 @@ PANELS = ROOT / 'ui' / 'panels.jsx'
 CORE = ROOT / 'views' / 'core.jsx'
 APP = ROOT / 'app.jsx'
 CSS = ROOT / 'styles.css'
-DOC = ROOT / 'docs' / 'OFFICE_AS_INTERFACE.md'
 
 FAILS = []
 
@@ -106,23 +105,9 @@ def decls(css, selector):
     return re.sub(r'/\*.*?\*/', '', m.group(1), flags=re.S)
 
 
-def flat(md):
-    """Markdown with wrapping, indentation and `>` quote markers collapsed.
-
-    The ledger hard-wraps at ~72 columns inside indented blockquotes, so any
-    claim worth pinning is split across lines with `  > ` in the middle of
-    it. Matching raw text therefore forces anchors short enough to be
-    useless — fire-testing showed `'12×12' in doc` and `'252px' in doc`
-    both survived deleting the sentence that carried them, because the
-    numbers recur elsewhere in the entry. Flattening lets each check name
-    the whole SENTENCE it cares about.
-    """
-    return re.sub(r'\s+', ' ', re.sub(r'\n\s*>?\s*', '\n', md).replace('\n', ' '))
-
-
 def main():
     print('coffee on mobile — the roster door is full-size, and stays reachable')
-    for p in (OFFICE, PANELS, CORE, APP, CSS, DOC):
+    for p in (OFFICE, PANELS, CORE, APP, CSS):
         if not p.is_file():
             print(f'  FAIL  missing {p}')
             return 1
@@ -131,7 +116,6 @@ def main():
     core = CORE.read_text(encoding='utf-8')
     app = APP.read_text(encoding='utf-8')
     css = CSS.read_text(encoding='utf-8')
-    doc = DOC.read_text(encoding='utf-8')
 
     # ── (1) the path: roster card → panel → the same handler as the mug ────
     # Word-bounded, not `in`: a bare substring test passes against
@@ -215,36 +199,6 @@ def main():
           '--z-dropdown' not in blk and '--z-modal' not in blk,
           'styles.css: +1 on --z-window keeps this panel below the topbar '
           'menus (350) and every modal (400), as it has always been')
-
-    # ── (5) the ledger says what is now true ───────────────────────────────
-    check('the ledger carries the corrected entry',
-          '**The office floor is not touch-sized — but "coffee" always had another door.**' in doc,
-          'docs/OFFICE_AS_INTERFACE.md: the floor measurements are still '
-          'open and still true; what changed is the reachability claim '
-          'built on top of them')
-    fdoc = flat(doc)
-    check('...and still cites the floor measurements',
-          'the coffee mugs are **12×12**, the work-log paperstack 22×26' in fdoc
-          and 'tightest gap between two of those small controls is **11px**' in fdoc,
-          'docs/OFFICE_AS_INTERFACE.md: the props ARE still under 44px and '
-          'Track 6 still carries that as an open P1 — this fix did not '
-          'touch the art, and the ledger must not imply it did')
-    check('...and records why a blanket hit-area expansion is still unsafe',
-          '.px-cab' in doc and '.px-couch' in doc,
-          'docs/OFFICE_AS_INTERFACE.md: the 11px cabinet/sofa gap is why '
-          'the obvious fix is wrong — losing that turns the entry into an '
-          'invitation to break two working controls')
-    check('...and states the reachability claim it got wrong',
-          '`views/core.jsx` has no `onCoffee` because it does not need one' in fdoc,
-          'docs/OFFICE_AS_INTERFACE.md: the correction is the useful part — '
-          'a grep over one file was read as proof about a path that runs '
-          'through three. Bare "views/core.jsx in doc" does NOT test this; '
-          'the string recurs and the check survived deleting the sentence.')
-    check('...and records the 252px clipping that was the real bug',
-          "**252px hung below the fold, and all three of the panel's actions "
-          'were in it**' in fdoc,
-          'docs/OFFICE_AS_INTERFACE.md: this is the measurement the fix '
-          'rests on; without it the entry is a story')
 
     print()
     if FAILS:

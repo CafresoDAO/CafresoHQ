@@ -27,6 +27,7 @@ import sys
 import tempfile
 import threading
 import urllib.parse
+from server_source import server_source
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FAILS = []
@@ -49,7 +50,7 @@ def lift(src, name):
 
 def main():
     print('a renamed artifact keeps its pictures')
-    serve = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    serve = server_source()
 
     d = pathlib.Path(tempfile.mkdtemp())
     (d / 'Research').mkdir()

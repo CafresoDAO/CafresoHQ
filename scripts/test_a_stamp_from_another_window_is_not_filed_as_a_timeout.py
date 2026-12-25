@@ -69,10 +69,10 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / 'app.jsx'
-SERVE = ROOT / 'serve.py'
 HOOK = ROOT / 'claude_approval_hook.py'
 
 FAILS = []
@@ -265,7 +265,7 @@ def main():
     print('a stamp made in another window is not filed as a timeout')
 
     app_src = APP.read_text(encoding='utf-8')
-    serve_src = SERVE.read_text(encoding='utf-8')
+    serve_src = server_source()
 
     # ── source shape ─────────────────────────────────────────────────────
     check('the server remembers WHY an approval left the pending list',

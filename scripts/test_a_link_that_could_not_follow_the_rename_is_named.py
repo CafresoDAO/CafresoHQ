@@ -41,6 +41,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from server_source import server_source
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FAILS = []
@@ -253,7 +254,7 @@ def ui_checks():
 
 def main():
     print('a link that could not follow the rename is named')
-    serve = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    serve = server_source()
     check('the rename passes an out-list to the rewrite pass',
           re.search(r'_vault_rewrite_wikilinks\(\s*src, dst, stranded\)', serve))
     check('...and the folder arm shares the same list',

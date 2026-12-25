@@ -34,6 +34,7 @@ import sys
 import tempfile
 import threading
 import urllib.parse
+from server_source import server_source
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FAILS = []
@@ -139,7 +140,7 @@ console.log(JSON.stringify(out));
 
 def main():
     print('a folder moves as one drawer')
-    serve = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    serve = server_source()
     vault = (ROOT / 'views' / 'vault.jsx').read_text(encoding='utf-8')
     core = (ROOT / 'views' / 'core.jsx').read_text(encoding='utf-8')
 

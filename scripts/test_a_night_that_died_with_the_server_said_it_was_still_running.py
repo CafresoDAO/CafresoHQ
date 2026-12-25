@@ -42,6 +42,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from server_source import server_source
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -186,7 +187,7 @@ def main() -> int:
           repr(ns.get('finishedAt')))
 
     print('=== reconcile runs BEFORE the scheduler thread ===')
-    src = strip_py_comments((ROOT / 'serve.py').read_text(encoding='utf-8'))
+    src = strip_py_comments(server_source())
     # The CALL, not the `def` — `.find()` on the bare name matches the
     # definition line and would go on passing with the call deleted.
     m_call = re.search(r'(?m)^\s*_night_reconcile_interrupted_runs\(\)\s*$', src)

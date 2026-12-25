@@ -22,10 +22,11 @@ Run: python3 scripts/test_library_pdf_view.py
 import re
 import sys
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 VAULT = (ROOT / 'views' / 'vault.jsx').read_text(encoding='utf-8')
-SERVE = (ROOT / 'serve.py').read_text(encoding='utf-8')
+SERVE = server_source()
 FAILS = []
 
 

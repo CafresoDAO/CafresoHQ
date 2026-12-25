@@ -77,6 +77,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
 SERVE = ROOT / 'serve.py'
@@ -467,7 +468,7 @@ console.log(JSON.stringify(R));
 def round3_structure():
     print()
     print('Round 3 — the answer is derived from the path OBJECT, one mechanism')
-    src = SERVE.read_text(encoding='utf-8')
+    src = server_source()
     check('serve.py defines _vault_rel_out', 'def _vault_rel_out(' in src)
     check('…and it derives the answer with relative_to(root) rather than '
           're-deriving a rule from the request string',

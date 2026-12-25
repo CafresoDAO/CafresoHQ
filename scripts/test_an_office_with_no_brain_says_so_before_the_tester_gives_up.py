@@ -75,9 +75,9 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
-SERVE = ROOT / 'serve.py'
 DRIVER = ROOT / 'drivers' / 'hermes.py'
 CLIENT = ROOT / 'claude-client.jsx'
 PATIENCE = ROOT / 'app' / 'patience.jsx'
@@ -153,7 +153,7 @@ def soft(fn, *a):
 def structural():
     print('=== the office asks before it waits ===')
     driver = DRIVER.read_text(encoding='utf-8')
-    serve = SERVE.read_text(encoding='utf-8')
+    serve = server_source()
     client = CLIENT.read_text(encoding='utf-8')
 
     check('drivers/hermes.py answers "could a gateway appear?"',

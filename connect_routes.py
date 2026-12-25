@@ -1,20 +1,4 @@
-"""Connect an AI in one click — the parts the office can do for the boss.
-
-First run used to send people away with homework: make an API key and paste
-it, install a program that needs Node, find a model to download. Each is a
-place to give up. This module does them from the button instead:
-
-  OpenRouter   its own sign-in page, opened from the office (OAuth with PKCE,
-               https://openrouter.ai/docs/guides/overview/auth/oauth). The key
-               it issues goes server to server and into Hermes's .env (0600);
-               it never passes through the page or the address bar.
-  Ollama       a model sized for this computer, downloaded by the running
-               Ollama, with progress.
-  CLIs         Anthropic's and OpenAI's own installers, for a computer with no
-               Node. Unmodified, from their own addresses, and only on a click.
-
-serve.py owns the HTTP; nothing here touches a request object.
-"""
+"""Connect an AI in one click — the parts the office can do for the boss."""
 import base64
 import hashlib
 import html

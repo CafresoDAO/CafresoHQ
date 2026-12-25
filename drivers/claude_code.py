@@ -11,7 +11,6 @@ import pathlib
 import time
 import shutil
 import subprocess
-import sys
 import threading
 
 from .base import (Driver, DriverError, TaskHandle, ev_done, ev_error, explain_failure,
@@ -29,8 +28,7 @@ _OWN_HANDS = 'Bash,BashOutput,KillShell,Read,Glob,Grep,Edit,Write,MultiEdit,Note
 
 # A task with `talkOnly` gets words and nothing else. _ALL_TOOLS is not enough
 # for that: it leaves Read, Glob, Grep and the member's own MCP servers, and
-# their CLAUDE.md goes along with every prompt. Measured with 2.1.357: with
-# these the request carries no tools, no memory and no settings of theirs.
+# their CLAUDE.md goes along with every prompt.
 _TALK_ONLY = ('--tools', '', '--strict-mcp-config', '--disable-slash-commands',
               '--setting-sources', '', '--no-session-persistence', '--include-partial-messages')
 _NOT_HELD = 'Claude Code on this computer could not be kept to talking only, so it was stopped.'
@@ -115,12 +113,7 @@ class ClaudeCodeDriver(Driver):
             pass
         return False, ''
 
-    # A credential file that has gone stale (#434): `claude auth status --json`
-    # is the CLI's own verdict — {"loggedIn": false} with .credentials.json
-    # still on disk is exactly what an expired OAuth session looks like, and
-    # the file check alone called it "signed in" while every task failed with
-    # "OAuth session expired and could not be refreshed". Cached briefly so
-    # the roster poll does not spawn the CLI every few seconds.
+    # Cached briefly so the roster poll does not spawn the CLI every few seconds.
     _LIVE_TTL = 20.0
 
     def session_live(self):
@@ -423,11 +416,6 @@ class ClaudeCodeDriver(Driver):
                         err = (str(ev.get('result') or '').strip()
                                or sub or 'the CLI reported a failed turn')
                 elif t == 'error':
-                    # In-band failure frame. This used to be yielded inline
-                    # and then followed by the success event at the bottom —
-                    # the same mirror local_http's socket-drop handler had —
-                    # so anything keyed on the LAST event (which base.py's own
-                    # docstring invites) read a failed run as a clean finish.
                     err = str(ev.get('message') or ev)
                     break
         finally:

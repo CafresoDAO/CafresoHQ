@@ -1,25 +1,15 @@
 import { CafresoHQChain } from '../claude-client.jsx';
 import { useStoredV } from './core.jsx';
 import { CafresoHQClient } from '../claude-client.jsx';
-const { useState: useSV, useMemo: useMV, useRef: useRV } = React;
+const { useState: useSV } = React;
 function EmbeddedTerminal({ project, cli, sessionId, visible, authMethod }) {
   const containerRef = React.useRef(null);
   const termRef      = React.useRef(null);
   const wsRef        = React.useRef(null);
   const fitRef       = React.useRef(null);
 
-  /* The ⚡Subscription / 🔑API Key selector is a promise about WHOSE money
-     runs this session. Chat kept it (terminalStream sends authMethod, and
-     /terminal/stream pops ANTHROPIC_API_KEY/GEMINI_API_KEY for
-     'subscription'), but the PTY never did: its init frame shipped every
-     stored BYOK key on every connect and never named an auth_method — so
-     pty_server's `if _pty_auth == 'subscription'` branch was unreachable
-     and a boss who picked "⚡ Subscription" still got ANTHROPIC_API_KEY in
-     the shell env. Claude Code prefers the key, so the PTY silently billed
-     the metered API account instead of the Pro/Max login the toolbar said
-     it was using. A ref, not the effect closure, because the selector lives
-     in the Chat tab and the PTY stays mounted across the switch — the
-     value at CONNECT time is the one that matters. */
+  /* The ⚡Subscription / 🔑API Key selector is a promise about WHOSE money runs this
+     session. */
   const authRef = React.useRef(authMethod);
   authRef.current = authMethod;
 
@@ -425,23 +415,17 @@ function TerminalSession({ project, cli, sessionId, visible, ptySupported, spawn
      Appearance → Advanced. Global key (not session-scoped) so it matches
      whatever the Settings toggle last wrote. */
   const [popoutAllowed] = useStoredV('cafresohq_terminal:popoutAllowed', false);
-  /* The PTY tab earns its place when it can do something Chat can't: the
-     embedded in-app terminal (ptySupported) is always worth it — it's
-     full-page, not a popup. Without that, its only offer is a native OS
-     window, which now requires the advanced setting; with neither, showing
-     the tab would dead-end into "launch a popup" behind a control that
-     isn't there. A session persisted at 'spawn' from before this setting
-     existed falls back to 'chat' rather than rendering a tab that's gone. */
+  /* The PTY tab earns its place when it can do something Chat can't: the embedded
+     in-app terminal (ptySupported) is always worth it — it's full-page, not a
+     popup. Without that, its only offer is a native OS window, which now requires
+     the advanced setting; with neither, showing the tab would dead-end into
+     "launch a popup" behind a control that isn't there. */
   const ptyTabVisible = spawnSupported && (ptySupported || popoutAllowed);
   const termMode = (termModeRaw === 'spawn' && !ptyTabVisible) ? 'chat' : termModeRaw;
-  /* Chat and PTY used to be a plain ternary — switching tabs unmounted
-     whichever side you left, so leaving PTY and coming back tore down and
-     rebuilt the WebSocket and the xterm.js display every time, even though
-     the underlying shell (session_id, keyed server-side) usually survived.
-     Session tabs and desktop windows both dodge this by staying mounted
-     and toggling visibility instead; PTY now does the same. Gated behind
-     "opened at least once" so a tab that only ever uses Chat never pays
-     for an idle background shell it doesn't need. */
+  /* Session tabs and desktop windows both dodge this by staying mounted and
+     toggling visibility instead; PTY now does the same. Gated behind "opened at
+     least once" so a tab that only ever uses Chat never pays for an idle
+     background shell it doesn't need. */
   const [ptyEverOpened, setPtyEverOpened] = React.useState(termMode === 'spawn');
   React.useEffect(() => {
     if (termMode === 'spawn') setPtyEverOpened(true);
@@ -497,25 +481,9 @@ function TerminalSession({ project, cli, sessionId, visible, ptySupported, spawn
     setBusy(false);
   };
 
-  /* This chat's one-live-turn lock. `busy` is React state, and the
-     `if (!text || busy || !project) return;` line below reads THIS render's
-     copy — the `setBusy(true)` that would flip it runs further down the same
-     handler and only lands on the NEXT render. Everything on screen that
-     looks like a guard renders off that same state (`disabled={busy}` on the
-     textarea, `disabled={!busy && …}` on the ↑ button, `onClick={busy ? stop
-     : send}`), and the Enter handler
-     (`if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }`)
-     adds none, so a fast double-tap — or Enter and then the button — runs
-     the whole turn twice before React has committed anything. What that
-     costs here is not tokens on a key the office pays for: it is two real
-     non-interactive `claude`/`codex`/`gemini` turns on the USER'S OWN
-     subscription, against their own project directory, each free to write
-     files. It also clobbers `ctrlRef.current`, so ■ reaches only the second
-     run while the first keeps going with nothing left to stop it, and both
-     writers race the same `asstIdx` slot — `appendChunk` closes over an
-     index computed from each call's own `history`, so two streams interleave
-     into one transcript row. Same shape as `## 388`–`## 391`; a ref is the
-     only thing here true the instant the turn begins. */
+  /* `busy` is React state, and the `if (!text || busy || !project) return;` line
+     below reads THIS render's copy — the `setBusy(true)` that would flip it runs
+     further down the same handler and only lands on the NEXT render. */
   const sendRunningRef = React.useRef(false);
 
   const send = async () => {
@@ -620,35 +588,10 @@ function TerminalSession({ project, cli, sessionId, visible, ptySupported, spawn
     }
   };
 
-  /* #414 — the key field stays LIVE through this round trip: nothing in the
-     panel is `disabled` while the write is out (the SAVE button's only
-     `disabled` is `!keyInput.trim()`), and the input is `autoFocus`. So the
-     boss can still be typing when the write lands, and `setKeyInput('')` /
-     `setKeyPanel(false)` fired unconditionally on the far side — an
-     observation ("the field holds the key I am filing") made before the
-     suspend and acted on after it.
-
-     What that costs is a secret the boss pasted, gone with the panel, with
-     nothing said and no way to get it back — the same shape as the destroyed
-     keystroke in views/projects.jsx, on the one buffer in this office whose
-     contents cannot be recovered by re-reading anything.
-
-     `provider` is NOT part of the race: it is derived from the `cli` PROP, and
-     every session panel stays mounted with its own fixed `cli` (see the
-     `sessions.map` at the bottom of this file), so no instance can change
-     provider under its own await. The functional `setKeyStored` updater below
-     is therefore correct for the key that was actually filed — and it is not
-     what makes the two lines under it safe.
-
-     Driven in scripts/harness_await_tail_two.mjs with obvious fakes only —
-     `setAgentKey` is a stub that records its arguments and no real credential
-     store, environment or disk is anywhere in the harness. Measured pre-fix:
-     `typedAfterSaveSurvived: false, panelStillOpen: false, fieldLeftEmpty:
-     true` for a boss who corrected a truncated paste while the first one was
-     in flight. CLEAR KEY is the same door pointed the other way: it never
-     cleared the field, it just shut the panel over it, and the 🔓 button that
-     is the only way back in clears the field on its way — measured
-     `panelStillOpen: false, replacementSurvivedGettingBackToIt: false`. */
+  /* What that costs is a secret the boss pasted, gone with the panel, with nothing
+     said and no way to get it back — the same shape as the destroyed keystroke in
+     views/projects.jsx, on the one buffer in this office whose contents cannot be
+     recovered by re-reading anything. */
   const saveKey = async () => {
     const oc = CafresoHQClient;
     if (!oc || !oc.setAgentKey) return;
@@ -1053,33 +996,9 @@ function _hqshFmt(raw, token) {
     return (frac ? `${whole}.${frac}` : whole) + ` ${token}`;
   } catch (_e) { return `${raw} ${token} (raw)`; }
 }
-/* How often a salary pays, said exactly.
-   `hq payroll` is the audit line — the one place a boss reads back what
-   the payroll timer is actually going to do — and it printed the period as
-   `Math.round(s.periodSecs / 3600)` + 'h'. That is the same expression #330
-   pulled out of the Settings panel, still living on the surface that
-   REPORTS the schedule rather than the one that sets it, and it is lossy in
-   the direction that matters: a period is not an amount, but it is the
-   number that decides how OFTEN the amount leaves.
-
-   Driven under node against the real command with real salary rows:
-
-     0.05 ICP every 1800s (30 min)  →  "0.05 ICP / 1h"     (half the burn)
-     0.05 ICP every  900s (15 min)  →  "0.05 ICP / 0h"
-     0.05 ICP every   60s           →  "0.05 ICP / 0h"
-     0.05 ICP every 5400s (90 min)  →  "0.05 ICP / 2h"
-
-   Only whole-hour multiples were ever told truthfully. Every one of those
-   periods is a first-class setting: `hoursToSecs` accepts 0.5 and 0.25, and
-   savePay deliberately allows down to the canister's own 60-second floor —
-   #330 fixed `secsToHoursText` precisely so sub-hour periods read back
-   honestly in the panel, and this line never got that fix. A boss auditing
-   an agent that pays twice an hour read a rate half the real one.
-
-   No rounding, ever: hours only when the stored seconds ARE whole hours,
-   minutes when they are whole minutes, otherwise the seconds themselves.
-   `hq wallets`, two commands up, already prints its window as raw seconds
-   for the same reason. */
+/* How often a salary pays, said exactly. `hq payroll` is the audit line — the
+   one place a boss reads back what the payroll timer is actually going to do —
+   and it printed the period as `Math.round(s.periodSecs / 3600)` + 'h'. */
 function _hqshEvery(secs) {
   const n = Number(secs);
   if (!Number.isFinite(n) || n <= 0) return `${secs}s`;
@@ -1215,17 +1134,9 @@ const HQSH_COMMANDS = {
     help: 'night [list | schedule <agentId> <topic…> | cancel <id> | runs | chain] — container night shift',
     run: async (_chain, args) => {
       const base = (CafresoHQClient && CafresoHQClient.backendBase()) || '';
-      /* #397: this was `.then(r => r.json())` with no status check anywhere.
-         Two ways that lied. A 500 out of serve.py answers with an HTML error
-         page, so `.json()` threw and hqsh printed the BROWSER's parse
-         complaint ("Unexpected token '<'…") instead of the office's — the
-         transcript blamed the JSON, not the server. And a 4xx that answers
-         in JSON never threw at all: `hq night runs` read `{ error: … }` as
-         `runs === undefined` and printed "(no night runs yet)", `hq night`
-         printed "(no night schedules…)", and `hq night cancel` printed
-         "no schedule <id>" — three different flavours of "nothing here",
-         over a request the office refused. Check the status, and put the
-         office's own words in the transcript, which is hqsh's surface. */
+      /* A 500 out of serve.py answers with an HTML error page, so `.json()` threw and
+         hqsh printed the BROWSER's parse complaint ("Unexpected token '<'…") instead
+         of the office's — the transcript blamed the JSON, not the server. */
       const j = async (p, o) => {
         const r = await fetch(base + p, { credentials: 'include', ...(o || {}) });
         const raw = await r.text();
@@ -1479,18 +1390,11 @@ function ProjectTerminal({ project, visible }) {
       // Stable per-CLI ordinal, assigned once at creation. Deriving the label
       // from the array index made "Claude #3" silently become "Claude #2" when
       // a middle tab closed — labels must never renumber under the user.
-      /* Seeded with `same.length`, not 0. A session that carries no `n` still
-         OCCUPIES an ordinal, because getLabel below falls back to that
-         session's array position + 1 for exactly those records — and the
-         office mints one such session on every floor: the seed tab, `{ id:
-         's1', cli: 'hermes' }`, written by the initialiser above and by the
-         respawn effect. Counting only explicit ordinals therefore handed the
-         SECOND Hermes tab n = 0 + 1 = 1, while the first tab fell back to
-         index 0 + 1 = 1, and the tab bar showed "Hermes #1" twice — one tab
-         live, one tab a reconnect away, and nothing on screen telling them
-         apart. Add a third and it read #1 · #1 · #2.
-         Two tabs cannot both be number one, so the floor of a new ordinal is
-         "one past every seat already taken", explicit or implied. */
+      /* Seeded with `same.length`, not 0. A session that carries no `n` still OCCUPIES
+         an ordinal, because getLabel below falls back to that session's array position
+         + 1 for exactly those records — and the office mints one such session on every
+         floor: the seed tab, `{ id: 's1', cli: 'hermes' }`, written by the initialiser
+         above and by the respawn effect. */
       const same = prev.filter(s => s.cli === cli);
       const n = same.reduce((m, s) => Math.max(m, s.n || 0), same.length) + 1;
       return [...prev, { id, cli, sessionId: _uuid(), n }];
@@ -1511,31 +1415,16 @@ function ProjectTerminal({ project, visible }) {
     // that blanked the whole page when a tab was closed.
     setSessions(next);
     if (activeId === id && next.length) setActiveId(next[next.length - 1].id);
-    /* "End session" used to only close the client socket, which the
-       backend treats as a disconnect, not a kill (_PTY_SESSION_TTL keeps
-       the PTY alive for up to 5 minutes so a dropped connection can
-       reconnect). That's right for a network blip; it's wrong for an
-       explicit close click, which has no way back to this tab anyway —
-       so ask the backend to end the process now instead of leaving it
-       to the reaper. Best-effort: a session that was never PTY-backed
-       (e.g. a plain hqsh tab) just gets a harmless 200 back. */
+    /* That's right for a network blip; it's wrong for an explicit close click, which
+       has no way back to this tab anyway — so ask the backend to end the process now
+       instead of leaving it to the reaper. Best-effort: a session that was never
+       PTY-backed (e.g. a plain hqsh tab) just gets a harmless 200 back. */
     if (closing && closing.sessionId) {
       fetch((window._API_BASE || '') + '/terminal/kill?session_id=' + encodeURIComponent(closing.sessionId))
         .catch(() => {});
     }
-    /* Clear this session's persistent state so localStorage doesn't bloat over
-       time. msgs can be hundreds of KB after a long conversation.
-       QUEUED, not removed here: this used to be a synchronous
-       localStorage.removeItem() right in the click handler, and it never
-       survived the render it triggered. setSessions() unmounts the closed
-       TerminalSession moments later, and useStoredV's unmount flush
-       (views/core.jsx — added so switching projects mid-stream can't drop the
-       boss's typing) writes mode/msgs/model/auth straight back under the very
-       keys just deleted. So "× End session" freed nothing, ever: every closed
-       tab left its whole conversation in localStorage under a uuid nothing can
-       reach again, and once the shared quota filled, useStored's setItem began
-       throwing into a swallowed catch office-wide — live chats, tasks and
-       memory quietly stopped persisting with no error shown anywhere. */
+    /* Clear this session's persistent state so localStorage doesn't bloat over time.
+       msgs can be hundreds of KB after a long conversation. */
     if (closing && closing.sessionId) purgeRef.current.push(closing.sessionId);
   };
 

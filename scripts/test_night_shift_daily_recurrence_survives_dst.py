@@ -68,9 +68,9 @@ import re
 import sys
 import time
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
-SERVE = ROOT / 'serve.py'
 FAILS = []
 
 
@@ -183,7 +183,7 @@ def main():
                 os.environ['TZ'] = orig_tz
             time.tzset()
 
-    src = SERVE.read_text(encoding='utf-8')
+    src = server_source()
     # #384 wrapped _night_scan's body in a `with _night_lock: ... try:`
     # section (a cross-process scan lock), shifting this branch's
     # indentation in one level (12/16 -> 16/20 spaces) without touching

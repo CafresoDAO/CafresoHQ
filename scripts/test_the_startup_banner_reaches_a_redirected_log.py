@@ -49,9 +49,9 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from server_source import server_source
 
 ROOT = Path(__file__).resolve().parent.parent
-SERVE = ROOT / 'serve.py'
 FAILS = []
 
 
@@ -163,7 +163,7 @@ def main():
     # Parsed, not grepped: this file's own prose contains every phrase a
     # grep would look for, and serve.py embeds JS/CSS in string literals
     # that a text search would happily match inside.
-    tree = ast.parse(SERVE.read_text(encoding='utf-8'))
+    tree = ast.parse(server_source())
     main_block = None
     for node in tree.body:
         if (isinstance(node, ast.If) and isinstance(node.test, ast.Compare)

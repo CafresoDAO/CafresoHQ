@@ -31,11 +31,9 @@ let CafresoHQAgentRunner;
      register its current agents list via setAgents() so the runner can
      pick the right model. */
   let _agents = [];
-  let _addMemoryFn = null; // optional hook to push runner notes to the agent's memory
   CafresoHQAgentRunner = {
     setAgents(list) { _agents = Array.isArray(list) ? list : []; },
     getAgents()    { return _agents.slice(); },
-    setAddMemoryFn(fn) { _addMemoryFn = typeof fn === 'function' ? fn : null; },
   };
 
   function findAgent(id) {
@@ -233,13 +231,9 @@ let CafresoHQAgentRunner;
     const body  = (m && m[2].trim()) || raw;
     const folder = nodeId.split('/').slice(0, -1).join('/') || 'Inbox';
     const base = slug(title);
-    /* The title is the model's, the folder is the parent's — so a child
-       titled like an existing sibling (or like the parent itself, which is
-       exactly what a model that echoes the parent's name produces) used to
-       resolve onto a note that was already there, and vaultWrite REPLACES.
-       The boss's note was gone, silently, with a green write in its place.
-       Step to a free filename instead; if there isn't one, refuse and let
-       the runner's error path say so rather than overwrite. */
+    /* The boss's note was gone, silently, with a green write in its place. Step to a
+       free filename instead; if there isn't one, refuse and let the runner's error
+       path say so rather than overwrite. */
     let path = '';
     for (let n = 1; n <= 20; n++) {
       const candidate = `${folder}/${base}${n === 1 ? '' : `-${n}`}.md`;

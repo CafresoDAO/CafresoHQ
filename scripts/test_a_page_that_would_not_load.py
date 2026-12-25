@@ -119,7 +119,7 @@ SHRAPNEL = re.compile(
 
 def main():
     print('a page that would not load — the boss gets a sentence, not an errno')
-    import serve                                              # noqa: PLC0415
+    import web_tools                                          # noqa: PLC0415
 
     exc = real_exceptions()
     missing = [k for k, v in exc.items() if v is None]
@@ -132,7 +132,7 @@ def main():
     for key, e in exc.items():
         if e is None:
             continue
-        said[key] = serve._page_fetch_cause(e)
+        said[key] = web_tools._page_fetch_cause(e)
         hit = SHRAPNEL.search(said[key])
         check(f'{key}: no machine vocabulary survives',
               hit is None, f'{said[key]!r} says {hit.group(0) if hit else ""!r}')
@@ -176,20 +176,20 @@ def main():
           'every input is a fallthrough wearing a table')
 
     print('3. the route, and the reader who still needs the raw text')
-    handler = ROOT / 'serve.py'
+    handler = ROOT / 'web_tools.py'
     src = handler.read_text(encoding='utf-8')
     i = src.index('def _browser_fetch(self):')
-    body = src[i:src.index('\n    def ', i + 1)]
+    body = src[i:src.index('\ndef ', i + 1)]
     catch = body[body.index('except Exception as e:'):]
     check('the catch-all hands the boss the sentence',
           '_page_fetch_cause(e)' in catch,
-          'serve.py: BROWSER_FETCH reads `error` aloud verbatim')
+          'web_tools.py: BROWSER_FETCH reads `error` aloud verbatim')
     check('...and never the formatted exception',
           not re.search(r"'error':\s*f?['\"][^'\"]*\{?type\(e\)", catch),
           repr(catch[:200]))
     check('...while the raw text still reaches whoever is debugging',
           "'detail'" in catch and 'type(e).__name__' in catch,
-          'serve.py: a self-hosted install has a second reader — dropping the '
+          'web_tools.py: a self-hosted install has a second reader — dropping the '
           'stderr entirely trades one blind user for another')
 
     # The comment that kept this branch invisible for as long as it did.

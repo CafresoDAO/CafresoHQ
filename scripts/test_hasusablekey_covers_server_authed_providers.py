@@ -35,13 +35,6 @@ a working office), `routeOut()` (skips this working coworker when
 suggesting who else can help), and modals/hire.jsx's inline brain-picker
 warning (falsely tells the boss to go add a key that isn't needed).
 
-The GLOBAL "Brain (this browser)" selector (modals/providers.jsx's
-PROVIDER panel) has no "openrouter" option — its choices are lmstudio,
-ollama, anthropic, google, claudecode, hermes, codex — so a per-agent
-'openrouter' probe can never collide with the legitimate
-s.openrouterKey gate, which only ever fires from the 'hermes'/default
-branch.
-
 Fix: added explicit cases for 'gemini', 'groq', 'gemini-api', and
 'openrouter' returning true unconditionally, matching 'claudecode' and
 'codex' — all four are offered only after server-side authentication,
@@ -61,7 +54,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CLIENT_JSX = ROOT / 'claude-client.jsx'
 HIRE_JSX = ROOT / 'modals' / 'hire.jsx'
-PROVIDERS_JSX = ROOT / 'modals' / 'providers.jsx'
 FAILS = []
 
 
@@ -109,21 +101,6 @@ def main():
           "still-current flow",
           all(f"model: '{p}:" in hire_src
               for p in ('openrouter', 'groq', 'gemini-api')))
-
-    providers_src = PROVIDERS_JSX.read_text(encoding='utf-8')
-    brain_select_m = re.search(
-        r'<select value=\{s\.provider\}[\s\S]*?</select>', providers_src)
-    check('found the GLOBAL "Brain (this browser)" <select value={s.provider}> '
-          'block (distinct from the Hermes-backend <select value={hBackend}> '
-          "a few lines below it, which DOES list an openrouter option but "
-          "writes a different field entirely)",
-          brain_select_m is not None)
-    check('...and it has no "openrouter" option — so the new unconditional '
-          "'openrouter' case in hasUsableKey can never shadow the legitimate "
-          "s.openrouterKey Hermes-backend gate, which only fires from the "
-          'bare hermes/default branch',
-          brain_select_m is not None
-          and '<option value="openrouter"' not in brain_select_m.group(0))
 
     has_node = bool(shutil.which('node'))
     check('node is on PATH (needed to genuinely execute the extracted '

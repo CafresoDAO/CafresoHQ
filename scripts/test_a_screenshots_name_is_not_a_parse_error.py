@@ -27,6 +27,7 @@ import sys
 import tempfile
 import threading
 import urllib.parse
+from server_source import server_source
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -102,7 +103,7 @@ def main():
                      ('Research/n.md', SHOT)], embeds)
 
     # ── rename rewriter: both spellings follow, angle form written ──────
-    serve = (ROOT / 'serve.py').read_text(encoding='utf-8')
+    serve = server_source()
     tree = ast.parse(serve)
     # #385 routed the rewriter's write through _vault_write_local, serialised
     # by the module-level _vault_write_lock — lift both, and give the

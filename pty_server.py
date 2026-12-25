@@ -21,10 +21,8 @@ import re
 import os
 import pathlib
 import secrets
-import select
 import shlex
 import shutil
-import signal
 import socket
 import struct
 import subprocess
@@ -38,24 +36,8 @@ _client_path = None
 _RUNTIME_ENV = 'local'
 
 
-# ---- #411: the same split fs_routes.py and serve.py already use ----------
-#
-# `## 407` left this file "sampled, not cleared". Driven, three doors carried
-# a Python exception and four reflected an absolute path:
-#
-#   POST /terminal/stream (binary not executable)
-#     -> 500 spawn claude: [Errno 13] Permission denied: '/var/folders/…'
-#   GET  /terminal/spawn|pty, POST /terminal/stream (missing cwd)
-#     -> 400 directory not found: /var/folders/7j/4wdyjwhn5cn…/work/nope
-#   GET  /terminal/nonce (wrong Origin) -> 403 origin not allowed: https://…
-#
-# The `directory not found` three are the interesting ones, because the
-# obvious defence is wrong: "the path came from the caller, so it leaks
-# nothing". That is a statement about secrecy, and the rule being enforced is
-# not only about secrecy. A temp path is eighty-odd characters of digits, so
-# `officeCause` rewrites it and `cleanCause` (app/floor.jsx:720) truncates
-# what is left — the boss is shown a mangled half-sentence about the wrong
-# subject. The path belongs in the log for the same reason the errno does.
+# Driven, three doors carried a Python exception and four reflected an absolute
+# path.
 
 def _pty_log(where, detail):
     """Diagnostic to the server's own log, never into a body."""
@@ -113,22 +95,8 @@ threading.Thread(target=_pty_reaper, daemon=True).start()
 
 
 def _pty_claim_session(session_id):
-    """Find the live session for `session_id`, or register a fresh one and
-    claim the right to spawn its PTY. Returns (sess, is_new).
-
-    Both halves happen under ONE hold of _PTY_SESSIONS_LK, and that is the
-    whole point. The lookup and the registration used to be two separate
-    holds with the session dict built in between, so two connections
-    carrying the same session_id — a phone and a desktop both restoring the
-    id they persisted, or one client reconnecting the instant the server
-    came back — could both read "no session here" and both go on to spawn.
-    The second registration overwrote the first, and the first PTY was then
-    unreachable by every route that exists to end one: the reaper only walks
-    _PTY_SESSIONS, /terminal/kill only pops out of it, and the WS teardown at
-    the bottom of _terminal_pty_ws deliberately does NOT terminate a session
-    that has an id (it assumes the registry is holding it for a reconnect).
-    A whole CLI process, its master fd and its reader thread stayed alive for
-    the life of the server, one more per collision.
+    """Find the live session for `session_id`, or register a fresh one and claim the
+    right to spawn its PTY. Returns (sess, is_new).
     """
     with _PTY_SESSIONS_LK:
         sess = _PTY_SESSIONS.get(session_id) if session_id else None
@@ -148,15 +116,7 @@ def _pty_claim_session(session_id):
 
 
 def _pty_drop_session(session_id, sess):
-    """Remove `session_id` from the registry only if it still maps to `sess`.
-
-    The other half of the same hazard: a PTY that exits pops its own id, but
-    a bare pop(session_id) evicts whatever is under that key NOW. When a
-    client reconnects to an id whose PTY has just died, the claim above
-    installs a fresh session under it, and the dying reader thread's pop then
-    deleted the live successor — orphaning the new PTY exactly the way the
-    duplicate spawn orphaned the old one.
-    """
+    """Remove `session_id` from the registry only if it still maps to `sess`."""
     if not session_id:
         return
     with _PTY_SESSIONS_LK:
@@ -166,23 +126,9 @@ def _pty_drop_session(session_id, sess):
 
 # Browser→server control frames that must NEVER be forwarded to the PTY.
 def _pty_control_frame(payload):
-    """Classify one browser→server WS frame: return the parsed control dict
-    for a JSON control message, or None when the frame is keystroke data
-    destined for the PTY.
-
-    'resize' has always been a control frame. 'init' now is too, and that is
-    the point of this helper: the pre-spawn reader above only waits 2 s for
-    the init frame, while the browser (views/terminal.jsx) sends it from
-    ws.onopen *after* awaiting up to three CafresoHQClient.getAgentKey()
-    vault lookups. When those run long — a cold ICP bridge, a locked vault —
-    the frame misses that window and arrives in the ordinary keystroke loop
-    instead. Before this, the loop parsed it, saw a type it didn't recognise,
-    and wrote the raw payload to the PTY: the user's plaintext
-    ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY typed straight into
-    the running CLI, echoed on screen and captured in the agent's own
-    scrollback and shell history. The keys can't be applied retroactively
-    (the child's env was fixed at spawn), so the only safe handling is to
-    recognise the frame and drop it.
+    """Classify one browser→server WS frame: return the parsed control dict for a
+    JSON control message, or None when the frame is keystroke data destined for
+    the PTY.
     """
     try:
         msg = json.loads(payload)
@@ -281,30 +227,8 @@ def _terminal_spawn(self):
     return self._send_json(200, {'ok': True, 'cli': cli, 'cwd': str(cwd_path)})
 
 def _terminal_nonce(self):
-    """GET /terminal/nonce → {"nonce": "<hex>"}
-    Returns the per-process nonce that /terminal/pty requires as a query param.
-    TWO gates, and both are load-bearing:
-
-      * the HOST gate (_rebind_host_gate) — the Host must be something a
-        DNS-rebinding attack cannot produce: absent, a loopback literal, a bare
-        IP literal, or a hostname in _app_origins();
-      * the ORIGIN gate below — a cross-origin Origin not in the allowlist is
-        refused, which is what stops an ordinary cross-origin fetch.
-
-    This docstring used to say the Origin gate alone made the route
-    "same-origin only", on the reasoning that an absent Origin means a
-    same-origin XHR. That reasoning is false under DNS rebinding, and it stated
-    the hole as the design. A page at http://evil.example whose name has been
-    rebound to 127.0.0.1 is same-origin WITH ITSELF, so the browser sends no
-    Origin header at all; the check was skipped and the nonce handed over. The
-    page then opened /terminal/pty?cli=claude&cwd=… with it — arbitrary code
-    execution on the machine of anyone who visited it. Ledger `## 320.`.
-
-    Both gates are also applied at dispatch in serve.py, for the whole
-    /terminal family. The Host gate is repeated here because this function is
-    bound onto the handler as a free function: it is one line in a dispatch
-    table away from being reachable by some other path, and the nonce is the
-    key to a shell.
+    """GET /terminal/nonce → {"nonce": "<hex>"} Returns the per-process nonce that
+    /terminal/pty requires as a query param.
     """
     if not self._rebind_host_gate():
         return
@@ -347,23 +271,7 @@ def _terminal_pty_ws(self):
     if not cwd_path.is_dir():
         return _pty_failure(self, 400, 'cwd not a directory', cwd, NO_SUCH_CWD)
 
-    # ── Security: Host + Origin + nonce checks ─────────────────────────
-    # Deliberately BEFORE CLI-binary resolution below, not after (#421: it
-    # used to run after, so a caller with no valid Host/Origin/nonce at all
-    # still learned "{cli} CLI not found" whenever this host happened to be
-    # missing that binary — an unauthenticated probe reading back server
-    # configuration, and, measured on CI where no `claude` CLI is installed,
-    # a caller failing the nonce check got a 503 here instead of ever
-    # reaching the check below). A request that cannot pass this gate should
-    # learn nothing about what is or isn't installed.
-    #
-    # Host validation — reject a DNS-rebound page. Also applied at dispatch
-    # in serve.py for the whole /terminal family; repeated here because this
-    # is the route that hands out a shell, and neither of the two checks
-    # below stops a rebind on its own: the Origin check is skipped when no
-    # Origin is sent (a rebound page sends none, being same-origin with this
-    # server), and the nonce is fetchable by that same page from
-    # /terminal/nonce. Ledger `## 320.`.
+    # Security: Host + Origin + nonce checks.
     if not self._rebind_host_gate():
         return
     # Origin validation — reject cross-origin WS initiations.
@@ -535,17 +443,13 @@ def _terminal_pty_ws(self):
             sess['sock']    = client_sock
             sess['expires'] = None   # cancel reaper countdown
 
-        # This connection's cols/rows (freshly parsed above) may differ
-        # from whatever the PTY was originally spawned with — the browser
-        # window can easily be a different size by the time a session is
-        # resumed. Apply them to the already-running PTY now: the ONLY
-        # other place that ever changes an existing PTY's kernel-level
-        # window size is the {"type":"resize"} message handler below, and
-        # the frontend (terminal.jsx) only sends that message in response
-        # to a NEW resize event — never on reconnect/resume itself — so
-        # without this, a resumed session would silently keep stale
-        # dimensions (wrong wrapping, garbled TUI redraws) until the user
-        # happened to resize the browser window again.
+        # Apply them to the already-running PTY now: the ONLY other place that ever
+        # changes an existing PTY's kernel-level window size is the {"type":"resize"}
+        # message handler below, and the frontend (terminal.jsx) only sends that message
+        # in response to a NEW resize event — never on reconnect/resume itself — so
+        # without this, a resumed session would silently keep stale dimensions (wrong
+        # wrapping, garbled TUI redraws) until the user happened to resize the browser
+        # window again.
         try:
             if _is_win:
                 sess['pty_proc'].setwinsize(rows, cols)
@@ -1044,14 +948,6 @@ def _terminal_stream(self):
         except Exception: pass
         return _pty_failure(self, 500, 'stdin to %s' % cli, e, NO_STDIN)
 
-    # A client already gone (headMs abort, tab closed) by the time the CLI
-    # subprocess is up used to leave it running with nobody reading its
-    # stdout and nobody killing it — the read loop and its `finally: kill`
-    # (a few lines below) only exist once these headers land, so a broken
-    # pipe here fell through the gap entirely. claude-client.jsx's
-    # fetchStreamHead retries this exact failure, so the orphaned CLI
-    # process and the retry's fresh one both ran the SAME editor/terminal
-    # task for real — same shape as the /agent/stream family's ## 387 fix.
     try:
         self.send_response(200)
         self.send_header('content-type', 'text/event-stream')
@@ -1157,17 +1053,11 @@ def _terminal_stream(self):
                 except Exception: pass
             rc = proc.returncode
             stderr_text = ''.join(stderr_buf).strip()
-            # `and not (in_tokens or out_tokens)` used to sit on the end of
-            # this test, and it is the whole bug: claude's stream-json puts
-            # `usage` on the FIRST assistant message, so in_tokens is set for
-            # any turn that produced anything at all. A turn that streamed
-            # half a paragraph and then died — OOM, a kill, a PreToolUse
-            # refusal, a dropped upstream socket — exited non-zero with usage
-            # already counted and the marker was suppressed. delta.type
-            # 'error' is the ONLY signal the terminal has that a turn failed;
-            # without it the truncated text reads as a delivered reply. Same
-            # test the gemini and codex arms of this function have always
-            # used, and the same one drivers/claude_code.py was corrected to.
+            # A turn that streamed half a paragraph and then died — OOM, a kill, a
+            # PreToolUse refusal, a dropped upstream socket — exited non-zero with usage
+            # already counted and the marker was suppressed. delta.type 'error' is the ONLY
+            # signal the terminal has that a turn failed; without it the truncated text
+            # reads as a delivered reply.
             if err:
                 sse_delta(f'\n⚠ claude: {err[:600]}\n', 'error')
             elif rc and rc not in (0, None):

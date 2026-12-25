@@ -41,23 +41,7 @@ import urllib.request
 
 
 def _int_env(name: str, default: int) -> int:
-    """A numeric env knob that can never take the approval gate down with it.
-
-    Same rule #237 established for this file and then applied only to the two
-    JSON decodes: an uncaught exception here does not DENY the tool call, it
-    silently lets it run (Claude Code hook contract — only exit code 2 blocks;
-    every other nonzero exit is "non-blocking error by default"). A crash
-    BEFORE `main()` is the same bypass with none of the evidence: no tray row,
-    no decision on stdout, and the tool proceeds unapproved.
-
-    Every other numeric env read in this repo already guards the empty string
-    (`serve.py` PORT and _TRIAL_DAILY_CAP; worker.py's budgets, caps and
-    intervals; drivers/hermes.py HERMES_PORT — all spelled `or <default>`).
-    This one, the only one whose failure is a security boundary, did not:
-    `CAFRESOHQ_HQ_TIMEOUT=` (exported empty) or a human spelling like `30m`
-    raised ValueError at import time. Falling back to the documented default
-    is the honest answer — a mistyped knob is not a reason to stop asking.
-    """
+    """A numeric env knob that can never take the approval gate down with it."""
     try:
         return int(str(os.environ.get(name, '') or default).strip())
     except (TypeError, ValueError):
@@ -178,4 +162,9 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    # Claude Code runs the tool when a hook crashes, so whatever goes wrong here
+    # has to come out as a no.
+    try:
+        main()
+    except Exception as e:                                          # noqa: BLE001
+        _emit('deny', f'approval-hook: {type(e).__name__}, so nothing was approved')

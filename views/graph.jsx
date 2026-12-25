@@ -188,7 +188,6 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
   const [source, setSource] = useSV(persisted.source === 'concepts' ? 'concepts' : 'links');
   const [scope, setScope] = useSV(persisted.scope || '__all__');   // folder prefix for concepts
   const [folders, setFolders] = useSV([]);
-  const [conceptMeta, setConceptMeta] = useSV(null);
   // Refs keep the loader/mount helpers reading the latest values without re-binding.
   const sourceRef = React.useRef(source); sourceRef.current = source;
   const scopeRef = React.useRef(scope); scopeRef.current = scope;
@@ -205,16 +204,6 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
   const [replaying, setReplaying] = useSV(null);   // { shown, total, at } while the Library replays
   const localModeRef = React.useRef(localMode); localModeRef.current = localMode;
   const activePathRef = React.useRef(activePath); activePathRef.current = activePath;
-  /* #414 — the canvas is ONE slot and `mountData` DESTROYS whatever engine is
-     on it before mounting the next, so "the map you are looking at" is decided
-     by which `loadData` LANDS last, not by which rebuild was asked for last.
-     Three things start a rebuild and none of them freeze the other two: the
-     source/scope effect below, the ↻ Rebuild button, and
-     `window.CafresoHQGraph.refresh()` — which views/vault.jsx:450 fires after
-     EVERY note write and agent_runner.jsx fires from four places, none of them
-     a DOM click, so no overlay is anywhere in their path. Same sequence-number
-     shape as `openSeqRef` in views/projects.jsx (#409) and views/vault.jsx
-     (#404): claimed before the first suspend, re-checked after it. */
   const mountSeqRef = React.useRef(0);
 
   /* Follows the office's day/night switch live: the engine repaints its ground,
@@ -312,10 +301,8 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
       if (!window.CafresoCooccur) throw new Error('concept builder unavailable');
       const docs = await loadConceptDocs();
       const built = window.CafresoCooccur.build(docs, { window: 4, maxNodes: 200 });
-      setConceptMeta({ docs: docs.length, terms: built.nodes.length });
       return built;
     }
-    setConceptMeta(null);
     return await CafresoHQClient.vaultGraph();
   };
 
@@ -378,13 +365,11 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
         if (cancelled || mountSeqRef.current !== seq || !containerRef.current) { setLoading(false); return; }
         const eng = mountData(g);
         setLoading(false);
-        /* `mountData` returns null when `window.CafresoGraphEngine` is not
-           there — the engine is a SEPARATE <script> (ui_manifest.py emits it
-           only `if manifest.get('graphEngine')`), so a build that shipped
-           without it, or a bundle that 404s, lands here having thrown
-           nothing. The load "succeeded"; the map was never drawn. That is the
-           one path in this component where everything reports success and the
-           work did not happen, and it used to be a bare `return`. */
+        /* `mountData` returns null when `window.CafresoGraphEngine` is not there — the
+           engine is a SEPARATE <script> (ui_manifest.py emits it only `if
+           manifest.get('graphEngine')`), so a build that shipped without it, or a bundle
+           that 404s, lands here having thrown nothing. The load "succeeded"; the map was
+           never drawn. */
         if (!eng) { setLoadError('the graph engine did not load — reload the page, and if it keeps happening the office is serving an incomplete build'); return; }
         window.CafresoHQGraph = {
           _lastGraph: g,
@@ -399,23 +384,6 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
           // Notes a search turned up light up together
           light: (paths) => { const e = engineRef.current; if (e && e.pulse && sourceRef.current === 'links') e.pulse(paths); },
           refresh: async () => {
-            /* #414 — claimed before the read, re-checked after it. Two
-               refreshes in flight used to end on whichever `loadData` LANDED
-               last: measured pre-fix through
-               scripts/harness_await_tail_two.mjs, a boss who wrote note A and
-               then note B was left looking at the library WITHOUT note B
-               (`mountedAfterBoth: "/a.md"`, with only note A on it) — and `_lastGraph` was
-               left
-               holding that same stale shape, which is not a picture: it is
-               what views/vault.jsx:1408 counts to tell the boss which notes
-               will lose a link if they delete this one, so the delete confirm
-               under-reported the damage — `deadLinksNamedByTheConfirm: []`
-               where the live library had one, i.e. the plain "This cannot be
-               undone" instead of the sentence that names the note about to
-               lose its link. A rebuild started under the OLD
-               source/scope also used to land on the NEW one, painting the
-               wikilink graph onto a canvas whose toolbar said Concept map
-               (`mountedSource: "links"` under `source: "concepts"`). */
             const seq2 = ++mountSeqRef.current;
             try {
               const g2 = await loadData();
@@ -525,8 +493,6 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
         setShareUrl(full);
         try { await navigator.clipboard.writeText(full); setShareCopied(true); }
         catch (_) { setShareCopied(false); }
-        // Onboarding: mark "publish your first graph" complete.
-        try { localStorage.setItem('cafresohq_hq_v1:publishedGraph', '1'); window.dispatchEvent(new CustomEvent('cafresohq:graph-published')); } catch (_) {}
       } else {
         throw new Error('the office did not hand back a link to share');
       }
@@ -540,12 +506,10 @@ function GraphView({ onOpenNote, embedded = false, activePath = null, onMinimize
   const m = analytics && analytics.metrics;
   const STRUCT_COPY = {
     biased: 'One dominant topic — add contrasting ideas.',
-    /* Split out of `biased`, which used to cover the whole low-modularity
-       band and said "One dominant topic" over a topic list whose biggest
-       row read 39%. Low modularity is a claim about SEPARATION, not about
-       dominance; this is the half of it where nothing dominates. Says what
-       the number means and offers no advice, because there is nothing wrong
-       here to act on — same as `diversified` below. */
+    /* Low modularity is a claim about SEPARATION, not about dominance; this is the
+       half of it where nothing dominates. Says what the number means and offers no
+       advice, because there is nothing wrong here to act on — same as `diversified`
+       below. */
     overlapping: 'Topics blur into each other — plenty of links cross between them.',
     focused: 'A clear main theme with some branches.',
     diversified: 'Several well-connected topics — healthy balance.',

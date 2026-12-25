@@ -4,7 +4,7 @@ import { xpAffinityText, xpStats, XP_HOT_STREAK } from '../app/experience.jsx';
 import { brainName, CAN_USE_OFF_TIP, CAN_USE_TIP, EFFORT_TIP, grantedTools, OFFICE_EFFORT_TIP, poweredBy, specialtyTag, statBars, payrollLabel } from '../app/cast.jsx';
 import { HQ } from '../hq-runtime.jsx';
 import { officeDate } from '../app/artifacts.jsx';
-const { useState, useEffect, useLayoutEffect, useRef, useMemo, createContext, useContext } = React;
+const { useState, useEffect, useRef } = React;
 const _elevatedStatusCache = { at: 0, data: null };
 function ElevatedToolkit() {
   const [status, setStatus] = useState(null);
@@ -82,14 +82,7 @@ function InspectPanel({ agent, activity = [], experience = [], onClose, onUpdate
      edit never saves on re-render; commit on blur. */
   const [jd, setJd] = React.useState(null);
   React.useEffect(() => { setJd(null); }, [agent.id]);
-  /* What we last COMMITTED, and for whom. `agent` is a FROZEN snapshot —
-     app.jsx keeps the inspected coworker in its own state and `onUpdate`
-     rebuilds the roster immutably, so the object this panel holds still
-     carries the OLD systemPrompt after a save. Falling back to it meant the
-     textarea snapped back to the previous job description one render after
-     the toast said it had been updated: the boss watched their edit vanish
-     and was told it was saved. Keyed by agent.id so a save on one coworker
-     can never surface on the next one the panel is pointed at. */
+  /* What we last COMMITTED, and for whom. */
   const savedJd = React.useRef(null);
   const jdOnFile = (savedJd.current && savedJd.current.id === agent.id)
     ? savedJd.current.text : (agent.systemPrompt || '');
@@ -271,21 +264,7 @@ function InspectPanel({ agent, activity = [], experience = [], onClose, onUpdate
           </div>
         )}
       </div>
-      {/* Lifted OUT of `.body`, which is now the panel's scroller.
-
-          These three are the only things on this panel that DO anything —
-          everything above them is a read. They used to be the last children
-          of an unbounded, `position: fixed` panel, which meant that on any
-          viewport shorter than the panel's content they rendered past the
-          bottom edge with nothing in the ancestor chain able to scroll to
-          them. Measured at 375×812: the panel stood 984px tall, 252px of it
-          off-screen, and all three buttons were in that 252px —
-          `elementFromPoint` at each button's centre returned null. They were
-          drawn, labelled, correctly 44px, and untouchable.
-
-          So they are a footer now, not the tail of a list: a boss who opens
-          a coworker to stop them should not have to scroll a performance
-          review to find the stop. */}
+      {/* Lifted OUT of `.body`, which is now the panel's scroller. */}
       <div className="inspect-actions">
         {onMessage && <button className="px-btn primary" style={{fontSize:8,flex:1}} onClick={()=>onMessage(agent)}>💬 MESSAGE</button>}
         {/* Was "REFRESH CTX" — §6 bans the context-window vocabulary, and
@@ -309,11 +288,7 @@ function InspectPanel({ agent, activity = [], experience = [], onClose, onUpdate
 }
 
 /* ------------ Token HUD (persistent) ------------ */
-/* `budget` is opt-in on purpose. It used to default to 1,000,000 and no
-   caller has ever passed one, so the bar was always measuring against a
-   ceiling nobody set — a gauge with no scale, which reads as "you have 96%
-   of something left". Given a real budget it draws a real bar; without one
-   it shows the work done and no bar at all. */
+/* `budget` is opt-in on purpose. */
 function TokenHUD({ tokens, budget=null, className='' }) {
   const hasBudget = typeof budget === 'number' && isFinite(budget) && budget > 0;
   const pct = hasBudget ? Math.min(100, (tokens/budget)*100) : 0;
@@ -517,22 +492,6 @@ function CEOPanel({ open, onClose, onOpenSettings, onSitWithCEO, onOpenMemory, o
 
 
 
-/* ── Topbar overflow menu ─────────────────────────────────────────────────
-   The status strip never fit. Measured at 1400px: it needed 1024px of room
-   and got 637, so INBOX · MEMORY · STAND-UP · RESEARCH · MEETING · WORKFLOW
-   · DAY/NIGHT always lived partly behind a hidden scroll — at EVERY width,
-   not just narrow ones. Pinning the alarms (previous pass) stopped the
-   dangerous part; this stops the row being overloaded in the first place.
-
-   Grouping is deterministic — by nature, not by measurement. A
-   priority-plus toolbar that re-measures on every resize is a lot of
-   machinery to decide something that doesn't actually change: these six are
-   room-and-facility launchers, INBOX is attention-bearing and stays out.
-
-   `badge` matters. Folding RESEARCH · MEETING · WORKFLOW behind a menu
-   would otherwise HIDE their counts, and hiding live state is the thing
-   this whole thread of work exists to stop. The button carries the total
-   and every row carries its own. */
 function TopbarMenu({ label, title, items, className = '' }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);

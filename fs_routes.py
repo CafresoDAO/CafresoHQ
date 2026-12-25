@@ -18,36 +18,8 @@ import pathlib
 import re
 import shutil
 import sys
-import time
 import urllib.parse
 
-
-# ---- #411: an errno belongs in the log, a sentence belongs in the toast ---
-#
-# `## 407` swept this class and closed with the fs and pty columns marked
-# "sampled, not cleared" — six doors driven out of a hundred sites. Driving
-# the rest found the same body `## 403` reported for /hermes/provider living
-# at seven more doors here:
-#
-#   GET  /fs/stat   (unreadable file) -> 500 [Errno 13] Permission denied: '/…'
-#   POST /fs/mkdir  (unwritable dir)  -> 500 the same
-#   POST /fs/mkdir  (under a file)    -> 409 cannot create folder here: [Errno 20] …
-#   POST /fs/rename (unwritable dir)  -> 500 the same, with BOTH paths
-#   POST /fs/delete (unwritable dir)  -> 500 the same
-#   POST /fs/upload (unwritable dir)  -> 500 mkdir failed: [Errno 13] …
-#
-# and a second shape `## 407` had not named: the PermissionError raised by
-# _validate_path arrives as `str(e)` — "Path outside allowed directories:
-# '/private/var/…'" — which is an absolute path, over 90 characters, and full
-# of digits, so `cleanCause` cuts it and `officeCause` rewrites what is left.
-# `## 407`'s /vault/open lesson applies to that one exactly: it is not saved
-# by anything, it is only less alarming.
-#
-# Same split and same two constraints as `_log_upstream`/`_obsidian_refusal`
-# in serve.py and `_config_failure` in drivers/hermes.py: the diagnostic goes
-# to stderr, the boss gets one honest sentence that is digit-free (app/
-# floor.jsx's `officeCause` rewrites bare numbers) and inside 90 characters
-# (`cleanCause` truncates at app/floor.jsx:720).
 
 def _fs_log(where, exc):
     """The errno and the path, on the server's own log, never in a body."""
@@ -79,11 +51,7 @@ BAD_PREVIEW  = 'that preview link is malformed'
 
 # Injected by serve.py right after import.
 _client_path = None
-# Anchors a relative path to the workspace root before it is resolved. The
-# three routes below that resolve their OWN path (browse / file / stat) must
-# use it rather than pathlib.Path(_client_path(x)) — otherwise a relative path
-# means the workspace at the doors that go through _validate_path and the
-# server's cwd at these three, which is the split #78 was about.
+# Anchors a relative path to the workspace root before it is resolved.
 _workspace_path = None
 _RUNTIME_ENV = 'local'
 _cafresohq_allowed_dirs = ()
@@ -91,6 +59,16 @@ _ALLOWED_DIRS_EXPLICIT = False
 _within_allowed_dirs = None
 
 # ---- Filesystem browser (used by Projects path picker) ---------------
+def _no_origin(self, ctype):
+    """For a file that is a page. A coworker made it, and opened by its own
+    address it would be one of the office's own pages, able to answer the
+    office's questions with a yes. This takes that away, as the preview pane's
+    iframe does. (Anything ending in xml can carry a script.)"""
+    if 'html' in ctype or ctype.endswith('xml'):
+        self.send_header('Content-Security-Policy', 'sandbox allow-scripts allow-forms allow-popups allow-modals')
+    self.send_header('X-Content-Type-Options', 'nosniff')
+
+
 def _fs_browse(self):
     """GET /fs/browse?path=<dir>
     Returns a directory listing for the path picker popup.
@@ -122,22 +100,8 @@ def _fs_browse(self):
     except Exception as e:
         return _fs_failure(self, 400, 'browse: invalid path', e, BAD_PATH)
 
-    # Only browse within allowed dirs — enforced in EVERY mode (was
-    # container-only, which left local/BYO reads unbounded).
-    #
-    # This runs BEFORE is_dir(). It used to run after, which made the refusal
-    # itself an answer: outside the sandbox, an existing directory 403'd and
-    # anything else 400'd "not a directory", so a caller with no key could ask
-    # about any path on the host and read the difference. See _fs_file for the
-    # measured table. Nothing outside the sandbox gets probed first.
-    # The refusal names the rule, never the territory. This body used to
-    # carry 'allowed': the full configured directory list — on a route that
-    # is deliberately keyless — so the caller who had just proved they were
-    # asking about paths they were never allowed to ask about was handed
-    # the complete map of the paths they COULD ask about. Nothing consumed
-    # the field (the picker prints only `error`; no script reads it), and
-    # the one reader entitled to the list already gets it from the
-    # key-gated /cafresohq/status. Same at _fs_file's guard below.
+    # Only browse within allowed dirs — enforced in EVERY mode (was container-only,
+    # which left local/BYO reads unbounded).
     if not _within_allowed_dirs(p):
         return self._send_json(403, {
             'error': 'path is outside CAFRESOHQ_ALLOWED_DIRS',
@@ -189,7 +153,6 @@ def _fs_collect(self):
     cap (reported in `skipped`).
     Response: {root, files:[{path, contentType, size, b64}], skipped:[...]}
     """
-    import mimetypes, base64
     qs = urllib.parse.urlparse(self.path).query
     req_path = (urllib.parse.parse_qs(qs).get('path') or [''])[0].strip()
     if not req_path:
@@ -198,15 +161,9 @@ def _fs_collect(self):
         root = _workspace_path(req_path).resolve()
     except Exception as e:
         return _fs_failure(self, 400, 'collect: invalid path', e, BAD_PATH)
-    # This route is keyless (see _KEY_PROTECTED_PREFIXES in serve.py — only
-    # the /fs *mutation* prefixes are key-gated, the read routes rely on the
-    # allowed-dirs boundary instead). It used to call self._validate_path(),
-    # which SKIPS the whitelist entirely in local mode with no explicit
-    # CAFRESOHQ_ALLOWED_DIRS set — the default outside a container — letting
-    # an unauthenticated caller walk and base64-read any directory on the
-    # host (e.g. path=/etc or path=~) over plain HTTP. _fs_browse/_fs_file/
-    # _fs_stat already went through this exact fix for the same reason;
-    # _within_allowed_dirs is unconditional in every runtime mode.
+    # This route is keyless (see _KEY_PROTECTED_PREFIXES in serve.py — only the /fs
+    # *mutation* prefixes are key-gated, the read routes rely on the allowed-dirs
+    # boundary instead).
     if not _within_allowed_dirs(root):
         return self._send_json(403, {'error': 'path is outside CAFRESOHQ_ALLOWED_DIRS'})
     if not root.is_dir():
@@ -276,7 +233,6 @@ def _fs_file(self):
     gate as /fs/browse (container mode), so it can't traverse outside the
     sandbox. Capped at 50 MiB to keep a runaway file from hanging the preview.
     """
-    import mimetypes
     qs = urllib.parse.urlparse(self.path).query
     req_path = (urllib.parse.parse_qs(qs).get('path') or [''])[0].strip()
     if not req_path:
@@ -285,28 +241,8 @@ def _fs_file(self):
         p = _workspace_path(req_path).resolve()
     except Exception as e:
         return _fs_failure(self, 400, 'file: invalid path', e, BAD_PATH)
-    # Serve only within CAFRESOHQ_ALLOWED_DIRS — every mode (was container-
-    # only, which exposed unauthenticated arbitrary file read in local/BYO).
-    #
-    # This runs BEFORE exists() and is_file(). It used to run last, and the
-    # three refusals below it are all DIFFERENT, so the refusal answered the
-    # question it was refusing. Measured on office 9262 with the sandbox set
-    # to a temp workspace, no key supplied, key CONFIGURED:
-    #
-    #   GET /fs/file?path=/etc/hosts       403  (exists, is a file)
-    #   GET /fs/file?path=/etc/zzz-nope    404  (does not exist)
-    #   GET /fs/file?path=/etc             400  (exists, is a directory)
-    #   POST /tools/exec                   401  (key-gated, for contrast)
-    #
-    # These read routes are deliberately keyless — see _KEY_PROTECTED_PREFIXES
-    # in serve.py, whose own comment says "the allowed-dirs boundary caps the
-    # read routes instead". That makes this check the ONLY boundary, so it goes
-    # first and every path outside the sandbox gets one identical answer.
-    #
-    # The exists/is_file split below is #74's work and is deliberately KEPT:
-    # inside the sandbox the boss is owed the specific sentence. It is only
-    # withheld for paths the caller was never allowed to ask about.
-    # No 'allowed' list in the body — see the twin guard in _fs_browse.
+    # Serve only within CAFRESOHQ_ALLOWED_DIRS — every mode (was container- only,
+    # which exposed unauthenticated arbitrary file read in local/BYO).
     if not _within_allowed_dirs(p):
         return self._send_json(403, {'error': 'path is outside CAFRESOHQ_ALLOWED_DIRS'})
     # "not a file" answered two different questions with one string, and the
@@ -334,6 +270,7 @@ def _fs_file(self):
         fmtime = 0
     self.send_response(200)
     self.send_header('Content-Type', ctype)
+    _no_origin(self, ctype)
     self.send_header('Content-Length', str(len(data)))
     self.send_header('Content-Disposition', disposition('inline', p.name))
     # Conflict-safety: the editor captures these on read and re-checks before
@@ -394,7 +331,6 @@ def _fs_site(self):
     Read-only, embeddable (no X-Frame-Options), 50 MiB/file cap. An empty
     relpath or a directory falls back to index.html.
     """
-    import base64, mimetypes
     rest = self.path[len('/fs/site/'):]
     rest = rest.split('?', 1)[0].split('#', 1)[0]
     if '/' in rest:
@@ -448,6 +384,7 @@ def _fs_site(self):
     ctype = mimetypes.guess_type(str(target))[0] or 'application/octet-stream'
     self.send_response(200)
     self.send_header('Content-Type', ctype)
+    _no_origin(self, ctype)
     self.send_header('Content-Length', str(len(data)))
     self.send_header('Cache-Control', 'no-store')
     self.end_headers()
@@ -464,24 +401,7 @@ _UPLOAD_UNSAFE = re.compile(r'[^\w .()\[\]\-]+')
 
 
 def upload_name(raw):
-    """What one picked file gets filed as — or why it doesn't.
-
-    Both upload doors (/fs/upload here, /vault/upload in serve.py) ask this
-    one function, and its whole contract is that every part gets an answer.
-    They each used to `continue` past a name that sanitized to nothing or
-    started with a dot, which put the file in neither the saved list nor the
-    failed one: three files picked, one filed, and a green "Filed 1 file"
-    with no mention of the other two. Silence is the one thing a receipt
-    can't afford, so a refusal now comes back as a sentence.
-
-    Hidden files stay refused rather than filed — /vault/list skips any path
-    with a dotted part, so accepting one would only move the disappearance
-    one room further in — but refused out loud, which is the difference.
-
-    Returns {'name', 'shown', 'renamedFrom', 'refusal'}: exactly one of
-    `name` and `refusal` is set, and `shown` is always something printable
-    to call the file by in the report.
-    """
+    """What one picked file gets filed as — or why it doesn't."""
     original = str(raw or '').replace('\\', '/').split('/')[-1]
     name = _UPLOAD_UNSAFE.sub('_', original).strip()
     shown = original.strip() or '(unnamed)'
@@ -534,16 +454,7 @@ def part_filename(part):
 
 
 def free_name(name, taken):
-    """The first non-colliding variant of `name`: name, 'stem (2).ext', …
-
-    Both upload doors used to write_bytes straight over whatever already
-    lived at the picked name — upload deck.pptx twice and the first one
-    is gone, silently. A collision now steps aside instead of replacing;
-    the receipt's renamedFrom channel already reads '"x" was filed as
-    "y"', so the sidestep is said in the same sentence a sanitized name
-    already gets. `taken` is the door's own existence check, because the
-    two doors file into different worlds (a project dir, the vault root).
-    """
+    """The first non-colliding variant of `name`: name, 'stem (2).ext', …"""
     if not taken(name):
         return name, False
     if '.' in name.strip('.'):
@@ -558,31 +469,7 @@ def free_name(name, taken):
 
 
 def claim_name(name, path_for):
-    """The first free variant of `name`, CLAIMED — not merely observed free.
-
-    free_name only ASKS whether a name is taken. Both upload doors then went
-    away and wrote to it, and the gap between the question and the write is
-    wide enough for another coworker to land in — this is a ThreadingMixIn
-    server and two people dropping files into the same folder at the same
-    moment is an ordinary Tuesday. Measured on /fs/upload before this
-    existed: forty concurrent uploads of `report.txt`, forty 200s each
-    reporting one file filed, THIRTEEN files on disk. `report (2).txt` was
-    handed to twelve different uploads; eleven of them were overwritten by
-    the twelfth and their owners were told, in writing, that the file was
-    shared. Same family as the vault append (## 329.) and the OCI append
-    (## 335.): a read-or-check, a decision made from it, and a write that
-    assumes nothing moved in between.
-
-    O_CREAT|O_EXCL makes "is this name free?" and "this name is now mine"
-    the SAME syscall, so the loser of a race gets EEXIST and steps to the
-    next variant instead of silently replacing the winner. free_name still
-    does the skipping-ahead — it is one stat per variant instead of one
-    create — and the exclusive open is what actually settles it.
-
-    Returns (fd, chosen_name, path, collided); the caller owns the fd.
-    `path_for(candidate)` maps a basename to the real destination and may
-    raise (the doors re-assert their whitelist inside it).
-    """
+    """The first free variant of `name`, CLAIMED — not merely observed free."""
     cand, collided = name, False
     for _ in range(10000):
         p = path_for(cand)
@@ -641,7 +528,6 @@ def _fs_upload(self):
 
     raw = self.rfile.read(length)
     import email.parser as _ep
-    import re as _re
     msg = _ep.BytesParser().parsebytes(
         b'Content-Type: ' + ctype.encode('latin-1', 'replace') + b'\r\n\r\n' + raw)
     if not msg.is_multipart():
@@ -694,12 +580,6 @@ def _fs_upload(self):
         except Exception as e:
             _fs_log('upload: could not write file', e)
             errors.append({'path': fname, 'error': NO_UPLOAD_DIR})
-    # A refusal is not a server fault, and the all-refused case used to 500
-    # while the mixed case returned 200 — the same outcome reported two ways
-    # depending on how many other files happened to be in the pick. One
-    # answer now: the request was understood and every part is accounted for
-    # in `uploaded` or `failed`, so the caller composes one receipt from the
-    # whole body instead of a thrown error from the status line.
     return self._send_json(200, {'uploaded': saved, 'count': len(saved),
                                  'dir': str(target_dir),
                                  **({'failed': errors} if errors else {})})
@@ -781,16 +661,11 @@ def _fs_rename(self):
         return _fs_failure(self, 403, 'rename: outside allowed dirs', e, OUTSIDE)
     except Exception as e:
         return _fs_failure(self, 400, 'rename: invalid path', e, BAD_PATH)
-    # Same dereference trap _fs_delete carries a comment about: _validate_path
-    # resolves through symlinks, so `sp` is already the link's REAL
-    # destination. Renaming a symlink therefore used to os.replace() the file
-    # or directory it POINTS AT — moving the boss's real folder out of its
-    # home and leaving the shortcut they actually renamed dangling. Read
-    # link-ness off the unresolved, anchored path (no resolve(), so the thing
-    # being asked about isn't erased) and move THAT. The link's own location
-    # is whitelist-checked separately: `sp` proves only where it points, and
-    # a link living OUTSIDE the sandbox must not become movable just because
-    # its target happens to sit inside.
+    # Read link-ness off the unresolved, anchored path (no resolve(), so the thing
+    # being asked about isn't erased) and move THAT. The link's own location is
+    # whitelist-checked separately: `sp` proves only where it points, and a link
+    # living OUTSIDE the sandbox must not become movable just because its target
+    # happens to sit inside.
     link_src = _workspace_path(src)
     src_is_link = link_src.is_symlink()
     if src_is_link:
@@ -809,29 +684,9 @@ def _fs_rename(self):
     roots = {str(pathlib.Path(d).resolve()) for d in _cafresohq_allowed_dirs}
     if not src_is_link and str(sp) in roots:
         return self._send_json(403, {'error': 'refusing to move a workspace root'})
-    # `dp.exists()` here is a LOOK, not a claim — the same race #337 closed
-    # on the upload doors (fs_routes.claim_name) but left standing on this
-    # one. Two renames racing onto the same `to` both pass this check, both
-    # then os.replace() onto it, and os.replace (rename(2)) never refuses an
-    # existing destination — it silently replaces it. Measured against a
-    # real running server: twenty concurrent /fs/rename calls, all different
-    # sources, one shared `to` — TWO 200s came back, eighteen of the twenty
-    # source files were still on disk (so eighteen renames correctly lost
-    # the race and got nothing), and `final.txt` held whichever replace ran
-    # last. One of the two callers told "ok, moved" had its file quietly
-    # thrown away with no error anywhere. Same family as claim_name's own
-    # note: a look, a decision made from the look, a write that assumes
-    # nothing moved in between.
-    #
-    # Fix: claim `dp` the same way claim_name claims an upload name —
-    # O_CREAT|O_EXCL for a file destination, os.mkdir (equally exclusive)
-    # for a directory one — so "is `to` free?" and "`to` is mine now" are
-    # the same syscall. POSIX guarantees O_EXCL/mkdir fail on an existing
-    # symlink too, dangling or not, so this subsumes the old
-    # `dp.is_symlink()` check rather than dropping it. The loser gets
-    # FileExistsError and a clean 409; the winner then replaces its own
-    # just-claimed placeholder with the real move, which cannot race
-    # because nobody else could have claimed `dp` in between.
+    # Fix: claim `dp` the same way claim_name claims an upload name — O_CREAT|O_EXCL
+    # for a file destination, os.mkdir (equally exclusive) for a directory one — so
+    # "is `to` free?" and "`to` is mine now" are the same syscall.
     is_dir_move = move_src.is_dir() and not move_src.is_symlink()
     # Two cases need no claim, because the move itself is safe. A new spelling
     # of the same name ("notes" to "Notes") on a disk that ignores capitals:
@@ -930,11 +785,8 @@ def _fs_delete(self):
     if str(target) in roots:
         return self._send_json(403, {'error': 'refusing to delete a workspace root'})
     try:
-        # Follow-the-link guard: a symlinked dir is unlinked (remove the
-        # link), never rmtree'd (which would wipe the link's target). Using
-        # `target` here (the resolved real destination) instead of
-        # `link_path` used to unlink the wrong thing whenever is_link was
-        # (wrongly) checked on `target` too — see the comment above.
+        # Follow-the-link guard: a symlinked dir is unlinked (remove the link), never
+        # rmtree'd (which would wipe the link's target).
         if target.is_dir() and not is_link:
             shutil.rmtree(str(target))
         else:

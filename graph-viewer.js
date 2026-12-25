@@ -1185,10 +1185,8 @@ async function main() {
   const fa2 = { ...forceAtlas2.inferSettings(g), gravity: 0.04, scalingRatio: 48, slowDown: 4, adjustSizes: true, edgeWeightInfluence: 1, outboundAttractionDistribution: true };
   const layoutOff = P('layout', 'fa2') === 'none' || g.order <= 2 || g.order > 600;
   let animateOn = !layoutOff && !reduceMotion;
-  // Budget is measured in frames actually rendered, not wall-clock: a graph
-  // opened in a background tab gets no rAF at all, and a deadline would expire
-  // unspent and leave it frozen at its seed positions forever. Spending only on
-  // real frames also means the browser's own rAF pause IS the battery guard.
+  // Spending only on real frames also means the browser's own rAF pause IS the
+  // battery guard.
   let simBudget = 0, simIters = 0, simDone = null, raf = 0, last = 0, lastFx = 0;
 
   function warm(ms) {
@@ -2378,10 +2376,9 @@ async function main() {
     }
   }
 
-  /* ── legend ──────────────────────────────────────────────────────────────
-     Data-driven from what actually rendered: the search worker colors source
-     nodes by domain, but a generic knowledge graph carries no `domain` at all,
-     and then there is nothing honest to explain. */
+  /* Data-driven from what actually rendered: the search worker colors source nodes
+     by domain, but a generic knowledge graph carries no `domain` at all, and then
+     there is nothing honest to explain. */
   const legendToggle = document.getElementById('legend-toggle');
   const legend = document.getElementById('legend');
   if (legendToggle && legend) {
@@ -2700,12 +2697,9 @@ async function main() {
     setTimeout(() => newBadge.classList.remove('gv-in'), 9000);
   }
 
-  /** Frame the node cloud to fill the viewport, ignoring the handful of nodes
-      physics flings to the fringe (p2..p98 trim) so the dense body — not one
-      stray outlier — decides the zoom. Works in measured viewport pixels via
-      graphToViewport, so it's independent of sigma's internal normalization,
-      then converts the target center back through viewportToFramedGraph for
-      the camera (whose x/y live in framed-graph space). */
+  /* Frame the node cloud to fill the viewport, ignoring the handful of nodes
+     physics flings to the fringe (p2..p98 trim) so the dense body — not one stray
+     outlier — decides the zoom. */
   function fitToNodes(pad, duration) {
     try {
       const dims = renderer.getDimensions();
@@ -2732,10 +2726,7 @@ async function main() {
   // bloom actually landed so it fills the canvas instead of drifting high-left.
   if (!reduceMotion) {
     if (ringSeeded) {
-      // 640 iterations — measured on the live snapshot: radial dispersion
-      // (sd/meanR) reaches ~0.8 there, i.e. the ring has fully opened into a
-      // cloud of islands; half that count freezes visibly annular. Spent in
-      // iterations so every load of the same snapshot settles into the same
+      // Spent in iterations so every load of the same snapshot settles into the same
       // map (louvain is rng-pinned, the ring is deterministic, FA2 always was).
       setTimeout(() => {
         warmIters(640, () => {
