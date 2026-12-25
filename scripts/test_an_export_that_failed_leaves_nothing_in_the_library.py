@@ -294,7 +294,7 @@ def refusal_leaves_nothing_checks() -> None:
                              'content': '# Memo\n\nbody\n'}, 'pdf'),
         ]
 
-        refusals_seen = 0
+        refusals_seen, made = 0, []
         for path, payload, label in probes:
             before = vault_listing(vault)
             st, raw = http_request(base + path, 'POST',
@@ -304,6 +304,7 @@ def refusal_leaves_nothing_checks() -> None:
             if 200 <= st < 300:
                 print(f'    {label}: HTTP {st} (succeeded on this machine — '
                       f'not a refusal, skipped)')
+                made.append(json.loads(raw)['path'])
                 continue
             refusals_seen += 1
             print(f'    {label}: HTTP {st} {answer}  vault {before} -> {after}')
@@ -314,9 +315,9 @@ def refusal_leaves_nothing_checks() -> None:
 
         check('the run actually exercised refusals (the invariant above is '
               'not vacuous)', refusals_seen >= 8, f'only {refusals_seen}')
-        check('after every refusal the vault is still completely empty — the '
+        check('after every refusal the vault holds only what was really made — the '
               'name the boss asked for was never burned',
-              vault_listing(vault) == [], str(vault_listing(vault)))
+              [f[0] for f in vault_listing(vault)] == sorted(made), str(vault_listing(vault)))
     finally:
         if proc is not None:
             proc.terminate()

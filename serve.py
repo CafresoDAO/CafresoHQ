@@ -3509,7 +3509,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if method == 'DELETE' and name:
             if not _devices.remove(name):
                 return self._send_json(404, {'error': 'That phone is not on the list.'})
-            return self._send_json(200, {'ok': True})
+            self._send_json(200, {'ok': True})
+            _close_phone_door()
+            return None
         return self._send_json(404, {'error': 'not found'})
 
     def _missions_scheduled_get(self):
@@ -5885,6 +5887,22 @@ def _open_phone_door():
         _devices.port = httpd.server_address[1]
         print('  📱 Phone door open on port %d' % httpd.server_address[1], flush=True)
         return httpd.server_address[1], fingerprint
+
+
+def _close_phone_door():
+    """Close it again once no phone is paired and none is about to be. A door
+    nobody uses is only something for the rest of the network to knock on."""
+    with _phone_door_lock:
+        httpd = _phone_door['server']
+        if not httpd or _devices.list() or _devices.waiting():
+            return
+        _phone_door['server'] = None
+    # Not on this thread: it may be the one still answering the phone that left.
+    def close():
+        httpd.shutdown()
+        httpd.server_close()
+        print('  📱 Phone door closed: no phone is paired', flush=True)
+    threading.Thread(target=close, name='phone-door-close', daemon=True).start()
 
 
 def _ensure_local_tls(state_dir, lan_ip='', allow_selfsigned=True):

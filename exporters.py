@@ -52,10 +52,14 @@ def _unfilled_claim_is_not_a_deliverable(door):
     """
     @functools.wraps(door)
     def guarded(self, *a, **kw):
-        _claims.pending = []
+        # The answer waits until the claim is dealt with: a page that looked in
+        # the Library the moment it heard "failed" still saw the empty file.
+        _claims.pending, answers = [], []
+        self._send_json = lambda *a, **kw: answers.append((a, kw))
         try:
-            return door(self, *a, **kw)
+            got = door(self, *a, **kw)
         finally:
+            del self._send_json
             claimed, _claims.pending = _claims.pending, None
             for p in claimed:
                 try:
@@ -63,6 +67,9 @@ def _unfilled_claim_is_not_a_deliverable(door):
                         p.unlink()
                 except OSError:
                     pass   # already gone, or not ours to remove
+        for a, kw in answers:
+            self._send_json(*a, **kw)
+        return got
     return guarded
 
 
@@ -177,6 +184,295 @@ def _read_json_body(self):
     except json.JSONDecodeError:
         return None
 
+# ---- Markdown, as far as a document needs it ---------------------------------
+# Coworkers write Markdown. These two read it once for all three kinds of file,
+# so none of them prints the marks.
+_BAD_IN_XML = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]')
+_ITEM = re.compile(r'^(\s*)(?:([-*+•])|(\d{1,9})[.)])\s+(.*)$')
+_TABLE_RULE = re.compile(r'^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$')
+_INLINE = re.compile(
+    r'\\(?P<plain>[\\`*_{}\[\]()#+\-.!|~>])'
+    r'|(?P<tick>`+)(?P<code>.+?)(?<!`)(?P=tick)(?!`)'
+    r'|!\[(?P<alt>[^\]]*)\]\([^)\s]*(?:\s+"[^"]*")?\)'
+    r'|\[(?P<text>[^\]]+)\]\((?P<url>(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)'
+    r'|\*\*(?=\S)(?P<b>.+?)(?<=\S)\*\*(?!\*)'
+    r'|(?<!\w)__(?=\S)(?P<b2>.+?)(?<=\S)__(?!\w)'
+    r'|~~(?=\S)(?P<s>.+?)(?<=\S)~~'
+    r'|\*(?=[^\s*])(?P<i>.+?)(?<=[^\s])\*(?!\*)'
+    r'|(?<!\w)_(?=[^\s_])(?P<i2>.+?)(?<=\S)_(?!\w)')
+
+
+def _runs(text, look=frozenset(), url=''):
+    """[(words, how they look, link)] for one line. How they look is a set of
+    'bold', 'italic', 'strike' and 'code'."""
+    out, at = [], 0
+    for m in _INLINE.finditer(text):
+        if m.start() > at:
+            out.append((text[at:m.start()], look, url))
+        at = m.end()
+        g = m.groupdict()
+        if g['plain']:
+            out.append((g['plain'], look, url))
+        elif g['code'] is not None:
+            out.append((g['code'].strip() or g['code'], look | {'code'}, url))
+        elif g['alt'] is not None:
+            out.append((g['alt'], look, url))
+        elif g['text'] is not None:
+            to = g['url'] if re.match(r'(?i)(https?://|mailto:)', g['url']) else ''
+            out += _runs(g['text'], look, to or url)
+        else:
+            for name, how in (('b', 'bold'), ('b2', 'bold'), ('s', 'strike'), ('i', 'italic'), ('i2', 'italic')):
+                if g[name] is not None:
+                    out += _runs(g[name], look | {how}, url)
+    if at < len(text):
+        out.append((text[at:], look, url))
+    return [r for r in out if r[0]]
+
+
+def _plain(text):
+    return ''.join(words for words, _look, _url in _runs(text))
+
+
+def _cells(line):
+    line = line.strip()
+    line = line[1:] if line.startswith('|') else line
+    line = line[:-1] if line.endswith('|') and not line.endswith('\\|') else line
+    return [c.strip().replace('\\|', '|') for c in re.split(r'(?<!\\)\|', line)]
+
+
+def _blocks(content):
+    """The document in order, as tuples:
+    ('heading', level, text), ('text', text), ('quote', text), ('code', text), ('rule',),
+    ('item', depth, number or None, text), ('table', [[cell, ...], ...]), its first row the heading."""
+    lines, i, indents = _BAD_IN_XML.sub('', content).splitlines(), 0, []
+    while i < len(lines):
+        line = lines[i].rstrip().expandtabs(4)
+        i += 1
+        s = line.strip()
+        if not s:
+            continue
+        fence = re.match(r'(`{3,}|~{3,})[^`]*$', s)
+        if fence:
+            body = []
+            while i < len(lines) and not re.fullmatch(re.escape(fence[1][0]) + '{%d,}' % len(fence[1]), lines[i].strip()):
+                body.append(lines[i].rstrip())
+                i += 1
+            i += 1
+            yield ('code', '\n'.join(body))
+            continue
+        item = _ITEM.match(line)
+        if not item and not line.startswith(' '):
+            indents = []
+        if re.fullmatch(r'([-*_])(\s*\1){2,}', s):
+            yield ('rule',)
+        elif re.match(r'#{1,6}\s+\S', s):
+            level = len(s) - len(s.lstrip('#'))
+            yield ('heading', level, re.sub(r'\s+#+$', '', s[level:]).strip())
+        elif '|' in s and i < len(lines) and '|' in lines[i] and _TABLE_RULE.match(lines[i]):
+            head = _cells(s)
+            rows, i = [head], i + 1
+            while i < len(lines) and '|' in lines[i] and lines[i].strip():
+                row = _cells(lines[i])
+                rows.append((row + [''] * len(head))[:max(len(head), len(row))])
+                i += 1
+            wide = max(map(len, rows))
+            yield ('table', [r + [''] * (wide - len(r)) for r in rows])
+        elif item:
+            indent = len(item[1])
+            while indents and indent < indents[-1]:
+                indents.pop()
+            if not indents or indent > indents[-1]:
+                indents.append(indent)
+            words = re.sub(r'^\[([ xX])\]\s+', lambda m: '☐ ' if m[1] == ' ' else '☑ ', item[4])
+            yield ('item', len(indents) - 1, int(item[3]) if item[3] else None, words)
+        elif s.startswith('>'):
+            words = s.lstrip('> ').strip()
+            if words:
+                yield ('quote', words)
+        else:
+            yield ('text', s)
+
+
+def _docx_runs(p, text, bold=False):
+    from docx.opc.constants import RELATIONSHIP_TYPE  # noqa: PLC0415
+    from docx.oxml import OxmlElement  # noqa: PLC0415
+    from docx.oxml.ns import qn  # noqa: PLC0415
+    from docx.shared import RGBColor  # noqa: PLC0415
+    for words, look, url in _runs(text):
+        run = p.add_run(words)
+        run.bold = True if bold or 'bold' in look else None
+        run.italic = True if 'italic' in look else None
+        run.font.strike = True if 'strike' in look else None
+        if 'code' in look:
+            run.font.name = 'Courier New'
+        if url:
+            run.font.underline = True
+            run.font.color.rgb = RGBColor(0x05, 0x63, 0xC1)
+            link = OxmlElement('w:hyperlink')
+            link.set(qn('r:id'), p.part.relate_to(url, RELATIONSHIP_TYPE.HYPERLINK, is_external=True))
+            p._p.append(link)
+            link.append(run._r)
+    return p
+
+
+def _docx_of(content):
+    from docx import Document  # noqa: PLC0415
+    from docx.shared import Pt  # noqa: PLC0415
+    doc = Document()
+    numbering = doc.part.numbering_part.element
+    lists = {}                                      # depth -> the numbered list going on there
+    for block in _blocks(content):
+        kind = block[0]
+        if kind != 'item':
+            lists = {}
+        if kind == 'heading':
+            _docx_runs(doc.add_heading('', level=block[1]), block[2])
+        elif kind == 'text':
+            _docx_runs(doc.add_paragraph(), block[1])
+        elif kind == 'quote':
+            _docx_runs(doc.add_paragraph(style='Quote'), block[1])
+        elif kind == 'rule':
+            doc.add_paragraph('⁂').alignment = 1
+        elif kind == 'code':
+            p = doc.add_paragraph()
+            run = p.add_run(block[1])
+            run.font.name, run.font.size = 'Courier New', Pt(9)
+        elif kind == 'item':
+            _, depth, number, words = block
+            lists = {d: n for d, n in lists.items() if d <= depth}
+            style = ('List Number' if number is not None else 'List Bullet') + ('' if not depth else ' %d' % min(depth + 1, 3))
+            p = _docx_runs(doc.add_paragraph(style=style), words)
+            if number is None:
+                lists.pop(depth, None)
+                continue
+            if depth not in lists:                  # its own list, or Word counts on from the last one
+                like = p.style.element.pPr.numPr.numId.val
+                like = next(n for n in numbering.num_lst if n.numId == like).abstractNumId.val
+                lists[depth] = numbering.add_num(like)
+                lists[depth].add_lvlOverride(ilvl=0).add_startOverride(number)
+            num = p._p.get_or_add_pPr().get_or_add_numPr()
+            num.get_or_add_ilvl().val = 0
+            num.get_or_add_numId().val = lists[depth].numId
+        elif kind == 'table':
+            table = doc.add_table(rows=0, cols=len(block[1][0]), style='Table Grid')
+            for n, row in enumerate(block[1]):
+                for cell, words in zip(table.add_row().cells, row):
+                    _docx_runs(cell.paragraphs[0], words, bold=not n)
+            doc.add_paragraph()
+    return doc
+
+
+# Fonts that come with the system, for words the PDF's own fonts cannot write
+# (Greek, Cyrillic, arrows). Regular, bold, italic, bold italic.
+_PDF_FONTS = (
+    ('/System/Library/Fonts/Supplemental/', ('Arial.ttf', 'Arial Bold.ttf', 'Arial Italic.ttf', 'Arial Bold Italic.ttf')),
+    (os.path.join(os.environ.get('SystemRoot') or 'C:\\Windows', 'Fonts'), ('arial.ttf', 'arialbd.ttf', 'ariali.ttf', 'arialbi.ttf')),
+    ('/usr/share/fonts/truetype/dejavu', ('DejaVuSans.ttf', 'DejaVuSans-Bold.ttf', 'DejaVuSans-Oblique.ttf', 'DejaVuSans-BoldOblique.ttf')),
+    ('/usr/share/fonts/truetype/liberation', ('LiberationSans-Regular.ttf', 'LiberationSans-Bold.ttf', 'LiberationSans-Italic.ttf', 'LiberationSans-BoldItalic.ttf')),
+    # One face each, for everything else (Chinese, Japanese, Korean, Arabic).
+    ('/System/Library/Fonts/Supplemental/', ('Arial Unicode.ttf',)),
+    ('/usr/share/fonts/truetype/droid', ('DroidSansFallbackFull.ttf',)),
+)
+
+
+def _pdf_font(content):
+    """The font to write this in: the built-in one when it has every letter,
+    else the installed one that has the most of them."""
+    from reportlab.lib.fonts import addMapping  # noqa: PLC0415
+    from reportlab.pdfbase import pdfmetrics  # noqa: PLC0415
+    from reportlab.pdfbase.ttfonts import TTFont  # noqa: PLC0415
+    odd = {c for c in content if ord(c) > 126 and not c.isspace() and not c.encode('cp1252', 'ignore')}
+    best, most = 'Helvetica', 0
+    for n, (folder, files) in enumerate(_PDF_FONTS if odd else ()):
+        paths, family = [os.path.join(folder, f) for f in files], 'Office%d' % n
+        if not all(os.path.isfile(p) for p in paths):
+            continue
+        try:
+            faces = [TTFont('%s-%d' % (family, i), p) for i, p in enumerate(paths)]
+        except Exception:                                        # noqa: BLE001 — a font it cannot read is one it does not use
+            continue
+        has = sum(ord(c) in faces[0].face.charToGlyph for c in odd)
+        if has <= most:
+            continue
+        for face in faces:
+            pdfmetrics.registerFont(face)
+        for i in range(4):
+            addMapping(family, i & 1, i >> 1, faces[min(i, len(faces) - 1)].fontName)
+        best, most = faces[0].fontName, has
+    if any('\u3040' <= c <= '\uffef' for c in odd) and most < len(odd):
+        # No font here has them all. These come with the program that shows the PDF.
+        from reportlab.pdfbase.cidfonts import UnicodeCIDFont  # noqa: PLC0415
+        best = ('HYSMyeongJo-Medium' if any('\uac00' <= c <= '\ud7a3' for c in odd)
+                else 'HeiseiMin-W3' if any('\u3040' <= c <= '\u30ff' for c in odd) else 'STSong-Light')
+        pdfmetrics.registerFont(UnicodeCIDFont(best))
+        for i in range(4):
+            addMapping(best, i & 1, i >> 1, best)
+    return best
+
+
+def _pdf_words(text):
+    """One line in reportlab's own small markup. Everything a person wrote is
+    escaped: unescaped, "Q&A" became "Q&A;" and "<TODO>" vanished."""
+    from xml.sax.saxutils import escape, quoteattr  # noqa: PLC0415
+    out = []
+    for words, look, url in _runs(text):
+        s = escape(words)
+        for how, tag in (('bold', 'b'), ('italic', 'i'), ('strike', 'strike')):
+            if how in look:
+                s = f'<{tag}>{s}</{tag}>'
+        if 'code' in look and not words.encode('ascii', 'replace').count(b'?') > words.count('?'):
+            s = f'<font name="Courier">{s}</font>'
+        if url:
+            s = f'<a href={quoteattr(url)} color="#0563C1"><u>{s}</u></a>'
+        out.append(s)
+    return ''.join(out)
+
+
+def _pdf_story(content, width):
+    from reportlab.lib import colors  # noqa: PLC0415
+    from reportlab.lib.styles import ParagraphStyle  # noqa: PLC0415
+    from reportlab.platypus import HRFlowable, Paragraph, Spacer, Table  # noqa: PLC0415
+    from xml.sax.saxutils import escape  # noqa: PLC0415
+    font = _pdf_font(content)
+    body = ParagraphStyle('body', fontName=font, fontSize=10.5, leading=15, spaceAfter=6,
+                          wordWrap='CJK' if re.search('[\u3040-\u30ff\u4e00-\u9fff]', content) else None)
+    head = [ParagraphStyle('h%d' % n, parent=body, fontSize=size, leading=size * 1.25, spaceBefore=12, spaceAfter=6, keepWithNext=1)
+            for n, size in enumerate((20, 15, 12.5, 11, 10.5, 10.5))]
+    quote = ParagraphStyle('quote', parent=body, leftIndent=16, textColor=colors.HexColor('#555555'))
+    # With no letters outside ASCII it is set as code. Otherwise in the font that has them.
+    code = ParagraphStyle('code', parent=body, fontName='Courier' if content.isascii() or font == 'Helvetica' else font,
+                          fontSize=8.5, leading=11.5, backColor=colors.HexColor('#F4F4F4'), borderPadding=6, leftIndent=6,
+                          rightIndent=6, spaceBefore=8, spaceAfter=12, splitLongWords=1)
+    cell = ParagraphStyle('cell', parent=body, fontSize=9, leading=12, spaceAfter=0)
+    story = []
+    for block in _blocks(content):
+        kind = block[0]
+        if kind == 'heading':
+            story.append(Paragraph('<b>%s</b>' % _pdf_words(block[2]), head[block[1] - 1]))
+        elif kind == 'text':
+            story.append(Paragraph(_pdf_words(block[1]), body))
+        elif kind == 'quote':
+            story.append(Paragraph(_pdf_words(block[1]), quote))
+        elif kind == 'rule':
+            story.append(HRFlowable(width='100%', color=colors.HexColor('#BBBBBB'), spaceBefore=6, spaceAfter=10))
+        elif kind == 'code':
+            lines = [re.sub(r' (?= )|^ ', '\u00a0', escape(ln)) for ln in block[1].split('\n')]
+            story.append(Paragraph('<br/>'.join(lines) or ' ', code))
+        elif kind == 'item':
+            _, depth, number, words = block
+            words = words.replace('☑', '[x]').replace('☐', '[ ]')       # few fonts have these
+            left = 16 + 16 * min(depth, 5)
+            story.append(Paragraph(_pdf_words(words), ParagraphStyle('item', parent=body, leftIndent=left, bulletIndent=left - 14, spaceAfter=3),
+                                   bulletText='•' if number is None else '%d.' % number))
+        elif kind == 'table':
+            rows = [[Paragraph('<b>%s</b>' % _pdf_words(c) if not n else _pdf_words(c), cell) for c in row] for n, row in enumerate(block[1])]
+            wide = len(rows[0])
+            story += [Table(rows, colWidths=[width / wide] * wide, repeatRows=1, splitInRow=1, hAlign='LEFT',
+                            style=[('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#BBBBBB')), ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                                   ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#F0F0F0'))]), Spacer(1, 10)]
+    return story
+
+
 @_unfilled_claim_is_not_a_deliverable
 def _export_pptx(self):
     """Render a markdown outline into a real .pptx and save to vault.
@@ -205,7 +501,7 @@ def _export_pptx(self):
     if title_line:
         layout = prs.slide_layouts[0]
         slide = prs.slides.add_slide(layout)
-        slide.shapes.title.text = title_line.lstrip('#').strip()
+        slide.shapes.title.text = _plain(title_line.lstrip('#').strip())
     # Each ## section becomes a slide.
     cur_title = None
     cur_bullets = []
@@ -218,21 +514,31 @@ def _export_pptx(self):
         tf.clear()
         for i, b in enumerate(cur_bullets):
             p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
-            p.text = b
-            p.level = 0
-    for ln in lines:
-        s = ln.rstrip()
-        if s.startswith('## '):
+            level, words = b
+            p.level = min(level, 4)
+            for text, look, _url in _runs(words):
+                run = p.add_run()
+                run.text = text
+                run.font.bold = True if 'bold' in look else None
+                run.font.italic = True if 'italic' in look else None
+    for block in _blocks(content):
+        kind = block[0]
+        if kind == 'heading' and block[1] == 2:
             flush()
-            cur_title = s[3:].strip()
             # Strip leading "Slide N:" prefix the agents tend to write.
-            cur_title = re.sub(r'^Slide\s*\d+\s*[:\-]\s*', '', cur_title, flags=re.IGNORECASE)
+            cur_title = re.sub(r'^Slide\s*\d+\s*[:\-]\s*', '', _plain(block[2]), flags=re.IGNORECASE)
             cur_bullets = []
-        elif re.match(r'^\s*[-*•]\s+', s):
-            cur_bullets.append(re.sub(r'^\s*[-*•]\s+', '', s))
-        elif s.strip() and cur_title is not None:
+        elif kind == 'item':
+            cur_bullets.append((block[1], block[3]))
+        elif cur_title is None or kind == 'rule':
+            continue
+        elif kind == 'table':
+            cur_bullets += [(0, ' | '.join(row)) for row in block[1]]
+        elif kind == 'heading':
+            cur_bullets.append((0, '**%s**' % _plain(block[2])))
+        else:
             # Plain paragraph under a slide → also a bullet.
-            cur_bullets.append(s.strip())
+            cur_bullets += [(0, words) for words in block[1].splitlines()]
     flush()
 
     try:
@@ -245,7 +551,6 @@ def _export_pptx(self):
 @_unfilled_claim_is_not_a_deliverable
 def _export_docx(self):
     """Render markdown into a real .docx and save to vault. Body: {path, content}.
-    Supports headings (# / ## / ###), bullets (- / *), and paragraphs.
     Requires python-docx."""
     body = self._read_json_body()
     if body is None: return self._send_json(400, {'error': 'bad json'})
@@ -258,27 +563,11 @@ def _export_docx(self):
     except ValueError as e:
         return self._send_json(400, {'error': str(e)})
     try:
-        from docx import Document  # noqa: PLC0415
+        import docx  # noqa: F401, PLC0415
     except ImportError:
         return self._send_json(503, {'error': 'python-docx not installed — run: pip install python-docx'})
 
-    doc = Document()
-    for ln in content.splitlines():
-        s = ln.rstrip()
-        if not s.strip():
-            continue
-        if s.startswith('### '):
-            doc.add_heading(s[4:].strip(), level=3)
-        elif s.startswith('## '):
-            doc.add_heading(s[3:].strip(), level=2)
-        elif s.startswith('# '):
-            doc.add_heading(s[2:].strip(), level=1)
-        elif re.match(r'^\s*[-*•]\s+', s):
-            doc.add_paragraph(re.sub(r'^\s*[-*•]\s+', '', s), style='List Bullet')
-        elif re.match(r'^\s*\d+\.\s+', s):
-            doc.add_paragraph(re.sub(r'^\s*\d+\.\s+', '', s), style='List Number')
-        else:
-            doc.add_paragraph(s.strip())
+    doc = _docx_of(content)
     try:
         doc.save(str(out_path))
     except Exception as e:
@@ -318,34 +607,12 @@ def _export_pdf(self):
     # Path B — reportlab (simpler, no CSS, ships with most Pythons via pip).
     try:
         from reportlab.lib.pagesizes import letter  # noqa: PLC0415
-        from reportlab.lib.styles import getSampleStyleSheet  # noqa: PLC0415
-        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer  # noqa: PLC0415
-        from xml.sax.saxutils import escape as _xml_escape  # noqa: PLC0415
+        from reportlab.platypus import SimpleDocTemplate  # noqa: PLC0415
     except ImportError:
         return self._send_json(503, {'error': 'install either weasyprint+markdown OR reportlab — run: pip install weasyprint markdown  (or)  pip install reportlab'})
 
     doc = SimpleDocTemplate(str(out_path), pagesize=letter, topMargin=48, bottomMargin=48, leftMargin=48, rightMargin=48)
-    styles = getSampleStyleSheet()
-    story = []
-    for ln in content.splitlines():
-        s = ln.rstrip()
-        if not s.strip():
-            story.append(Spacer(1, 6))
-            continue
-        # Paragraph() parses its text as reportlab's own small XML markup
-        # (<b>, <i>, &entities;, …) — raw note text with an unescaped "&" or
-        # "<"/">" silently corrupts instead of erroring: "Q&A" became "Q&A;"
-        # and "<TODO>" vanished outright, with doc.build() still succeeding.
-        if s.startswith('# '):
-            story.append(Paragraph(_xml_escape(s[2:].strip()), styles['Title']))
-        elif s.startswith('## '):
-            story.append(Paragraph(_xml_escape(s[3:].strip()), styles['Heading2']))
-        elif s.startswith('### '):
-            story.append(Paragraph(_xml_escape(s[4:].strip()), styles['Heading3']))
-        elif re.match(r'^\s*[-*•]\s+', s):
-            story.append(Paragraph('• ' + _xml_escape(re.sub(r'^\s*[-*•]\s+', '', s)), styles['BodyText']))
-        else:
-            story.append(Paragraph(_xml_escape(s.strip()), styles['BodyText']))
+    story = _pdf_story(content, doc.width - 12)
     try:
         doc.build(story)
     except Exception as e:
