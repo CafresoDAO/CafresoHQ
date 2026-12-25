@@ -660,6 +660,9 @@ _KEY_PROTECTED_PREFIXES = (
     # /runs starts a coworker on a job with the office's own brain and reads
     # back everything it did.
     '/runs',
+    # /icp makes app folders and starts putting them online with the person's
+    # own Internet Computer identity.
+    '/icp/',
     # /crew is what starts by itself: the queue, repeating jobs, the limits.
     '/crew',
     # /devices makes and removes the keys phones use to reach this office.
@@ -1574,7 +1577,8 @@ import workbench as _workbench
 _bench = _workbench.Bench(_runs.store, _drivers.get, _within_allowed_dirs, _work_home,
                           lambda payload: _new_approval(payload), _work_drop_approval,
                           lambda: list(_cafresohq_allowed_tools), _runs_busy,
-                          lambda agent, cwd: _computer_for_cli(agent, cwd))
+                          lambda agent, cwd: _computer_for_cli(agent, cwd),
+                          lambda cwd, access, ask: _icp_apps.tools(cwd, access, ask))
 _bench.machine = lambda agent='': '' if not _os_tools_live() else \
     _os_tools.about(agent) if agent else _os_tools.for_jobs()
 
@@ -1582,6 +1586,21 @@ _bench.machine = lambda agent='': '' if not _os_tools_live() else \
 import crew as _crew_mod
 _crew = _crew_mod.Crew(_hq_state_dir, _bench, _runs, lambda: list(_drivers.DRIVERS.values()), _runs_busy,
                        lambda kind, name, rid: _alerts.tell(kind, name, rid))
+
+
+# ── Apps for the Internet Computer (icp_apps.py; docs/ICP_APPS.md) ───────────
+def _icp_job_status(rid):
+    if rid in _bench.running():
+        return 'running'
+    try:
+        return (_runs.store.events(rid)[-1:] or [{}])[0].get('status') or ''
+    except KeyError:
+        return ''
+
+
+import icp_apps as _icp
+_icp_apps = _icp.IcpApps(_hq_state_dir, _work_home, _within_allowed_dirs, _bench.start, _icp_job_status, _bench.busy,
+                         lambda payload: _new_approval(payload), _work_drop_approval, _runs_busy)
 
 
 # ── Obsidian.Computer (desk.py; docs/OBSIDIAN_DESK.md) ───────────────────────
@@ -3288,7 +3307,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if call == ('POST', '/desk/chat'):
                 return self._desk_chat(_desk_talk.chat(body))
             if call == ('POST', '/desk/apps'):
-                return self._send_json(200, {'folder': _desk_apps.save(body)})
+                folder = _desk_apps.save(body)
+                _icp_apps.take(folder, _desk._line(body.get('name'), 60), _desk.asks_for(body.get('can')))
+                return self._send_json(200, {'folder': folder})
+            if call == ('GET', '/desk/apps/status'):
+                try:
+                    return self._send_json(200, _icp_apps.for_desk(urllib.parse.parse_qs(query).get('folder', [''])[0]))
+                except KeyError:
+                    raise _desk.DeskError(404, 'Your office does not have that app.')
             raise _desk.DeskError(404, 'not found')
         except _desk.DeskError as e:
             return self._send_json(e.status, {'error': str(e)})
@@ -3425,6 +3451,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._missions_runs()
         if self.path == '/runs' or self.path.startswith('/runs?') or self.path.startswith('/runs/'):
             return self._runs_route('GET')
+        if self.path.startswith('/icp/'):
+            return self._icp_route('GET')
         if self.path.split('?')[0] == '/crew':
             return self._crew_route('GET')
         if self.path.split('?', 1)[0] == '/wrist':
@@ -3888,6 +3916,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._missions_schedule()
         if self.path == '/runs' or self.path.startswith('/runs/'):
             return self._runs_route('POST')
+        if self.path.startswith('/icp/'):
+            return self._icp_route('POST')
         if self.path.startswith('/crew/'):
             return self._crew_route('POST')
         if self.path.startswith('/devices/'):
@@ -4644,6 +4674,55 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except KeyError:
                 return self._send_json(404, {'error': 'There is no run with that id.'})
             return self._send_json(200, {'ok': _bench.cancel(parts[0]) or _runs.cancel(parts[0])})
+        return self._send_json(404, {'error': 'not found'})
+
+    def _icp_route(self, method):
+        """Apps for the Internet Computer (icp_apps.py).
+
+          GET  /icp/ready               { ok, why, network, identity?, principal? }
+          GET  /icp/apps                { apps: [app, newest first] }
+          POST /icp/apps                { name, files?, prompt?, driver?, model?, access? } -> 201 app
+          GET  /icp/apps/<id>           app
+          POST /icp/apps/<id>/build     { prompt, driver, model?, access? } -> 202 { id: job }
+          POST /icp/apps/<id>/deploy    -> 202 app; then poll it
+          POST /icp/apps/<id>/stop      { ok }: takes back a deploy nobody answered yet
+
+        An app is { id, name, folder, state, error, url, canisters, jobId, … } and
+        its state one of draft, building, checking, waiting, deploying, live,
+        failed. There is no way to say yes here: that is /approvals."""
+        # Local work and a public identity, so the /fs reads' Host gate too.
+        if not self._rebind_host_gate():
+            return
+        parts = [p for p in urllib.parse.urlparse(self.path).path.split('/') if p][1:]
+        body = {}
+        if method == 'POST':
+            length = int(self.headers.get('content-length', 0) or 0)
+            if length > 2 * _icp.MAX_IN_BYTES:
+                return self._send_json(413, {'error': 'That app is too big to take in.'})
+            try:
+                body = json.loads(self.rfile.read(length).decode('utf-8') or '{}')
+            except ValueError:
+                body = None
+            if not isinstance(body, dict):
+                return self._send_json(400, {'error': 'bad json'})
+        try:
+            if method == 'GET' and parts == ['ready']:
+                return self._send_json(200, _icp_apps.ready())
+            if parts == ['apps']:
+                return self._send_json(*((200, {'apps': _icp_apps.list()}) if method == 'GET' else _icp_apps.make(body)))
+            if method == 'GET' and len(parts) == 2 and parts[0] == 'apps':
+                return self._send_json(200, _icp_apps.get(parts[1]))
+            if method == 'POST' and len(parts) == 3 and parts[0] == 'apps':
+                if parts[2] == 'build':
+                    return self._send_json(*_icp_apps.build(parts[1], body))
+                if parts[2] == 'deploy':
+                    return self._send_json(*_icp_apps.start_deploy(parts[1]))
+                if parts[2] == 'stop':
+                    return self._send_json(200, {'ok': _icp_apps.stop(parts[1])})
+        except KeyError:
+            return self._send_json(404, {'error': 'There is no app with that id.'})
+        except OSError as e:
+            return self._send_json(500, {'error': 'The office could not do that: %s.' % (e.strerror or 'the disk refused')})
         return self._send_json(404, {'error': 'not found'})
 
     def _crew_route(self, method):
