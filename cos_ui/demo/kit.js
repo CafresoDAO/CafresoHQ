@@ -1,6 +1,7 @@
 /* Preview answers for the kit piece (the Library). Shaped exactly like cos/kit.py's routes.
    Everything here changes when buttons are pressed, so the preview can be clicked through. */
 import { demoEmit } from './index.js';
+import { factsOf } from './facts.js';
 
 const now = Date.now();
 const min = 60 * 1000, hour = 60 * min, day = 24 * hour;
@@ -149,6 +150,8 @@ function briefOf(name, about) {
   return { coworker: name, text, size: text.length, budget, parts, left_out: left, project };
 }
 
+const facts = factsOf({ memory, scope, titleOf, now, coworkers: cast.map(c => c.name), hasKey, refuse, said: (...a) => said(...a) });
+
 function overview() {
   return {
     library: { folder: '~/Storage/Library', files: 5214, elsewhere: '', classic: true },
@@ -208,6 +211,7 @@ export default {
       if (hasKey(body.text || '')) return refuse('That looks like it has a password or a key in it, and those are never saved in the Library. Leave it out.');
       scope(body.who).notes[path] = [body.text, 0]; said('kit.remembered', 'You wrote the note ' + titleOf(path), '', { by: 'person' }); return { path }; },
     'POST /cos/kit/memory/note/remove': ({ body }) => { delete scope(body.who).notes[body.path]; return {}; },
+    ...facts.routes,
     'GET /cos/kit/brief': ({ query }) => briefOf(query.coworker, query.about),
     'GET /cos/kit/knows': ({ query }) => { const name = query.coworker; const who = 'coworker:' + name; const m = scope(who);
       return { name, who, role: (cast.find(c => c.name === name) || {}).role || '', core: m.core, core_max: CORE_MAX, team: memory.team.core, notes: notesOf(who),

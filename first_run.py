@@ -92,7 +92,7 @@ def _office_url(port):
             with direct.open('%s://127.0.0.1:%d/health' % (scheme, port), timeout=2) as r:
                 doc = json.loads(r.read(1 << 16))
             if doc.get('status') == 'ok' and 'apiVersion' in doc:
-                return '%s://localhost:%d/hq.html' % (scheme, port)
+                return '%s://localhost:%d/' % (scheme, port)
         except (OSError, ValueError, AttributeError):
             continue
     return ''

@@ -56,6 +56,12 @@ button.sh-chip { cursor: pointer; } button.sh-chip:hover { background: var(--qui
 .sh-win-ico { display: grid; place-items: center; color: inherit; } .sh-win-ico svg { width: 16px; height: 16px; }
 .sh-win.front .sh-win-ico { color: var(--accent); }
 .sh-win-bar strong { font-size: var(--t-sm); font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sh-place { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.sh-win-bar .sh-place button, .sh-place button { display: inline-flex; align-items: center; gap: 6px; width: auto; height: 28px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-3); font: 600 var(--t-sm)/1 var(--font); white-space: nowrap; cursor: pointer; flex: none; }
+.sh-place button[aria-selected="true"], .sh-win-bar .sh-place button[aria-selected="true"] { background: var(--quiet-soft); color: var(--ink); }
+.sh-place b { min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--r-pill); background: var(--asks-strong); color: var(--asks-ink); font-size: 10px; display: grid; place-items: center; }
+.sh.phone .sh-place { padding: var(--s-1) var(--s-3); border-bottom: 1px solid var(--line); flex: none; }
+.sh.phone .sh-place button { height: 44px; }
 .sh-win-bar button { border: 0; background: none; cursor: pointer; width: 30px; height: 28px; border-radius: var(--r-sm); color: var(--ink-2); display: grid; place-items: center; flex: none; }
 .sh-win-bar button:hover { background: var(--quiet-soft); color: var(--ink); }
 .sh-win-bar button.shut:hover { background: var(--stopped); color: var(--paper-3); }

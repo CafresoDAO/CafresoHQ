@@ -109,7 +109,7 @@ function Home({ os }) {
                 : <div className="home-calm"><DoorIcon size={18} /> Nothing is waiting. When a coworker wants to let something out of its room, the card shows up here.</div>}
             </section>
             <section>
-              <Row gap={2} className="home-head"><Label>Who is working</Label></Row>
+              <Row gap={2} className="home-head"><Label>Who is working</Label><Grow />{appById('classic') ? <button type="button" className="home-link" onClick={() => os.open('classic')}>Hire or change coworkers</button> : null}</Row>
               {people.length ? (
                 <div className="home-people">
                   {people.map(p => (

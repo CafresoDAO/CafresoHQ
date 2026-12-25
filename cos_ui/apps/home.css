@@ -53,5 +53,6 @@
 }
 
 .classic { height: 100%; display: flex; flex-direction: column; }
+.classic-first { display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--t-sm); white-space: nowrap; }
 .classic-bar { padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--line); flex: none; }
 .classic iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--paper); }

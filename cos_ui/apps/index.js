@@ -5,6 +5,7 @@ import './rooms.jsx';
 import './watch.jsx';
 import './brains.jsx';
 import './library.jsx';
+import './build.jsx';
 import './online.jsx';
 import './wallets.jsx';
 import './trust.jsx';
