@@ -1600,11 +1600,11 @@ def mount(kernel):
         rooms.lose_linux()
         return {'linux': rooms.linux.status()}
 
-    def keep_pressed(req):                          # the person's own press is the yes
+    def keep_pressed(req):                          # the person's own press is the yes, for what `seen` says they saw
         r = one(req)
         with rooms.lock_of(r['id']):
             found, why = rooms.keep_plan(r)
-            if why or req.body.get('seen') not in (None, files.seen(found)):
+            if why or req.body.get('seen') != files.seen(found):
                 raise cos.Problem(why or _CHANGED, 409)
             done = rooms.keep_now(r, found)
         return {'room': rooms.shown(r), 'kept': len(done)}

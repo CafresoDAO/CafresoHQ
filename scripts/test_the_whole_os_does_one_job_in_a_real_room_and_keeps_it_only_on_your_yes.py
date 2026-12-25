@@ -87,7 +87,7 @@ def main():
         chain = p.call('/cos/chain/wallets')[0]
         check('library and wallets answer', kit in (200, 404) and chain == 200, (kit, chain))
 
-        code, kept = p.call('/cos/rooms/%s/keep' % room, {})
+        code, kept = p.call('/cos/rooms/%s/keep' % room, {'seen': p.get('/cos/rooms/' + room)['changes']['seen']})
         check('Keep, pressed by the person, is accepted', code in (200, 202), (code, kept))
         ok = rt.until(lambda: (p.site / 'made.txt').exists(), 20)
         check('and only then the file is in the real folder', bool(ok))

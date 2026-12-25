@@ -144,8 +144,8 @@ POST /cos/work/repeats/<id>/on | /off | /start | /remove      (listed as `repeat
 POST /cos/work/stop-everything
 GET  /cos/rooms                -> { rooms: [room], can: {kind, why} }
 GET  /cos/rooms/<id>           -> { room, changes }
-POST /cos/rooms/<id>/keep | /throw-away | /rewind { point } | /save { label }
-      (a press in the app IS the person's yes for keep; rooms.keep() called from a job asks the door)
+POST /cos/rooms/<id>/keep { seen } | /throw-away | /rewind { point } | /save { label }
+      (a press in the app IS the person's yes for keep, for the changes whose `changes.seen` it sends back; rooms.keep() called from a job asks the door)
 GET  /cos/watch/<room>         -> { screen: bool, mode: 'watching'|'driving', by, text: [recent lines] }
 POST /cos/watch/<room>/take-over | /hand-back
 GET  /cos/brains               -> { brains: [{id, label, kind, state, speed, why}], order: [id] }
