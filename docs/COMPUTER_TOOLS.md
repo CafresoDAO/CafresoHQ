@@ -50,6 +50,14 @@ To tighten it, write `os-policy.json` in the office's state folder. Each group
 `"off"`. Nothing in it can loosen a rule. Every call is recorded beside it in
 `os-audit.jsonl`.
 
+## Switching access off
+
+Computer access is a switch for each coworker, in Settings. The page stops offering the tools, and the office
+refuses too: it reads the saved roster on every call, so a page that is out of date, or a request answered after the
+switch, changes nothing. Full control is taken back and what the coworker left running stops. The roster is saved a
+moment after the switch is pressed, so the office looks again for five seconds before it refuses. A caller whose name
+is not on the roster, such as your own MCP program, is not judged by it, and neither is a job you start on Home.
+
 ## Full control
 
 On a Cafreso Linux desktop a coworker can also have root: `run_as_root`, system packages with `apt`, and
@@ -100,7 +108,8 @@ so there `show_person` does this job.
 Every use of a tool leaves a record: who, what, and what came back. The Computer page follows the newest one,
 and shows a file as it is now, a picture, a command's words or a link to a running app. "See it" beside a
 coworker's message opens that record (`#computer/<record>`). `show_person` lets a coworker put something there
-on purpose. The newest 300 are kept in `os-views` in the office's state folder.
+on purpose. A web page a coworker built (`.html`) opens there as a working page, with the files beside it, after a
+click on "Show the page". It runs in a closed frame that cannot reach the office, and needs no server. The newest 300 are kept in `os-views` in the office's state folder.
 
 ## Blockchains
 

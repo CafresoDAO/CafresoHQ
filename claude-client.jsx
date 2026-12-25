@@ -2961,9 +2961,10 @@ async function fsStat(path) {
    and every surface downstream was reading "got a result" as "it worked".
    Kept off the return value so the dozens of callers that just want the
    string are unaffected. */
-async function toolExec(tool, arg, { body = '', edited = false, signal, cwd, meta } = {}) {
+async function toolExec(tool, arg, { body = '', edited = false, agent, signal, cwd, meta } = {}) {
   const payload = { tool, arg, body: edited ? fileAsItCame(arg, body) : body };
   if (cwd) payload.cwd = cwd;
+  if (agent) payload.agent = agent;      // the office checks that this one still has access
   const r = await fetch(_API_BASE + '/tools/exec', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },

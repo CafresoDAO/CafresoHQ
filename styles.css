@@ -11533,6 +11533,8 @@ body.night .vault-backlinks-pane a, body.night .vault-backlinks-list > * > :firs
 .cmp-where { display: block; margin-bottom: 8px; font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
 .cmp-text { margin: 8px 0 0; padding: 14px; max-height: 60vh; overflow: auto; border: 1px solid var(--frame-line); border-radius: 10px; background: var(--paper); color: var(--ink); font: 12px/1.55 'JetBrains Mono', ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cmp-picture { display: block; max-width: 100%; margin-top: 8px; border: 1px solid var(--frame-line); border-radius: 10px; }
+.cmp-live { display: flex; box-sizing: border-box; width: 100%; height: 60vh; min-height: 280px; border: 1px solid var(--frame-line); border-radius: 10px; overflow: hidden; resize: vertical; background: #fff; }
+.cmp-live-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .cmp-page { display: grid; gap: 10px; justify-items: start; margin-top: 8px; }
 .msg-visit-see { margin-left: 8px; color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
 @container (max-width: 560px) {
