@@ -53,8 +53,7 @@ struct SettingsScreen: View {
     }
 
     private func deleteAccount() {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
-        guard let window = scene?.keyWindow else { return }
+        guard let window = UIWindow.front else { return }
         Task {
             do { if try await HostedSignIn(window: window).deleteAccount() { office.forget() } } catch { trouble = OfficeError.words(error) }
         }
@@ -64,6 +63,7 @@ struct SettingsScreen: View {
         switch office.link {
         case .practice: return "Practice"
         case .connecting: return "Connecting"
+        case .waking: return "Waking up"
         case .live: return "Connected"
         case .failed: return "Not answering"
         }
@@ -83,7 +83,14 @@ struct SettingsScreen: View {
     }
 }
 
-/// Point the app at an office by address. Nothing is saved until the office answers.
+private extension UIWindow {
+    /// The window on screen, for the system's sign-in sheet to open over.
+    static var front: UIWindow? {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }?.keyWindow
+    }
+}
+
+/// Point the app at an office: a code, a Cafreso sign-in, or an address. Nothing is saved until the office answers.
 struct ConnectScreen: View {
     @Environment(OfficeStore.self) private var office
     @Environment(\.dismiss) private var dismiss
@@ -103,6 +110,13 @@ struct ConnectScreen: View {
                 } footer: {
                     Text("On your computer, open CafresoHQ, then Settings, Account, Phones, and choose Show code.")
                 }
+                .disabled(busy)
+                Section {
+                    Button(action: signIn) { Text("Sign in to your hosted office") }.foregroundStyle(Theme.accent)
+                } footer: {
+                    Text("If Cafreso runs your office for you, sign in on Cafreso's own page.")
+                }
+                .listRowBackground(Theme.paper)
                 .disabled(busy)
                 Section {
                     TextField("Address", text: $address, prompt: Text("192.168.1.20:8787"))
@@ -143,6 +157,11 @@ struct ConnectScreen: View {
         run { try await office.connect(OfficeConnection(address: address, pass: secret.isEmpty ? .none : .officeKey(secret))) }
     }
 
+    private func signIn() {
+        guard let window = UIWindow.front else { return }
+        run { try await office.signIn(window: window) }
+    }
+
     private func run(_ work: @escaping () async throws -> Void) {
         busy = true
         trouble = nil
@@ -151,6 +170,8 @@ struct ConnectScreen: View {
             do {
                 try await work()
                 dismiss()
+            } catch ConnectionProblem.cancelled {
+                // They closed the sign-in themselves, so there is nothing to explain.
             } catch { trouble = OfficeError.words(error) }
         }
     }

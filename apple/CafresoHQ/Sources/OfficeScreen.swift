@@ -63,7 +63,8 @@ struct OfficeScreen: View {
                 Blank(icon: "wifi.slash", title: "Your office isn't answering", text: why)
                 Button("Check the connection", action: openSettings).buttonStyle(PixelButton()).padding(.bottom, 24)
             } else {
-                ProgressView("Finding your office").padding(40)
+                ProgressView(office.link == .waking ? "Waking your office. This can take a minute or two." : "Finding your office")
+                    .multilineTextAlignment(.center).padding(40)
             }
         }
         .frame(maxWidth: .infinity).card().padding(16)
@@ -100,7 +101,7 @@ struct StatusStrip: View {
 
     private var dot: Color {
         switch link {
-        case .practice, .connecting: return Theme.banana
+        case .practice, .connecting, .waking: return Theme.banana
         case .live: return Theme.leaf
         case .failed: return Theme.alert
         }
@@ -110,6 +111,7 @@ struct StatusStrip: View {
         switch link {
         case .practice: return "Practice office. Tap to connect yours"
         case .connecting: return "Connecting"
+        case .waking: return "Waking your office"
         case .live: return "Connected"
         case .failed(let why): return why
         }

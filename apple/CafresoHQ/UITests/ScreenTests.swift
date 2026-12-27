@@ -58,6 +58,21 @@ final class ScreenTests: XCTestCase {
         shot(app, "note")
     }
 
+    /// The sign-in itself needs a person, so this stops at the system's question.
+    func testTheHostedSignInOpensAndCanBeClosed() {
+        let app = open("-debugTab", "settings")
+        see(app.buttons["Connect your office"], "the way to connect")
+        app.buttons["Connect your office"].tap()
+        see(app.buttons["Sign in to your hosted office"], "the hosted sign-in")
+        shot(app, "connect")
+        app.buttons["Sign in to your hosted office"].tap()
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        see(system.buttons["Cancel"], "the system asking to open the sign-in page")
+        system.buttons["Cancel"].tap()
+        see(app.buttons["Scan the code"], "the connect screen again")
+        XCTAssertFalse(text("cancelled", in: app).exists, "Closing the sign-in is not a problem to report")
+    }
+
     func testARealOffice() throws {
         guard let link = ProcessInfo.processInfo.environment["OFFICE_LINK"], !link.isEmpty else {
             throw XCTSkip("Set TEST_RUNNER_OFFICE_LINK to run this one")
